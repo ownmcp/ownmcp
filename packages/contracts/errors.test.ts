@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime } from "effect";
-import { catalog, type CatalogError, type ToolResultError, toToolResult } from "./errors.ts";
+import { catalog, type CatalogError, errorMeta, type ToolResultError, toToolResult } from "./errors.ts";
 
 type Equals<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Holds<T extends true> = T;
@@ -54,8 +54,13 @@ describe("the mapping to tool results", () => {
   ])("maps %o to its code and next action", (error, nextAction) => {
     expect(toToolResult(error)).toMatchObject({
       isError: true,
-      structuredContent: { class: error._tag, code: catalog[error._tag].code, nextAction },
+      _meta: { [errorMeta]: { class: error._tag, code: catalog[error._tag].code, nextAction } },
     });
+  });
+
+  test("names its fields under the key ownmcp/error and returns no structured content", () => {
+    expect(Object.keys(toToolResult({ _tag: "SignedOut" }))).toEqual(["isError", "content", "_meta"]);
+    expect(Object.keys(toToolResult({ _tag: "SignedOut" })._meta)).toEqual(["ownmcp/error"]);
   });
 
   test("tells a model what to do in its text", () => {

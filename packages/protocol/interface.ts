@@ -53,15 +53,15 @@ const join = (parts: readonly Uint8Array[], size: number) => {
 
 type Unfinished = { readonly parts: Uint8Array[]; readonly size: number };
 
-const tooLong = Effect.fail(new FrameInvalid({ reason: `A frame is longer than ${maxFrameBytes} bytes.` }));
+const tooLong = (limit: number) => Effect.fail(new FrameInvalid({ reason: `A frame is longer than ${limit} bytes.` }));
 
-const take = (unfinished: Unfinished, chunk: Uint8Array): Effect.Effect<readonly [Unfinished, readonly Uint8Array[]], FrameInvalid> => {
+const take = (limit: number) => (unfinished: Unfinished, chunk: Uint8Array): Effect.Effect<readonly [Unfinished, readonly Uint8Array[]], FrameInvalid> => {
   const frames: Uint8Array[] = [];
   let { parts, size } = unfinished;
   let start = 0;
   for (let end = chunk.indexOf(delimiter) + 1; end !== 0; end = chunk.indexOf(delimiter, start) + 1) {
     const length = size + end - start;
-    if (length > maxFrameBytes) return tooLong;
+    if (length > limit) return tooLong(limit);
     parts.push(chunk.subarray(start, end));
     frames.push(join(parts, length));
     parts = [];
@@ -70,13 +70,13 @@ const take = (unfinished: Unfinished, chunk: Uint8Array): Effect.Effect<readonly
   }
   const rest = chunk.length - start;
   if (rest === 0) return Effect.succeed([{ parts, size }, frames]);
-  if (size + rest > maxFrameBytes) return tooLong;
+  if (size + rest > limit) return tooLong(limit);
   parts.push(chunk.slice(start));
   return Effect.succeed([{ parts, size: size + rest }, frames]);
 };
 
-export const splitFrames = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>): Stream.Stream<Uint8Array, E | FrameInvalid, R> =>
-  bytes.pipe(Stream.mapAccumEffect((): Unfinished => ({ parts: [], size: 0 }), take));
+export const splitFrames = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, limit = maxFrameBytes): Stream.Stream<Uint8Array, E | FrameInvalid, R> =>
+  bytes.pipe(Stream.mapAccumEffect((): Unfinished => ({ parts: [], size: 0 }), take(limit)));
 
 export type Transport = {
   readonly send: (frame: Uint8Array) => Effect.Effect<void>;

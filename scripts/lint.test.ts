@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import path from "node:path";
 import { Linter } from "eslint";
 import config from "../eslint.config.ts";
 
-const errorsOf = (source: string) =>
-  new Linter({ configType: "flat" })
-    .verify(source, config, "example.ts")
+const root = path.join(import.meta.dir, "..");
+
+const errorsOf = (source: string, file = "example.ts") =>
+  new Linter({ configType: "flat", cwd: root })
+    .verify(source, config, path.join(root, file))
     .filter((message) => message.severity === 2)
     .map((message) => message.ruleId);
 
@@ -36,5 +39,31 @@ describe("lint", () => {
       "@typescript-eslint/no-explicit-any",
       "ownmcp/no-comments",
     ]);
+  });
+
+  const portableFiles = ["packages/core/catalog.ts", "packages/front/server.ts"];
+
+  describe.each(portableFiles)("in %s", (file) => {
+    test.each([
+      ["an import of bun", 'import { file } from "bun";\nexport const read = file;\n', "no-restricted-imports"],
+      ["an import of bun:sqlite", 'import { Database } from "bun:sqlite";\nexport const store = Database;\n', "no-restricted-imports"],
+      ["an import of node:fs", 'import { readFileSync } from "node:fs";\nexport const read = readFileSync;\n', "no-restricted-imports"],
+      ["a side effect import of node:fs", 'import "node:fs";\n', "no-restricted-imports"],
+      ["an import of the bare builtin fs", 'import fs from "fs";\nexport const read = fs;\n', "no-restricted-imports"],
+      ["an import of the builtin subpath fs/promises", 'import { readFile } from "fs/promises";\nexport const read = readFile;\n', "no-restricted-imports"],
+      ["a dynamic import", 'export const fs = import("node:fs");\n', "no-restricted-syntax"],
+      ["a require call", 'export const fs = require("node:fs");\n', "no-restricted-globals"],
+      ["the process global", "export const cwd = process.cwd();\n", "no-restricted-globals"],
+      ["the Buffer global", "export const bytes = Buffer.alloc(4);\n", "no-restricted-globals"],
+      ["the Bun global", 'export const read = Bun.file("x");\n', "no-restricted-globals"],
+      ["Bun through globalThis", 'export const read = globalThis.Bun.file("x");\n', "no-restricted-globals"],
+      ["import.meta", "export const dir = import.meta.dir;\n", "no-restricted-syntax"],
+    ])("fails %s", (_, source, rule) => {
+      expect(errorsOf(source, file)).toEqual([rule]);
+    });
+
+    test("passes a test file that imports bun:test and node:path", () => {
+      expect(errorsOf('import { test } from "bun:test";\nimport path from "node:path";\nexport const both = [test, path];\n', file.replace(/\.ts$/, ".test.ts"))).toEqual([]);
+    });
   });
 });

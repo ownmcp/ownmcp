@@ -1,17 +1,43 @@
+import { builtinModules } from "node:module";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
 
-export default defineConfig({
-  files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
-  languageOptions: { parser: tseslint.parser },
-  linterOptions: { noInlineConfig: true },
-  plugins: {
-    "@typescript-eslint": tseslint.plugin,
-    ownmcp: { rules: { "no-comments": noComments } },
+const portable = "This package runs in a Worker too. Use effect or a web standard API.";
+const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
+const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname", "__filename", "global", "globalThis"];
+
+export default defineConfig(
+  {
+    files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
+    languageOptions: { parser: tseslint.parser },
+    linterOptions: { noInlineConfig: true },
+    plugins: {
+      "@typescript-eslint": tseslint.plugin,
+      ownmcp: { rules: { "no-comments": noComments } },
+    },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
+      "ownmcp/no-comments": "error",
+    },
   },
-  rules: {
-    "@typescript-eslint/no-explicit-any": "error",
-    "ownmcp/no-comments": "error",
+  {
+    files: ["packages/core/**", "packages/front/**", "packages/protocol/interface.ts"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          paths: builtins.map((name) => ({ name, message: portable })),
+          patterns: [{ group: ["bun:*", "node:*", ...builtins.map((name) => `${name}/*`)], message: portable }],
+        },
+      ],
+      "no-restricted-globals": ["error", ...hostGlobals.map((name) => ({ name, message: portable }))],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ImportExpression", message: portable },
+        { selector: "MetaProperty", message: portable },
+      ],
+    },
   },
-});
+);
