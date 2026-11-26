@@ -5,7 +5,11 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | Directory | Licence |
 | --- | --- |
 | `.github/` | Apache-2.0 |
+| `packages/actions/` | Elastic-2.0 |
+| `packages/contracts/` | Apache-2.0 |
+| `packages/protocol/` | Apache-2.0 |
 | `scripts/` | Apache-2.0 |
+| `telemetry/` | Apache-2.0 |
 
 The desktop app, the engine and the project's own integrations are under the Elastic License 2.0 (`Elastic-2.0`). Protocols, SDKs, file formats and templates are under the Apache License 2.0 (`Apache-2.0`). The files at the root of the repository are under Apache-2.0, with the text in `scripts/LICENSE`.
 

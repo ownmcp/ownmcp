@@ -1,0 +1,14 @@
+{
+  "name": "@ownmcp/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./interface": "./interface.ts"
+  },
+  "dependencies": {
+    "@ownmcp/contracts": "workspace:*",
+    "effect": "4.1.5"
+  }
+}

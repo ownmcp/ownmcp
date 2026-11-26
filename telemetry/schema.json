@@ -1,0 +1,388 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Usage event",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "tool",
+    "client_family",
+    "client_version_line",
+    "protocol_era",
+    "status",
+    "duration_ms",
+    "request_bytes",
+    "response_bytes",
+    "time",
+    "diagnostic_id"
+  ],
+  "properties": {
+    "integration": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "integration_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "tool": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "client_family": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "client_version_line": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "protocol_era": {
+      "enum": [
+        "session",
+        "2026-07-28"
+      ]
+    },
+    "status": {
+      "enum": [
+        "ok",
+        "error"
+      ]
+    },
+    "error_class": {
+      "enum": [
+        "SignedOut",
+        "InputInvalid",
+        "RateLimited",
+        "OutsideSchedule",
+        "Cooldown",
+        "OriginDenied",
+        "UpstreamChanged",
+        "OutcomeUnknown",
+        "DeviceOffline",
+        "RecordingOff",
+        "Redirected",
+        "GrantDenied",
+        "RecipeRemoved",
+        "BridgeIncompatible",
+        "ResultTooLarge",
+        "DesktopAppNotRunning",
+        "CaptureUnavailable",
+        "AccountPaused",
+        "AccountRequired",
+        "IntegrationDisabled",
+        "CapabilityNotGranted",
+        "CursorExpired",
+        "ProviderOrderViolation"
+      ]
+    },
+    "error_code": {
+      "enum": [
+        "signed_out",
+        "input_invalid",
+        "rate_limited",
+        "outside_schedule",
+        "cooldown",
+        "origin_denied",
+        "upstream_changed",
+        "outcome_unknown",
+        "device_offline",
+        "recording_off",
+        "redirected",
+        "grant_denied",
+        "recipe_removed",
+        "bridge_incompatible",
+        "result_too_large",
+        "desktop_app_not_running",
+        "capture_unavailable",
+        "account_paused",
+        "account_required",
+        "integration_disabled",
+        "capability_not_granted",
+        "cursor_expired",
+        "provider_order_violation"
+      ]
+    },
+    "failed_step": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "duration_ms": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "request_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "response_bytes": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "time": {
+      "type": "string",
+      "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}Z$"
+    },
+    "diagnostic_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{32}$"
+    }
+  },
+  "if": {
+    "properties": {
+      "status": {
+        "const": "error"
+      }
+    }
+  },
+  "then": {
+    "required": [
+      "error_class",
+      "error_code"
+    ],
+    "anyOf": [
+      {
+        "properties": {
+          "error_class": {
+            "const": "SignedOut"
+          },
+          "error_code": {
+            "const": "signed_out"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "InputInvalid"
+          },
+          "error_code": {
+            "const": "input_invalid"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "RateLimited"
+          },
+          "error_code": {
+            "const": "rate_limited"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "OutsideSchedule"
+          },
+          "error_code": {
+            "const": "outside_schedule"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "Cooldown"
+          },
+          "error_code": {
+            "const": "cooldown"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "OriginDenied"
+          },
+          "error_code": {
+            "const": "origin_denied"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "UpstreamChanged"
+          },
+          "error_code": {
+            "const": "upstream_changed"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "OutcomeUnknown"
+          },
+          "error_code": {
+            "const": "outcome_unknown"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "DeviceOffline"
+          },
+          "error_code": {
+            "const": "device_offline"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "RecordingOff"
+          },
+          "error_code": {
+            "const": "recording_off"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "Redirected"
+          },
+          "error_code": {
+            "const": "redirected"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "GrantDenied"
+          },
+          "error_code": {
+            "const": "grant_denied"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "RecipeRemoved"
+          },
+          "error_code": {
+            "const": "recipe_removed"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "BridgeIncompatible"
+          },
+          "error_code": {
+            "const": "bridge_incompatible"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "ResultTooLarge"
+          },
+          "error_code": {
+            "const": "result_too_large"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "DesktopAppNotRunning"
+          },
+          "error_code": {
+            "const": "desktop_app_not_running"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "CaptureUnavailable"
+          },
+          "error_code": {
+            "const": "capture_unavailable"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "AccountPaused"
+          },
+          "error_code": {
+            "const": "account_paused"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "AccountRequired"
+          },
+          "error_code": {
+            "const": "account_required"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "IntegrationDisabled"
+          },
+          "error_code": {
+            "const": "integration_disabled"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "CapabilityNotGranted"
+          },
+          "error_code": {
+            "const": "capability_not_granted"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "CursorExpired"
+          },
+          "error_code": {
+            "const": "cursor_expired"
+          }
+        }
+      },
+      {
+        "properties": {
+          "error_class": {
+            "const": "ProviderOrderViolation"
+          },
+          "error_code": {
+            "const": "provider_order_violation"
+          }
+        }
+      }
+    ]
+  },
+  "else": {
+    "properties": {
+      "error_class": false,
+      "error_code": false,
+      "failed_step": false
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "name": "@ownmcp/actions",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    "./registry": "./registry.ts",
+    "./client": "./client.ts"
+  },
+  "dependencies": {
+    "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/protocol": "workspace:*",
+    "effect": "4.1.5"
+  }
+}
