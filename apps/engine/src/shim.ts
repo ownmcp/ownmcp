@@ -1,27 +1,23 @@
-import { Effect } from "effect";
+import { Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { DesktopAppNotRunning, EndpointUnavailable, OutputUnread } from "./errors.ts";
-import { startDesktopApp } from "./launch.ts";
-import { type Duplex, endMarker, paced } from "./session.ts";
-import { connect } from "./transport.ts";
+import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
+import { DesktopApp } from "./launch.ts";
+import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts";
+import { dial } from "./transport.ts";
 import { stdoutPipe } from "./windows/pipe.ts";
 
-const startWindow = 10_000;
-const retryInterval = 100;
+const startWindow = "10 seconds";
 
-const reached = (target: Endpoint) =>
-  Effect.gen(function* () {
-    const first = yield* connect(target);
-    if (first !== "absent") return first;
-    if (!(yield* startDesktopApp)) return yield* new DesktopAppNotRunning();
-    const deadline = Date.now() + startWindow;
-    while (Date.now() < deadline) {
-      yield* Effect.sleep(retryInterval);
-      const next = yield* connect(target);
-      if (next !== "absent") return next;
-    }
-    return yield* new DesktopAppNotRunning();
-  });
+const absentRetry = Schedule.spaced("100 millis");
+
+const isAbsent = Schema.is(EndpointAbsent);
+
+export const reach = (target: Endpoint) =>
+  dial(target).pipe(
+    Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
+    Effect.catchIf(isAbsent, () => Effect.fail(new DesktopAppNotRunning())),
+    Effect.timeoutOrElse({ duration: startWindow, orElse: () => Effect.fail(new DesktopAppNotRunning()) }),
+  );
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
@@ -40,11 +36,11 @@ const forwardInput = async (duplex: Duplex) => {
   await duplex.write(Uint8Array.of(endMarker));
 };
 
-export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write: Write, grace: number) => {
+export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write: Write, grace: number, sleep?: Sleep) => {
   try {
     for await (const chunk of readable) {
       const marker = chunk.indexOf(endMarker);
-      if (!(await paced(write, marker === -1 ? chunk : chunk.subarray(0, marker), grace).catch(() => false))) return "unread";
+      if (!(await paced(write, marker === -1 ? chunk : chunk.subarray(0, marker), grace, sleep).catch(() => false))) return "unread";
       if (marker !== -1) return "ended";
     }
   } catch {
@@ -54,11 +50,11 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
 };
 
 export const stdio = Effect.fnUntraced(function* (grace: number) {
-  const target = endpoint();
-  const duplex = yield* reached(target);
+  const target = yield* endpoint;
+  const duplex = yield* Effect.acquireRelease(reach(target), (duplex) => Effect.sync(duplex.destroy));
   forwardInput(duplex).catch(() => undefined);
-  const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace));
-  duplex.destroy();
+  const sleep = sleepOn(yield* Effect.context<never>());
+  const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));
   if (forwarded === "lost") return yield* new EndpointUnavailable({ endpoint: target.path, reason: "the engine closed the connection before the session ended" });
   if (forwarded === "unread") return yield* new OutputUnread();
 });

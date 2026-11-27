@@ -1,5 +1,6 @@
 import os from "node:os";
 import path from "node:path";
+import { Config, Effect, Option } from "effect";
 import { type System, system } from "./system.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
@@ -15,15 +16,19 @@ export const socketIn = (directory: string): SocketEndpoint => ({ kind: "socket"
 
 export const pipeOf = (name: string, owner: string): PipeEndpoint => ({ kind: "pipe", path: `\\\\.\\pipe\\${name}-${owner}`, owner });
 
-const dataHome = () => {
-  const configured = process.env.XDG_DATA_HOME;
-  return configured !== undefined && path.isAbsolute(configured) ? configured : path.join(os.homedir(), ".local", "share");
+const dataHome = Config.option(Config.String("XDG_DATA_HOME")).pipe(
+  Config.map((configured) =>
+    Option.getOrElse(
+      Option.filter(configured, (directory) => path.isAbsolute(directory)),
+      () => path.join(os.homedir(), ".local", "share"),
+    ),
+  ),
+);
+
+export const endpointOn: { readonly [S in System]: Effect.Effect<Endpoint> } = {
+  darwin: Effect.sync(() => socketIn(path.join(os.homedir(), "Library", "Application Support", identifier))),
+  linux: Effect.map(Effect.orDie(dataHome), (home) => socketIn(path.join(home, identifier))),
+  win32: Effect.sync(() => pipeOf(identifier, currentUserSid())),
 };
 
-const locations: { readonly [S in System]: () => Endpoint } = {
-  darwin: () => socketIn(path.join(os.homedir(), "Library", "Application Support", identifier)),
-  linux: () => socketIn(path.join(dataHome(), identifier)),
-  win32: () => pipeOf(identifier, currentUserSid()),
-};
-
-export const endpoint = (): Endpoint => locations[system]();
+export const endpoint = endpointOn[system];

@@ -1,36 +1,82 @@
-import { Cause, Effect, Exit } from "effect";
+import * as BunServices from "@effect/platform-bun/BunServices";
+import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from "effect/cli";
 import { daemon } from "./daemon.ts";
 import { doctor } from "./doctor.ts";
-import { type EngineError, report } from "./errors.ts";
-import { writeGrace } from "./session.ts";
+import { UsageError } from "./errors.ts";
+import { DesktopApp } from "./launch.ts";
+import { SessionTransport, writeGrace } from "./session.ts";
 import { stdio } from "./shim.ts";
 import type { Toolbox } from "./tools.ts";
+import { Transport } from "./transport.ts";
+import { version } from "./version.ts";
 
-const usage = "usage: ownmcp-engine daemon | stdio | doctor";
+const stderrLogger = Logger.layer([Logger.withConsoleError(Logger.formatSimple)]);
 
-const modes = (toolbox: Effect.Effect<Toolbox>, grace: number): { readonly [mode: string]: () => Effect.Effect<boolean, EngineError> } => ({
-  daemon: () => Effect.as(daemon(toolbox, grace), true),
-  stdio: () => Effect.as(stdio(grace), true),
-  doctor: () => doctor,
+const shownOn = (commandPath: ReadonlyArray<string>) => (commandPath.includes("stdio") ? Console.error : Console.log);
+
+const usageOnStderr = CliOutput.layerPresenter({
+  present: (event) =>
+    Effect.gen(function* () {
+      const formatter = yield* CliOutput.Formatter;
+      switch (event._tag) {
+        case "InvalidInvocation":
+          return yield* Console.error(`${formatter.formatHelpDoc(event.helpDoc)}\n${formatter.formatErrors(event.errors)}`);
+        case "Help":
+          return yield* (event.reason === "Implicit" ? Console.error : shownOn(event.commandPath))(formatter.formatHelpDoc(event.helpDoc));
+        case "Version":
+          return yield* Console.log(formatter.formatVersion(event.name, event.version));
+      }
+    }),
 });
 
-const finish = (exit: Exit.Exit<boolean, EngineError>) => {
-  if (Exit.isSuccess(exit)) return exit.value ? 0 : 1;
-  const failure = Cause.findErrorOption(exit.cause);
-  if (failure._tag === "Some") {
-    const { line, exitCode } = report(failure.value);
-    process.stderr.write(`${line}\n`);
-    return exitCode;
-  }
-  process.stderr.write(`${Cause.pretty(exit.cause)}\n`);
-  return 1;
+const versionFlag = GlobalFlag.Action({
+  flag: GlobalFlag.Version.flag,
+  run: (_, { command, commandPath, version }) =>
+    Effect.gen(function* () {
+      const formatter = yield* CliOutput.Formatter;
+      yield* shownOn(commandPath)(formatter.formatVersion(command.name, version));
+    }),
+});
+
+const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
+
+const modes = (toolbox: Effect.Effect<Toolbox>, grace: number) =>
+  Command.make("ownmcp-engine").pipe(
+    Command.withSubcommands([
+      Command.make("daemon", {}, () => daemon(toolbox)),
+      Command.make("stdio", {}, () => Effect.scoped(stdio(grace))),
+      Command.make("doctor", {}, () => doctor),
+    ]),
+  );
+
+const reported = (cause: Cause.Cause<unknown>) => {
+  if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
+  return Option.match(Cause.findErrorOption(cause), {
+    onSome: (error) => Effect.logError(error instanceof Error ? error.message : String(error)),
+    onNone: () => Effect.logError(Cause.pretty(cause)),
+  });
 };
 
+const engineLayer = (grace: number) =>
+  Layer.mergeAll(
+    BunServices.layer,
+    usageOnStderr,
+    builtIns,
+    ConfigProvider.layer(ConfigProvider.fromEnv()),
+    Transport.layer,
+    SessionTransport.native(grace),
+    DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
+  ).pipe(Layer.provideMerge(stderrLogger));
+
+const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace = writeGrace) =>
+  Command.runWith(modes(toolbox, grace), { version })(args).pipe(
+    Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
+    Effect.tapCause(reported),
+    Effect.provide(engineLayer(grace)),
+  );
+
 export const runEngine = async (toolbox: Effect.Effect<Toolbox>, grace = writeGrace) => {
-  const mode = modes(toolbox, grace)[process.argv[2] ?? ""];
-  if (mode === undefined) {
-    process.stderr.write(`${usage}\n`);
-    process.exit(2);
-  }
-  process.exit(finish(await Effect.runPromiseExit(mode())));
+  const exit = await Effect.runPromiseExit(engine(toolbox, process.argv.slice(2), grace));
+  Runtime.defaultTeardown(exit, (code) => process.exit(code));
 };

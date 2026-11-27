@@ -1,4 +1,5 @@
 import type { ByteStreams } from "@ownmcp/front/server";
+import { Context, Effect, Layer, type Scope } from "effect";
 
 export const endMarker = 0x00;
 
@@ -17,37 +18,53 @@ export type Duplex = {
 export type Session = {
   readonly streams: ByteStreams;
   readonly endInput: () => void;
+  readonly forceEnd: () => void;
 };
 
-const late = (promise: Promise<unknown>, grace: number) =>
-  new Promise<boolean>((resolve, reject) => {
-    const timer = setTimeout(() => resolve(true), grace);
-    promise.then(
-      () => {
-        clearTimeout(timer);
-        resolve(false);
-      },
-      (error: unknown) => {
-        clearTimeout(timer);
-        reject(error);
-      },
-    );
-  });
+export type Sleep = (ms: number, signal: AbortSignal) => Promise<void>;
 
-export const paced = async (write: (piece: Uint8Array) => Promise<void>, bytes: Uint8Array, grace: number) => {
-  for (let offset = 0; offset < bytes.length; offset += piece) if (await late(write(bytes.subarray(offset, offset + piece)), grace)) return false;
+export const sleepOn =
+  (context: Context.Context<never>): Sleep =>
+  (ms, signal) =>
+    Effect.runPromiseWith(context)(Effect.sleep(ms), { signal });
+
+const defaultSleep = sleepOn(Context.empty());
+
+const late = (promise: Promise<unknown>, grace: number, sleep: Sleep) => {
+  const stop = new AbortController();
+  return Promise.race([promise.then(() => false), sleep(grace, stop.signal).then(() => true)]).finally(() => stop.abort());
+};
+
+export const paced = async (write: (piece: Uint8Array) => Promise<void>, bytes: Uint8Array, grace: number, sleep = defaultSleep) => {
+  for (let offset = 0; offset < bytes.length; offset += piece) if (await late(write(bytes.subarray(offset, offset + piece)), grace, sleep)) return false;
   return true;
 };
 
 const finished = { done: true, value: undefined } as const;
 
-export const openSession = (duplex: Duplex, grace: number): Session => {
+export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep): Session => {
   const source = duplex.readable.getReader();
   const read = () => source.read().catch(() => finished);
   const stopped = Promise.withResolvers<typeof finished>();
   const peerClosed = Promise.withResolvers<void>();
   let next = read();
   let inputOpen = true;
+  let fenced = false;
+  let closing = false;
+  const held = new Set<(error: Error) => void>();
+  const fenceError = () => new Error("The session ended before this write completed.");
+
+  const forceEnd = () => {
+    if (fenced) return;
+    fenced = true;
+    for (const fail of held) fail(fenceError());
+    held.clear();
+    duplex.destroy();
+  };
+
+  const peerEnded = () => {
+    if (held.size > 0 && !closing) forceEnd();
+  };
 
   const endInput = () => {
     if (!inputOpen) return;
@@ -55,6 +72,7 @@ export const openSession = (duplex: Duplex, grace: number): Session => {
     stopped.resolve(finished);
     void (async () => {
       while (!(await next).done) next = read();
+      peerEnded();
       peerClosed.resolve();
     })();
   };
@@ -64,6 +82,7 @@ export const openSession = (duplex: Duplex, grace: number): Session => {
       const result = await Promise.race([next, stopped.promise]);
       if (!inputOpen) return controller.close();
       if (result.done) {
+        peerEnded();
         endInput();
         return controller.close();
       }
@@ -75,28 +94,57 @@ export const openSession = (duplex: Duplex, grace: number): Session => {
       endInput();
       controller.close();
     },
-    cancel: () => duplex.destroy(),
+    cancel: forceEnd,
   });
 
+  const fencedWrite = (chunk: Uint8Array) => {
+    if (fenced) return Promise.reject(fenceError());
+    return new Promise<void>((resolve, reject) => {
+      held.add(reject);
+      duplex
+        .write(chunk)
+        .finally(() => held.delete(reject))
+        .then(resolve, reject);
+    });
+  };
+
   const delivered = async (bytes: Uint8Array) => {
-    if (await paced(duplex.write, bytes, grace)) return;
-    duplex.destroy();
+    if (await paced(fencedWrite, bytes, grace, sleep)) return;
+    forceEnd();
     throw new Error(`The peer completed no write for ${grace} ms.`);
   };
 
   const writable = new WritableStream<Uint8Array>({
     write: delivered,
     close: async () => {
+      closing = true;
       endInput();
       try {
         await delivered(Uint8Array.of(endMarker));
-        await late(peerClosed.promise, closeGrace);
+        await late(peerClosed.promise, closeGrace, sleep);
       } finally {
-        duplex.destroy();
+        forceEnd();
       }
     },
-    abort: () => duplex.destroy(),
+    abort: forceEnd,
   });
 
-  return { streams: { readable, writable }, endInput };
+  return { streams: { readable, writable }, endInput, forceEnd };
 };
+
+export type SessionHandle = {
+  readonly streams: ByteStreams;
+  readonly endInput: Effect.Effect<void>;
+  readonly forceEnd: Effect.Effect<void>;
+};
+
+export class SessionTransport extends Context.Service<SessionTransport, { readonly open: (duplex: Duplex) => Effect.Effect<SessionHandle, never, Scope.Scope> }>()("ownmcp/engine/SessionTransport") {
+  static readonly native = (grace: number) =>
+    Layer.succeed(this)({
+      open: (duplex) =>
+        Effect.context<never>().pipe(
+          Effect.flatMap((context) => Effect.acquireRelease(Effect.sync(() => openSession(duplex, grace, sleepOn(context))), (session) => Effect.sync(session.endInput))),
+          Effect.map((session) => ({ streams: session.streams, endInput: Effect.sync(session.endInput), forceEnd: Effect.sync(session.forceEnd) })),
+        ),
+    });
+}

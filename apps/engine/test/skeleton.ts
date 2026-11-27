@@ -36,14 +36,18 @@ await script(async () => {
   const shell = desktopApp(bundledEngine);
   await build(path.join(import.meta.dir, "stand-in-shell.ts"), shell);
   const records = path.join(bundle, "started");
+  const shellRecords = path.join(bundle, "shells");
+  const listed = (directory: string) => (fs.existsSync(directory) ? fs.readdirSync(directory) : []);
 
   const stopStartedDaemons = async (env: Environment) => {
     const pids: number[] = [];
     await until(
       async () => {
-        for (const record of fs.existsSync(records) ? fs.readdirSync(records) : []) {
-          pids.push(tracked(Number(record)));
-          fs.rmSync(path.join(records, record));
+        for (const directory of [records, shellRecords]) {
+          for (const record of listed(directory)) {
+            pids.push(tracked(Number(record)));
+            fs.rmSync(path.join(directory, record));
+          }
         }
         for (const pid of pids) await stopPid(pid);
         return !(await answering(bundledEngine, env));
@@ -83,6 +87,29 @@ await script(async () => {
     const ms = Math.round(performance.now() - started);
     await stopStartedDaemons(env);
     return verdict(seen === expected, `${seen} after ${ms} ms`);
+  });
+
+  const running = (pid: number) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  await row("the stand-in shell that the stdio shim started still runs after the shim exited", async () => {
+    const env = isolatedEnvironment();
+    onFinish(() => stopStartedDaemons(env));
+    const before = new Set(listed(shellRecords));
+    const shim = await run([bundledEngine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status", arguments: {} }]), timeoutMs: 15_000 });
+    const shells = listed(shellRecords).filter((record) => !before.has(record)).map(Number);
+    const afterExit = shells.filter(running);
+    await stopStartedDaemons(env);
+    return verdict(
+      shim.exitCode === 0 && shells.length === 1 && afterExit.length === 1,
+      `shim exit ${shim.exitCode} after ${shim.ms} ms, shells started ${JSON.stringify(shells)}, running after the shim exited ${JSON.stringify(afterExit)}`,
+    );
   });
 
   await row("a client that writes server/discover and one tools/call, then ends its input, reads the call's result", async () => {

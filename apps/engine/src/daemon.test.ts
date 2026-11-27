@@ -2,12 +2,12 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect, Fiber, Option, Schema } from "effect";
+import { Effect, Fiber, Layer, Option, Schema } from "effect";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
-import { type Duplex, endMarker } from "./session.ts";
+import { type Duplex, endMarker, SessionTransport } from "./session.ts";
 import { engineTool, makeToolbox } from "./tools.ts";
-import { connect } from "./transport.ts";
+import { connect, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 const slowCall = 300;
@@ -64,7 +64,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async () => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), grace, target));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.merge(Transport.layer, SessionTransport.native(grace)))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
