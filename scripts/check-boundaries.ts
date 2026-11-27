@@ -26,6 +26,8 @@ const packageRoots = new Set(["apps", "packages"]);
 const dependencyFields = ["dependencies", "peerDependencies", "optionalDependencies"];
 const moduleModules = new Set(["node:module", "module"]);
 const sourceFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
+const testFile = /\.test\.(?:[cm]?[jt]s|[jt]sx)$/;
+const sdkScope = "@modelcontextprotocol/";
 const listingRow = /^\| `([^`]+)\/` \| (\S+) \|$/;
 const defaultCompilerOptions: ts.CompilerOptions = { module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler };
 
@@ -38,6 +40,7 @@ type Violation =
   | { readonly kind: "listing-duplicate"; readonly unit: string }
   | { readonly kind: "executing-import"; readonly file: string; readonly specifier: string; readonly target: string }
   | { readonly kind: "opaque-loader"; readonly file: string; readonly line: number }
+  | { readonly kind: "sdk-import"; readonly file: string; readonly specifier: string }
   | { readonly kind: "install-failed"; readonly unit: string; readonly output: string };
 
 type Manifest = {
@@ -52,6 +55,8 @@ type Options = { readonly registry?: string; readonly timeoutMs?: number };
 const isExecuting = (unit: string) => unit.startsWith("apps/") || executingPackages.has(unit);
 
 const isPackageUnit = (unit: string) => unit.includes("/");
+
+const isTestFile = (file: string) => testFile.test(file) || file.split("/").slice(0, -1).includes("test");
 
 const unitOf = (repositoryPath: string): string | undefined => {
   const [top, name] = repositoryPath.split("/");
@@ -334,6 +339,10 @@ export const checkBoundaries = async (repository: string, options: Options = {})
       else if (!specifier.startsWith("#")) flag(unit, file, specifier, unitsByName.get(packageName(specifier)));
     }
   }
+  for (const file of files.filter((entry) => sourceFile.test(entry) && !isTestFile(entry))) {
+    const { specifiers } = scanLoads(file, await Bun.file(path.join(root, file)).text());
+    for (const specifier of specifiers) if (specifier.startsWith(sdkScope)) violations.push({ kind: "sdk-import", file, specifier });
+  }
   for (const [file, manifest] of manifests) {
     const unit = unitOf(path.posix.dirname(file));
     if (unit === undefined || !authorFacing.has(unit)) continue;
@@ -374,6 +383,8 @@ const describeViolation = (violation: Violation): string => {
       return `${violation.file}: "${violation.specifier}" reaches ${violation.target}, a directory that executes`;
     case "opaque-loader":
       return `${violation.file}:${violation.line}: the check cannot read this module load. Load code through import with a literal path, name no binding or property access require, and do not load node:module.`;
+    case "sdk-import":
+      return `${violation.file}: "${violation.specifier}" imports the MCP SDK outside a test file. The product serves MCP through effect/ai, and the SDK's client is a test peer.`;
     case "install-failed":
       return `${violation.unit}: the packed package fails to install in an empty project\n${violation.output}`;
   }

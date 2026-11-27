@@ -1,11 +1,9 @@
-import { type CallToolResult, deserializeMessage, type Implementation, isJSONRPCNotification, isJSONRPCRequest, isJSONRPCResponse, type JSONRPCMessage, type JSONRPCRequest, McpServer, type RegisteredTool, type RequestId, serializeMessage, type StandardSchemaWithJSON, type Transport } from "@modelcontextprotocol/server";
-import { serveStdio } from "@modelcontextprotocol/server/stdio";
 import { toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { Catalog, Resource, Tools } from "@ownmcp/core/catalog";
+import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
-import { FrameInvalid } from "@ownmcp/protocol/interface";
-import { Deferred, Effect, Schema, Stream } from "effect";
+import { Cause, Context, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
+import { McpProtocol, McpSchema, McpServer, Tool } from "effect/ai";
 import { lines } from "./lines.ts";
 
 export type ByteStreams = {
@@ -13,109 +11,145 @@ export type ByteStreams = {
   readonly writable: WritableStream<Uint8Array>;
 };
 
+export type Identity = { readonly name: string; readonly version: string };
+
 export type Front = {
-  readonly identity: Implementation;
+  readonly identity: Identity;
   readonly catalog: Catalog;
   readonly dispatcher: Dispatcher;
   readonly onError?: (error: Error) => void;
 };
 
-const encoder = new TextEncoder();
+export type Registry = McpServer.McpServer["Service"];
 
-const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
-
-const listed = (schema: Schema.Codec<unknown, Schema.Json>): StandardSchemaWithJSON => ({
-  "~standard": { ...Schema.toStandardJSONSchemaV1(schema)["~standard"], validate: (value) => ({ value }) },
-});
-
-const checked = (schema: Schema.Codec<unknown, Schema.Json>): StandardSchemaWithJSON => Schema.toStandardJSONSchemaV1(Schema.toStandardSchemaV1(schema));
-
-const succeeded = (output: Schema.Json): CallToolResult => ({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
-
-const failed = (error: ToolResultError): CallToolResult => {
-  const result = toToolResult(error);
-  return { ...result, content: [...result.content] };
+export type Connection = {
+  readonly id: string;
+  readonly registry: Registry;
+  readonly ended: Effect.Effect<void>;
 };
 
-const registerTool = (server: McpServer, dispatcher: Dispatcher, { name, input, output, meta, ...shown }: ToolDefinition): RegisteredTool => {
-  const inputJson = Schema.toCodecJson(input);
-  const decode = Schema.decodeUnknownEffect(inputJson);
-  const encode = Schema.encodeEffect(inputJson);
-  return server.registerTool(
-    name,
-    { ...shown, inputSchema: listed(inputJson), outputSchema: checked(Schema.toCodecJson(output)), ...(meta === undefined ? {} : { _meta: meta }) },
-    (args, context) =>
-      Effect.runPromise(
-        decode(args).pipe(
-          Effect.flatMap(encode),
-          Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", message: issue.message })),
-          Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
-          Effect.match({ onSuccess: succeeded, onFailure: failed }),
-        ),
-        { signal: context.mcpReq.signal },
-      ),
-  );
-};
-
-const registerResource = (server: McpServer, { name, uri, mimeType, text }: Resource) =>
-  server.registerResource(name, uri, { mimeType }, () => ({ contents: [{ uri, mimeType, text }] }));
+const protocols = [McpProtocol.v2026_07_28] as const;
 
 export const maxOpenRequests = 100;
-
-const openEnded = new Set(["subscriptions/listen"]);
-
-const isRequestId = (id: unknown): id is RequestId => typeof id === "string" || typeof id === "number";
-
-type Live = { readonly open: boolean };
-
-const liveIds = () => {
-  const live = new Map<string, Live>();
-  let open = 0;
-  let released = Promise.withResolvers<void>();
-  const keyOf = (id: RequestId) => JSON.stringify(id);
-  const release = (key: string, entry: Live | undefined) => {
-    if (entry === undefined || live.get(key) !== entry) return;
-    live.delete(key);
-    if (!entry.open) return;
-    open -= 1;
-    released.resolve();
-    released = Promise.withResolvers();
-  };
-  const atMost = async (limit: number) => {
-    while (open > limit) await released.promise;
-  };
-  return {
-    admitted: async (request: JSONRPCRequest) => {
-      const key = keyOf(request.id);
-      if (live.has(key)) return false;
-      const entry: Live = { open: !openEnded.has(request.method) };
-      if (entry.open) await atMost(maxOpenRequests - 1);
-      live.set(key, entry);
-      if (entry.open) open += 1;
-      return true;
-    },
-    received: (message: JSONRPCMessage) => {
-      if (!isJSONRPCNotification(message) || message.method !== "notifications/cancelled" || !isRequestId(message.params?.requestId)) return;
-      const key = keyOf(message.params.requestId);
-      release(key, live.get(key));
-    },
-    sending: (message: JSONRPCMessage) => {
-      if (!isJSONRPCResponse(message) || message.id === undefined) return () => undefined;
-      const key = keyOf(message.id);
-      const entry = live.get(key);
-      return () => release(key, entry);
-    },
-    answered: Effect.promise(() => atMost(0)),
-  };
-};
-
-const dropped = (request: JSONRPCRequest) => new Error(`Dropped a ${request.method} request with the live id ${JSON.stringify(request.id)}.`);
 
 export const errorBurst = 10;
 
 export const errorWindow = 5_000;
 
 export const errorLength = 1_024;
+
+export const registrations = Metric.gauge("ownmcp_front_tool_registrations", { description: "Tool registrations held by the MCP registries of live connections." });
+
+const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
+
+const inputSchemaOf = (input: ToolDefinition["input"]) => Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...Tool.getJsonSchemaFromSchema(input) }).pipe(Effect.orDie);
+
+const succeeded = (output: Schema.Json) => new McpSchema.CallToolResult({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
+
+const failed = (error: ToolResultError) => {
+  const { content, ...result } = toToolResult(error);
+  return new McpSchema.CallToolResult({ ...result, content: [...content] });
+};
+
+type Report = (error: Error) => Effect.Effect<void>;
+
+const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, description, input, output, annotations, meta }: ToolDefinition) =>
+  Effect.gen(function* () {
+    const json = Schema.toCodecJson(input);
+    const decode = Schema.decodeUnknownEffect(json);
+    const encode = Schema.encodeEffect(json);
+    const outputJson = Schema.toCodecJson(output);
+    const fitted = (value: Schema.Json) =>
+      Schema.decodeUnknownEffect(outputJson)(value).pipe(
+        Effect.flatMap(Schema.encodeEffect(outputJson)),
+        Effect.catch((issue) =>
+          Effect.andThen(report(new Error(`The tool ${name} returned a value outside its output schema: ${issue.message}`)), Effect.die(new Error(`The tool ${name} returned a value outside its output schema.`))),
+        ),
+      );
+    return {
+      tool: new McpSchema.Tool({
+        name,
+        ...(title === undefined ? {} : { title }),
+        description,
+        inputSchema: yield* inputSchemaOf(input),
+        outputSchema: Tool.getJsonSchemaFromSchema(output),
+        annotations,
+        ...(meta === undefined ? {} : { _meta: meta }),
+      }),
+      annotations: Context.empty(),
+      handle: (args: unknown) =>
+        decode(args).pipe(
+          Effect.flatMap(encode),
+          Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", message: issue.message })),
+          Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
+          Effect.flatMap(fitted),
+          Effect.match({ onSuccess: succeeded, onFailure: failed }),
+        ),
+    };
+  });
+
+const follower = (front: Front, id: string, report: Report) =>
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const registry = yield* McpServer.McpServer;
+      const retired = new Set<string>();
+      const registered = new Map<string, ToolDefinition>();
+      const held = Metric.withAttributes(registrations, { connection: id });
+      yield* Layer.build(McpServer.visibility(({ method, target }) => Effect.sync(() => !(method.startsWith("tools/") && retired.has(target))), { global: true }));
+      for (const { uri, name, mimeType, text } of front.catalog.resources) yield* McpServer.registerResource({ uri, name, mimeType, content: Effect.succeed(text) });
+
+      const apply = (tools: Tools) =>
+        Effect.gen(function* () {
+          const before = registered.size;
+          let changed = false;
+          for (const [name, definition] of tools) {
+            if (registered.get(name) === definition) continue;
+            yield* registry.addTool(yield* registrationOf(front.dispatcher, report, definition));
+            registered.set(name, definition);
+            changed = true;
+          }
+          for (const name of registered.keys()) {
+            const retire = !tools.has(name);
+            if (retire === retired.has(name)) continue;
+            if (retire) retired.add(name);
+            else retired.delete(name);
+            changed = true;
+          }
+          yield* Metric.update(held, registered.size);
+          yield* Metric.modify(registrations, registered.size - before);
+          if (changed) yield* registry.notifications["notifications/tools/list_changed"]({});
+        });
+
+      yield* Effect.addFinalizer(() => Effect.andThen(Metric.update(held, 0), Metric.modify(registrations, -registered.size)));
+      const ready = yield* Deferred.make<void>();
+      yield* front.catalog.tools.pipe(
+        Stream.runForEach((tools) => Effect.andThen(apply(tools), Deferred.succeed(ready, undefined))),
+        Effect.onError((cause) => Deferred.failCause(ready, cause)),
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(ready);
+    }),
+  );
+
+const RequestId = Schema.Union([Schema.String, Schema.Number]);
+
+const Envelope = Schema.fromJsonString(
+  Schema.Struct({
+    id: Schema.optionalKey(Schema.NullOr(RequestId)),
+    method: Schema.optionalKey(Schema.String),
+    params: Schema.optionalKey(Schema.Struct({ requestId: Schema.optionalKey(RequestId) })),
+  }),
+);
+
+const decoder = new TextDecoder();
+
+const encoder = new TextEncoder();
+
+const envelopeOf = (bytes: Uint8Array | string) => Schema.decodeUnknownOption(Envelope)(typeof bytes === "string" ? bytes : decoder.decode(bytes));
+
+const keyOf = (id: typeof RequestId.Type) => JSON.stringify(id);
+
+const openEnded = new Set(["subscriptions/listen"]);
 
 const printable = (character: string) => {
   if (!/[\p{Cc}\p{Zl}\p{Zp}\p{Cs}]/u.test(character)) return character;
@@ -134,145 +168,127 @@ const cut = (error: Error) => {
   return kept === error.message ? error : new Error(kept);
 };
 
-const limited = (report: (error: Error) => void) => {
-  let passed = 0;
-  let leftOut = 0;
-  let open: ReturnType<typeof setTimeout> | undefined;
-  const close = () => {
-    open = undefined;
-    if (leftOut > 0) report(new Error(`Left out ${leftOut} more errors of this connection.`));
-    passed = 0;
-    leftOut = 0;
-  };
-  return {
-    end: () => {
-      clearTimeout(open);
-      close();
-    },
-    report: (error: Error) => {
-      open ??= setTimeout(close, errorWindow);
-      if (passed === errorBurst) leftOut += 1;
-      else {
+const diagnostics = (onError: Front["onError"]) =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    let passed = 0;
+    let leftOut = 0;
+    let open = false;
+    const deliver = (error: Error) => Effect.ignore(Effect.try(() => onError?.(error)));
+    const close = Effect.suspend(() => {
+      const count = leftOut;
+      open = false;
+      passed = 0;
+      leftOut = 0;
+      return count > 0 ? deliver(new Error(`Left out ${count} more errors of this connection.`)) : Effect.void;
+    });
+    yield* Effect.addFinalizer(() => close);
+    return (error: Error) =>
+      Effect.suspend(() => {
+        const window = open ? Effect.void : Effect.asVoid(Effect.forkIn(Effect.andThen(Effect.sleep(errorWindow), close), scope));
+        open = true;
+        if (passed === errorBurst) {
+          leftOut += 1;
+          return window;
+        }
         passed += 1;
-        report(cut(error));
-      }
-    },
-  };
-};
+        return Effect.andThen(window, deliver(cut(error)));
+      });
+  });
 
-const makeInstance = (front: Front, tools: Tools) => {
-  const server = new McpServer(front.identity, { capabilities: { tools: { listChanged: true } } });
-  for (const resource of front.catalog.resources) registerResource(server, resource);
-  const registered = new Map<string, { readonly definition: ToolDefinition; readonly handle: RegisteredTool }>();
-  const follow = (next: Tools) => {
-    for (const [name, { definition, handle }] of registered) {
-      if (next.get(name) === definition) continue;
-      handle.remove();
-      registered.delete(name);
-    }
-    for (const [name, definition] of next) {
-      if (!registered.has(name)) registered.set(name, { definition, handle: registerTool(server, front.dispatcher, definition) });
-    }
-  };
-  follow(tools);
-  return { server, follow };
-};
+const admission = (report: Report) =>
+  Effect.gen(function* () {
+    const slots = yield* Semaphore.make(maxOpenRequests);
+    const live = new Map<string, { readonly finite: boolean }>();
+    const release = (key: string, entry: { readonly finite: boolean } | undefined) =>
+      Effect.suspend(() => {
+        if (entry === undefined || live.get(key) !== entry) return Effect.void;
+        live.delete(key);
+        return entry.finite ? slots.release(1) : Effect.void;
+      });
+    const passed = Result.succeed;
+    const admit = (line: Uint8Array): Effect.Effect<Result.Result<Uint8Array, void>> =>
+      Option.match(envelopeOf(line), {
+        onNone: () => Effect.succeed(passed(line)),
+        onSome: ({ id, method, params }) => {
+          if (method === "notifications/cancelled" && params?.requestId !== undefined) {
+            const key = keyOf(params.requestId);
+            return Effect.as(release(key, live.get(key)), passed(line));
+          }
+          if (method === undefined || id === undefined || id === null) return Effect.succeed(passed(line));
+          const key = keyOf(id);
+          if (live.has(key)) return Effect.as(report(new Error(`Dropped a ${method} request with the live id ${key}.`)), Result.failVoid);
+          const entry = { finite: !openEnded.has(method) };
+          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.as(passed(line)));
+        },
+      });
+    const answered = (chunk: Uint8Array | string) =>
+      Option.match(envelopeOf(chunk), {
+        onNone: () => Effect.void,
+        onSome: ({ id, method }) => {
+          if (method !== undefined || id === undefined || id === null) return Effect.void;
+          const key = keyOf(id);
+          return release(key, live.get(key));
+        },
+      });
+    return { admit, answered };
+  });
+
+const connectionLayer = (front: Front, stdio: Stdio.Stdio, id: string, report: Report) =>
+  Layer.fresh(McpServer.layerStdio({ ...front.identity, protocols, registrations: follower(front, id, report) })).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
+
+export const openConnection = (front: Front, streams: ByteStreams): Effect.Effect<Connection, never, Scope.Scope> =>
+  Effect.gen(function* () {
+    const scope = yield* Effect.scope;
+    const id = crypto.randomUUID();
+    const report = yield* diagnostics(front.onError);
+    const { admit, answered } = yield* admission(report);
+    const ended = yield* Deferred.make<void>();
+    const writer = yield* Effect.acquireRelease(
+      Effect.sync(() => streams.writable.getWriter()),
+      (writer) => Effect.sync(() => writer.releaseLock()),
+    );
+    let broken = false;
+    const end = Deferred.succeed(ended, undefined);
+    const write = (chunk: Uint8Array | string) =>
+      Effect.suspend(() => {
+        if (broken) return Effect.void;
+        return Effect.tryPromise({ try: () => writer.write(typeof chunk === "string" ? encoder.encode(chunk) : chunk), catch: toError }).pipe(
+          Effect.andThen(answered(chunk)),
+          Effect.catch((error) =>
+            Effect.suspend(() => {
+              broken = true;
+              return Effect.andThen(report(error), end);
+            }),
+          ),
+        );
+      });
+    const stdin = lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
+      Stream.filterMapEffect(admit),
+      Stream.catch((error) => Stream.fromEffectDrain(report(error))),
+    );
+    const stdio = Stdio.make({ args: Effect.succeed([]), stdin, stdout: () => Sink.forEach(write), stderr: () => Sink.drain });
+    const registry = yield* Deferred.make<Registry>();
+    const server = yield* Effect.forkIn(
+      Layer.buildWithScope(connectionLayer(front, stdio, id, report), scope).pipe(
+        Effect.flatMap((context) => Deferred.succeed(registry, Context.get(context, McpServer.McpServer))),
+        Effect.andThen(Effect.never),
+        Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.void : report(new Error(Cause.pretty(cause))))),
+      ),
+      scope,
+    );
+    yield* Effect.forkIn(Effect.andThen(Fiber.await(server), end), scope);
+    const built = yield* Effect.raceFirst(Deferred.await(registry), Effect.andThen(Deferred.await(ended), Effect.die(new Error("The connection ended before its registry was built."))));
+    yield* Effect.addFinalizer(() => Effect.sync(() => void writer.abort().catch(() => undefined)));
+    return {
+      id,
+      registry: built,
+      ended: Effect.andThen(
+        Deferred.await(ended),
+        Effect.suspend(() => (broken ? Effect.void : Effect.ignore(Effect.tryPromise(() => writer.close())))),
+      ),
+    };
+  });
 
 export const serveConnection = (front: Front, streams: ByteStreams): Effect.Effect<void> =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const { report } = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          limited((error) => {
-            try {
-              front.onError?.(error);
-            } catch {
-              return;
-            }
-          }),
-        ),
-        (errors) => Effect.sync(errors.end),
-      );
-      const ready = yield* Deferred.make<void>();
-      const closed = yield* Deferred.make<void>();
-      const instances = new Set<ReturnType<typeof makeInstance>>();
-      let tools: Tools = new Map();
-
-      yield* front.catalog.tools.pipe(
-        Stream.runForEach((next) =>
-          Effect.sync(() => {
-            tools = next;
-            for (const instance of instances) instance.follow(next);
-          }).pipe(Effect.andThen(Deferred.succeed(ready, undefined))),
-        ),
-        Effect.forkScoped,
-      );
-      yield* Deferred.await(ready);
-
-      const writer = streams.writable.getWriter();
-      const requests = liveIds();
-      let ending = false;
-      const write = (message: JSONRPCMessage) =>
-        writer.write(encoder.encode(serializeMessage(message))).catch((error: unknown) => {
-          if (ending) return;
-          ending = true;
-          report(toError(error));
-          Deferred.doneUnsafe(closed, Effect.void);
-        });
-      const transport: Transport = {
-        start: async () => undefined,
-        send: (message) => write(message).then(requests.sending(message)),
-        close: async () => {
-          Deferred.doneUnsafe(closed, Effect.void);
-          transport.onclose?.();
-        },
-      };
-      const deliver = async (line: string) => {
-        try {
-          const message = deserializeMessage(line);
-          if (isJSONRPCRequest(message)) {
-            if (!(await requests.admitted(message))) return report(dropped(message));
-          } else requests.received(message);
-          transport.onmessage?.(message);
-        } catch (error) {
-          report(toError(error));
-        }
-      };
-
-      const served = yield* Effect.acquireRelease(
-        Effect.sync(() =>
-          serveStdio(
-            () => {
-              const instance = makeInstance(front, tools);
-              instances.add(instance);
-              return instance.server;
-            },
-            { transport, onerror: report },
-          ),
-        ),
-        (served) =>
-          Effect.promise(async () => {
-            ending = true;
-            try {
-              writer.abort().catch(() => undefined);
-              await served.close();
-            } finally {
-              writer.releaseLock();
-            }
-          }),
-      );
-
-      yield* lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
-        Stream.runForEach((line) => Effect.promise(() => deliver(line))),
-        Effect.catch((error) => Effect.sync(() => report(error instanceof FrameInvalid ? new Error(error.reason) : error))),
-        Effect.andThen(requests.answered),
-        Effect.raceFirst(Deferred.await(closed)),
-      );
-      if (yield* Deferred.isDone(closed)) return;
-      yield* Effect.promise(async () => {
-        ending = true;
-        await served.close();
-        await writer.close().catch(() => undefined);
-      });
-    }),
-  );
+  Effect.scoped(Effect.flatMap(openConnection(front, streams), (connection) => connection.ended));

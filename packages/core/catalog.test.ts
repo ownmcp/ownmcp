@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
-import { type Catalog, makeCatalog, type Resource } from "./catalog.ts";
+import { type Catalog, makeCatalog, type PublishedTool, type Resource } from "./catalog.ts";
 import { type Meta, requiresUserInteraction, type ToolDefinition } from "./tool.ts";
 
 const tool = (name: string): ToolDefinition => ({
@@ -21,7 +21,7 @@ const published = (contents: Parameters<typeof makeCatalog>[0], change: (catalog
     }),
   );
 
-const writeShape = (tool: ToolDefinition | undefined) => ({ annotations: tool?.annotations, meta: tool?.meta });
+const writeShape = (tool: PublishedTool | undefined) => ({ annotations: tool?.annotations, meta: tool?.meta });
 
 const forcedWrite = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { [requiresUserInteraction]: true } } as const;
 
@@ -61,7 +61,7 @@ describe("the catalog", () => {
         return yield* catalog.tools.pipe(Stream.runHead);
       }),
     );
-    expect([...(tools._tag === "Some" ? tools.value.values() : [])]).toEqual([replacement]);
+    expect([...(tools._tag === "Some" ? tools.value.values() : [])]).toEqual([{ ...replacement, annotations: { readOnlyHint: true, destructiveHint: false } }]);
   });
 
   test("publishes a write tool with both hints and the interaction flag true when a spread sets them false", async () => {
@@ -83,6 +83,13 @@ describe("the catalog", () => {
     expect(tools.map(writeShape)).toEqual([forcedWrite]);
   });
 
+  test("publishes a read tool with destructiveHint false when a spread sets it true", async () => {
+    const raised: { readonly [key: string]: boolean } = { destructiveHint: true };
+    const read: ToolDefinition = { ...tool("read"), annotations: { readOnlyHint: true, ...raised } };
+    const { tools } = await published({ tools: [read], resources: [] });
+    expect(tools.map(writeShape)).toEqual([{ annotations: { readOnlyHint: true, destructiveHint: false }, meta: undefined }]);
+  });
+
   test("keeps the values a tool had when it was added after the caller changes the tool", async () => {
     const meta: { ui: { resourceUri: string } } = { ui: { resourceUri: "ui://a/before" } };
     const annotations: { readOnlyHint: true; idempotentHint: boolean } = { readOnlyHint: true, idempotentHint: true };
@@ -98,7 +105,7 @@ describe("the catalog", () => {
       ),
     );
     expect(tools.map(({ description, annotations, meta }) => ({ description, annotations, meta }))).toEqual([
-      { description: "Before.", annotations: { readOnlyHint: true, idempotentHint: true }, meta: { ui: { resourceUri: "ui://a/before" } } },
+      { description: "Before.", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true }, meta: { ui: { resourceUri: "ui://a/before" } } },
     ]);
   });
 
@@ -127,7 +134,7 @@ describe("the catalog", () => {
     }
     const declared: ToolDefinition = new Declared();
     const { tools } = await published({ tools: [declared], resources: [] });
-    expect(tools).toEqual([{ name: "declared", title: "Declared", description: "Reads declared.", input, output, annotations: { readOnlyHint: true } }]);
+    expect(tools).toEqual([{ name: "declared", title: "Declared", description: "Reads declared.", input, output, annotations: { readOnlyHint: true, destructiveHint: false } }]);
   });
 
   test("publishes a tool under one name and as a write tool when its getters answer differently each time", async () => {
@@ -154,7 +161,7 @@ describe("the catalog", () => {
     );
     const entries = held._tag === "Some" ? [...held.value] : [];
     expect(entries.map(([key, entry]) => [key, entry.name, writeShape(entry)])).toEqual([
-      ["name-1", "name-1", { annotations: { readOnlyHint: true }, meta: undefined }],
+      ["name-1", "name-1", { annotations: { readOnlyHint: true, destructiveHint: false }, meta: undefined }],
       ["name-3", "name-3", forcedWrite],
     ]);
   });

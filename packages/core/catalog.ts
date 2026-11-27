@@ -1,5 +1,5 @@
 import { Effect, type Schema, Stream, SubscriptionRef } from "effect";
-import { type Meta, requiresUserInteraction, type ToolDefinition } from "./tool.ts";
+import { type Meta, type ReadTool, requiresUserInteraction, type ToolDefinition, type WriteTool } from "./tool.ts";
 
 export type Resource = {
   readonly uri: `ui://${string}`;
@@ -8,7 +8,9 @@ export type Resource = {
   readonly text: string;
 };
 
-export type Tools = ReadonlyMap<string, ToolDefinition>;
+export type PublishedTool = WriteTool | (ReadTool & { readonly annotations: { readonly destructiveHint: false } });
+
+export type Tools = ReadonlyMap<string, PublishedTool>;
 
 export type Catalog = {
   readonly resources: readonly Resource[];
@@ -26,12 +28,12 @@ const copied = (value: Schema.Json): Schema.Json => {
   return isList(value) ? value.map(copied) : copiedMeta(value);
 };
 
-const published = ({ name, title, description, input, output, annotations, meta }: ToolDefinition): readonly [string, ToolDefinition] => {
+const published = ({ name, title, description, input, output, annotations, meta }: ToolDefinition): readonly [string, PublishedTool] => {
   const { readOnlyHint, idempotentHint, openWorldHint } = annotations;
   const described = { name, ...(title === undefined ? {} : { title }), description, input, output };
   const idempotent = idempotentHint === undefined ? {} : { idempotentHint };
   if (readOnlyHint === true) {
-    const read = { readOnlyHint, ...idempotent, ...(openWorldHint === undefined ? {} : { openWorldHint }) };
+    const read = { readOnlyHint, destructiveHint: false as const, ...idempotent, ...(openWorldHint === undefined ? {} : { openWorldHint }) };
     return [name, { ...described, annotations: read, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }) }];
   }
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...idempotent } as const;

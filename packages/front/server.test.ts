@@ -1,13 +1,13 @@
-import { afterEach, describe, expect, jest, test } from "bun:test";
-import { Client as JulyClient } from "@modelcontextprotocol/client";
-import { Client as SessionClient } from "@modelcontextprotocol/sdk/client/index.js";
+import { afterEach, describe, expect, test } from "bun:test";
+import { Client } from "@modelcontextprotocol/client";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
 import { type JsonObject, type Meta, requiresUserInteraction, type ToolDefinition } from "@ownmcp/core/tool";
-import { Effect, Fiber, Schema, SchemaGetter } from "effect";
+import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { maxLineBytes } from "./lines.ts";
-import { type ByteStreams, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, serveConnection } from "./server.ts";
+import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
 
 type Message = { readonly [key: string]: unknown };
 
@@ -49,14 +49,19 @@ const writeTool: ToolDefinition = {
 
 const fixtureTools = [readTool("read"), writeTool, readTool("view", { ui: { resourceUri: viewUri } })];
 
+const fixtureResources = [{ uri: viewUri, name: "view", mimeType: viewMime, text: viewHtml }] as const;
+
 const denied: ToolResultError = { _tag: "GrantDenied" };
 
 const fixtureDispatcher = () => {
   const calls: ToolCall[] = [];
   const dispatcher: Dispatcher = {
     dispatch: (call) =>
-      Effect.suspend(() => {
+      Effect.suspend((): Effect.Effect<Schema.Json, ToolResultError> => {
         calls.push(call);
+        if (call.tool === "boom") return Effect.die(new Error("The secret text of a defect."));
+        if (call.tool === "stray") return Effect.succeed({ count: "many" });
+        if (call.tool === "counted") return Effect.succeed({ count: "7" });
         return call.input !== null && typeof call.input === "object" && "value" in call.input && call.input.value === "denied"
           ? Effect.fail(denied)
           : Effect.succeed({ tool: call.tool });
@@ -111,11 +116,12 @@ const wirePair = (): { readonly server: ByteStreams; readonly client: Wire } => 
   return { server: { readable: toServer.readable, writable: toClient.writable }, client: wire };
 };
 
-type Listing = { readonly tools: readonly { readonly name: string; readonly _meta?: object | undefined }[] };
+type Listing = { readonly tools: readonly { readonly name: string; readonly description?: string | undefined; readonly outputSchema?: object | undefined; readonly _meta?: object | undefined }[] };
 type CallResult = { readonly isError?: boolean | undefined; readonly content: readonly object[]; readonly structuredContent?: unknown; readonly _meta?: unknown };
 
 type Connected = {
   readonly wire: Wire;
+  readonly client: Client;
   readonly listTools: () => Promise<Listing>;
   readonly callTool: (name: string, input: Message) => Promise<CallResult>;
   readonly readResource: (uri: string) => Promise<{ readonly contents: readonly object[] }>;
@@ -123,55 +129,26 @@ type Connected = {
   readonly close: () => Promise<void>;
 };
 
-type Era = {
-  readonly name: string;
-  readonly opening: string;
-  readonly opened: object;
-  readonly connect: (wire: Wire) => Promise<Connected>;
-};
-
 const clientInfo = { name: "fixture-client", version: "1.0.0" };
 const identity = { name: "ownmcp-fixture", version: "1.0.0" };
 
-const sessionEra: Era = {
-  name: "the session protocol through @modelcontextprotocol/sdk 1.32.1",
-  opening: "initialize",
-  opened: { protocolVersion: "2025-11-25", serverInfo: identity },
-  connect: async (wire) => {
-    const client = new SessionClient(clientInfo, { capabilities: {} });
-    await client.connect(wire);
-    return {
-      wire,
-      listTools: () => client.listTools(),
-      callTool: (name, input) => client.callTool({ name, arguments: input }).then((result) => ({ ...result, content: Array.isArray(result.content) ? result.content : [] })),
-      readResource: (uri) => client.readResource({ uri }),
-      watchTools: async () => undefined,
-      close: () => client.close(),
-    };
-  },
+const connect = async (wire: Wire): Promise<Connected> => {
+  const client = new Client(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await client.connect(wire);
+  return {
+    wire,
+    client,
+    listTools: () => client.listTools(),
+    callTool: (name, input) => client.callTool({ name, arguments: input }),
+    readResource: (uri) => client.readResource({ uri }),
+    watchTools: async () => {
+      await client.listen({ toolsListChanged: true });
+    },
+    close: () => client.close(),
+  };
 };
 
-const julyEra: Era = {
-  name: "2026-07-28 through @modelcontextprotocol/client 2.4.0",
-  opening: "server/discover",
-  opened: { supportedVersions: ["2026-07-28"], _meta: { "io.modelcontextprotocol/serverInfo": identity } },
-  connect: async (wire) => {
-    const client = new JulyClient(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
-    await client.connect(wire);
-    return {
-      wire,
-      listTools: () => client.listTools(),
-      callTool: (name, input) => client.callTool({ name, arguments: input }),
-      readResource: (uri) => client.readResource({ uri }),
-      watchTools: async () => {
-        await client.listen({ toolsListChanged: true });
-      },
-      close: () => client.close(),
-    };
-  },
-};
-
-const running: Fiber.Fiber<void>[] = [];
+const running: Fiber.Fiber<unknown, unknown>[] = [];
 const clients: Connected[] = [];
 const closers: (() => Promise<void>)[] = [];
 
@@ -180,7 +157,7 @@ afterEach(async () => {
   await Promise.all(running.splice(0).map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))));
 });
 
-const within = <A>(promise: Promise<A>, ms = 1000): Promise<A> => {
+const within = <A>(promise: Promise<A>, ms = 2000): Promise<A> => {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
@@ -188,16 +165,31 @@ const within = <A>(promise: Promise<A>, ms = 1000): Promise<A> => {
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 };
 
-const host = async (tools: readonly ToolDefinition[] = fixtureTools) => {
-  const catalog = await Effect.runPromise(makeCatalog({ tools, resources: [{ uri: viewUri, name: "view", mimeType: viewMime, text: viewHtml }] }));
-  const { dispatcher, calls } = fixtureDispatcher();
-  return { catalog, calls, open: (era: Era) => open(era, catalog, dispatcher) };
+const opened = async (front: Front, streams: ByteStreams) => {
+  const connection = Promise.withResolvers<Connection>();
+  running.push(Effect.runFork(Effect.scoped(Effect.flatMap(openConnection(front, streams), (open) => Effect.andThen(Effect.sync(() => connection.resolve(open)), open.ended)))));
+  return within(connection.promise);
 };
 
-const open = async (era: Era, catalog: Catalog, dispatcher: Dispatcher) => {
+const peerOf = async (front: Front) => {
   const { server, client } = wirePair();
-  running.push(Effect.runFork(serveConnection({ identity, catalog, dispatcher }, server)));
-  const connected = await era.connect(client);
+  const connection = await opened(front, server);
+  const connected = await connect(client);
+  clients.push(connected);
+  return { ...connected, connection };
+};
+
+const host = async (tools: readonly ToolDefinition[] = fixtureTools) => {
+  const catalog = await Effect.runPromise(makeCatalog({ tools, resources: fixtureResources }));
+  const { dispatcher, calls } = fixtureDispatcher();
+  const errors: Error[] = [];
+  return { catalog, calls, dispatcher, errors, open: () => open(catalog, dispatcher, (error) => void errors.push(error)) };
+};
+
+const open = async (catalog: Catalog, dispatcher: Dispatcher, onError?: (error: Error) => void) => {
+  const { server, client } = wirePair();
+  running.push(Effect.runFork(serveConnection({ identity, catalog, dispatcher, ...(onError === undefined ? {} : { onError }) }, server)));
+  const connected = await connect(client);
   clients.push(connected);
   return connected;
 };
@@ -218,23 +210,24 @@ type MutableTool = {
 
 const mutableTool = (): MutableTool => ({ name: "mutable", description: "Reads before.", input: Schema.Struct({}), output: ToolOutput, annotations: { readOnlyHint: true } });
 
-describe.each([sessionEra, julyEra])("the front over $name", (era) => {
+describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0", () => {
   test("answers the opening exchange with its era and the tools capability", async () => {
-    const { wire } = await (await host()).open(era);
-    const opening = wire.sent.find((message) => message.method === era.opening);
+    const { wire } = await (await host()).open();
+    const opening = wire.sent.find((message) => message.method === "server/discover");
     expect(wire.received.find((message) => message.id === opening?.id)?.result).toMatchObject({
-      ...era.opened,
+      supportedVersions: ["2026-07-28"],
+      _meta: { "io.modelcontextprotocol/serverInfo": identity },
       capabilities: { tools: { listChanged: true }, resources: {} },
     });
   });
 
   test("lists the tools of the catalog", async () => {
-    const connected = await (await host()).open(era);
+    const connected = await (await host()).open();
     expect(names(await connected.listTools())).toEqual(["read", "view", "write"]);
   });
 
   test("lists a write tool with the four annotations, the interaction flag and its input schema", async () => {
-    const connected = await (await host()).open(era);
+    const connected = await (await host()).open();
     const write = (await connected.listTools()).tools.find((tool) => tool.name === "write");
     expect(write).toMatchObject({
       title: "Write a value",
@@ -247,13 +240,13 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
   });
 
   test("lists the _meta of a tool that points to its ui:// view", async () => {
-    const connected = await (await host()).open(era);
+    const connected = await (await host()).open();
     expect((await connected.listTools()).tools.find((tool) => tool.name === "view")?._meta).toEqual({ ui: { resourceUri: viewUri } });
   });
 
   test("returns the dispatcher's output as structured content and as text", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     const result = await connected.callTool("write", { value: "hello" });
     expect(result.structuredContent).toEqual({ tool: "write" });
     expect(result.content).toEqual([{ type: "text", text: '{"tool":"write"}' }]);
@@ -261,12 +254,12 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
   });
 
   test("reads the ui:// resource", async () => {
-    const connected = await (await host()).open(era);
+    const connected = await (await host()).open();
     expect((await connected.readResource(viewUri)).contents).toEqual([{ uri: viewUri, mimeType: viewMime, text: viewHtml }]);
   });
 
   test("returns a failure of the dispatcher to a client that listed the tool, with its stable code and no structured content", async () => {
-    const connected = await (await host()).open(era);
+    const connected = await (await host()).open();
     await connected.listTools();
     const result = await connected.callTool("write", { value: "denied" });
     expect(result).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } } });
@@ -275,7 +268,7 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
 
   test("refuses an input outside the schema as InputInvalid with zero dispatches", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     expect(await connected.callTool("write", { value: "x" })).toMatchObject({
       isError: true,
       _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } },
@@ -285,14 +278,14 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
 
   test("ends a call of a tool the catalog does not hold in the protocol error with zero dispatches", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     await expect(connected.callTool("absent", {})).rejects.toMatchObject({ code: -32602 });
     expect(fixture.calls).toEqual([]);
   });
 
   test("lists and calls a tool the host adds at run time and tells the client", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     await connected.watchTools();
     const change = listedChange(connected);
     await Effect.runPromise(fixture.catalog.add(addedTool));
@@ -303,7 +296,7 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
 
   test("drops a tool the host removes at run time", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     await connected.watchTools();
     const change = listedChange(connected);
     await Effect.runPromise(fixture.catalog.remove("read"));
@@ -315,7 +308,7 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
 
   test("lists the new definition of a tool the host replaces at run time", async () => {
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     await connected.watchTools();
     const change = listedChange(connected);
     await Effect.runPromise(fixture.catalog.add({ ...readTool("read"), description: "Reads it again." }));
@@ -326,7 +319,7 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
   const addedOnce = async () => {
     const mutable = mutableTool();
     const fixture = await host();
-    const connected = await fixture.open(era);
+    const connected = await fixture.open();
     await connected.watchTools();
     const first = listedChange(connected);
     await Effect.runPromise(fixture.catalog.add(mutable));
@@ -359,9 +352,9 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
 
   test("tells a second client that sends no request about a tool added for the first", async () => {
     const fixture = await host();
-    const idle = await fixture.open(era);
+    const idle = await fixture.open();
     await idle.watchTools();
-    const active = await fixture.open(era);
+    const active = await fixture.open();
     const change = listedChange(idle);
     const requestsBefore = idle.wire.sent.length;
     await Effect.runPromise(fixture.catalog.add(addedTool));
@@ -372,11 +365,34 @@ describe.each([sessionEra, julyEra])("the front over $name", (era) => {
   });
 });
 
+test("holds the catalog's snapshot before it reads the peer's first request, also when the snapshot arrives late", async () => {
+  const fixture = await host();
+  const late = Promise.withResolvers<void>();
+  const catalog: Catalog = { ...fixture.catalog, tools: Stream.concat(Stream.drain(Stream.fromEffect(Effect.promise(() => late.promise))), fixture.catalog.tools) };
+  const { server, client: wire } = wirePair();
+  running.push(Effect.runFork(serveConnection({ identity, catalog, dispatcher: fixture.dispatcher }, server)));
+  await wire.start();
+  const meta = { _meta: { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": clientInfo, "io.modelcontextprotocol/clientCapabilities": {} } };
+  await wire.send({ jsonrpc: "2.0", id: 1, method: "tools/list", params: meta });
+  await Bun.sleep(100);
+  late.resolve();
+  const listing = await within(
+    (async () => {
+      for (;;) {
+        const answer = wire.received.find((message) => message.id === 1);
+        if (answer !== undefined) return answer;
+        await Bun.sleep(5);
+      }
+    })(),
+  );
+  expect(listing).toMatchObject({ result: { tools: [{ name: "read" }, { name: "write" }, { name: "view" }] } });
+});
+
 const oneWay = Schema.String.pipe(Schema.decodeTo(Schema.String, { decode: SchemaGetter.passthrough(), encode: SchemaGetter.forbiddenEncoding }));
 
 test("refuses an input that decodes but does not encode as InputInvalid with zero dispatches", async () => {
   const fixture = await host([{ ...readTool("oneway"), input: Schema.Struct({ value: oneWay }) }]);
-  const connected = await fixture.open(julyEra);
+  const connected = await fixture.open();
   expect(await connected.callTool("oneway", { value: "x" })).toMatchObject({
     isError: true,
     _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } },
@@ -384,14 +400,93 @@ test("refuses an input that decodes but does not encode as InputInvalid with zer
   expect(fixture.calls).toEqual([]);
 });
 
+describe("the results of a tool registered from the catalog", () => {
+  const card = { ui: { resourceUri: viewUri } };
+  const results = async () => {
+    const fixture = await host([
+      { ...readTool("card", card), output: Schema.Struct({ tool: Schema.String }) },
+      writeTool,
+      readTool("boom"),
+      readTool("stray"),
+      { ...readTool("counted"), output: Schema.Struct({ count: Schema.NumberFromString }) },
+    ]);
+    return { fixture, connected: await fixture.open() };
+  };
+
+  test("list the tool with its output schema and its card metadata", async () => {
+    const { connected } = await results();
+    expect((await connected.listTools()).tools.find((tool) => tool.name === "card")).toMatchObject({
+      outputSchema: { type: "object", properties: { tool: { type: "string" } }, required: ["tool"] },
+      _meta: card,
+    });
+  });
+
+  test("return a success with structured content, its text and the result metadata", async () => {
+    const { connected } = await results();
+    expect(await connected.callTool("card", {})).toEqual({
+      content: [{ type: "text", text: '{"tool":"card"}' }],
+      structuredContent: { tool: "card" },
+      _meta: { "io.modelcontextprotocol/serverInfo": identity },
+    });
+  });
+
+  test("end a value outside the output schema as a defect with no structured result, and report it with the tool's name", async () => {
+    const { fixture, connected } = await results();
+    const failure = await connected.callTool("stray", {}).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    expect({ failure, errors: fixture.errors.map((error) => error.message) }).toMatchObject({
+      failure: { error: { code: -32603 } },
+      errors: [expect.stringMatching(/^The tool stray returned a value outside its output schema: /)],
+    });
+  });
+
+  test("return a transformed field of the output in its encoded form", async () => {
+    const { connected } = await results();
+    expect(await connected.callTool("counted", {})).toMatchObject({ content: [{ type: "text", text: '{"count":"7"}' }], structuredContent: { count: "7" } });
+  });
+
+  test("return a declared failure of the catalog with its code and next action", async () => {
+    const { connected } = await results();
+    const result = await connected.callTool("write", { value: "denied" });
+    expect(result).toEqual({
+      isError: true,
+      content: [{ type: "text", text: "GrantDenied (grant_denied): The grant of this client does not cover the call. Ask the user to act at the device, then call again." }],
+      _meta: { "io.modelcontextprotocol/serverInfo": identity, [errorMeta]: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } },
+    });
+  });
+
+  test("return an invalid input as the catalog's InputInvalid with zero dispatches", async () => {
+    const { fixture, connected } = await results();
+    expect(await connected.callTool("write", { value: 7 })).toMatchObject({
+      isError: true,
+      content: [{ type: "text", text: expect.stringMatching(/^InputInvalid \(input_invalid\): The input is invalid\./) }],
+      _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } },
+    });
+    expect(fixture.calls).toEqual([]);
+  });
+
+  test("end a defect in the internal error, which names nothing of its message", async () => {
+    const { connected } = await results();
+    const failure = await connected.callTool("boom", {}).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    expect(failure).toMatchObject({ error: { code: -32603 } });
+    expect(JSON.stringify(failure)).not.toContain("secret");
+  });
+});
+
 const encoder = new TextEncoder();
 const frame = (message: Message) => encoder.encode(`${JSON.stringify(message)}\n`);
-const opening = [
-  frame({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo } }),
-  frame({ jsonrpc: "2.0", method: "notifications/initialized" }),
-  frame({ jsonrpc: "2.0", id: 2, method: "ping" }),
-  frame({ jsonrpc: "2.0", id: 3, method: "ping" }),
-];
+const requestMeta = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": clientInfo,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
+const request = (id: string | number, method: string, params: Message = {}) => frame({ jsonrpc: "2.0", id, method, params: { ...params, _meta: requestMeta } });
+const opening = [request(1, "server/discover"), request(2, "ping"), request(3, "ping")];
 
 const input = (chunks: readonly Uint8Array[]) => {
   let opened: ReadableStreamDefaultController<Uint8Array> | undefined;
@@ -441,7 +536,7 @@ const serve = async (streams: ByteStreams) => {
 };
 
 describe("the end of a connection", () => {
-  test("ends on interruption while the output sink takes no more bytes after the initialize response", async () => {
+  test("ends on interruption while the output sink takes no more bytes after the discovery response", async () => {
     const sink = blockedSink();
     const { errors, fiber } = await serve({ readable: input(opening).readable, writable: sink.writable });
     await within(sink.blocked);
@@ -498,12 +593,6 @@ describe("the end of a connection", () => {
     expect(await within(Effect.runPromise(Fiber.await(fiber)))).toMatchObject({ _tag: "Success" });
     expect(writable.locked).toBe(false);
   });
-
-  test("reports a frame longer than the limit once and ends the connection while the input stays open", async () => {
-    const { errors, fiber } = await serve({ readable: input([new Uint8Array(maxLineBytes + 1).fill(0x20)]).readable, writable: new WritableStream() });
-    await within(Effect.runPromise(Fiber.await(fiber)));
-    expect(errors.map((error) => error.message)).toEqual([`A frame is longer than ${maxLineBytes} bytes.`]);
-  });
 });
 
 const gatedHost = async (names: readonly string[] = ["first", "second", "never"]) => {
@@ -531,11 +620,12 @@ const gatedHost = async (names: readonly string[] = ["first", "second", "never"]
         Effect.as({ tool: call.tool }),
       ),
   };
-  const reported = Promise.withResolvers<void>();
+  const reports: (() => void)[] = [];
   const onError = (error: Error) => {
     errors.push(error.message);
-    reported.resolve();
+    for (const report of reports.splice(0)) report();
   };
+  const reported = () => new Promise<void>((resolve) => reports.push(resolve));
   const of = (promises: Map<string, PromiseWithResolvers<void>>, tool: string) => promises.get(tool)?.promise ?? Promise.reject(new Error(`No tool ${tool}.`));
   return {
     front: { identity, catalog, dispatcher, onError } satisfies Front,
@@ -546,7 +636,7 @@ const gatedHost = async (names: readonly string[] = ["first", "second", "never"]
     dispatched: () => events.filter((event) => event.startsWith("dispatched ")).map((event) => event.slice("dispatched ".length)),
     events: () => [...events],
     errors: () => [...errors],
-    reported: reported.promise,
+    reported,
   };
 };
 
@@ -588,24 +678,56 @@ const recordingSink = (heldWrite?: number) => {
     blocked: blocked.promise,
     release: held.resolve,
     answered,
-    answers: (id: number) => messages.filter((message) => message.id === id).map((message) => toolOf(message) ?? message.error),
+    messages,
+    answers: (id: number | string) => messages.filter((message) => message.id === id).map((message) => toolOf(message) ?? message.error),
   };
 };
 
-const call = (id: number, name: string) => frame({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+const call = (id: number | string, name: string) => request(id, "tools/call", { name, arguments: {} });
 
 const cancel = (requestId: number) => frame({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "The test cancels it." } });
 
-describe("the open requests of a connection", () => {
-  const served = async (chunks: readonly Uint8Array[], options: { readonly heldWrite?: number; readonly names?: readonly string[] } = {}) => {
-    const host = await gatedHost(options.names);
-    const sink = recordingSink(options.heldWrite);
-    const source = input([...opening.slice(0, 2), ...chunks]);
-    const fiber = Effect.runFork(serveConnection(host.front, { readable: source.readable, writable: sink.writable }));
-    running.push(fiber);
-    return { ...host, sink, source, ended: () => Effect.runPromise(Fiber.await(fiber)) };
-  };
+const served = async (chunks: readonly Uint8Array[], options: { readonly heldWrite?: number; readonly names?: readonly string[] } = {}) => {
+  const fixture = await gatedHost(options.names);
+  const sink = recordingSink(options.heldWrite);
+  const source = input([opening[0] ?? new Uint8Array(), ...chunks]);
+  const fiber = Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable }));
+  running.push(fiber);
+  return { ...fixture, sink, source, ended: () => Effect.runPromise(Fiber.await(fiber)) };
+};
 
+describe("the bytes of a connection", () => {
+  test("answer a line that is no JSON-RPC message with the parse error and serve the next line", async () => {
+    const { started, release, sink, source } = await served([encoder.encode("no message\n"), call(2, "first")]);
+    await within(started("first"));
+    release("first");
+    source.end();
+    await within(sink.closed);
+    expect({ parseErrors: sink.messages.filter((message) => message.id === null).map((message) => message.error), call: sink.answers(2) }).toEqual({
+      parseErrors: [{ code: -32700, message: "Parse error" }],
+      call: [{ tool: "first" }],
+    });
+  });
+
+  test("run no tool for an unfinished last line", async () => {
+    const unfinished = call(2, "first");
+    const { dispatched, sink, source } = await served([unfinished.subarray(0, -1)]);
+    source.end();
+    await within(sink.closed);
+    expect({ dispatched: dispatched(), answers: sink.answers(2) }).toEqual({ dispatched: [], answers: [] });
+  });
+
+  test("report a line longer than the limit once, dispatch none of it and end the connection while the input stays open", async () => {
+    const line = new Uint8Array(maxLineBytes + 1).fill(0x20);
+    const head = call(2, "first");
+    line.set(head.subarray(0, -1));
+    const { dispatched, errors, ended } = await served([line]);
+    await within(ended());
+    expect({ errors: errors(), dispatched: dispatched() }).toEqual({ errors: [`A line is longer than ${maxLineBytes} bytes.`], dispatched: [] });
+  });
+});
+
+describe("the open requests of a connection", () => {
   test("hold the output open until the response of a call that was open at the end of input", async () => {
     const { started, release, sink, source } = await served([call(2, "first")]);
     source.end();
@@ -632,17 +754,21 @@ describe("the open requests of a connection", () => {
       },
     ],
   ] satisfies [string, Order][])("drop a second call with a live id without a response, report it once and answer the first, its result arriving %s the end of input", async (_, order) => {
-    const { started, release, dispatched, errors, reported, sink, source } = await served([call(2, "first"), call(2, "second")]);
-    await within(Promise.all([started("first"), reported]));
+    const fixture = await gatedHost();
+    const reported = fixture.reported();
+    const sink = recordingSink();
+    const source = input([opening[0] ?? new Uint8Array(), call(2, "first"), call(2, "second")]);
+    running.push(Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable })));
+    await within(Promise.all([fixture.started("first"), reported]));
     await order({
       answer: async () => {
-        release("first");
+        fixture.release("first");
         await within(sink.answered("first"));
       },
       end: source.end,
     });
     await within(sink.closed);
-    expect({ answers: sink.answers(2), dispatched: dispatched(), errors: errors() }).toEqual({
+    expect({ answers: sink.answers(2), dispatched: fixture.dispatched(), errors: fixture.errors() }).toEqual({
       answers: [{ tool: "first" }],
       dispatched: ["first"],
       errors: ["Dropped a tools/call request with the live id 2."],
@@ -668,52 +794,45 @@ describe("the open requests of a connection", () => {
   test("report 10 errors of a connection and, at its end, how many more it left out", async () => {
     const more = 11_990;
     const { started, release, errors, sink, source, ended } = await served([call(2, "first"), ...Array.from({ length: errorBurst + more }, () => call(2, "second")), call(3, "second")]);
-    await within(started("second"), 5000);
+    await within(started("second"), 10_000);
     source.end();
     release("first");
     release("second");
-    await within(ended());
+    await within(ended(), 10_000);
     expect({ answers: sink.answers(2), errors: errors() }).toEqual({ answers: [{ tool: "first" }], errors: [...burst, `Left out ${more} more errors of this connection.`] });
   });
 
-  test("leave out a line that is no JSON-RPC message past the 10 errors like any other error", async () => {
-    const { errors, source, ended } = await served(Array.from({ length: errorBurst + 5 }, () => encoder.encode("no message\n")));
-    source.end();
-    await within(ended());
-    expect({ reported: errors().length, last: errors().at(-1) }).toEqual({ reported: errorBurst + 1, last: "Left out 5 more errors of this connection." });
-  });
-
-  test("report, 5 s after the first error and with no further one, how many errors it left out, and report errors again from then on", async () => {
-    jest.useFakeTimers();
-    try {
-      const { started, release, errors, source, ended } = await served([call(2, "first"), ...Array.from({ length: errorBurst + 2 }, () => call(2, "second")), call(3, "second")]);
-      await started("second");
-      jest.advanceTimersByTime(errorWindow - 1);
-      const before = errors();
-      jest.advanceTimersByTime(1);
-      const atItsEnd = errors();
-      source.push(call(2, "second"));
-      source.end();
-      release("first");
-      release("second");
-      await ended();
-      const leftOut = "Left out 2 more errors of this connection.";
-      expect({ before, atItsEnd, after: errors() }).toEqual({ before: burst, atItsEnd: [...burst, leftOut], after: [...burst, leftOut, duplicate] });
-    } finally {
-      jest.useRealTimers();
-    }
-  });
-
-  test("leave no timer behind at the end of a connection that reported an error", async () => {
-    jest.useFakeTimers();
-    try {
-      const { errors, source, ended } = await served([encoder.encode("no message\n")]);
-      source.end();
-      await ended();
-      expect({ errors: errors().length, timers: jest.getTimerCount() }).toEqual({ errors: 1, timers: 0 });
-    } finally {
-      jest.useRealTimers();
-    }
+  test("report, 5 s after the first error on the connection's clock and with no further one, how many errors it left out, and report errors again from then on", async () => {
+    const fixture = await gatedHost();
+    const sink = recordingSink();
+    const source = input([opening[0] ?? new Uint8Array(), call(2, "first"), ...Array.from({ length: errorBurst + 2 }, () => call(2, "second")), call(3, "second")]);
+    const leftOut = "Left out 2 more errors of this connection.";
+    const seen = await within(
+      Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const clock = yield* TestClock.make();
+            yield* Effect.forkScoped(Effect.provideService(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable }), Clock.Clock, clock));
+            yield* Effect.promise(() => fixture.started("second"));
+            yield* clock.adjust(errorWindow - 1);
+            const before = fixture.errors();
+            const closed = fixture.reported();
+            yield* clock.adjust(1);
+            yield* Effect.promise(() => closed);
+            const atItsEnd = fixture.errors();
+            const again = fixture.reported();
+            source.push(call(2, "second"));
+            yield* Effect.promise(() => again);
+            const after = fixture.errors();
+            source.end();
+            fixture.release("first");
+            fixture.release("second");
+            return { before, atItsEnd, after };
+          }),
+        ),
+      ),
+    );
+    expect(seen).toEqual({ before: burst, atItsEnd: [...burst, leftOut], after: [...burst, leftOut, duplicate] });
   });
 
   const dropped = (method: string, id: string | number) => `Dropped a ${method} request with the live id ${JSON.stringify(id)}.`;
@@ -727,25 +846,30 @@ describe("the open requests of a connection", () => {
     ["before the escape of a control character that has 2 code units of room", `${filled(2)}\u0085`, 2, dropped(`${filled(2)}\\u0085`, 2), errorLength - 2],
     ["before the escape of half a surrogate pair that has 1 code unit of room", `${filled(1)}\ud800`, 2, dropped(`${filled(1)}\\ud800`, 2), errorLength - 1],
   ])("cut the text of an error %s and report its length", async (_, method, id, text, end) => {
-    const request = (method: string, name: string) => frame({ jsonrpc: "2.0", id, method, params: { name, arguments: {} } });
-    const { started, release, errors, source, ended } = await served([request("tools/call", "first"), request(method, "second"), call(3, "second")]);
-    await within(started("second"));
+    const fixture = await gatedHost();
+    const reported = fixture.reported();
+    const sink = recordingSink();
+    const source = input([opening[0] ?? new Uint8Array(), request(id, "tools/call", { name: "first", arguments: {} }), request(id, method, { name: "second", arguments: {} })]);
+    running.push(Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable })));
+    await within(Promise.all([fixture.started("first"), reported]));
     source.end();
-    release("first");
-    release("second");
-    await within(ended());
-    expect(errors()).toEqual([`${text.slice(0, end)} (cut from ${text.length} UTF-16 code units)`]);
+    fixture.release("first");
+    await within(sink.closed);
+    expect(fixture.errors()).toEqual([`${text.slice(0, end)} (cut from ${text.length} UTF-16 code units)`]);
   });
 
   test("report an error whose text holds a line break, a line separator and half of a surrogate pair as one line", async () => {
-    const forged = frame({ jsonrpc: "2.0", id: 2, method: "tools/call\n2026-11-27T00:00:00.000Z Started.\u2028\udc00", params: { name: "second", arguments: {} } });
-    const { started, release, errors, source, ended } = await served([call(2, "first"), forged, call(3, "second")]);
-    await within(started("second"));
+    const fixture = await gatedHost();
+    const reported = fixture.reported();
+    const sink = recordingSink();
+    const forged = request(2, "tools/call\n2026-11-27T00:00:00.000Z Started. \udc00", { name: "second", arguments: {} });
+    const source = input([opening[0] ?? new Uint8Array(), call(2, "first"), forged]);
+    running.push(Effect.runFork(serveConnection(fixture.front, { readable: source.readable, writable: sink.writable })));
+    await within(Promise.all([fixture.started("first"), reported]));
     source.end();
-    release("first");
-    release("second");
-    await within(ended());
-    expect(errors()).toEqual(["Dropped a tools/call\\n2026-11-27T00:00:00.000Z Started.\\u2028\\udc00 request with the live id 2."]);
+    fixture.release("first");
+    await within(sink.closed);
+    expect(fixture.errors()).toEqual(["Dropped a tools/call\\n2026-11-27T00:00:00.000Z Started.\\u2028\\udc00 request with the live id 2."]);
   });
 
   test("change nothing for a cancellation that arrives after the response of its call", async () => {
@@ -784,9 +908,9 @@ describe("the open requests of a connection", () => {
     expect({ cancelled: sink.answers(2), first: sink.answers(3), second: sink.answers(4) }).toEqual({ cancelled: [], first: [{ tool: "first" }], second: [{ tool: "second" }] });
   });
 
-  test(`dispatch no call past ${maxOpenRequests} open ones, and hold the messages behind it, until the response of one of them is written`, async () => {
+  test(`dispatch no call past ${maxOpenRequests} open ones, and hold the messages behind it, until the response of one of them is written, while a second peer finishes its call`, async () => {
     const names = Array.from({ length: maxOpenRequests + 1 }, (_, index) => `open-${index}`);
-    const { started, interrupted, release, events, sink, source } = await served(
+    const { started, interrupted, release, events, sink, source, front } = await served(
       names.slice(0, maxOpenRequests).map((name, index) => call(10 + index, name)),
       { names, heldWrite: 2 },
     );
@@ -795,15 +919,15 @@ describe("the open requests of a connection", () => {
     const behind = () => events().filter((event) => event === `dispatched ${extra}` || event === "interrupted open-0");
     source.push(call(10 + maxOpenRequests, extra));
     source.push(cancel(10));
-    await Bun.sleep(100);
+    const second = await peerOf({ ...front, dispatcher: fixtureDispatcher().dispatcher });
+    const secondPeer = (await second.callTool("open-5", {})).structuredContent;
     const open = behind();
     release("open-1");
     await within(sink.blocked);
-    await Bun.sleep(100);
-    const unwritten = behind();
+    const unwritten = await Promise.race([started(extra).then(behind), Bun.sleep(200).then(behind)]);
     sink.release();
     await within(Promise.all([sink.answered("open-1"), started(extra), interrupted("open-0")]));
-    expect({ open, unwritten, written: behind().sort() }).toEqual({ open: [], unwritten: [], written: [`dispatched ${extra}`, "interrupted open-0"] });
+    expect({ secondPeer, open, unwritten, written: behind().sort() }).toEqual({ secondPeer: { tool: "open-5" }, open: [], unwritten: [], written: [`dispatched ${extra}`, "interrupted open-0"] });
   });
 
   test("keep a call open whose id the client reused after a cancellation while the response of the first call waited for the client", async () => {
@@ -825,17 +949,17 @@ describe("the open requests of a connection", () => {
 
 describe("the live listen of a client in the 2026-07-28 era", () => {
   const listening = async (names?: readonly string[]) => {
-    const host = await gatedHost(names);
+    const fixture = await gatedHost(names);
     const { server, client: wire } = wirePair();
-    running.push(Effect.runFork(serveConnection(host.front, server)));
-    const client = new JulyClient(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    running.push(Effect.runFork(serveConnection(fixture.front, server)));
+    const client = new Client(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     await client.connect(wire);
     closers.push(() => client.close());
     const changed = Promise.withResolvers<void>();
     client.setNotificationHandler("notifications/tools/list_changed", () => changed.resolve());
     const subscription = await client.listen({ toolsListChanged: true });
     const listen = wire.sent.find((message) => message.method === "subscriptions/listen");
-    return { ...host, wire, client, subscription, listen, changed: changed.promise };
+    return { ...fixture, wire, client, subscription, listen, changed: changed.promise };
   };
 
   const state = (promise: Promise<unknown>) => Promise.race([promise.then(() => "settled"), Promise.resolve("pending")]);

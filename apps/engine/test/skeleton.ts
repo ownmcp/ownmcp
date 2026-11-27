@@ -10,14 +10,14 @@ import {
   type Environment,
   type Era,
   isolatedEnvironment,
-  negotiatingJulyEra,
+  july,
   onFinish,
   open,
+  requestLines,
   run,
   row,
   scratch,
   script,
-  sessionEra,
   startDaemon,
   stopPid,
   tracked,
@@ -64,37 +64,31 @@ await script(async () => {
     }
   };
 
-  const expected = JSON.stringify({ annotations: { readOnlyHint: true }, structuredContent: { version } });
+  const expected = JSON.stringify({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }, structuredContent: { version } });
 
-  for (const era of [sessionEra, negotiatingJulyEra]) {
-    await row(`${era.name} lists ownmcp_status and receives the engine version from a running daemon`, async () => {
-      const env = isolatedEnvironment();
-      const daemon = await startDaemon(engine, env);
-      const seen = JSON.stringify(await within(status(era, engine, env), 10_000, "The status call"));
-      await daemon.stop();
-      return verdict(seen === expected, seen);
-    });
-
-    await row(`${era.name} receives the engine version within 10 s while no daemon runs and the stand-in shell starts one`, async () => {
-      const env = isolatedEnvironment();
-      onFinish(() => stopStartedDaemons(env));
-      const started = performance.now();
-      const seen = JSON.stringify(await within(status(era, bundledEngine, env), 10_000, "The status call"));
-      const ms = Math.round(performance.now() - started);
-      await stopStartedDaemons(env);
-      return verdict(seen === expected, `${seen} after ${ms} ms`);
-    });
-  }
-
-  await row("a client that writes initialize, the initialized notification and one tools/call, then ends its input, reads the call's result", async () => {
+  const era = july;
+  await row(`${era.name} lists ownmcp_status and receives the engine version from a running daemon`, async () => {
     const env = isolatedEnvironment();
     const daemon = await startDaemon(engine, env);
-    const frames = [
-      { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } },
-      { jsonrpc: "2.0", method: "notifications/initialized" },
-      { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "ownmcp_status", arguments: {} } },
-    ];
-    const shim = await run([engine, "stdio"], { env, stdin: frames.map((frame) => `${JSON.stringify(frame)}\n`).join(""), timeoutMs: 10_000 });
+    const seen = JSON.stringify(await within(status(era, engine, env), 10_000, "The status call"));
+    await daemon.stop();
+    return verdict(seen === expected, seen);
+  });
+
+  await row(`${era.name} receives the engine version within 10 s while no daemon runs and the stand-in shell starts one`, async () => {
+    const env = isolatedEnvironment();
+    onFinish(() => stopStartedDaemons(env));
+    const started = performance.now();
+    const seen = JSON.stringify(await within(status(era, bundledEngine, env), 10_000, "The status call"));
+    const ms = Math.round(performance.now() - started);
+    await stopStartedDaemons(env);
+    return verdict(seen === expected, `${seen} after ${ms} ms`);
+  });
+
+  await row("a client that writes server/discover and one tools/call, then ends its input, reads the call's result", async () => {
+    const env = isolatedEnvironment();
+    const daemon = await startDaemon(engine, env);
+    const shim = await run([engine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status", arguments: {} }]), timeoutMs: 10_000 });
     await daemon.stop();
     const answer = shim.stdout
       .split("\n")
@@ -175,7 +169,7 @@ await script(async () => {
       const shim = await run([bundledEngine, "stdio"], { env, stdin: "", timeoutMs: 15_000 });
       const stderr = shim.stderr.trim();
       const client = await within(
-        sessionEra.connect({ command: bundledEngine, env }).then(
+        july.connect({ command: bundledEngine, env }).then(
           (connected) => connected.close().then(() => "connected"),
           (error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`,
         ),

@@ -432,6 +432,16 @@ describe("checkBoundaries", () => {
     ).toEqual([{ kind: "opaque-loader", file: "packages/format/index.ts", line: 1 }]);
   });
 
+  test("fails an import of the MCP SDK outside a test file, and passes one in a test file and in a test directory", async () => {
+    expect(
+      await check({
+        "packages/views/index.ts": 'import type { Tool } from "@modelcontextprotocol/server";\nexport type View = Tool;\n',
+        "packages/views/index.test.ts": 'import { Client } from "@modelcontextprotocol/client";\nexport const client = Client;\n',
+        "packages/views/test/peer.ts": 'export { Client } from "@modelcontextprotocol/client";\n',
+      }),
+    ).toEqual([{ kind: "sdk-import", file: "packages/views/index.ts", specifier: "@modelcontextprotocol/server" }]);
+  });
+
   test("fails an author-facing top-level directory that imports an app", async () => {
     expect(
       await check({
