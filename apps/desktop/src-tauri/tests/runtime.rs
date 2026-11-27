@@ -1,0 +1,131 @@
+use std::io::{BufRead, BufReader};
+use std::path::PathBuf;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::time::{Duration, Instant};
+
+const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
+const WAIT: Duration = Duration::from_secs(90);
+
+struct Shell {
+    child: Child,
+    lines: Receiver<String>,
+}
+
+impl Drop for Shell {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Shell {
+    fn next(&self) -> String {
+        let deadline = Instant::now() + WAIT;
+        loop {
+            match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+                Ok(line) if line == "started" || line.starts_with("link ") || line.starts_with("shown ") => return line,
+                Ok(_) => {}
+                Err(RecvTimeoutError::Timeout) => panic!("the shell wrote no line within {WAIT:?}"),
+                Err(RecvTimeoutError::Disconnected) => panic!("the shell ended before its next line"),
+            }
+        }
+    }
+
+    fn until_shown(&self, heading: Option<&str>) -> Vec<String> {
+        let mut lines = Vec::new();
+        loop {
+            let line = self.next();
+            let shown = line
+                .strip_prefix("shown ")
+                .is_some_and(|rest| heading.is_none_or(|heading| rest.starts_with(heading)));
+            lines.push(line);
+            if shown {
+                return lines;
+            }
+            assert!(lines.len() < 10, "no shown line after {lines:?}");
+        }
+    }
+}
+
+fn home() -> PathBuf {
+    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
+    let home = base.join(format!("ownmcp-runtime-{}", std::process::id()));
+    std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+    home
+}
+
+fn command(args: &[&str]) -> Command {
+    let home = home();
+    let mut command = Command::new(SHELL);
+    command
+        .args(args)
+        .env("HOME", &home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null());
+    command
+}
+
+fn start(args: &[&str]) -> Shell {
+    let mut child = command(args)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let stderr = child.stderr.take().unwrap_or_else(|| panic!("the shell has no stderr"));
+    let (sender, lines) = channel();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stderr).lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    Shell { child, lines }
+}
+
+fn second(args: &[&str]) -> ExitStatus {
+    let mut child = command(args)
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("the second instance does not start: {error}"));
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if let Some(status) = child
+            .try_wait()
+            .unwrap_or_else(|error| panic!("the second instance cannot be awaited: {error}"))
+        {
+            return status;
+        }
+        if Instant::now() > deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            panic!("the second instance ran longer than {WAIT:?}");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn links(lines: &[String]) -> Vec<&str> {
+    lines.iter().filter_map(|line| line.strip_prefix("link ")).collect()
+}
+
+#[test]
+fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_what_rendered() {
+    let first = start(&["ownmcp://integration/github"]);
+    assert_eq!(first.next(), "started");
+    assert!(second(&["ownmcp://integration/linear"]).success());
+    assert_eq!(
+        first.until_shown(None),
+        ["link ownmcp://integration/github", "link ownmcp://integration/linear", "shown linear"]
+    );
+    assert!(second(&["ownmcp://tool/github/search?tag=a&tag=b"]).success());
+    assert_eq!(first.until_shown(None), ["link ownmcp://tool/github/search?tag=a&tag=b", "shown search"]);
+    assert!(second(&["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]).success());
+    assert_eq!(
+        links(&first.until_shown(Some("notion"))),
+        ["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]
+    );
+}

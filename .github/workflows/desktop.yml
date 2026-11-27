@@ -1,0 +1,119 @@
+name: desktop
+
+on:
+  push:
+    paths:
+      - apps/desktop/**
+      - apps/engine/src/**
+      - packages/actions/**
+      - .github/workflows/desktop.yml
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, windows-latest, macos-latest]
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      - name: Install the system libraries of the WebView
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/desktop
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.bun/install/cache
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            apps/desktop/target
+          key: desktop-${{ runner.os }}-${{ hashFiles('bun.lock', 'apps/desktop/Cargo.lock', 'apps/desktop/rust-toolchain.toml') }}
+          restore-keys: desktop-${{ runner.os }}-
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the interface
+        run: bun run --cwd apps/desktop build
+      - name: Check the interface
+        run: bun run check:desktop && bun test apps/desktop
+      - name: Check the format
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: cargo fmt --all --check
+      - name: Lint the shell
+        working-directory: apps/desktop
+        run: cargo clippy --locked --workspace --all-targets
+      - name: Test the shell, the supervisor and the generated module
+        working-directory: apps/desktop
+        run: cargo test --locked --workspace
+      - name: Serve a pipe under the engine's name as a second local user
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $bytes = [byte[]]::new(24)
+          [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
+          $env:FOREIGN_PASSWORD = [Convert]::ToBase64String($bytes) + 'a1!'
+          $secure = ConvertTo-SecureString $env:FOREIGN_PASSWORD -AsPlainText -Force
+          New-LocalUser -Name ownmcpforeign -Password $secure -AccountNeverExpires | Out-Null
+          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+          $name = "dev.ownmcp.desktop-$sid"
+          $directory = 'C:\Users\Public\ownmcp-foreign'
+          New-Item -ItemType Directory -Force $directory | Out-Null
+          Copy-Item apps/desktop/src-tauri/tests/foreign-pipe.ps1 $directory
+          $credential = New-Object System.Management.Automation.PSCredential('ownmcpforeign', $secure)
+          $server = Start-Process powershell.exe -Credential $credential -PassThru -WorkingDirectory $directory -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$directory\foreign-pipe.ps1", '-Name', $name, '-Result', "$directory\result"
+          "FOREIGN_SERVER=$($server.Id)" >> $env:GITHUB_ENV
+          "OWNMCP_FOREIGN_PIPE=\\.\pipe\$name" >> $env:GITHUB_ENV
+          "OWNMCP_FOREIGN_RESULT=$directory\result" >> $env:GITHUB_ENV
+      - name: Send no byte to the second user's pipe
+        if: runner.os == 'Windows'
+        working-directory: apps/desktop
+        run: |
+          cargo test --locked -p ownmcp --bin ownmcp -- --ignored --exact bridge::tests::a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte 2>&1 | tee "$RUNNER_TEMP/foreign.log"
+          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/foreign.log"
+      - name: Remove the second local user
+        if: always() && runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          if ($env:FOREIGN_SERVER) {
+            Stop-Process -Id $env:FOREIGN_SERVER -Force -ErrorAction SilentlyContinue
+            Wait-Process -Id $env:FOREIGN_SERVER -Timeout 30 -ErrorAction SilentlyContinue
+          }
+          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { Remove-LocalUser -Name ownmcpforeign }
+          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { throw 'The account ownmcpforeign still exists.' }
+          $directory = 'C:\Users\Public\ownmcp-foreign'
+          foreach ($file in 'foreign-pipe.ps1', 'result', 'result.ready') {
+            if (Test-Path -LiteralPath "$directory\$file") { Remove-Item -LiteralPath "$directory\$file" }
+          }
+          if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory }
+          if (Test-Path -LiteralPath $directory) { throw "The directory $directory still exists." }
+      - name: Build the shell from the lockfile
+        working-directory: apps/desktop
+        run: cargo build --locked -p ownmcp --features custom-protocol
+      - name: Run the shell with a cold link and a second instance
+        working-directory: apps/desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol --test runtime

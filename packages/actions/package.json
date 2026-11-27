@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     "./registry": "./registry.ts",
-    "./client": "./client.ts"
+    "./client": "./client.ts",
+    "./control": "./control.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",

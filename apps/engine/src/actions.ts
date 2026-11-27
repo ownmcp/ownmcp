@@ -1,7 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { actions, effectOf, layerRunningWrites } from "@ownmcp/actions/registry";
-import { Effect, Layer, Ref, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { showStatus } from "./status.ts";
+import { ShellControl } from "./supervised.ts";
 
 const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 
@@ -18,14 +19,20 @@ const describe = (name: string) => {
 
 export const layerActions = Layer.mergeAll(
   actions.toLayer(
-    Effect.map(Ref.make({ autostart: false }), (settings) =>
-      actions.of({
-        schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
-        "status show": showStatus,
-        "settings show": () => Ref.get(settings),
-        "settings set": (input) => Ref.setAndGet(settings, input),
-      }),
-    ),
+    actions.of({
+      schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
+      "status show": showStatus,
+      "settings show": () =>
+        Effect.gen(function* () {
+          const shell = yield* ShellControl;
+          return { autostart: yield* shell.autostart };
+        }),
+      "settings set": ({ autostart }) =>
+        Effect.gen(function* () {
+          const shell = yield* ShellControl;
+          return { autostart: yield* shell.setAutostart(autostart) };
+        }),
+    }),
   ),
   layerRunningWrites,
 );

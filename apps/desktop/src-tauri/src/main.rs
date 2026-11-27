@@ -1,0 +1,270 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod activity;
+mod bridge;
+mod links;
+#[cfg(windows)]
+mod pipe;
+
+use activity::Activity;
+use bridge::Bridge;
+use links::{Link, Links};
+use ownmcp_control::Autostart;
+use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Mutex};
+use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_deep_link::DeepLinkExt;
+
+const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
+const WINDOW: &str = "main";
+
+struct LoginItem(AppHandle);
+
+impl Autostart for LoginItem {
+    fn enabled(&self) -> Result<bool, String> {
+        self.0.autolaunch().is_enabled().map_err(|error| error.to_string())
+    }
+
+    fn set(&self, enabled: bool) -> Result<(), String> {
+        let launch = self.0.autolaunch();
+        if enabled { launch.enable() } else { launch.disable() }.map_err(|error| error.to_string())
+    }
+}
+
+#[derive(Default)]
+struct Shown(AtomicBool);
+
+#[derive(Default)]
+struct Phases {
+    next: AtomicU32,
+    listeners: Mutex<HashMap<u32, Channel<String>>>,
+}
+
+impl Phases {
+    fn listeners(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Channel<String>>> {
+        self.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+}
+
+fn engine_program() -> PathBuf {
+    let beside = std::env::current_exe()
+        .ok()
+        .and_then(|shell| shell.parent().map(|directory| directory.join(ENGINE)));
+    match beside {
+        Some(path) if path.exists() || !cfg!(debug_assertions) => path,
+        _ => PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../engine/dist").join(ENGINE),
+    }
+}
+
+fn label(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Starting => "Engine starting",
+        Phase::Running => "Engine running",
+        Phase::Restarting => "Engine restarting",
+        Phase::Stopped => "Engine stopped",
+        Phase::Paused => "Engine paused",
+        Phase::ShuttingDown | Phase::Ended => "Engine stopping",
+    }
+}
+
+fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Starting => "starting",
+        Phase::Running => "running",
+        Phase::Restarting => "restarting",
+        Phase::Stopped => "stopped",
+        Phase::Paused => "paused",
+        Phase::ShuttingDown | Phase::Ended => "stopping",
+    }
+}
+
+fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let _ = window.show();
+        let _ = window.set_focus();
+        app.state::<Activity>().hold(false);
+    }
+}
+
+fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
+    let queued = app.state::<Links>().receive(urls);
+    if !queued && app.state::<Shown>().0.load(Ordering::SeqCst) {
+        show(app);
+    }
+}
+
+#[tauri::command]
+fn links(listener: Channel<Vec<Link>>, queue: State<'_, Links>) {
+    queue.listen(listener);
+}
+
+#[tauri::command]
+fn links_applied(number: u64, queue: State<'_, Links>) {
+    queue.applied(number);
+}
+
+#[tauri::command]
+fn shown(heading: String, app: AppHandle) {
+    if let Some(window) = app.get_webview_window(WINDOW) {
+        let first = !app.state::<Shown>().0.swap(true, Ordering::SeqCst);
+        let early = if first && window.is_visible().unwrap_or(true) { " while visible" } else { "" };
+        show(&app);
+        eprintln!("shown {heading}{early}");
+    }
+}
+
+#[tauri::command]
+fn phases(listener: Channel<String>, phases: State<'_, Phases>, supervisor: State<'_, Supervisor>) -> u32 {
+    let mut listeners = phases.listeners();
+    let id = phases.next.fetch_add(1, Ordering::Relaxed);
+    let _ = listener.send(phase_name(supervisor.status().phase).into());
+    listeners.insert(id, listener);
+    id
+}
+
+#[tauri::command]
+fn phases_close(id: u32, phases: State<'_, Phases>) {
+    phases.listeners().remove(&id);
+}
+
+#[tauri::command]
+async fn rpc_open(incoming: Channel<InvokeResponseBody>, supervisor: State<'_, Supervisor>, bridge: State<'_, Bridge>) -> Result<u32, String> {
+    let endpoint = supervisor.status().endpoint.ok_or("The engine is not ready.")?;
+    bridge.open(&endpoint, incoming).await.map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn rpc_send(request: Request<'_>, bridge: State<'_, Bridge>) -> Result<(), String> {
+    let id = request
+        .headers()
+        .get("ownmcp-connection")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .ok_or("The request names no connection.")?;
+    let InvokeBody::Raw(bytes) = request.body() else {
+        return Err("The request holds no bytes.".into());
+    };
+    if bridge.send(id, bytes.clone()) {
+        Ok(())
+    } else {
+        Err("The connection is closed.".into())
+    }
+}
+
+#[tauri::command]
+fn rpc_close(id: u32, bridge: State<'_, Bridge>) {
+    bridge.close(id);
+}
+
+fn tray(app: &AppHandle) -> tauri::Result<()> {
+    let status = MenuItem::with_id(app, "status", label(Phase::Starting), false, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open OwnMCP", true, None::<&str>)?;
+    let restart = MenuItem::with_id(app, "restart", "Restart engine", true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", "Quit OwnMCP", true, None::<&str>)?;
+    let menu = Menu::with_items(app, &[&status, &open, &restart, &quit])?;
+    let mut builder = TrayIconBuilder::with_id("main")
+        .tooltip("OwnMCP")
+        .menu(&menu)
+        .on_menu_event(|app, event| match event.id.as_ref() {
+            "open" => show(app),
+            "restart" => app.state::<Supervisor>().restart(),
+            "quit" => app.exit(0),
+            _ => {}
+        });
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone());
+    }
+    builder.build(app)?;
+    let _ = status.set_text(label(app.state::<Supervisor>().status().phase));
+    app.manage(status);
+    Ok(())
+}
+
+fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
+    let log = app
+        .path()
+        .app_log_dir()
+        .ok()
+        .filter(|directory| std::fs::create_dir_all(directory).is_ok())
+        .map(|directory| directory.join("engine.log"));
+    let engine = Engine {
+        program: engine_program(),
+        args: vec!["daemon".into(), "--supervised".into()],
+        envs: Vec::new(),
+        log,
+    };
+    let handle = app.clone();
+    let listener = Arc::new(move |status: &Status| {
+        if let Some(item) = handle.try_state::<MenuItem<Wry>>() {
+            let _ = item.set_text(label(status.phase));
+        }
+        if let Some(phases) = handle.try_state::<Phases>() {
+            for listener in phases.listeners().values() {
+                let _ = listener.send(phase_name(status.phase).into());
+            }
+        }
+    });
+    Supervisor::start(engine, Timing::PRODUCT, Arc::new(LoginItem(app.clone())), listener)
+}
+
+fn main() {
+    let app = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            receive(app, args.into_iter().skip(1));
+        }))
+        .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .manage(Links::starting_with(std::env::args().skip(1)))
+        .manage(Shown::default())
+        .manage(Phases::default())
+        .manage(Bridge::default())
+        .manage(Activity::default())
+        .invoke_handler(tauri::generate_handler![
+            links,
+            links_applied,
+            shown,
+            phases,
+            phases_close,
+            rpc_open,
+            rpc_send,
+            rpc_close
+        ])
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.manage(supervise(app.handle())?);
+            tray(app.handle())?;
+            let handle = app.handle().clone();
+            app.deep_link()
+                .on_open_url(move |event| receive(&handle, event.urls().into_iter().map(|url| url.to_string())));
+            if cfg!(target_os = "macos")
+                && let Some(urls) = app.deep_link().get_current()?
+            {
+                app.state::<Links>().receive(urls.iter().map(ToString::to_string));
+            }
+            app.state::<Activity>().hold(true);
+            eprintln!("started");
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+                window.app_handle().state::<Activity>().hold(true);
+            }
+        })
+        .build(tauri::generate_context!())
+        .unwrap_or_else(|error| panic!("the desktop app cannot start: {error}"));
+    app.run(|app, event| match event {
+        RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
+        RunEvent::Exit => app.state::<Supervisor>().shutdown(),
+        _ => {}
+    });
+}

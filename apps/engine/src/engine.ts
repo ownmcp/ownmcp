@@ -1,6 +1,6 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
-import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from "effect/cli";
+import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { doctor } from "./doctor.ts";
@@ -8,6 +8,7 @@ import { UsageError } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { stdio } from "./shim.ts";
+import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
 import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
@@ -45,7 +46,9 @@ const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
-      Command.make("daemon", {}, () => Effect.provide(daemon(toolbox), daemonLayer)),
+      Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
+        Effect.provide(supervised ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))) : daemon(toolbox), daemonLayer),
+      ),
       Command.make("stdio", {}, () => Effect.scoped(stdio(grace))),
       Command.make("doctor", {}, () => doctor),
     ]),

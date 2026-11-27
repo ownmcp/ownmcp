@@ -1,0 +1,41 @@
+[package]
+name = "ownmcp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+default-run = "ownmcp"
+
+[build-dependencies]
+tauri-build.workspace = true
+
+[dependencies]
+ownmcp-control.workspace = true
+ownmcp-supervisor.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { workspace = true, features = ["tray-icon"] }
+tauri-plugin-autostart.workspace = true
+tauri-plugin-deep-link.workspace = true
+tauri-plugin-single-instance.workspace = true
+tokio = { workspace = true, features = ["io-util", "net"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["time"] }
+
+[features]
+custom-protocol = ["tauri/custom-protocol"]
+
+[lints]
+workspace = true
+
+[[test]]
+name = "runtime"
+required-features = ["custom-protocol"]
