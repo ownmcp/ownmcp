@@ -62,6 +62,7 @@ const fixtureDispatcher = () => {
         if (call.tool === "boom") return Effect.die(new Error("The secret text of a defect."));
         if (call.tool === "stray") return Effect.succeed({ count: "many" });
         if (call.tool === "counted") return Effect.succeed({ count: "7" });
+        if (call.tool === "extended") return Effect.succeed({ tool: call.tool, extra: "kept" });
         return call.input !== null && typeof call.input === "object" && "value" in call.input && call.input.value === "denied"
           ? Effect.fail(denied)
           : Effect.succeed({ tool: call.tool });
@@ -409,6 +410,8 @@ describe("the results of a tool registered from the catalog", () => {
       readTool("boom"),
       readTool("stray"),
       { ...readTool("counted"), output: Schema.Struct({ count: Schema.NumberFromString }) },
+      readTool("extended"),
+      { ...readTool("defaulted"), output: Schema.Struct({ tool: Schema.String, note: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("fallback"))) }) },
     ]);
     return { fixture, connected: await fixture.open() };
   };
@@ -445,6 +448,13 @@ describe("the results of a tool registered from the catalog", () => {
   test("return a transformed field of the output in its encoded form", async () => {
     const { connected } = await results();
     expect(await connected.callTool("counted", {})).toMatchObject({ content: [{ type: "text", text: '{"count":"7"}' }], structuredContent: { count: "7" } });
+  });
+
+  test("return a value that fits the output schema as the dispatcher gave it", async () => {
+    const { connected } = await results();
+    const extended = await connected.callTool("extended", {});
+    const defaulted = await connected.callTool("defaulted", {});
+    expect([extended.structuredContent, defaulted.structuredContent]).toEqual([{ tool: "extended", extra: "kept" }, { tool: "defaulted" }]);
   });
 
   test("return a declared failure of the catalog with its code and next action", async () => {

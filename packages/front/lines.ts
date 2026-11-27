@@ -20,7 +20,7 @@ const join = (parts: readonly Uint8Array[], size: number) => {
   return joined;
 };
 
-type Unfinished = { readonly parts: readonly Uint8Array[]; readonly size: number };
+type Unfinished = { readonly parts: Uint8Array[]; readonly size: number };
 
 const isBlank = (line: Uint8Array) => line.every((byte) => byte === 0x20 || byte === 0x09 || byte === 0x0d || byte === lineFeed);
 
@@ -36,8 +36,10 @@ const take =
   ({ parts, size }: Unfinished, segment: Uint8Array): Effect.Effect<readonly [Unfinished, readonly Uint8Array[]], LineTooLong> => {
     const length = size + segment.length;
     if (length > limit) return Effect.fail(new LineTooLong({ limit }));
-    if (segment[segment.length - 1] !== lineFeed) return Effect.succeed([{ parts: [...parts, segment.slice()], size: length }, []]);
-    const line = join([...parts, segment], length);
+    const ended = segment[segment.length - 1] === lineFeed;
+    parts.push(ended ? segment : segment.slice());
+    if (!ended) return Effect.succeed([{ parts, size: length }, []]);
+    const line = join(parts, length);
     return Effect.succeed([{ parts: [], size: 0 }, isBlank(line) ? [] : [line]]);
   };
 

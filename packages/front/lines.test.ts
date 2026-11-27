@@ -65,6 +65,12 @@ describe("the inbound lines", () => {
     expect(handedOut.map((batch) => batch.map((line) => decoder.decode(line)))).toEqual([['{"n":0}\n']]);
   });
 
+  test("join a record that arrives in 200,000 chunks of one byte", async () => {
+    const pieces = Array.from(filled(200_000), (byte) => Uint8Array.of(byte));
+    const found = await Effect.runPromise(Stream.runCollect(lines(Stream.fromIterable(pieces), maxLineBytes)));
+    expect(found.map((line) => line.length)).toEqual([200_000]);
+  });
+
   test("pass a line of 10 MiB with its line feed and end at one byte more", async () => {
     expect(maxLineBytes).toBe(10 * 1024 * 1024);
     const exact = await Effect.runPromise(Stream.runCollect(lines(Stream.make(filled(maxLineBytes)))));

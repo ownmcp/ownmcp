@@ -59,9 +59,10 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
     const decode = Schema.decodeUnknownEffect(json);
     const encode = Schema.encodeEffect(json);
     const outputJson = Schema.toCodecJson(output);
+    const fits = Schema.decodeUnknownEffect(outputJson);
     const fitted = (value: Schema.Json) =>
-      Schema.decodeUnknownEffect(outputJson)(value).pipe(
-        Effect.flatMap(Schema.encodeEffect(outputJson)),
+      fits(value).pipe(
+        Effect.as(value),
         Effect.catch((issue) =>
           Effect.andThen(report(new Error(`The tool ${name} returned a value outside its output schema: ${issue.message}`)), Effect.die(new Error(`The tool ${name} returned a value outside its output schema.`))),
         ),
