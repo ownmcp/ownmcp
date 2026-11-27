@@ -1,10 +1,8 @@
 import fs from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Client as JulyClient } from "@modelcontextprotocol/client";
-import { StdioClientTransport as JulyStdio } from "@modelcontextprotocol/client/stdio";
-import { Client as SessionClient } from "@modelcontextprotocol/sdk/client/index.js";
-import { StdioClientTransport as SessionStdio } from "@modelcontextprotocol/sdk/client/stdio.js";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { build, engineEntry, executable } from "../build.ts";
 
 export type Outcome = { readonly result: "pass" | "fail" | "open"; readonly observed: string };
@@ -150,7 +148,9 @@ export const startDaemon = async (engine: string, env: Environment, cwd?: string
   return { pid: child.pid, stop: () => stopPid(child.pid) };
 };
 
-export type Listing = { readonly tools: readonly { readonly name: string; readonly annotations?: object | undefined; readonly _meta?: object | undefined }[] };
+export type Listing = {
+  readonly tools: readonly { readonly name: string; readonly annotations?: object | undefined; readonly inputSchema?: { readonly required?: readonly string[] | undefined } | undefined; readonly _meta?: object | undefined }[];
+};
 export type CallResult = { readonly [key: string]: unknown; readonly isError?: boolean | undefined; readonly structuredContent?: unknown };
 export type Message = { readonly [key: string]: unknown };
 
@@ -224,33 +224,12 @@ const clientInfo = { name: "ownmcp-e2e", version: "1.0.0" };
 
 const parameters = (launch: Launch) => ({ command: launch.command, args: ["stdio"], env: launch.env, stderr: "pipe" as const, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) });
 
-export const sessionEra: Era = {
-  name: "@modelcontextprotocol/sdk 1.32.1",
+export const july: Era = {
+  name: "@modelcontextprotocol/client 2.4.0 pinned to 2026-07-28",
   connect: async (launch) => {
-    const transport = new SessionStdio(parameters(launch));
+    const transport = new StdioClientTransport(parameters(launch));
     const wire = tapped(transport, launch);
-    const client = new SessionClient(clientInfo, { capabilities: {} });
-    await client.connect(transport);
-    return {
-      listTools: () => client.listTools(),
-      callTool: (name, input) => client.callTool({ name, arguments: input }),
-      readResource: (uri) => client.readResource({ uri }),
-      watchTools: async () => undefined,
-      arrival: wire.arrival,
-      departure: wire.departure,
-      inject: wire.inject,
-      sent: wire.sent,
-      close: () => client.close(),
-    };
-  },
-};
-
-const julyEra = (name: string, versionNegotiation: ConstructorParameters<typeof JulyClient>[1]): Era => ({
-  name,
-  connect: async (launch) => {
-    const transport = new JulyStdio(parameters(launch));
-    const wire = tapped(transport, launch);
-    const client = new JulyClient(clientInfo, versionNegotiation);
+    const client = new Client(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
     await client.connect(transport);
     return {
       listTools: () => client.listTools(),
@@ -266,10 +245,15 @@ const julyEra = (name: string, versionNegotiation: ConstructorParameters<typeof 
       close: () => client.close(),
     };
   },
-});
+};
 
-export const pinnedJulyEra = julyEra("@modelcontextprotocol/client 2.4.0 pinned to 2026-07-28", { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+const requestMeta = {
+  "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+  "io.modelcontextprotocol/clientInfo": clientInfo,
+  "io.modelcontextprotocol/clientCapabilities": {},
+};
 
-export const negotiatingJulyEra = julyEra("@modelcontextprotocol/client 2.4.0 with version negotiation", { versionNegotiation: { mode: "auto" } });
+export const requestLines = (...requests: readonly (readonly [method: string, params?: Message])[]) =>
+  requests.map(([method, params = {}], index) => `${JSON.stringify({ jsonrpc: "2.0", id: index + 1, method, params: { ...params, _meta: requestMeta } })}\n`).join("");
 
 export const names = (listing: Listing) => listing.tools.map((tool) => tool.name).sort();

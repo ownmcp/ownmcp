@@ -27,12 +27,10 @@ const largeTool = engineTool(
 
 const encoder = new TextEncoder();
 const frame = (message: object) => encoder.encode(`${JSON.stringify(message)}\n`);
-const opening = [
-  frame({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0.0" } } }),
-  frame({ jsonrpc: "2.0", method: "notifications/initialized" }),
-];
-const slowRequest = frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow", arguments: {} } });
-const largeRequest = (bytes = largeText) => frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "large", arguments: { bytes } } });
+const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
+const opening = [frame({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })];
+const slowRequest = frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow", arguments: {}, _meta } });
+const largeRequest = (bytes = largeText) => frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "large", arguments: { bytes }, _meta } });
 
 const within = <A>(promise: Promise<A>, ms = 5_000): Promise<A> => {
   let timer: ReturnType<typeof setTimeout> | undefined;

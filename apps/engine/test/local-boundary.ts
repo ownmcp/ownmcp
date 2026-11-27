@@ -8,15 +8,16 @@ import {
   type Environment,
   fail,
   isolatedEnvironment,
+  july,
   onFinish,
   open,
   type Outcome,
   pass,
   row,
+  requestLines,
   run,
   scratch,
   script,
-  sessionEra,
   startDaemon,
   stopPid,
   tracked,
@@ -30,7 +31,7 @@ await script(async () => {
   const engine = await buildEngine(work);
   const onRunner = process.env.GITHUB_ACTIONS === "true";
 
-  const initialize = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } })}\n`;
+  const discover = requestLines(["server/discover"]);
 
   const tcpListeners: { readonly [S in System]: (pid: number) => Promise<string[]> } = {
     darwin: async (pid) => (await run(["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"])).stdout.split("\n").filter((line) => line.startsWith("n")),
@@ -52,7 +53,7 @@ await script(async () => {
   const listenersOf = (pid: number) => tcpListeners[system](pid);
 
   const status = async (env: Environment, cwd: string) => {
-    const client = await within(sessionEra.connect({ command: engine, env, cwd }), 10_000, "The connection");
+    const client = await within(july.connect({ command: engine, env, cwd }), 10_000, "The connection");
     try {
       return (await client.callTool("ownmcp_status", {})).structuredContent;
     } finally {
@@ -141,7 +142,7 @@ await script(async () => {
     const directory = plantedDirectory();
     const inEmpty = await status(env, empty);
     const inPlanted = await status(env, directory);
-    const raw = await run([engine, "stdio"], { env, cwd: directory, stdin: initialize });
+    const raw = await run([engine, "stdio"], { env, cwd: directory, stdin: discover });
     await daemon.stop();
     const markerSeen = `${raw.stdout}${raw.stderr}`.includes("planted-marker");
     return verdict(
@@ -321,7 +322,7 @@ await script(async () => {
       const started = await asSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out], false);
       await until(async () => fs.existsSync(`${out}.ready`), 30_000, `The squatter's pipe (${started.stdout}${started.stderr})`);
       const listed = fs.readdirSync("\\\\.\\pipe\\").filter((name) => name.startsWith("dev.ownmcp"));
-      const shim = await run([engine, "stdio"], { env, stdin: initialize, timeoutMs: 15_000 });
+      const shim = await run([engine, "stdio"], { env, stdin: discover, timeoutMs: 15_000 });
       await until(async () => fs.existsSync(out), 15_000, "The squatter's result");
       const squatter = fs.readFileSync(out, "utf8").trim();
       const received: unknown = JSON.parse(squatter);
