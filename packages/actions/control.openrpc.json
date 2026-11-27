@@ -1,0 +1,74 @@
+{
+  "openrpc": "1.3.2",
+  "info": {
+    "title": "OwnMCP shell control",
+    "version": "1"
+  },
+  "methods": [
+    {
+      "name": "autostart.show",
+      "paramStructure": "by-name",
+      "params": [],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "description": "Returns whether the desktop app starts at login."
+    },
+    {
+      "name": "autostart.set",
+      "paramStructure": "by-name",
+      "params": [
+        {
+          "name": "enabled",
+          "schema": {
+            "type": "boolean"
+          },
+          "required": true
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "enabled"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "description": "Makes the desktop app start at login or not, and returns the setting that holds afterwards. A refusal leaves the setting unchanged.",
+      "x-effect-params-schema": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "additionalProperties": false
+      }
+    }
+  ],
+  "components": {
+    "schemas": {}
+  }
+}
