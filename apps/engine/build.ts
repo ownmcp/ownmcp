@@ -13,6 +13,14 @@ export const engineEntry = path.join(import.meta.dir, "src", "main.ts");
 
 export const engineOutfile = path.join(import.meta.dir, "dist", executable("ownmcp-engine"));
 
+export const developmentEntry = path.join(import.meta.dir, "src", "development.ts");
+
+export const developmentAllowlist = path.join(import.meta.dir, "src", "development-allowlist.ts");
+
+const developmentSources = new Set([developmentEntry, developmentAllowlist]);
+
+export const developmentOutfile = path.join(import.meta.dir, "dist", executable("ownmcp-engine-development"));
+
 type Metafile = { readonly inputs: { readonly [file: string]: { readonly imports: readonly { readonly path: string; readonly external?: boolean }[] } } };
 
 const builtins = new Set([...builtinModules, ...builtinModules.map((name) => `node:${name}`), "bun"]);
@@ -24,25 +32,57 @@ const unresolvedImports = (metafile: Metafile) =>
     input.imports.filter((entry) => entry.external === true && !isBuiltin(entry.path)).map((entry) => `${entry.path} (imported by ${file})`),
   );
 
-export const build = async (entry: string, outfile: string, flags: readonly string[] = productionFlags) => {
+const developmentModule = /(?:^|[\\/])effect[\\/]dist[\\/]devtools[\\/]/;
+
+export const developmentInputs = (metafile: Metafile, root: string) =>
+  Object.keys(metafile.inputs).filter((file) => developmentSources.has(path.resolve(root, file)) || developmentModule.test(file));
+
+const developmentMarkers = ["effect/devtools/DevToolsClient"];
+
+export const markedOutput = async (outfile: string) => {
+  const output = Buffer.from(await Bun.file(outfile).arrayBuffer());
+  return developmentMarkers.filter((marker) => output.includes(marker));
+};
+
+type Refusal = (metafile: Metafile, written: string) => Promise<string | undefined>;
+
+const listed = (reason: string, found: readonly string[]) => (found.length === 0 ? undefined : `${reason}:\n${found.join("\n")}`);
+
+const unresolved: Refusal = async (metafile) => listed("leaves these imports unresolved", unresolvedImports(metafile));
+
+const development: Refusal = async (metafile, written) =>
+  listed("holds development code", [
+    ...developmentInputs(metafile, process.cwd()).map((file) => `${file} (an input of the bundle)`),
+    ...(await markedOutput(written)).map((marker) => `${marker} (a string of the output)`),
+  ]);
+
+const writtenFile = (outfile: string) => (process.platform === "win32" && !outfile.endsWith(".exe") ? `${outfile}.exe` : outfile);
+
+const compile = async (entry: string, outfile: string, flags: readonly string[], refusals: readonly Refusal[]) => {
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-build-"));
   try {
     const metafile = path.join(work, "meta.json");
     const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, `--metafile=${metafile}`, entry, "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
     const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     if (exitCode !== 0) throw new Error(`bun build exited with ${exitCode}.\n${output}${errors}`);
-    const unresolved = unresolvedImports(await Bun.file(metafile).json());
-    if (unresolved.length === 0) return outfile;
-    await rm(outfile, { force: true });
-    throw new Error(`The bundle of ${entry} leaves these imports unresolved:\n${unresolved.join("\n")}`);
+    const meta: Metafile = await Bun.file(metafile).json();
+    const written = writtenFile(outfile);
+    const reasons = (await Promise.all(refusals.map((refusal) => refusal(meta, written)))).filter((reason) => reason !== undefined);
+    if (reasons.length === 0) return outfile;
+    await rm(written, { force: true });
+    throw new Error(reasons.map((reason) => `The bundle of ${entry} ${reason}`).join("\n"));
   } finally {
     await rm(work, { recursive: true, force: true });
   }
 };
 
+export const build = (entry: string, outfile: string, flags: readonly string[] = productionFlags) => compile(entry, outfile, flags, [unresolved, development]);
+
+export const buildDevelopment = (outfile = developmentOutfile) => compile(developmentEntry, outfile, productionFlags, [unresolved]);
+
 if (import.meta.main) {
   try {
-    console.log(await build(engineEntry, engineOutfile));
+    console.log(await (process.argv[2] === "development" ? buildDevelopment() : build(engineEntry, engineOutfile)));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

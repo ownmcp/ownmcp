@@ -49,7 +49,7 @@ const base = {
 
 type Files = Record<string, string | undefined>;
 
-const repository = async (changes: Files = {}) => {
+const repository = async (changes: Files = {}, installed: Files = {}) => {
   const root = await mkdtemp(path.join(temporary, "check-boundaries-test-"));
   roots.push(root);
   for (const [file, content] of Object.entries({ ...base, ...changes })) {
@@ -63,10 +63,21 @@ const repository = async (changes: Files = {}) => {
     if (result.exitedDueToTimeout === true) throw new Error(`${command.join(" ")} ran longer than ${processLimitMs} ms in ${root}`);
     if (result.exitCode !== 0) throw new Error(`${command.join(" ")} failed in ${root}: ${result.stderr.toString()}`);
   }
+  for (const [file, content] of Object.entries(installed)) {
+    if (content !== undefined) await Bun.write(path.join(root, file), content);
+  }
   return root;
 };
 
-const check = async (changes?: Files) => checkBoundaries(await repository(changes), { registry: closedRegistry, timeoutMs: processLimitMs });
+const check = async (changes?: Files, installed?: Files) => checkBoundaries(await repository(changes, installed), { registry: closedRegistry, timeoutMs: processLimitMs });
+
+const installedEffect: Files = {
+  "node_modules/effect/package.json": JSON.stringify({ name: "effect", version: "0.0.0", exports: { "./devtools": "./dist/devtools/index.js", "./*": "./dist/*.js" } }),
+  "node_modules/effect/dist/Effect.js": "export const succeed = (value) => value;\n",
+  "node_modules/effect/dist/devtools/index.js": 'export * as DevTools from "./DevTools.js";\n',
+  "node_modules/effect/dist/devtools/DevTools.js": "export const layer = () => undefined;\n",
+  "node_modules/effect/dist/devtools/DevToolsClient.js": "export const make = () => undefined;\n",
+};
 
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
@@ -444,6 +455,69 @@ describe("checkBoundaries", () => {
         "packages/views/test/peer.ts": 'export { Client } from "@modelcontextprotocol/client";\n',
       }),
     ).toEqual([{ kind: "sdk-import", file: "packages/views/index.ts", specifier: "@modelcontextprotocol/server" }]);
+  });
+
+  test("fails every load that reaches a module of effect/devtools outside the development entry and its allowlist, whatever its spelling", async () => {
+    expect(
+      await check(
+        {
+          "LICENSE.md": listing(["apps/engine", ...baseDirectories]),
+          "apps/engine/LICENSE": apache,
+          "apps/engine/package.json": manifest("@fixture/engine"),
+          "apps/engine/src/main.ts": 'import type { DevTools } from "effect/devtools";\nexport type Tracer = typeof DevTools;\n',
+          "apps/engine/src/relative.ts": 'export { layer } from "../../../node_modules/effect/dist/devtools/DevTools.js";\n',
+          "apps/engine/src/development.ts": 'import { DevTools } from "effect/devtools";\nexport const tracer = DevTools.layer;\n',
+          "apps/engine/src/development-allowlist.ts": 'import { make } from "effect/devtools/DevToolsClient";\nexport const client = make;\n',
+          "packages/core/index.ts": 'export { DevTools } from "effect/devtools";\n',
+          "packages/views/index.ts": 'export const view = 1;\nexport const client = await import("effect/devtools/DevToolsClient");\n',
+          "packages/views/load.ts": 'const part = "devtools";\nexport const load = () => import(`effect/${part}`);\n',
+          "packages/views/effect.ts": 'export { succeed } from "effect/Effect";\n',
+          "docs/trace.ts": 'import { DevTools } from "effect/devtools";\nexport const tracer = DevTools.layer;\n',
+        },
+        installedEffect,
+      ),
+    ).toEqual([
+      { kind: "devtools-import", file: "apps/engine/src/main.ts", specifier: "effect/devtools" },
+      { kind: "devtools-import", file: "apps/engine/src/relative.ts", specifier: "../../../node_modules/effect/dist/devtools/DevTools.js" },
+      { kind: "devtools-import", file: "docs/trace.ts", specifier: "effect/devtools" },
+      { kind: "devtools-import", file: "packages/core/index.ts", specifier: "effect/devtools" },
+      { kind: "devtools-import", file: "packages/views/index.ts", specifier: "effect/devtools/DevToolsClient" },
+      { kind: "opaque-loader", file: "packages/views/load.ts", line: 2 },
+    ]);
+  });
+
+  test("fails a module load that the check cannot read in a file of an app or of an executing package", async () => {
+    expect(
+      await check({
+        "LICENSE.md": listing(["apps/engine", ...baseDirectories]),
+        "apps/engine/LICENSE": apache,
+        "apps/engine/package.json": manifest("@fixture/engine"),
+        "apps/engine/src/main.ts": lines("const name = process.argv[2];", "export const load = (target: string) => require(target);", "export const loaded = name === undefined ? undefined : import(name);"),
+        "apps/engine/src/names.ts": lines('import { builtinModules, isBuiltin } from "node:module";', "export const builtins = { builtinModules, isBuiltin };"),
+        "packages/core/load.ts": lines('import * as nodeModule from "node:module";', "export const make = nodeModule.createRequire;"),
+      }),
+    ).toEqual([
+      { kind: "opaque-loader", file: "apps/engine/src/main.ts", line: 2 },
+      { kind: "opaque-loader", file: "apps/engine/src/main.ts", line: 3 },
+      { kind: "opaque-loader", file: "packages/core/load.ts", line: 1 },
+      { kind: "opaque-loader", file: "packages/core/load.ts", line: 2 },
+    ]);
+  });
+
+  test("fails a module load that the check cannot read in a file directly under apps or packages", async () => {
+    expect(
+      await check({
+        "LICENSE.md": listing(["apps/engine", ...baseDirectories]),
+        "apps/engine/LICENSE": apache,
+        "apps/engine/package.json": manifest("@fixture/engine"),
+        "apps/engine/src/main.ts": lines('import { load } from "../../loader.ts";', 'export const loaded = load("effect");'),
+        "apps/loader.ts": lines("export const load = (name: string) => import(name);"),
+        "packages/loader.ts": lines("export const load = (name: string) => require(name);"),
+      }),
+    ).toEqual([
+      { kind: "opaque-loader", file: "apps/loader.ts", line: 1 },
+      { kind: "opaque-loader", file: "packages/loader.ts", line: 1 },
+    ]);
   });
 
   test("fails an author-facing top-level directory that imports an app", async () => {

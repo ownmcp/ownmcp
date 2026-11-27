@@ -44,3 +44,4 @@ jobs:
       - run: bun run e2e:skeleton
       - run: bun run e2e:front
       - run: bun run e2e:local-boundary
+      - run: bun run e2e:development

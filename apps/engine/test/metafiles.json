@@ -1,0 +1,154 @@
+{
+  "release": {
+    "inputs": {
+      "apps/engine/src/main.ts": {
+        "imports": [
+          {
+            "path": "apps/engine/src/engine.ts",
+            "kind": "import-statement",
+            "original": "./engine.ts"
+          },
+          {
+            "path": "apps/engine/src/product.ts",
+            "kind": "import-statement",
+            "original": "./product.ts"
+          }
+        ]
+      },
+      "apps/engine/src/engine.ts": {
+        "imports": [
+          {
+            "path": "apps/engine/src/session.ts",
+            "kind": "import-statement",
+            "original": "./session.ts"
+          }
+        ]
+      },
+      "apps/engine/src/product.ts": {
+        "imports": []
+      },
+      "apps/engine/src/session.ts": {
+        "imports": []
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Layer.js": {
+        "imports": []
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Effect.js": {
+        "imports": []
+      }
+    }
+  },
+  "planted": {
+    "inputs": {
+      "apps/engine/src/planted.ts": {
+        "imports": [
+          {
+            "path": "apps/engine/src/development.ts",
+            "kind": "import-statement",
+            "original": "./development.ts"
+          }
+        ]
+      },
+      "apps/engine/src/development.ts": {
+        "imports": [
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/index.js",
+            "kind": "import-statement",
+            "original": "effect/devtools"
+          },
+          {
+            "path": "apps/engine/src/engine.ts",
+            "kind": "import-statement",
+            "original": "./engine.ts"
+          },
+          {
+            "path": "apps/engine/src/product.ts",
+            "kind": "import-statement",
+            "original": "./product.ts"
+          },
+          {
+            "path": "apps/engine/src/session.ts",
+            "kind": "import-statement",
+            "original": "./session.ts"
+          }
+        ]
+      },
+      "apps/engine/src/engine.ts": {
+        "imports": [
+          {
+            "path": "apps/engine/src/session.ts",
+            "kind": "import-statement",
+            "original": "./session.ts"
+          }
+        ]
+      },
+      "apps/engine/src/product.ts": {
+        "imports": []
+      },
+      "apps/engine/src/session.ts": {
+        "imports": []
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Layer.js": {
+        "imports": []
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Effect.js": {
+        "imports": []
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/index.js": {
+        "imports": [
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevTools.js",
+            "kind": "import-statement",
+            "original": "./DevTools.js"
+          },
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsClient.js",
+            "kind": "import-statement",
+            "original": "./DevToolsClient.js"
+          },
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsSchema.js",
+            "kind": "import-statement",
+            "original": "./DevToolsSchema.js"
+          }
+        ]
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevTools.js": {
+        "imports": [
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Layer.js",
+            "kind": "import-statement",
+            "original": "../Layer.js"
+          },
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsClient.js",
+            "kind": "import-statement",
+            "original": "./DevToolsClient.js"
+          }
+        ]
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsClient.js": {
+        "imports": [
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Effect.js",
+            "kind": "import-statement",
+            "original": "../Effect.js"
+          },
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/Layer.js",
+            "kind": "import-statement",
+            "original": "../Layer.js"
+          },
+          {
+            "path": "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsSchema.js",
+            "kind": "import-statement",
+            "original": "./DevToolsSchema.js"
+          }
+        ]
+      },
+      "node_modules/.bun/effect@4.1.5/node_modules/effect/dist/devtools/DevToolsSchema.js": {
+        "imports": []
+      }
+    }
+  }
+}
