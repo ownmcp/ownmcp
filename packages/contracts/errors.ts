@@ -59,7 +59,9 @@ const checkOutcome = (): NextAction => ({ kind: "check_outcome" });
 const askTheUser = (): NextAction => ({ kind: "ask_the_user" });
 const waitUntil = (until: DateTime.Utc): NextAction => ({ kind: "wait_until", until });
 
-export const catalog: { readonly [C in ErrorClass]: Entry<C> } = {
+type Entries = { readonly [C in ErrorClass]: Entry<C> };
+
+export const catalog = {
   SignedOut: { code: "signed_out", summary: "The account is signed out at the device.", next: signInAgain },
   InputInvalid: { code: "input_invalid", summary: "The input is invalid.", detail: (error) => error.message, next: correctInput },
   RateLimited: { code: "rate_limited", summary: "The call reached a limit of its action class.", next: (error) => waitUntil(error.until) },
@@ -88,9 +90,11 @@ export const catalog: { readonly [C in ErrorClass]: Entry<C> } = {
   CapabilityNotGranted: { code: "capability_not_granted", summary: "The operation is outside the declared request set.", next: correctInput },
   CursorExpired: { code: "cursor_expired", summary: "The cursor expired.", next: correctInput },
   ProviderOrderViolation: { code: "provider_order_violation", summary: "The provider returned rows out of order.", next: repairIntegration },
-};
+} as const satisfies Entries;
 
-const entryOf = <C extends ErrorClass>(error: Member<C>): Entry<C> => catalog[error._tag];
+const entries: Entries = catalog;
+
+const entryOf = <C extends ErrorClass>(error: Member<C>): Entry<C> => entries[error._tag];
 
 const explain = <C extends ErrorClass>(error: Member<C>) => {
   const entry = entryOf(error);
