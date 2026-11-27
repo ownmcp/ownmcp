@@ -110,13 +110,17 @@ const instructionOf = <K extends NextAction["kind"]>(action: Extract<NextAction,
 
 export type ToolResultError = Exclude<CatalogError, { readonly _tag: "DesktopAppNotRunning" }>;
 
+export const errorMeta = "ownmcp/error";
+
 export type ToolResult = {
   readonly isError: true;
   readonly content: readonly [{ readonly type: "text"; readonly text: string }];
-  readonly structuredContent: {
-    readonly class: ToolResultError["_tag"];
-    readonly code: string;
-    readonly nextAction: typeof NextAction.Encoded;
+  readonly _meta: {
+    readonly [errorMeta]: {
+      readonly class: ToolResultError["_tag"];
+      readonly code: string;
+      readonly nextAction: typeof NextAction.Encoded;
+    };
   };
 };
 
@@ -127,6 +131,6 @@ export const toToolResult = (error: ToolResultError): ToolResult => {
   return {
     isError: true,
     content: [{ type: "text", text: `${error._tag} (${code}): ${[...sentences, instructionOf(nextAction)].join(" ")}` }],
-    structuredContent: { class: error._tag, code, nextAction: encodeNextAction(nextAction) },
+    _meta: { [errorMeta]: { class: error._tag, code, nextAction: encodeNextAction(nextAction) } },
   };
 };
