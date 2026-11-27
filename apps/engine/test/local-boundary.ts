@@ -13,6 +13,7 @@ import {
   open,
   type Outcome,
   pass,
+  removeOnceReleased,
   row,
   requestLines,
   run,
@@ -165,10 +166,14 @@ await script(async () => {
   const secondUser = "ownmcpe2e";
 
   const sharedDirectory = () => {
-    const directory = process.platform === "win32" ? path.join(process.env.PUBLIC ?? "C:\\Users\\Public", `ownmcp-e2e-${process.pid}`) : scratch("shared");
+    if (process.platform !== "win32") {
+      const directory = scratch("shared");
+      fs.chmodSync(directory, 0o755);
+      return directory;
+    }
+    const directory = path.join(process.env.PUBLIC ?? "C:\\Users\\Public", `ownmcp-e2e-${process.pid}`);
     fs.mkdirSync(directory, { recursive: true });
-    if (process.platform !== "win32") fs.chmodSync(directory, 0o755);
-    onFinish(async () => fs.rmSync(directory, { recursive: true, force: true }));
+    onFinish(() => removeOnceReleased(directory));
     return directory;
   };
 

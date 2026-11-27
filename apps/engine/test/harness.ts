@@ -58,12 +58,30 @@ export const within = <A>(promise: Promise<A>, ms: number, what: string): Promis
   return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 };
 
+const heldCodes = new Set(["EBUSY", "EPERM"]);
+
+const isHeld = (error: unknown) => process.platform === "win32" && error instanceof Error && "code" in error && heldCodes.has(String(error.code));
+
+export const removeOnceReleased = async (directory: string, releaseMs = 10_000) => {
+  const deadline = performance.now() + releaseMs;
+  for (;;) {
+    try {
+      fs.rmSync(directory, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (!isHeld(error)) throw error;
+      await Bun.sleep(Math.min(20, Math.max(0, deadline - performance.now())));
+      if (performance.now() >= deadline) throw error;
+    }
+  }
+};
+
 export const scratch = (label: string) => {
   const root = process.platform === "win32" ? tmpdir() : "/tmp";
   const directory = fs.mkdtempSync(path.join(root, `ownmcp-${label}-`));
   onFinish(async () => {
     try {
-      fs.rmSync(directory, { recursive: true, force: true, maxRetries: 100, retryDelay: 100 });
+      await removeOnceReleased(directory);
     } catch (error) {
       throw new Error(`${described(error)}, processes whose executable lies there: ${await holders(directory)}`);
     }
