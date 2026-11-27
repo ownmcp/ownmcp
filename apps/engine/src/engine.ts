@@ -41,10 +41,10 @@ const versionFlag = GlobalFlag.Action({
 
 const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
-const modes = (toolbox: Effect.Effect<Toolbox>, grace: number) =>
+const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
-      Command.make("daemon", {}, () => daemon(toolbox)),
+      Command.make("daemon", {}, () => Effect.provide(daemon(toolbox), daemonLayer)),
       Command.make("stdio", {}, () => Effect.scoped(stdio(grace))),
       Command.make("doctor", {}, () => doctor),
     ]),
@@ -69,14 +69,14 @@ const engineLayer = (grace: number) =>
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
   ).pipe(Layer.provideMerge(stderrLogger));
 
-const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace = writeGrace) =>
-  Command.runWith(modes(toolbox, grace), { version })(args).pipe(
+const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>) =>
+  Command.runWith(modes(toolbox, grace, daemonLayer), { version })(args).pipe(
     Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
     Effect.tapCause(reported),
     Effect.provide(engineLayer(grace)),
   );
 
-export const runEngine = async (toolbox: Effect.Effect<Toolbox>, grace = writeGrace) => {
-  const exit = await Effect.runPromiseExit(engine(toolbox, process.argv.slice(2), grace));
+export const runEngine = async (toolbox: Effect.Effect<Toolbox>, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty) => {
+  const exit = await Effect.runPromiseExit(engine(toolbox, process.argv.slice(2), grace, daemonLayer));
   Runtime.defaultTeardown(exit, (code) => process.exit(code));
 };

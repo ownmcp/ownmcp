@@ -1,5 +1,4 @@
 import { runEngine } from "./engine.ts";
-import { statusTool } from "./status.ts";
-import { makeToolbox } from "./tools.ts";
+import { productToolbox } from "./product.ts";
 
-await runEngine(makeToolbox({ tools: [statusTool], resources: [] }));
+await runEngine(productToolbox);

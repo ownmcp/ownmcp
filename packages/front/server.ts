@@ -28,7 +28,7 @@ export type Connection = {
   readonly ended: Effect.Effect<void>;
 };
 
-const protocols = [McpProtocol.v2026_07_28] as const;
+export const protocols = [McpProtocol.v2026_07_28] as const;
 
 export const maxOpenRequests = 100;
 

@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,6 +28,10 @@ const moduleModules = new Set(["node:module", "module"]);
 const sourceFile = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 const testFile = /\.test\.(?:[cm]?[jt]s|[jt]sx)$/;
 const sdkScope = "@modelcontextprotocol/";
+const developmentTracer = "effect/devtools";
+const developmentSources = new Set(["apps/engine/src/development.ts", "apps/engine/src/development-allowlist.ts"]);
+const builtinNames = new Set(["builtinModules", "isBuiltin"]);
+const unreadLoads: readonly { readonly file: string; readonly reason: string }[] = [];
 const listingRow = /^\| `([^`]+)\/` \| (\S+) \|$/;
 const defaultCompilerOptions: ts.CompilerOptions = { module: ts.ModuleKind.Preserve, moduleResolution: ts.ModuleResolutionKind.Bundler };
 
@@ -41,6 +45,7 @@ type Violation =
   | { readonly kind: "executing-import"; readonly file: string; readonly specifier: string; readonly target: string }
   | { readonly kind: "opaque-loader"; readonly file: string; readonly line: number }
   | { readonly kind: "sdk-import"; readonly file: string; readonly specifier: string }
+  | { readonly kind: "devtools-import"; readonly file: string; readonly specifier: string }
   | { readonly kind: "install-failed"; readonly unit: string; readonly output: string };
 
 type Manifest = {
@@ -55,6 +60,27 @@ type Options = { readonly registry?: string; readonly timeoutMs?: number };
 const isExecuting = (unit: string) => unit.startsWith("apps/") || executingPackages.has(unit);
 
 const isPackageUnit = (unit: string) => unit.includes("/");
+
+const owningPackage = (directory: string): { readonly root: string; readonly name: string | undefined } | undefined => {
+  const manifest = path.join(directory, "package.json");
+  if (existsSync(manifest)) return { root: directory, name: parseManifest(readFileSync(manifest, "utf8")).name };
+  const parent = path.dirname(directory);
+  return parent === directory ? undefined : owningPackage(parent);
+};
+
+const resolvedFile = (specifier: string, from: string) => {
+  try {
+    return realpathSync(Bun.resolveSync(specifier, path.dirname(from)));
+  } catch {
+    return undefined;
+  }
+};
+
+const loadsDevelopmentTracer = (specifier: string, from: string) => {
+  const target = resolvedFile(specifier, from);
+  const owner = target === undefined ? undefined : owningPackage(path.dirname(target));
+  return target !== undefined && owner?.name === "effect" && path.relative(owner.root, target).split(path.sep).includes("devtools");
+};
 
 const isTestFile = (file: string) => testFile.test(file) || file.split("/").slice(0, -1).includes("test");
 
@@ -174,6 +200,14 @@ const loadsModuleModule = (node: ts.Node) => {
   return target !== undefined && moduleModules.has(target) && !isTypeOnlyLoad(node);
 };
 
+const importsBuiltinNamesOnly = (node: ts.Node) =>
+  ts.isImportDeclaration(node) &&
+  node.importClause !== undefined &&
+  node.importClause.name === undefined &&
+  node.importClause.namedBindings !== undefined &&
+  ts.isNamedImports(node.importClause.namedBindings) &&
+  node.importClause.namedBindings.elements.every((element) => builtinNames.has((element.propertyName ?? element.name).text));
+
 const namesRequire = (node: ts.Node) => {
   if (!ts.isIdentifier(node)) {
     return (ts.isElementAccessExpression(node) && hasKey(node.argumentExpression, "require")) || (ts.isBindingElement(node) && hasKey(node.propertyName, "require"));
@@ -206,9 +240,11 @@ const scanLoads = (file: string, source: string) => {
         loadsModuleModule(node) ||
         acquiresCreateRequire(node)),
   );
+  const lines = (found: readonly ts.Node[]) => [...new Set(found.map((node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1))];
   return {
     specifiers: nodes.flatMap((node) => literalTarget(node) ?? []),
-    opaqueLines: [...new Set(opaque.map((node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1))],
+    opaqueLines: lines(opaque),
+    unreadLines: lines(opaque.filter((node) => !importsBuiltinNamesOnly(node))),
   };
 };
 
@@ -339,9 +375,19 @@ export const checkBoundaries = async (repository: string, options: Options = {})
       else if (!specifier.startsWith("#")) flag(unit, file, specifier, unitsByName.get(packageName(specifier)));
     }
   }
-  for (const file of files.filter((entry) => sourceFile.test(entry) && !isTestFile(entry))) {
-    const { specifiers } = scanLoads(file, await Bun.file(path.join(root, file)).text());
-    for (const specifier of specifiers) if (specifier.startsWith(sdkScope)) violations.push({ kind: "sdk-import", file, specifier });
+  const readsEveryLoad = (file: string) => {
+    const unit = unitOf(path.posix.dirname(file));
+    const authored = unit !== undefined && authorFacing.has(unit);
+    return (file.startsWith("apps/") || file.startsWith("packages/")) && !authored && !unreadLoads.some((entry) => entry.file === file);
+  };
+  for (const file of files.filter((entry) => sourceFile.test(entry))) {
+    const absolute = path.join(root, file);
+    const { specifiers, unreadLines } = scanLoads(file, await Bun.file(absolute).text());
+    for (const specifier of specifiers) {
+      if (specifier.startsWith(sdkScope) && !isTestFile(file)) violations.push({ kind: "sdk-import", file, specifier });
+      if (!developmentSources.has(file) && loadsDevelopmentTracer(specifier, absolute)) violations.push({ kind: "devtools-import", file, specifier });
+    }
+    if (readsEveryLoad(file)) for (const line of unreadLines) violations.push({ kind: "opaque-loader", file, line });
   }
   for (const [file, manifest] of manifests) {
     const unit = unitOf(path.posix.dirname(file));
@@ -385,6 +431,8 @@ const describeViolation = (violation: Violation): string => {
       return `${violation.file}:${violation.line}: the check cannot read this module load. Load code through import with a literal path, name no binding or property access require, and do not load node:module.`;
     case "sdk-import":
       return `${violation.file}: "${violation.specifier}" imports the MCP SDK outside a test file. The product serves MCP through effect/ai, and the SDK's client is a test peer.`;
+    case "devtools-import":
+      return `${violation.file}: "${violation.specifier}" loads a module of ${developmentTracer}. Only ${[...developmentSources].join(" and ")} load it, so no release or browser bundle holds it.`;
     case "install-failed":
       return `${violation.unit}: the packed package fails to install in an empty project\n${violation.output}`;
   }
