@@ -1,12 +1,12 @@
-import { Schema } from "effect";
+import { CatalogError } from "@ownmcp/contracts/errors";
+import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
 
-export type Declaration = {
-  readonly effect: EffectClass;
-  readonly input: Schema.Codec<unknown, unknown>;
-  readonly output: Schema.Codec<unknown, unknown>;
-};
+export const ActionEffect = Context.Reference<EffectClass>("ownmcp/actions/ActionEffect", { defaultValue: () => "write" });
+
+export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
 
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
 
@@ -18,44 +18,96 @@ export type ActionNameForm<Name extends string> = Name extends "schema"
       : Name
     : never;
 
-const declare = <const Declarations extends Record<string, Declaration>>(
-  declarations: Declarations & { readonly [Name in keyof Declarations]: Name extends ActionNameForm<Name & string> ? Declaration : never },
-) => declarations;
+export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top> = {
+  readonly description: string;
+  readonly effect: EffectClass;
+  readonly payload: Payload;
+  readonly success: Success;
+  readonly error: Error;
+};
+
+const strict = { onExcessProperty: "error" } as const;
+
+export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
+  name: Name & ActionNameForm<Name>,
+  { description, effect, payload, success, error }: ActionOptions<Payload, Success, Error>,
+) =>
+  Rpc.make(name, { payload, success, error })
+    .annotate(OpenRpc.Description, description)
+    .annotate(ActionEffect, effect)
+    .annotate(CommandPath, name.split(" "))
+    .annotate(Rpc.ParseOptions, strict);
+
+export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations, CommandPath).join("_").replaceAll("-", "_")}`;
+
+export const effectOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionEffect);
+
+const prefixes = (path: readonly string[], other: readonly string[]) => path.length < other.length && path.every((word, index) => other[index] === word);
+
+export class ActionCollision extends Schema.TaggedError<ActionCollision>()("ActionCollision", { reason: Schema.String }) {}
+
+export const collisionsOf = (rpcs: readonly Rpc.Any[]): readonly ActionCollision[] => {
+  const names = rpcs.map((rpc) => rpc._tag);
+  const mcpNames = rpcs.map(mcpNameOf);
+  const paths = rpcs.map((rpc) => Context.get(rpc.annotations, CommandPath));
+  return [
+    ...names.filter((name, index) => names.indexOf(name) !== index).map((name) => new ActionCollision({ reason: `two actions are named ${name}` })),
+    ...mcpNames.filter((name, index) => mcpNames.indexOf(name) !== index).map((name) => new ActionCollision({ reason: `two actions share the MCP name ${name}` })),
+    ...paths.flatMap((path) => paths.filter((other) => prefixes(path, other)).map((other) => new ActionCollision({ reason: `the command ${path.join(" ")} is a prefix of ${other.join(" ")}` }))),
+  ];
+};
+
+export class RunningWrites extends Context.Service<RunningWrites, Ref.Ref<number>>()("ownmcp/actions/RunningWrites") {}
+
+export const layerRunningWrites = Layer.effect(RunningWrites)(Ref.make(0));
+
+export const wholeWrite = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
+  Effect.gen(function* () {
+    const running = yield* RunningWrites;
+    return <A, E, R>(request: Effect.Effect<A, E, R>, { tag }: { readonly tag: string }) => {
+      const rpc = rpcs.requests.get(tag);
+      if (rpc === undefined || effectOf(rpc) === "read") return request;
+      return Effect.uninterruptible(Effect.ensuring(Effect.andThen(Ref.update(running, (count) => count + 1), request), Ref.update(running, (count) => count - 1)));
+    };
+  });
+
+export const group = <const Rpcs extends readonly Rpc.Any[]>(...rpcs: Rpcs) => {
+  const [collision] = collisionsOf(rpcs);
+  if (collision !== undefined) throw collision;
+  return RpcGroup.make(...rpcs);
+};
 
 const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 
 const Settings = Schema.Struct({ autostart: Schema.Boolean });
 
-export const registry = declare({
-  schema: {
-    effect: "read",
-    input: Schema.Struct({ action: Schema.optionalKey(Schema.String) }),
-    output: Schema.Union([
-      Schema.Struct({ names: Schema.Array(Schema.String) }),
-      Schema.Struct({ name: Schema.String, effect: Schema.Literals(["read", "write"]), input: JsonSchemaDocument, output: JsonSchemaDocument }),
-    ]),
-  },
-  "status show": {
-    effect: "read",
-    input: Schema.Struct({}),
-    output: Schema.Struct({ version: Schema.String }),
-  },
-  "settings show": {
-    effect: "read",
-    input: Schema.Struct({}),
-    output: Settings,
-  },
-  "settings set": {
-    effect: "write",
-    input: Settings,
-    output: Settings,
-  },
+export const schema = action("schema", {
+  description: "Lists the names of the actions, or describes one action with its effect class and its input and output schemas.",
+  effect: "read",
+  payload: Schema.Struct({ action: Schema.optionalKey(Schema.String) }),
+  success: Schema.Union([
+    Schema.Struct({ names: Schema.Array(Schema.String) }),
+    Schema.Struct({ name: Schema.String, effect: Schema.Literals(["read", "write"]), input: JsonSchemaDocument, output: JsonSchemaDocument }),
+  ]),
+  error: CatalogError,
 });
 
-export type Registry = typeof registry;
+export const statusShow = action("status show", { description: "Returns the version of the engine.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({ version: Schema.String }), error: CatalogError });
 
-export type ActionName = keyof Registry;
+export const settingsShow = action("settings show", { description: "Returns the settings of the desktop app.", effect: "read", payload: Schema.Struct({}), success: Settings, error: CatalogError });
 
-export type Input<A extends ActionName> = Registry[A]["input"]["Type"];
+export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", payload: Settings, success: Settings, error: CatalogError });
 
-export type Output<A extends ActionName> = Registry[A]["output"]["Type"];
+export const actions = group(schema, statusShow, settingsShow, settingsSet);
+
+export type Actions = RpcGroup.Rpcs<typeof actions>;
+
+export type ActionName = Actions["_tag"];
+
+export type ActionServices = Rpc.ToHandler<Actions> | RunningWrites;
+
+type Declaration<A extends ActionName> = Extract<Actions, { readonly _tag: A }>;
+
+export type Input<A extends ActionName> = Rpc.Payload<Declaration<A>>;
+
+export type Output<A extends ActionName> = Rpc.Success<Declaration<A>>;

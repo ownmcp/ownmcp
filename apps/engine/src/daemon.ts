@@ -1,6 +1,9 @@
+import { type ActionServices, RunningWrites } from "@ownmcp/actions/registry";
 import { type Front, openConnection } from "@ownmcp/front/server";
-import { Deferred, Effect, Exit, FiberSet, Scope } from "effect";
+import { readPreface } from "@ownmcp/protocol/interface";
+import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Ref, Scope } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { serveRpc } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
 import { Transport } from "./transport.ts";
@@ -30,24 +33,44 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
       const front: Front = { identity: { name: "ownmcp", version }, catalog, dispatcher, onError: report };
       const stopping = yield* Deferred.make<void>();
 
+      const serveMcp = (duplex: Duplex) =>
+        Effect.gen(function* () {
+          const session = yield* sessions.open(duplex);
+          yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
+          yield* Effect.scoped(Effect.onInterrupt(Effect.flatMap(openConnection(front, session.streams), (connection) => connection.ended), () => session.forceEnd));
+        });
+
+      const serveRpcUntilStop = (duplex: Duplex) =>
+        Effect.gen(function* () {
+          const rpc = yield* Effect.forkDetach(serveRpc(duplex));
+          yield* Effect.ensuring(
+            Effect.raceFirst(Fiber.await(rpc), Effect.andThen(Deferred.await(stopping), Fiber.interrupt(rpc))),
+            Effect.andThen(Effect.forkDetach(Fiber.interrupt(rpc)), Effect.sync(duplex.destroy)),
+          );
+        });
+
       const serve = (duplex: Duplex) =>
         Effect.scoped(
           Effect.gen(function* () {
             if (yield* Deferred.isDone(stopping)) return duplex.destroy();
-            const session = yield* sessions.open(duplex);
-            yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
-            yield* Effect.scoped(Effect.onInterrupt(Effect.flatMap(openConnection(front, session.streams), (connection) => connection.ended), () => session.forceEnd));
+            const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
+            if (Option.isNone(routed)) return duplex.destroy();
+            const { route, readable } = routed.value;
+            if (route === "mcp") return yield* serveMcp({ ...duplex, readable });
+            yield* serveRpcUntilStop({ ...duplex, readable });
           }),
         );
 
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
-      const run = yield* FiberSet.runtime(admitted)();
+      const run = yield* FiberSet.runtime(admitted)<ActionServices>();
       yield* Scope.provide(transport.listen(where, (duplex) => void run(serve(duplex)), report), listening);
       yield* Effect.logInfo(`listening on ${where.path}`);
       yield* Effect.logInfo(`stopping on ${yield* terminated}`);
       yield* Scope.close(listening, Exit.void);
       yield* Deferred.succeed(stopping, undefined);
       yield* Effect.timeoutOption(FiberSet.awaitEmpty(admitted), shutdownGrace);
+      const abandoned = yield* Ref.get(yield* RunningWrites);
+      if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
     }),
   );

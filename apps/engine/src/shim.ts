@@ -1,3 +1,4 @@
+import { preface } from "@ownmcp/protocol/interface";
 import { Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
@@ -32,6 +33,7 @@ const stdout = (): Write => {
 };
 
 const forwardInput = async (duplex: Duplex) => {
+  await duplex.write(preface("mcp"));
   for await (const chunk of process.stdin) await duplex.write(chunk);
   await duplex.write(Uint8Array.of(endMarker));
 };

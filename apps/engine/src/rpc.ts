@@ -1,0 +1,72 @@
+import { connect } from "@ownmcp/actions/client";
+import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { preface } from "@ownmcp/protocol/interface";
+import { Deferred, Effect, Layer } from "effect";
+import { RpcSerialization, RpcServer } from "effect/rpc";
+import { NetAddress } from "effect/net";
+import { Socket, SocketServer } from "effect/socket";
+import type { Endpoint } from "./endpoint.ts";
+import type { Duplex } from "./session.ts";
+import { dial } from "./transport.ts";
+
+const streamsOf = (duplex: Duplex) => ({
+  readable: duplex.readable,
+  writable: new WritableStream<Uint8Array>({ write: (chunk) => duplex.write(chunk), close: duplex.destroy, abort: duplex.destroy }),
+});
+
+const closed = new Socket.SocketError({ reason: new Socket.SocketCloseError({ code: 1000 }) });
+
+const written = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketWriteError({ cause }) });
+
+const acceptedSocket = (duplex: Duplex): Socket.Socket => {
+  let ended = false;
+  const end = Effect.sync(() => {
+    ended = true;
+    duplex.destroy();
+  });
+  const send = (chunk: Uint8Array | string) =>
+    ended ? Effect.fail(closed) : Effect.tryPromise({ try: () => duplex.write(typeof chunk === "string" ? new TextEncoder().encode(chunk) : chunk), catch: written });
+  return Socket.make({
+    reader: Effect.gen(function* () {
+      const reader = duplex.readable.getReader();
+      yield* Effect.addFinalizer(() => Effect.andThen(end, Effect.promise(() => reader.cancel().catch(() => undefined))));
+      const read = Effect.tryPromise({ try: () => reader.read(), catch: () => closed });
+      return {
+        pull: Effect.flatMap(read, (next) => (next.done ? Effect.andThen(end, Effect.fail(closed)) : Effect.succeed([next.value] as const))),
+        upgrade: () => Effect.fail(closed),
+      };
+    }),
+    writer: Effect.acquireRelease(
+      Effect.succeed({
+        write: (chunk: Uint8Array | string | Socket.CloseEvent) => (Socket.isCloseEvent(chunk) ? end : send(chunk)),
+        writeAll: (chunks: readonly [Uint8Array | string, ...(Uint8Array | string)[]]) => Effect.forEach(chunks, send, { discard: true }),
+      }),
+      () => end,
+    ),
+  });
+};
+
+export const serveRpc = (duplex: Duplex) =>
+  Effect.gen(function* () {
+    const socket = acceptedSocket(duplex);
+    const ended = yield* Deferred.make<void>();
+    const server = Layer.succeed(SocketServer.SocketServer)({
+      address: NetAddress.unixPathAddress("ownmcp-engine"),
+      run: (handle) => Effect.andThen(Effect.ensuring(Effect.orDie(handle(socket)), Deferred.succeed(ended, undefined)), Effect.never),
+    });
+    const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(actions), (onRequest) => Effect.forkScoped(RpcServer.make(actions, { onRequest }))));
+    yield* Layer.build(serving.pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide([server, RpcSerialization.layerNdjson])));
+    yield* Deferred.await(ended);
+  }).pipe(Effect.scoped);
+
+const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
+
+export const connectRpc = (target: Endpoint) =>
+  Effect.gen(function* () {
+    const connection = Effect.acquireRelease(dial(target), (duplex) => Effect.sync(duplex.destroy)).pipe(
+      Effect.mapError(opened),
+      Effect.tap((duplex) => Effect.tryPromise({ try: () => duplex.write(preface("rpc")), catch: opened })),
+      Effect.map(streamsOf),
+    );
+    return yield* connect(yield* Socket.fromTransformStream(connection));
+  });

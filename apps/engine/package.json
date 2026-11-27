@@ -10,6 +10,7 @@
     "@ownmcp/contracts": "workspace:*",
     "@ownmcp/core": "workspace:*",
     "@ownmcp/front": "workspace:*",
+    "@ownmcp/protocol": "workspace:*",
     "effect": "4.1.5"
   },
   "devDependencies": {

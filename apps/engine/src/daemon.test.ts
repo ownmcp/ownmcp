@@ -2,7 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { preface } from "@ownmcp/protocol/interface";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
+import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
@@ -56,7 +58,9 @@ const testEndpoint = async (): Promise<Endpoint> => {
 const connected = async (target: Endpoint): Promise<Duplex> => {
   for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(20)) {
     const duplex = await Effect.runPromise(connect(target));
-    if (duplex !== "absent") return duplex;
+    if (duplex === "absent") continue;
+    await duplex.write(preface("mcp"));
+    return duplex;
   }
   throw new Error(`No engine answered on ${target.path}.`);
 };
@@ -64,7 +68,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async () => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.merge(Transport.layer, SessionTransport.native(grace)))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -161,14 +165,14 @@ describe("a connection to the daemon", () => {
   test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${grace / 3} ms after the buffered bytes`, async () => {
     const { target } = await running();
     await connected(target).then((probe) => probe.destroy());
-    const { ended, text } = await within(readPaced(target, Buffer.concat([...opening, largeRequest(pacedText), endOfInput])), 20_000);
+    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp"), ...opening, largeRequest(pacedText), endOfInput])), 20_000);
     expect({ ended, length: largeAnswerLength(text) }).toEqual({ ended: true, length: pacedText });
    }, 20_000);
 
   test("cuts a client that stops taking the output in the middle of a response", async () => {
     const { target } = await running();
     await connected(target).then((probe) => probe.destroy());
-    const { ended, text } = await within(readPaced(target, Buffer.concat([...opening, largeRequest(pacedText), endOfInput]), 2), 20_000);
+    const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp"), ...opening, largeRequest(pacedText), endOfInput]), 2), 20_000);
     expect({ ended, whole: largeAnswerLength(text) === pacedText }).toEqual({ ended: false, whole: false });
    }, 20_000);
 

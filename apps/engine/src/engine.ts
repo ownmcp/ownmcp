@@ -1,6 +1,7 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { CliConfig, CliError, CliOutput, Command, GlobalFlag } from "effect/cli";
+import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { doctor } from "./doctor.ts";
 import { UsageError } from "./errors.ts";
@@ -67,6 +68,7 @@ const engineLayer = (grace: number) =>
     Transport.layer,
     SessionTransport.native(grace),
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
+    layerActions,
   ).pipe(Layer.provideMerge(stderrLogger));
 
 const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>) =>

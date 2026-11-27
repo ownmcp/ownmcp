@@ -1,0 +1,50 @@
+import { describe, expect, test } from "bun:test";
+import { CatalogError } from "@ownmcp/contracts/errors";
+import { Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
+import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
+import { action, group, layerRunningWrites, wholeWrite } from "./registry.ts";
+
+const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
+
+const inProcess = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
+  Effect.gen(function* () {
+    const onRequest = yield* wholeWrite(rpcs);
+    const { client, write } = yield* RpcClient.makeNoSerialization(rpcs, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
+    const server = yield* RpcServer.makeNoSerialization(rpcs, { onFromServer: write });
+    return client;
+  });
+
+const pairs = group(
+  action("pair set", { description: "Writes both numbers of the pair, one after the other.", effect: "write", payload: Pair, success: Pair, error: CatalogError }),
+  action("pair show", { description: "Returns the pair.", effect: "read", payload: Schema.Struct({}), success: Pair, error: CatalogError }),
+);
+
+describe("a write whose caller stopped", () => {
+  test("is applied whole by a handler that writes in two steps, and the next read finds both numbers", async () => {
+    const seen = await Effect.gen(function* () {
+      const pair = yield* Ref.make({ first: 0, second: 0 });
+      const halfway = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const finished = yield* Deferred.make<void>();
+      const handlers = pairs.toLayer({
+        "pair set": ({ first, second }) =>
+          Ref.update(pair, (held) => ({ ...held, first })).pipe(
+            Effect.andThen(Deferred.succeed(halfway, undefined)),
+            Effect.andThen(Deferred.await(gate)),
+            Effect.andThen(Ref.updateAndGet(pair, (held) => ({ ...held, second }))),
+            Effect.onExit(() => Deferred.succeed(finished, undefined)),
+          ),
+        "pair show": () => Ref.get(pair),
+      });
+      const client = yield* inProcess(pairs).pipe(Effect.provide(Layer.merge(handlers, layerRunningWrites)));
+      const write = yield* Effect.forkChild(client["pair set"]({ first: 1, second: 1 }));
+      yield* Deferred.await(halfway);
+      yield* Fiber.interrupt(write);
+      yield* client["pair show"]({});
+      yield* Deferred.succeed(gate, undefined);
+      yield* Deferred.await(finished);
+      return yield* client["pair show"]({});
+    }).pipe(Effect.scoped, Effect.runPromise);
+    expect(seen).toEqual({ first: 1, second: 1 });
+  });
+});

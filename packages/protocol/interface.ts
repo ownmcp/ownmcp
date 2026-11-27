@@ -1,137 +1,55 @@
-import { CatalogError } from "@ownmcp/contracts/errors";
-import { Cause, Deferred, Effect, Exit, Fiber, Result, Schema, Scope, Stream } from "effect";
+import { Effect, Schema } from "effect";
 
-const RequestId = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+export const Route = Schema.Literals(["mcp", "rpc"]);
 
-export const Request = Schema.Struct({ id: RequestId, action: Schema.String, input: Schema.Json });
+export type Route = typeof Route.Type;
 
-export type Request = typeof Request.Type;
+export const maxPrefaceBytes = 16;
 
-export const Response = Schema.Union([
-  Schema.Struct({ id: RequestId, ok: Schema.Literal(true), output: Schema.Json }),
-  Schema.Struct({ id: RequestId, ok: Schema.Literal(false), error: CatalogError }),
-]);
+const lineFeed = 0x0a;
 
-export type Response = typeof Response.Type;
+const prefaceText = (route: Route) => `ownmcp ${route}`;
 
-export class FrameInvalid extends Schema.TaggedError<FrameInvalid>()("FrameInvalid", { reason: Schema.String }) {}
+export const preface = (route: Route): Uint8Array => new TextEncoder().encode(`${prefaceText(route)}\n`);
 
-export const maxFrameBytes = 1024 * 1024;
+export class PrefaceInvalid extends Schema.TaggedError<PrefaceInvalid>()("PrefaceInvalid", { reason: Schema.String }) {}
 
-const delimiter = 0x0a;
-const encoder = new TextEncoder();
-const decoder = new TextDecoder("utf-8", { fatal: true });
+const routeOf = (line: Uint8Array) => Route.literals.find((route) => prefaceText(route) === new TextDecoder().decode(line));
 
-const frameCodec = <S extends Schema.Codec<unknown, Schema.Json>>(schema: S) => {
-  const json = Schema.fromJsonString(schema);
-  const encode = Schema.encodeSync(json);
-  const decode = Schema.decodeUnknownResult(json, { onExcessProperty: "error" });
-  return {
-    encode: (frame: S["Type"]): Uint8Array => encoder.encode(`${encode(frame)}\n`),
-    decode: (frame: Uint8Array): Result.Result<S["Type"], FrameInvalid> => {
-      const body = frame.at(-1) === delimiter ? frame.subarray(0, -1) : frame;
-      return Result.try({ try: () => decoder.decode(body), catch: () => new FrameInvalid({ reason: "The frame is not UTF-8." }) }).pipe(
-        Result.flatMap((text) => Result.mapError(decode(text), (error) => new FrameInvalid({ reason: error.message }))),
-      );
-    },
-  };
+const joined = (head: Uint8Array, tail: Uint8Array) => {
+  const bytes = new Uint8Array(head.length + tail.length);
+  bytes.set(head);
+  bytes.set(tail, head.length);
+  return bytes;
 };
 
-export const RequestFrame = frameCodec(Request);
+export type Routed = { readonly route: Route; readonly readable: ReadableStream<Uint8Array> };
 
-export const ResponseFrame = frameCodec(Response);
-
-const join = (parts: readonly Uint8Array[], size: number) => {
-  const joined = new Uint8Array(size);
-  let offset = 0;
-  for (const part of parts) {
-    joined.set(part, offset);
-    offset += part.length;
-  }
-  return joined;
-};
-
-type Unfinished = { readonly parts: Uint8Array[]; readonly size: number };
-
-const tooLong = (limit: number) => Effect.fail(new FrameInvalid({ reason: `A frame is longer than ${limit} bytes.` }));
-
-const take = (limit: number) => (unfinished: Unfinished, chunk: Uint8Array): Effect.Effect<readonly [Unfinished, readonly Uint8Array[]], FrameInvalid> => {
-  const frames: Uint8Array[] = [];
-  let { parts, size } = unfinished;
-  let start = 0;
-  for (let end = chunk.indexOf(delimiter) + 1; end !== 0; end = chunk.indexOf(delimiter, start) + 1) {
-    const length = size + end - start;
-    if (length > limit) return tooLong(limit);
-    parts.push(chunk.subarray(start, end));
-    frames.push(join(parts, length));
-    parts = [];
-    size = 0;
-    start = end;
-  }
-  const rest = chunk.length - start;
-  if (rest === 0) return Effect.succeed([{ parts, size }, frames]);
-  if (size + rest > limit) return tooLong(limit);
-  parts.push(chunk.slice(start));
-  return Effect.succeed([{ parts, size: size + rest }, frames]);
-};
-
-export const splitFrames = <E, R>(bytes: Stream.Stream<Uint8Array, E, R>, limit = maxFrameBytes): Stream.Stream<Uint8Array, E | FrameInvalid, R> =>
-  bytes.pipe(Stream.mapAccumEffect((): Unfinished => ({ parts: [], size: 0 }), take(limit)));
-
-export type Transport = {
-  readonly send: (frame: Uint8Array) => Effect.Effect<void>;
-  readonly receive: Stream.Stream<Uint8Array>;
-};
-
-export type Requester = (action: string, input: Schema.Json) => Effect.Effect<Schema.Json, CatalogError>;
-
-const lost: CatalogError = { _tag: "OutcomeUnknown" };
-
-export const makeRequester = Effect.fnUntraced(function* (transport: Transport): Effect.fn.Return<Requester, never, Scope.Scope> {
-  const sends = yield* Scope.fork(yield* Effect.scope, "parallel");
-  const pending = new Map<number, Deferred.Deferred<Schema.Json, CatalogError>>();
-  const closed = Deferred.makeUnsafe<never, CatalogError>();
-  let nextId = 0;
-
-  const settle = (response: Response) => {
-    const waiting = pending.get(response.id);
-    if (waiting === undefined) return Effect.void;
-    pending.delete(response.id);
-    return response.ok ? Deferred.succeed(waiting, response.output) : Deferred.fail(waiting, response.error);
-  };
-
-  const loseAll = Effect.suspend(() => {
-    const waiting = [...pending.values()];
-    pending.clear();
-    return Effect.forEach(waiting, (reply) => Deferred.fail(reply, lost), { discard: true });
+export const readPreface = (readable: ReadableStream<Uint8Array>): Effect.Effect<Routed, PrefaceInvalid> =>
+  Effect.suspend(() => {
+    const reader = readable.getReader();
+    const continued = (rest: Uint8Array) =>
+      new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          if (rest.length > 0) controller.enqueue(rest);
+        },
+        pull: async (controller) => {
+          const next = await reader.read();
+          if (next.done) controller.close();
+          else controller.enqueue(next.value);
+        },
+        cancel: (reason) => reader.cancel(reason),
+      });
+    const refuse = (reason: string) => Effect.andThen(Effect.promise(() => reader.cancel().catch(() => undefined)), Effect.fail(new PrefaceInvalid({ reason })));
+    const read = Effect.tryPromise({ try: () => reader.read(), catch: () => new PrefaceInvalid({ reason: "the connection failed before its preface ended" }) });
+    const take = (held: Uint8Array): Effect.Effect<Routed, PrefaceInvalid> => {
+      const end = held.subarray(0, maxPrefaceBytes).indexOf(lineFeed);
+      if (end !== -1) {
+        const route = routeOf(held.subarray(0, end));
+        return route === undefined ? refuse("the preface names no route") : Effect.succeed({ route, readable: continued(held.subarray(end + 1)) });
+      }
+      if (held.length >= maxPrefaceBytes) return refuse(`the preface is longer than ${maxPrefaceBytes} bytes`);
+      return Effect.flatMap(read, (next) => (next.done ? refuse("the connection ended before its preface ended") : take(joined(held, next.value))));
+    };
+    return Effect.onInterrupt(take(new Uint8Array(0)), () => Effect.promise(() => reader.cancel().catch(() => undefined)));
   });
-
-  yield* splitFrames(transport.receive).pipe(
-    Stream.runForEach((frame) => Result.match(ResponseFrame.decode(frame), { onSuccess: settle, onFailure: () => loseAll })),
-    Effect.ensuring(Deferred.fail(closed, lost)),
-    Effect.forkScoped,
-  );
-
-  return (action, input) =>
-    Effect.suspend(() => {
-      if (Deferred.isDoneUnsafe(closed)) return Effect.fail(lost);
-      const id = nextId++;
-      const frame = RequestFrame.encode({ id, action, input });
-      const reply = Deferred.makeUnsafe<Schema.Json, CatalogError>();
-      pending.set(id, reply);
-      return Effect.uninterruptibleMask((restore) =>
-        Effect.forkIn(transport.send(frame), sends).pipe(
-          Effect.flatMap((sent) => restore(Fiber.await(sent)).pipe(Effect.onInterrupt(() => Effect.sync(() => sent.interruptUnsafe())))),
-        ),
-      ).pipe(
-        Effect.flatMap(
-          Exit.match({
-            onSuccess: () => Deferred.await(reply),
-            onFailure: (cause) => (Cause.hasInterruptsOnly(cause) ? Effect.fail(lost) : Effect.failCause(cause)),
-          }),
-        ),
-        Effect.raceFirst(Deferred.await(closed)),
-        Effect.ensuring(Effect.sync(() => pending.delete(id))),
-      );
-    });
-});

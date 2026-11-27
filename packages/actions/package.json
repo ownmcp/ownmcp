@@ -10,7 +10,6 @@
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
-    "@ownmcp/protocol": "workspace:*",
     "effect": "4.1.5"
   }
 }
