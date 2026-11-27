@@ -1,34 +1,60 @@
 import { catalog } from "@ownmcp/contracts/errors";
-import { Schema } from "effect";
+import { Runtime, Schema } from "effect";
 
-export class DesktopAppNotRunning extends Schema.TaggedError<DesktopAppNotRunning>()("DesktopAppNotRunning", {}) {}
+export class DesktopAppNotRunning extends Schema.TaggedError<DesktopAppNotRunning>()("DesktopAppNotRunning", {}) {
+  override readonly [Runtime.errorExitCode] = 3;
+  override get message() {
+    return `DesktopAppNotRunning (${catalog.DesktopAppNotRunning.code}): ${catalog.DesktopAppNotRunning.summary}`;
+  }
+}
 
-export class EngineAlreadyRunning extends Schema.TaggedError<EngineAlreadyRunning>()("EngineAlreadyRunning", { endpoint: Schema.String }) {}
+export class EngineAlreadyRunning extends Schema.TaggedError<EngineAlreadyRunning>()("EngineAlreadyRunning", { endpoint: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 4;
+  override get message() {
+    return `EngineAlreadyRunning: An engine answers on ${this.endpoint}.`;
+  }
+}
 
-export class EndpointUnsafe extends Schema.TaggedError<EndpointUnsafe>()("EndpointUnsafe", { path: Schema.String, reason: Schema.String }) {}
+export class EndpointUnsafe extends Schema.TaggedError<EndpointUnsafe>()("EndpointUnsafe", { path: Schema.String, reason: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 5;
+  override get message() {
+    return `EndpointUnsafe: ${this.path} ${this.reason}. The engine changes nothing there.`;
+  }
+}
 
-export class EndpointForeign extends Schema.TaggedError<EndpointForeign>()("EndpointForeign", { endpoint: Schema.String }) {}
+export class EndpointForeign extends Schema.TaggedError<EndpointForeign>()("EndpointForeign", { endpoint: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 6;
+  override get message() {
+    return `EndpointForeign: A process of another user serves ${this.endpoint}.`;
+  }
+}
 
-export class EndpointUnavailable extends Schema.TaggedError<EndpointUnavailable>()("EndpointUnavailable", { endpoint: Schema.String, reason: Schema.String }) {}
+export class EndpointUnavailable extends Schema.TaggedError<EndpointUnavailable>()("EndpointUnavailable", { endpoint: Schema.String, reason: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 7;
+  override get message() {
+    return `EndpointUnavailable: ${this.endpoint}: ${this.reason}`;
+  }
+}
 
-export class OutputUnread extends Schema.TaggedError<OutputUnread>()("OutputUnread", {}) {}
+export class OutputUnread extends Schema.TaggedError<OutputUnread>()("OutputUnread", {}) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override get message() {
+    return "OutputUnread: The client stopped taking the output.";
+  }
+}
+
+export class EngineNotAnswering extends Schema.TaggedError<EngineNotAnswering>()("EngineNotAnswering", {}) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}
+
+export class UsageError extends Schema.TaggedError<UsageError>()("UsageError", {}) {
+  override readonly [Runtime.errorExitCode] = 2;
+  override readonly [Runtime.errorReported] = false;
+}
+
+export class EndpointAbsent extends Schema.TaggedError<EndpointAbsent>()("EndpointAbsent", { endpoint: Schema.String }) {}
+
+export class PipeBusy extends Schema.TaggedError<PipeBusy>()("PipeBusy", { endpoint: Schema.String, reason: Schema.String }) {}
 
 export type EngineError = DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
-
-type Report = { readonly exitCode: number; readonly line: string };
-
-const reports: { readonly [Tag in EngineError["_tag"]]: (error: Extract<EngineError, { readonly _tag: Tag }>) => Report } = {
-  DesktopAppNotRunning: () => ({
-    exitCode: 3,
-    line: `DesktopAppNotRunning (${catalog.DesktopAppNotRunning.code}): ${catalog.DesktopAppNotRunning.summary}`,
-  }),
-  EngineAlreadyRunning: (error) => ({ exitCode: 4, line: `EngineAlreadyRunning: An engine answers on ${error.endpoint}.` }),
-  EndpointUnsafe: (error) => ({ exitCode: 5, line: `EndpointUnsafe: ${error.path} ${error.reason}. The engine changes nothing there.` }),
-  EndpointForeign: (error) => ({ exitCode: 6, line: `EndpointForeign: A process of another user serves ${error.endpoint}.` }),
-  EndpointUnavailable: (error) => ({ exitCode: 7, line: `EndpointUnavailable: ${error.endpoint}: ${error.reason}` }),
-  OutputUnread: () => ({ exitCode: 1, line: "OutputUnread: The client stopped taking the output." }),
-};
-
-const reportOf = <Tag extends EngineError["_tag"]>(error: Extract<EngineError, { readonly _tag: Tag }>): Report => reports[error._tag](error);
-
-export const report = (error: EngineError): Report => reportOf(error);

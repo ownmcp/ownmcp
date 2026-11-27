@@ -5,6 +5,7 @@
   "license": "Elastic-2.0",
   "type": "module",
   "dependencies": {
+    "@effect/platform-bun": "4.1.5",
     "@ownmcp/actions": "workspace:*",
     "@ownmcp/contracts": "workspace:*",
     "@ownmcp/core": "workspace:*",

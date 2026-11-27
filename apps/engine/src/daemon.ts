@@ -1,18 +1,12 @@
-import { type Front, serveConnection } from "@ownmcp/front/server";
-import { Effect, Fiber } from "effect";
+import { type Front, openConnection } from "@ownmcp/front/server";
+import { Deferred, Effect, Exit, FiberSet, Scope } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { type Duplex, type Session, openSession } from "./session.ts";
+import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
-import { listen } from "./transport.ts";
+import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 
-const shutdownGrace = 5_000;
-
-const log = (line: string) => {
-  process.stderr.write(`${new Date().toISOString()} ${line}\n`);
-};
-
-const report = (error: Error) => log(error.message);
+const shutdownGrace = "5 seconds";
 
 const signals = ["SIGTERM", "SIGINT"] as const;
 
@@ -24,23 +18,36 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
-export const daemon = (toolbox: Effect.Effect<Toolbox>, grace: number, target: Endpoint = endpoint()) =>
+export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
   Effect.scoped(
     Effect.gen(function* () {
+      const where = target ?? (yield* endpoint);
       const { catalog, dispatcher } = yield* toolbox;
+      const sessions = yield* SessionTransport;
+      const transport = yield* Transport;
+      const log = Effect.runForkWith(yield* Effect.context<never>());
+      const report = (error: Error) => void log(Effect.logError(error.message));
       const front: Front = { identity: { name: "ownmcp", version }, catalog, dispatcher, onError: report };
-      const sessions = new Map<Session, Fiber.Fiber<void>>();
-      const accept = (duplex: Duplex) => {
-        const session = openSession(duplex, grace);
-        const fiber = Effect.runFork(serveConnection(front, session.streams));
-        sessions.set(session, fiber);
-        fiber.addObserver(() => sessions.delete(session));
-      };
-      yield* Effect.acquireRelease(listen(target, accept, report), (listener) => Effect.sync(listener.close));
-      log(`listening on ${target.path}`);
-      log(`stopping on ${yield* terminated}`);
-      for (const session of sessions.keys()) session.endInput();
-      yield* Fiber.awaitAll([...sessions.values()]).pipe(Effect.timeoutOption(shutdownGrace));
-      yield* Fiber.interruptAll([...sessions.values()]);
+      const stopping = yield* Deferred.make<void>();
+
+      const serve = (duplex: Duplex) =>
+        Effect.scoped(
+          Effect.gen(function* () {
+            if (yield* Deferred.isDone(stopping)) return duplex.destroy();
+            const session = yield* sessions.open(duplex);
+            yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
+            yield* Effect.scoped(Effect.onInterrupt(Effect.flatMap(openConnection(front, session.streams), (connection) => connection.ended), () => session.forceEnd));
+          }),
+        );
+
+      const listening = yield* Scope.fork(yield* Effect.scope);
+      const admitted = yield* FiberSet.make<void>();
+      const run = yield* FiberSet.runtime(admitted)();
+      yield* Scope.provide(transport.listen(where, (duplex) => void run(serve(duplex)), report), listening);
+      yield* Effect.logInfo(`listening on ${where.path}`);
+      yield* Effect.logInfo(`stopping on ${yield* terminated}`);
+      yield* Scope.close(listening, Exit.void);
+      yield* Deferred.succeed(stopping, undefined);
+      yield* Effect.timeoutOption(FiberSet.awaitEmpty(admitted), shutdownGrace);
     }),
   );

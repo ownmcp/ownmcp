@@ -1,6 +1,7 @@
 import { Effect } from "effect";
 import type { PipeEndpoint } from "../endpoint.ts";
-import { EndpointForeign, EndpointUnavailable, EngineAlreadyRunning } from "../errors.ts";
+import { patient } from "../dial.ts";
+import { EndpointForeign, EndpointUnavailable, EngineAlreadyRunning, PipeBusy } from "../errors.ts";
 import type { Duplex } from "../session.ts";
 import type { Listener } from "../socket.ts";
 import { errors, flags, invalidHandle, win32 } from "./ffi.ts";
@@ -8,8 +9,6 @@ import { errors, flags, invalidHandle, win32 } from "./ffi.ts";
 type Completion = { readonly ok: true; readonly bytes: number } | { readonly ok: false; readonly error: number };
 
 const pollInterval = 5;
-const busyRetry = 20;
-const busyWindow = 2_000;
 const bufferSize = 64 * 1024;
 
 const wide = (text: string) => Buffer.from(`${text}\0`, "utf16le");
@@ -213,21 +212,18 @@ const served = Effect.fnUntraced(function* (endpoint: PipeEndpoint, handle: bigi
 });
 
 export const connectPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint) {
-  const api = win32();
-  const deadline = Date.now() + busyWindow;
-  for (;;) {
-    const handle = open(endpoint);
-    if (handle !== invalidHandle) return yield* served(endpoint, handle);
-    const error = api.GetLastError();
-    if (error === errors.fileNotFound) return "absent" as const;
-    if (error === errors.accessDenied) return yield* new EndpointForeign({ endpoint: endpoint.path });
-    if (error !== errors.pipeBusy || Date.now() > deadline) return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf("CreateFileW", error) });
-    yield* Effect.sleep(busyRetry);
-  }
+  const handle = open(endpoint);
+  if (handle !== invalidHandle) return yield* served(endpoint, handle);
+  const error = win32().GetLastError();
+  if (error === errors.fileNotFound) return "absent" as const;
+  if (error === errors.accessDenied) return yield* new EndpointForeign({ endpoint: endpoint.path });
+  const reason = reasonOf("CreateFileW", error);
+  if (error === errors.pipeBusy) return yield* new PipeBusy({ endpoint: endpoint.path, reason });
+  return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason });
 });
 
 const taken = Effect.fnUntraced(function* (endpoint: PipeEndpoint) {
-  const duplex = yield* connectPipe(endpoint);
+  const duplex = yield* patient(connectPipe(endpoint));
   if (duplex === "absent") return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason: "the pipe exists and refuses a new instance" });
   duplex.destroy();
   return yield* new EngineAlreadyRunning({ endpoint: endpoint.path });
@@ -256,15 +252,13 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
     return yield* new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf("CreateNamedPipeW", error) });
   }
   let stopped = false;
-  let waiting = first;
+  let waiting: bigint | undefined = first;
   const serve = async () => {
     for (let handle = first; !stopped; ) {
       waiting = handle;
       const connected = await overlapped(handle, (block) => api.ConnectNamedPipe(handle, block));
-      if (stopped) {
-        api.CloseHandle(handle);
-        return;
-      }
+      if (stopped) return;
+      waiting = undefined;
       const next = create(false);
       if (connected.ok || connected.error === errors.pipeConnected) accept(pipeDuplex(handle));
       else api.CloseHandle(handle);
@@ -279,7 +273,11 @@ export const listenPipe = Effect.fnUntraced(function* (endpoint: PipeEndpoint, a
   const listener: Listener = {
     close: () => {
       stopped = true;
-      api.CancelIoEx(waiting, null);
+      if (waiting !== undefined) {
+        api.CancelIoEx(waiting, null);
+        api.CloseHandle(waiting);
+        waiting = undefined;
+      }
       security.free();
     },
   };

@@ -105,6 +105,7 @@ const dial = (endpoint: SocketEndpoint) =>
       socket.off("error", refused);
       resume(Effect.succeed(socket));
     });
+    return Effect.sync(() => socket.destroy());
   });
 
 export const connectSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
