@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { realpathSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -8,6 +8,9 @@ import { checkBoundaries } from "./check-boundaries.ts";
 const apache = (await Bun.file(path.join(import.meta.dir, "LICENSE")).text()).replaceAll("\r\n", "\n");
 const temporary = realpathSync.native(tmpdir());
 const roots: string[] = [];
+const processLimitMs = 60_000;
+
+setDefaultTimeout(8 * processLimitMs);
 
 const closedPort = () => {
   const server = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
@@ -56,13 +59,14 @@ const repository = async (changes: Files = {}) => {
     ["git", "init", "--quiet"],
     [process.execPath, "install", "--ignore-scripts", "--registry", closedRegistry],
   ]) {
-    const result = Bun.spawnSync(command, { cwd: root });
-    if (result.exitCode !== 0) throw new Error(result.stderr.toString());
+    const result = Bun.spawnSync(command, { cwd: root, timeout: processLimitMs, killSignal: "SIGKILL" });
+    if (result.exitedDueToTimeout === true) throw new Error(`${command.join(" ")} ran longer than ${processLimitMs} ms in ${root}`);
+    if (result.exitCode !== 0) throw new Error(`${command.join(" ")} failed in ${root}: ${result.stderr.toString()}`);
   }
   return root;
 };
 
-const check = async (changes?: Files, timeoutMs = 60_000) => checkBoundaries(await repository(changes), { registry: closedRegistry, timeoutMs });
+const check = async (changes?: Files) => checkBoundaries(await repository(changes), { registry: closedRegistry, timeoutMs: processLimitMs });
 
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
 
