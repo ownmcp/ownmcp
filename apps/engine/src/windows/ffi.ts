@@ -1,0 +1,70 @@
+import { dlopen, FFIType } from "bun:ffi";
+
+const { i32, u32, u64, ptr } = FFIType;
+
+const open = () => {
+  const kernel32 = dlopen("kernel32.dll", {
+    CreateNamedPipeW: { args: [ptr, u32, u32, u32, u32, u32, u32, ptr], returns: u64 },
+    ConnectNamedPipe: { args: [u64, ptr], returns: i32 },
+    CreateFileW: { args: [ptr, u32, u32, ptr, u32, u32, u64], returns: u64 },
+    ReadFile: { args: [u64, ptr, u32, ptr, ptr], returns: i32 },
+    WriteFile: { args: [u64, ptr, u32, ptr, ptr], returns: i32 },
+    GetOverlappedResult: { args: [u64, ptr, ptr, i32], returns: i32 },
+    CancelIoEx: { args: [u64, ptr], returns: i32 },
+    CreateEventW: { args: [ptr, i32, i32, ptr], returns: u64 },
+    CloseHandle: { args: [u64], returns: i32 },
+    GetLastError: { args: [], returns: u32 },
+    GetNamedPipeServerProcessId: { args: [u64, ptr], returns: i32 },
+    OpenProcess: { args: [u32, i32, u32], returns: u64 },
+    GetCurrentProcess: { args: [], returns: u64 },
+    LocalFree: { args: [u64], returns: u64 },
+    lstrlenW: { args: [u64], returns: i32 },
+    RtlMoveMemory: { args: [ptr, u64, u64], returns: FFIType.void },
+    GetStdHandle: { args: [u32], returns: u64 },
+    SetNamedPipeHandleState: { args: [u64, ptr, ptr, ptr], returns: i32 },
+  });
+  const advapi32 = dlopen("advapi32.dll", {
+    OpenProcessToken: { args: [u64, u32, ptr], returns: i32 },
+    GetTokenInformation: { args: [u64, i32, ptr, u32, ptr], returns: i32 },
+    ConvertSidToStringSidW: { args: [u64, ptr], returns: i32 },
+    GetSecurityInfo: { args: [u64, i32, u32, ptr, ptr, ptr, ptr, ptr], returns: u32 },
+    ConvertStringSecurityDescriptorToSecurityDescriptorW: { args: [ptr, u32, ptr, ptr], returns: i32 },
+  });
+  return { ...kernel32.symbols, ...advapi32.symbols };
+};
+
+let opened: ReturnType<typeof open> | undefined;
+
+export const win32 = () => (opened ??= open());
+
+export const invalidHandle = 0xffff_ffff_ffff_ffffn;
+
+export const flags = {
+  pipeAccessDuplex: 0x0000_0003,
+  fileFlagOverlapped: 0x4000_0000,
+  fileFlagFirstPipeInstance: 0x0008_0000,
+  pipeRejectRemoteClients: 0x0000_0008,
+  pipeUnlimitedInstances: 255,
+  genericReadWrite: 0xc000_0000,
+  openExisting: 3,
+  securityIdentification: 0x0011_0000,
+  processQueryLimitedInformation: 0x0000_1000,
+  tokenQuery: 0x0000_0008,
+  tokenUser: 1,
+  fileObject: 1,
+  ownerSecurityInformation: 1,
+  sddlRevision1: 1,
+  stdOutputHandle: 0xffff_fff5,
+  pipeNowait: 0x0000_0001,
+} as const;
+
+export const errors = {
+  fileNotFound: 2,
+  accessDenied: 5,
+  brokenPipe: 109,
+  pipeBusy: 231,
+  pipeConnected: 535,
+  operationAborted: 995,
+  ioIncomplete: 996,
+  ioPending: 997,
+} as const;

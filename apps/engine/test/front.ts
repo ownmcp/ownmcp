@@ -1,0 +1,193 @@
+import { spawn } from "node:child_process";
+import path from "node:path";
+import { requiresUserInteraction } from "@ownmcp/core/tool";
+import { Option, Schema } from "effect";
+import {
+  buildEngine,
+  type Era,
+  isMessage,
+  isolatedEnvironment,
+  names,
+  onFinish,
+  open,
+  pinnedJulyEra,
+  row,
+  scratch,
+  script,
+  sessionEra,
+  startDaemon,
+  tracked,
+  verdict,
+  within,
+} from "./harness.ts";
+import { fixtureGrace } from "./grace.ts";
+
+await script(async () => {
+  const viewUri = "ui://fixture/view";
+  const viewMime = "text/html;profile=mcp-app";
+  const viewHtml = "<p>Fixture</p>";
+
+  const work = scratch("front");
+  const engine = await buildEngine(work, path.join(import.meta.dir, "fixture-engine.ts"));
+  const env = isolatedEnvironment();
+  const daemon = await startDaemon(engine, env);
+
+  const connect = async (era: Era) => {
+    const client = await within(era.connect({ command: engine, env }), 10_000, `The connection of ${era.name}`);
+    onFinish(() => client.close().catch(() => undefined));
+    return client;
+  };
+
+  const same = (seen: unknown, expected: unknown) => Bun.deepEquals(seen, expected);
+
+  for (const era of [sessionEra, pinnedJulyEra]) {
+    const client = await connect(era);
+
+    await row(`${era.name}: the catalog lists the fixture tools and ownmcp_status`, async () => {
+      const listed = names(await client.listTools());
+      return verdict(["ownmcp_status", "read", "view", "write"].every((name) => listed.includes(name)), JSON.stringify(listed));
+    });
+
+    await row(`${era.name}: the write tool carries the four annotations and the interaction flag`, async () => {
+      const write = (await client.listTools()).tools.find((tool) => tool.name === "write");
+      const seen = { annotations: write?.annotations, meta: write?._meta };
+      return verdict(
+        same(seen, { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true }, meta: { [requiresUserInteraction]: true } }),
+        JSON.stringify(seen),
+      );
+    });
+
+    await row(`${era.name}: the view tool carries the _meta that points to its ui:// resource`, async () => {
+      const meta = (await client.listTools()).tools.find((tool) => tool.name === "view")?._meta;
+      return verdict(same(meta, { ui: { resourceUri: viewUri } }), JSON.stringify(meta));
+    });
+
+    await row(`${era.name}: the ui:// resource reads back`, async () => {
+      const contents = (await client.readResource(viewUri)).contents;
+      return verdict(same(contents, [{ uri: viewUri, mimeType: viewMime, text: viewHtml }]), JSON.stringify(contents));
+    });
+
+    await row(`${era.name}: a tool added at run time is listed and called after the list change`, async () => {
+      const added = `added-${era === sessionEra ? "session" : "july"}`;
+      await client.watchTools();
+      const change = client.arrival("notifications/tools/list_changed");
+      const written = await client.callTool("write", { value: added });
+      await within(change, 5_000, "The list change");
+      const listed = names(await client.listTools());
+      const called = await client.callTool(added, {});
+      return verdict(
+        same(written.structuredContent, { tool: "write" }) && listed.includes(added) && same(called.structuredContent, { tool: added }),
+        `write ${JSON.stringify(written.structuredContent)}, listed ${JSON.stringify(listed)}, ${added} ${JSON.stringify(called.structuredContent)}`,
+      );
+    });
+
+    await row(`${era.name}: a second client that sends no request receives the list change`, async () => {
+      const idle = await connect(era);
+      await idle.watchTools();
+      const change = idle.arrival("notifications/tools/list_changed");
+      const requestsBefore = idle.sent();
+      const added = `idle-${era === sessionEra ? "session" : "july"}`;
+      await client.callTool("write", { value: added });
+      const notification = await within(change, 5_000, "The idle client's list change");
+      const requestsDuring = idle.sent() - requestsBefore;
+      const listed = names(await idle.listTools());
+      return verdict(
+        !("id" in notification) && requestsDuring === 0 && listed.includes(added),
+        `notification ${JSON.stringify(notification)}, requests while idle ${requestsDuring}, listed ${JSON.stringify(listed)}`,
+      );
+    });
+
+    await row(`${era.name}: a call that runs while a request with its id arrives resolves with its own result`, async () => {
+      const departed = client.departure("tools/call");
+      const answer = client.callTool("slow", { ms: 1_500 });
+      const { id, params } = await within(departed, 5_000, "The call's request");
+      await client.inject({ jsonrpc: "2.0", id, method: "tools/list", ...(isMessage(params) && "_meta" in params ? { params: { _meta: params._meta } } : {}) });
+      const outcome = await within(
+        answer.then(
+          (result) => ({ result: result.structuredContent }),
+          (error: unknown) => ({ error: String(error) }),
+        ),
+        10_000,
+        "The call's result",
+      );
+      return verdict(same(outcome, { result: { tool: "slow" } }), `id ${JSON.stringify(id)}, outcome ${JSON.stringify(outcome)}`);
+    });
+  }
+
+  const largeText = 4 * 1024 * 1024;
+  const largeCall = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "large", arguments: { bytes: largeText } } },
+  ]
+    .map((frame) => `${JSON.stringify(frame)}\n`)
+    .join("");
+
+  const LargeAnswer = Schema.Struct({ id: Schema.Literal(2), result: Schema.Struct({ structuredContent: Schema.Struct({ text: Schema.String }) }) });
+
+  const largeAnswerLength = (stdout: string) =>
+    stdout
+      .split("\n")
+      .filter((line) => line !== "")
+      .flatMap((line) => Option.toArray(Schema.decodeUnknownOption(Schema.fromJsonString(LargeAnswer))(line)))[0]?.result.structuredContent.text.length;
+
+  const unreadShim = () => {
+    const shim = spawn(engine, ["stdio"], { env, stdio: ["pipe", "pipe", "ignore"] });
+    const closed = new Promise<void>((resolve) => shim.once("close", () => resolve()));
+    onFinish(() => within(closed, 5_000, `The close of the shim ${shim.pid}`));
+    if (shim.pid !== undefined) tracked(shim.pid);
+    shim.stdout.pause();
+    shim.stdin.end(largeCall);
+    const exited = new Promise<number | null>((resolve) => shim.once("exit", resolve));
+    const output = async () => {
+      let text = "";
+      shim.stdout.setEncoding("utf8");
+      for await (const chunk of shim.stdout) text += String(chunk);
+      return text;
+    };
+    return { exited, output };
+  };
+
+  await row("a client that waits 1 s before it reads a 4 MiB last response through the stdio shim gets every byte", async () => {
+    const shim = unreadShim();
+    await Bun.sleep(1_000);
+    const [text, exitCode] = await within(Promise.all([shim.output(), shim.exited]), 10_000, "The late reader's output");
+    const length = largeAnswerLength(text);
+    return verdict(length === largeText && exitCode === 0, `answer text of ${length} characters, shim exit ${exitCode}`);
+  });
+
+  await row(`the stdio shim of a client that never reads its output exits within ${fixtureGrace + 3_000} ms, and the daemon serves the next client`, async () => {
+    const started = performance.now();
+    const shim = unreadShim();
+    const exitCode = await within(shim.exited, fixtureGrace + 3_000, "The exit of the unread shim").catch(() => "none");
+    const ms = Math.round(performance.now() - started);
+    const next = names(await (await connect(sessionEra)).listTools());
+    return verdict(exitCode !== "none" && ms >= fixtureGrace && next.includes("ownmcp_status"), `shim exit ${exitCode} after ${ms} ms, next client lists ${JSON.stringify(next)}`);
+  });
+
+  await row("the stdio shim of a call whose daemon gets killed exits non-zero and names the lost engine on stderr", async () => {
+    const shim = Bun.spawn([engine, "stdio"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+    tracked(shim.pid);
+    void shim.stdin.write(
+      [
+        { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "ownmcp-e2e", version: "1.0.0" } } },
+        { jsonrpc: "2.0", method: "notifications/initialized" },
+        { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow", arguments: { ms: 30_000 } } },
+      ]
+        .map((frame) => `${JSON.stringify(frame)}\n`)
+        .join(""),
+    );
+    void shim.stdin.flush();
+    const output = shim.stdout.getReader();
+    const first = await within(output.read(), 10_000, "The initialize response");
+    process.kill(daemon.pid, "SIGKILL");
+    const exitCode = await within(shim.exited, 5_000, "The exit of the shim after the daemon's kill");
+    const stderr = await shim.stderr.text();
+    const lost = "the engine closed the connection before the session ended";
+    const answered = new TextDecoder().decode(first.value).includes('"id":2');
+    return verdict(exitCode === 7 && stderr.includes(lost) && !answered, `shim exit ${exitCode}, stderr ${JSON.stringify(stderr.trim())}, response to the call ${answered}`);
+  });
+
+  await row("the same rows through an installed package", async () => open("no installed package exists yet"));
+  await row("the HTTP cells", async () => open("no entry of the engine opens an HTTP listener yet"));
+});

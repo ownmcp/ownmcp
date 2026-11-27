@@ -4,6 +4,7 @@ import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
+const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
 const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
 const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname", "__filename", "global", "globalThis"];
 
@@ -19,6 +20,17 @@ export default defineConfig(
     rules: {
       "@typescript-eslint/no-explicit-any": "error",
       "ownmcp/no-comments": "error",
+    },
+  },
+  {
+    files: ["apps/engine/src/**", "packages/**"],
+    ignores: ["**/*.test.ts"],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ImportExpression[source.type!='Literal']", message: bundled },
+        { selector: "CallExpression[callee.name='require']", message: bundled },
+      ],
     },
   },
   {

@@ -12,6 +12,21 @@
         "typescript-eslint": "8.74.0",
       },
     },
+    "apps/engine": {
+      "name": "@ownmcp/engine",
+      "version": "0.1.0",
+      "dependencies": {
+        "@ownmcp/actions": "workspace:*",
+        "@ownmcp/contracts": "workspace:*",
+        "@ownmcp/core": "workspace:*",
+        "@ownmcp/front": "workspace:*",
+        "effect": "4.1.5",
+      },
+      "devDependencies": {
+        "@modelcontextprotocol/client": "2.4.0",
+        "@modelcontextprotocol/sdk": "1.32.1",
+      },
+    },
     "packages/actions": {
       "name": "@ownmcp/actions",
       "version": "0.0.0",
@@ -113,6 +128,8 @@
     "@ownmcp/contracts": ["@ownmcp/contracts@workspace:packages/contracts"],
 
     "@ownmcp/core": ["@ownmcp/core@workspace:packages/core"],
+
+    "@ownmcp/engine": ["@ownmcp/engine@workspace:apps/engine"],
 
     "@ownmcp/front": ["@ownmcp/front@workspace:packages/front"],
 

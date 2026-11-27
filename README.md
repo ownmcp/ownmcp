@@ -12,3 +12,7 @@ bun run check
 ```
 
 `bun run check` runs the lint, the type check, the boundary check and the unit tests.
+
+## Engine
+
+`bun run build:engine` writes the executable `apps/engine/dist/ownmcp-engine`. It has the modes `daemon`, `stdio` and `doctor`. `bun run e2e:skeleton`, `bun run e2e:front` and `bun run e2e:local-boundary` build a fresh executable and run their rows against it.
