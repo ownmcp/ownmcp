@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
 import path from "node:path";
 import { Linter } from "eslint";
 import config from "../eslint.config.ts";
@@ -64,6 +65,27 @@ describe("lint", () => {
 
     test("passes a test file that imports bun:test and node:path", () => {
       expect(errorsOf('import { test } from "bun:test";\nimport path from "node:path";\nexport const both = [test, path];\n', file.replace(/\.ts$/, ".test.ts"))).toEqual([]);
+    });
+  });
+
+  const bundledDirectories = ["apps/engine/src", ...fs.readdirSync(path.join(root, "packages"), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? [`packages/${entry.name}`] : []))];
+
+  test.each(bundledDirectories)("fails an import by a computed name in %s", (directory) => {
+    expect(errorsOf('const name = "planted";\nexport const loaded = import(name);\n', `${directory}/planted.ts`)).toEqual(["no-restricted-syntax"]);
+  });
+
+  describe("in apps/engine/src/main.ts", () => {
+    const file = "apps/engine/src/main.ts";
+
+    test.each([
+      ["an import by a template literal", 'export const loaded = import(`planted`);\n'],
+      ["a require call", 'export const loaded = require("planted");\n'],
+    ])("fails %s", (_, source) => {
+      expect(errorsOf(source, file)).toEqual(["no-restricted-syntax"]);
+    });
+
+    test("passes an import by a literal path and the APIs of Bun and Node", () => {
+      expect(errorsOf('import net from "node:net";\nexport const loaded = import("./engine.ts");\nexport const both = [net, Bun.file, process.argv];\n', file)).toEqual([]);
     });
   });
 });

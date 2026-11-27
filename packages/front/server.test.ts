@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import { Client as JulyClient } from "@modelcontextprotocol/client";
 import { Client as SessionClient } from "@modelcontextprotocol/sdk/client/index.js";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
@@ -7,7 +7,7 @@ import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
 import { type JsonObject, type Meta, requiresUserInteraction, type ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Fiber, Schema, SchemaGetter } from "effect";
 import { maxLineBytes } from "./lines.ts";
-import { type ByteStreams, type Front, serveConnection } from "./server.ts";
+import { type ByteStreams, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, serveConnection } from "./server.ts";
 
 type Message = { readonly [key: string]: unknown };
 
@@ -173,9 +173,10 @@ const julyEra: Era = {
 
 const running: Fiber.Fiber<void>[] = [];
 const clients: Connected[] = [];
+const closers: (() => Promise<void>)[] = [];
 
 afterEach(async () => {
-  await Promise.all(clients.splice(0).map((client) => client.close().catch(() => undefined)));
+  await Promise.all([...clients.splice(0).map((client) => client.close()), ...closers.splice(0).map((close) => close())].map((closing) => closing.catch(() => undefined)));
   await Promise.all(running.splice(0).map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))));
 });
 
@@ -400,7 +401,7 @@ const input = (chunks: readonly Uint8Array[]) => {
       opened = controller;
     },
   });
-  return { readable, end: () => opened?.close() };
+  return { readable, push: (chunk: Uint8Array) => opened?.enqueue(chunk), end: () => opened?.close() };
 };
 
 const blockedSink = () => {
@@ -408,6 +409,7 @@ const blockedSink = () => {
   const blocked = Promise.withResolvers<void>();
   const held = Promise.withResolvers<void>();
   const aborted = Promise.withResolvers<void>();
+  const closed = Promise.withResolvers<boolean>();
   const writable = new WritableStream<Uint8Array>({
     write: () => {
       accepted += 1;
@@ -415,9 +417,13 @@ const blockedSink = () => {
       blocked.resolve();
       return held.promise;
     },
-    abort: () => aborted.resolve(),
+    close: () => closed.resolve(true),
+    abort: () => {
+      aborted.resolve();
+      closed.resolve(false);
+    },
   });
-  return { writable, blocked: blocked.promise, release: held.resolve, aborted: aborted.promise };
+  return { writable, blocked: blocked.promise, release: held.resolve, aborted: aborted.promise, closed: closed.promise, accepted: () => accepted };
 };
 
 const serve = async (streams: ByteStreams) => {
@@ -445,16 +451,15 @@ describe("the end of a connection", () => {
     expect(errors).toEqual([]);
   });
 
-  test("ends at the end of input while the output sink takes no more bytes after the initialize response", async () => {
+  test("at the end of input waits until the sink takes every response, then closes the sink", async () => {
     const sink = blockedSink();
     const source = input(opening);
     const { errors, fiber } = await serve({ readable: source.readable, writable: sink.writable });
     await within(sink.blocked);
     source.end();
-    await within(Effect.runPromise(Fiber.await(fiber)));
     sink.release();
-    await within(sink.aborted);
-    expect(errors).toEqual([]);
+    await within(Effect.runPromise(Fiber.await(fiber)));
+    expect({ accepted: sink.accepted(), closed: await within(sink.closed), errors }).toEqual({ accepted: 3, closed: true, errors: [] });
   });
 
   type Source = ReturnType<typeof input>;
@@ -498,5 +503,369 @@ describe("the end of a connection", () => {
     const { errors, fiber } = await serve({ readable: input([new Uint8Array(maxLineBytes + 1).fill(0x20)]).readable, writable: new WritableStream() });
     await within(Effect.runPromise(Fiber.await(fiber)));
     expect(errors.map((error) => error.message)).toEqual([`A frame is longer than ${maxLineBytes} bytes.`]);
+  });
+});
+
+const gatedHost = async (names: readonly string[] = ["first", "second", "never"]) => {
+  const tools = names.map((name) => readTool(name));
+  const catalog = await Effect.runPromise(makeCatalog({ tools, resources: [] }));
+  const signals = () => new Map(names.map((name) => [name, Promise.withResolvers<void>()]));
+  const gates = signals();
+  const started = signals();
+  const interrupted = signals();
+  const events: string[] = [];
+  const errors: string[] = [];
+  const dispatcher: Dispatcher = {
+    dispatch: (call) =>
+      Effect.sync(() => {
+        events.push(`dispatched ${call.tool}`);
+        started.get(call.tool)?.resolve();
+      }).pipe(
+        Effect.andThen(Effect.promise(() => gates.get(call.tool)?.promise ?? Promise.resolve())),
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            events.push(`interrupted ${call.tool}`);
+            interrupted.get(call.tool)?.resolve();
+          }),
+        ),
+        Effect.as({ tool: call.tool }),
+      ),
+  };
+  const reported = Promise.withResolvers<void>();
+  const onError = (error: Error) => {
+    errors.push(error.message);
+    reported.resolve();
+  };
+  const of = (promises: Map<string, PromiseWithResolvers<void>>, tool: string) => promises.get(tool)?.promise ?? Promise.reject(new Error(`No tool ${tool}.`));
+  return {
+    front: { identity, catalog, dispatcher, onError } satisfies Front,
+    catalog,
+    started: (tool: string) => of(started, tool),
+    interrupted: (tool: string) => of(interrupted, tool),
+    release: (tool: string) => gates.get(tool)?.resolve(),
+    dispatched: () => events.filter((event) => event.startsWith("dispatched ")).map((event) => event.slice("dispatched ".length)),
+    events: () => [...events],
+    errors: () => [...errors],
+    reported: reported.promise,
+  };
+};
+
+const toolOf = (message: Message) => {
+  const result = message.result;
+  return typeof result === "object" && result !== null && "structuredContent" in result ? result.structuredContent : undefined;
+};
+
+const recordingSink = (heldWrite?: number) => {
+  const decoder = new TextDecoder();
+  const closed = Promise.withResolvers<void>();
+  const held = Promise.withResolvers<void>();
+  const blocked = Promise.withResolvers<void>();
+  const waiting: { readonly tool: string; readonly resolve: () => void }[] = [];
+  const messages: Message[] = [];
+  let pending = "";
+  let writes = 0;
+  const writable = new WritableStream<Uint8Array>({
+    write: async (chunk) => {
+      writes += 1;
+      if (writes === heldWrite) {
+        blocked.resolve();
+        await held.promise;
+      }
+      const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n");
+      pending = lines.pop() ?? "";
+      for (const line of lines.filter((entry) => entry !== "")) {
+        const message: Message = JSON.parse(line);
+        messages.push(message);
+        for (const waiter of waiting) if (Bun.deepEquals(toolOf(message), { tool: waiter.tool })) waiter.resolve();
+      }
+    },
+    close: () => closed.resolve(),
+  });
+  const answered = (tool: string) => new Promise<void>((resolve) => waiting.push({ tool, resolve }));
+  return {
+    writable,
+    closed: closed.promise,
+    blocked: blocked.promise,
+    release: held.resolve,
+    answered,
+    answers: (id: number) => messages.filter((message) => message.id === id).map((message) => toolOf(message) ?? message.error),
+  };
+};
+
+const call = (id: number, name: string) => frame({ jsonrpc: "2.0", id, method: "tools/call", params: { name, arguments: {} } });
+
+const cancel = (requestId: number) => frame({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId, reason: "The test cancels it." } });
+
+describe("the open requests of a connection", () => {
+  const served = async (chunks: readonly Uint8Array[], options: { readonly heldWrite?: number; readonly names?: readonly string[] } = {}) => {
+    const host = await gatedHost(options.names);
+    const sink = recordingSink(options.heldWrite);
+    const source = input([...opening.slice(0, 2), ...chunks]);
+    const fiber = Effect.runFork(serveConnection(host.front, { readable: source.readable, writable: sink.writable }));
+    running.push(fiber);
+    return { ...host, sink, source, ended: () => Effect.runPromise(Fiber.await(fiber)) };
+  };
+
+  test("hold the output open until the response of a call that was open at the end of input", async () => {
+    const { started, release, sink, source } = await served([call(2, "first")]);
+    source.end();
+    await within(started("first"));
+    release("first");
+    await within(sink.closed);
+    expect(sink.answers(2)).toEqual([{ tool: "first" }]);
+  });
+
+  type Order = (steps: { readonly answer: () => Promise<void>; readonly end: () => void }) => Promise<void>;
+  test.each([
+    [
+      "before",
+      async ({ answer, end }) => {
+        await answer();
+        end();
+      },
+    ],
+    [
+      "after",
+      async ({ answer, end }) => {
+        end();
+        await answer();
+      },
+    ],
+  ] satisfies [string, Order][])("drop a second call with a live id without a response, report it once and answer the first, its result arriving %s the end of input", async (_, order) => {
+    const { started, release, dispatched, errors, reported, sink, source } = await served([call(2, "first"), call(2, "second")]);
+    await within(Promise.all([started("first"), reported]));
+    await order({
+      answer: async () => {
+        release("first");
+        await within(sink.answered("first"));
+      },
+      end: source.end,
+    });
+    await within(sink.closed);
+    expect({ answers: sink.answers(2), dispatched: dispatched(), errors: errors() }).toEqual({
+      answers: [{ tool: "first" }],
+      dispatched: ["first"],
+      errors: ["Dropped a tools/call request with the live id 2."],
+    });
+  });
+
+  test("accept an id again once its response went out", async () => {
+    const { started, release, sink, source } = await served([call(2, "first")]);
+    await within(started("first"));
+    release("first");
+    await within(sink.answered("first"));
+    source.push(call(2, "second"));
+    await within(started("second"));
+    source.end();
+    release("second");
+    await within(sink.closed);
+    expect(sink.answers(2)).toEqual([{ tool: "first" }, { tool: "second" }]);
+  });
+
+  const duplicate = "Dropped a tools/call request with the live id 2.";
+  const burst = Array.from({ length: errorBurst }, () => duplicate);
+
+  test("report 10 errors of a connection and, at its end, how many more it left out", async () => {
+    const more = 11_990;
+    const { started, release, errors, sink, source, ended } = await served([call(2, "first"), ...Array.from({ length: errorBurst + more }, () => call(2, "second")), call(3, "second")]);
+    await within(started("second"), 5000);
+    source.end();
+    release("first");
+    release("second");
+    await within(ended());
+    expect({ answers: sink.answers(2), errors: errors() }).toEqual({ answers: [{ tool: "first" }], errors: [...burst, `Left out ${more} more errors of this connection.`] });
+  });
+
+  test("leave out a line that is no JSON-RPC message past the 10 errors like any other error", async () => {
+    const { errors, source, ended } = await served(Array.from({ length: errorBurst + 5 }, () => encoder.encode("no message\n")));
+    source.end();
+    await within(ended());
+    expect({ reported: errors().length, last: errors().at(-1) }).toEqual({ reported: errorBurst + 1, last: "Left out 5 more errors of this connection." });
+  });
+
+  test("report, 5 s after the first error and with no further one, how many errors it left out, and report errors again from then on", async () => {
+    jest.useFakeTimers();
+    try {
+      const { started, release, errors, source, ended } = await served([call(2, "first"), ...Array.from({ length: errorBurst + 2 }, () => call(2, "second")), call(3, "second")]);
+      await started("second");
+      jest.advanceTimersByTime(errorWindow - 1);
+      const before = errors();
+      jest.advanceTimersByTime(1);
+      const atItsEnd = errors();
+      source.push(call(2, "second"));
+      source.end();
+      release("first");
+      release("second");
+      await ended();
+      const leftOut = "Left out 2 more errors of this connection.";
+      expect({ before, atItsEnd, after: errors() }).toEqual({ before: burst, atItsEnd: [...burst, leftOut], after: [...burst, leftOut, duplicate] });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test("leave no timer behind at the end of a connection that reported an error", async () => {
+    jest.useFakeTimers();
+    try {
+      const { errors, source, ended } = await served([encoder.encode("no message\n")]);
+      source.end();
+      await ended();
+      expect({ errors: errors().length, timers: jest.getTimerCount() }).toEqual({ errors: 1, timers: 0 });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  const dropped = (method: string, id: string | number) => `Dropped a ${method} request with the live id ${JSON.stringify(id)}.`;
+  const longId = "i".repeat(2 * errorLength);
+  const straddling = `${dropped("tools/call", "").indexOf('"') % 2 === 0 ? "" : "i"}${"\u{1f600}".repeat(errorLength)}`;
+  const filled = (room: number) => "m".repeat(errorLength - "Dropped a ".length - room);
+
+  test.each([
+    ["at 1,024 UTF-16 code units", "tools/call", longId, dropped("tools/call", longId), errorLength],
+    ["one code unit earlier where the 1,024th is the first half of a character", "tools/call", straddling, dropped("tools/call", straddling), errorLength - 1],
+    ["before the escape of a control character that has 2 code units of room", `${filled(2)}\u0085`, 2, dropped(`${filled(2)}\\u0085`, 2), errorLength - 2],
+    ["before the escape of half a surrogate pair that has 1 code unit of room", `${filled(1)}\ud800`, 2, dropped(`${filled(1)}\\ud800`, 2), errorLength - 1],
+  ])("cut the text of an error %s and report its length", async (_, method, id, text, end) => {
+    const request = (method: string, name: string) => frame({ jsonrpc: "2.0", id, method, params: { name, arguments: {} } });
+    const { started, release, errors, source, ended } = await served([request("tools/call", "first"), request(method, "second"), call(3, "second")]);
+    await within(started("second"));
+    source.end();
+    release("first");
+    release("second");
+    await within(ended());
+    expect(errors()).toEqual([`${text.slice(0, end)} (cut from ${text.length} UTF-16 code units)`]);
+  });
+
+  test("report an error whose text holds a line break, a line separator and half of a surrogate pair as one line", async () => {
+    const forged = frame({ jsonrpc: "2.0", id: 2, method: "tools/call\n2026-11-27T00:00:00.000Z Started.\u2028\udc00", params: { name: "second", arguments: {} } });
+    const { started, release, errors, source, ended } = await served([call(2, "first"), forged, call(3, "second")]);
+    await within(started("second"));
+    source.end();
+    release("first");
+    release("second");
+    await within(ended());
+    expect(errors()).toEqual(["Dropped a tools/call\\n2026-11-27T00:00:00.000Z Started.\\u2028\\udc00 request with the live id 2."]);
+  });
+
+  test("change nothing for a cancellation that arrives after the response of its call", async () => {
+    const { started, release, sink, source } = await served([call(2, "first"), call(3, "second")]);
+    await within(Promise.all([started("first"), started("second")]));
+    release("first");
+    await within(sink.answered("first"));
+    source.push(cancel(2));
+    source.end();
+    release("second");
+    await within(sink.closed);
+    expect({ second: sink.answers(2), third: sink.answers(3) }).toEqual({ second: [{ tool: "first" }], third: [{ tool: "second" }] });
+  });
+
+  test("do not wait for a call that the client cancelled", async () => {
+    const { started, sink, source } = await served([call(2, "never")]);
+    await within(started("never"));
+    source.push(cancel(2));
+    source.end();
+    await within(sink.closed);
+    expect(sink.answers(2)).toEqual([]);
+  });
+
+  test("dispatch a new call and deliver a cancellation to a running call while a response waits for the client", async () => {
+    const { started, interrupted, release, sink, source } = await served([call(2, "never"), call(3, "first")], { heldWrite: 2 });
+    await within(Promise.all([started("never"), started("first")]));
+    release("first");
+    await within(sink.blocked);
+    source.push(call(4, "second"));
+    source.push(cancel(2));
+    await within(Promise.all([started("second"), interrupted("never")]));
+    sink.release();
+    release("second");
+    source.end();
+    await within(sink.closed);
+    expect({ cancelled: sink.answers(2), first: sink.answers(3), second: sink.answers(4) }).toEqual({ cancelled: [], first: [{ tool: "first" }], second: [{ tool: "second" }] });
+  });
+
+  test(`dispatch no call past ${maxOpenRequests} open ones, and hold the messages behind it, until the response of one of them is written`, async () => {
+    const names = Array.from({ length: maxOpenRequests + 1 }, (_, index) => `open-${index}`);
+    const { started, interrupted, release, events, sink, source } = await served(
+      names.slice(0, maxOpenRequests).map((name, index) => call(10 + index, name)),
+      { names, heldWrite: 2 },
+    );
+    await within(Promise.all(names.slice(0, maxOpenRequests).map(started)));
+    const extra = names[maxOpenRequests] ?? "";
+    const behind = () => events().filter((event) => event === `dispatched ${extra}` || event === "interrupted open-0");
+    source.push(call(10 + maxOpenRequests, extra));
+    source.push(cancel(10));
+    await Bun.sleep(100);
+    const open = behind();
+    release("open-1");
+    await within(sink.blocked);
+    await Bun.sleep(100);
+    const unwritten = behind();
+    sink.release();
+    await within(Promise.all([sink.answered("open-1"), started(extra), interrupted("open-0")]));
+    expect({ open, unwritten, written: behind().sort() }).toEqual({ open: [], unwritten: [], written: [`dispatched ${extra}`, "interrupted open-0"] });
+  });
+
+  test("keep a call open whose id the client reused after a cancellation while the response of the first call waited for the client", async () => {
+    const { started, release, sink, source } = await served([call(2, "first")], { heldWrite: 2 });
+    await within(started("first"));
+    release("first");
+    await within(sink.blocked);
+    source.push(cancel(2));
+    source.push(call(2, "second"));
+    await within(started("second"));
+    sink.release();
+    await within(sink.answered("first"));
+    source.end();
+    release("second");
+    await within(sink.closed);
+    expect(sink.answers(2)).toEqual([{ tool: "first" }, { tool: "second" }]);
+  });
+});
+
+describe("the live listen of a client in the 2026-07-28 era", () => {
+  const listening = async (names?: readonly string[]) => {
+    const host = await gatedHost(names);
+    const { server, client: wire } = wirePair();
+    running.push(Effect.runFork(serveConnection(host.front, server)));
+    const client = new JulyClient(clientInfo, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+    await client.connect(wire);
+    closers.push(() => client.close());
+    const changed = Promise.withResolvers<void>();
+    client.setNotificationHandler("notifications/tools/list_changed", () => changed.resolve());
+    const subscription = await client.listen({ toolsListChanged: true });
+    const listen = wire.sent.find((message) => message.method === "subscriptions/listen");
+    return { ...host, wire, client, subscription, listen, changed: changed.promise };
+  };
+
+  const state = (promise: Promise<unknown>) => Promise.race([promise.then(() => "settled"), Promise.resolve("pending")]);
+
+  test("drops a request that reuses its id, keeps the subscription open and still delivers a list change", async () => {
+    const { wire, client, subscription, listen, catalog, changed, errors } = await listening();
+    await client.listTools();
+    const listing = wire.sent.findLast((message) => message.method === "tools/list");
+    await wire.send({ ...listing, id: listen?.id });
+    await client.listTools();
+    await Effect.runPromise(catalog.add(readTool("added")));
+    await within(changed);
+    expect({ closed: await state(subscription.closed), errors: errors() }).toEqual({
+      closed: "pending",
+      errors: [`Dropped a tools/list request with the live id ${JSON.stringify(listen?.id)}.`],
+    });
+  });
+
+  test("drops a listen that reuses the id of an open call and answers the call", async () => {
+    const { wire, client, listen, started, release, errors } = await listening();
+    const answer = client.callTool({ name: "never", arguments: {} });
+    await within(started("never"));
+    const pending = wire.sent.findLast((message) => message.method === "tools/call");
+    await wire.send({ ...listen, id: pending?.id });
+    await client.listTools();
+    release("never");
+    expect({
+      answer: (await within(answer)).structuredContent,
+      acknowledged: wire.received.filter((message) => message.method === "notifications/subscriptions/acknowledged").length,
+      errors: errors(),
+    }).toEqual({ answer: { tool: "never" }, acknowledged: 1, errors: [`Dropped a subscriptions/listen request with the live id ${JSON.stringify(pending?.id)}.`] });
   });
 });

@@ -10,7 +10,11 @@
   "scripts": {
     "check": "bun run lint && bun run check:platform",
     "check:platform": "bun run typecheck && bun run check:boundaries && bun test",
+    "build:engine": "bun apps/engine/build.ts",
     "check:boundaries": "bun scripts/check-boundaries.ts",
+    "e2e:front": "bun apps/engine/test/front.ts",
+    "e2e:local-boundary": "bun apps/engine/test/local-boundary.ts",
+    "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
     "lint": "bun --bun eslint .",
     "test:telemetry-schema": "bun test telemetry",
     "typecheck": "tsc"

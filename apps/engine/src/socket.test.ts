@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import net from "node:net";
+import path from "node:path";
+import { Effect, Exit } from "effect";
+import { type SocketEndpoint, socketIn } from "./endpoint.ts";
+import { connectSocket, type Listener, listenSocket, lockFailure } from "./socket.ts";
+
+const cleanups: (() => Promise<void> | void)[] = [];
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+});
+
+const endpointIn = async (directoryMode = 0o700): Promise<SocketEndpoint> => {
+  const root = await mkdtemp("/tmp/ownmcp-socket-");
+  cleanups.push(() => rm(root, { recursive: true, force: true }));
+  const directory = path.join(root, "data");
+  fs.mkdirSync(directory);
+  fs.chmodSync(directory, directoryMode);
+  return socketIn(directory);
+};
+
+const listened = async (endpoint: SocketEndpoint) => {
+  const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+  if (Exit.isSuccess(exit)) cleanups.push(() => exit.value.close());
+  return exit;
+};
+
+const failure = (exit: Exit.Exit<Listener, unknown>) => (Exit.isFailure(exit) ? exit.cause.reasons.map((reason) => (reason._tag === "Fail" ? reason.error : reason)) : []);
+
+const modeOf = (file: string) => fs.lstatSync(file).mode & 0o777;
+
+const engineIn = async (endpoint: SocketEndpoint) => {
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "test", "listener.ts"), endpoint.directory], { stdout: "pipe" });
+  cleanups.push(async () => {
+    child.kill("SIGKILL");
+    await child.exited;
+  });
+  const { value } = await child.stdout.getReader().read();
+  if (!new TextDecoder().decode(value).includes("listening")) throw new Error(`The engine on ${endpoint.path} did not listen.`);
+  return child;
+};
+
+const attempt = (file: string) =>
+  new Promise<net.Socket | undefined>((resolve) => {
+    const socket = net.connect(file);
+    cleanups.push(() => void socket.destroy());
+    socket.once("connect", () => resolve(socket));
+    socket.once("error", () => resolve(undefined));
+    setTimeout(() => resolve(undefined), 200);
+  });
+
+const fillBacklog = async (file: string) => {
+  for (let queued = 0; queued < 4_096; queued += 1) if ((await attempt(file)) === undefined) return queued;
+  throw new Error(`The backlog of ${file} took 4096 connections.`);
+};
+
+describe.skipIf(process.platform === "win32")("the engine socket", () => {
+  test("is a socket with mode 600 in a directory with mode 700", async () => {
+    const endpoint = await endpointIn();
+    expect(Exit.isSuccess(await listened(endpoint))).toBe(true);
+    expect([modeOf(endpoint.directory), modeOf(endpoint.path), fs.lstatSync(endpoint.path).isSocket()]).toEqual([0o700, 0o600, true]);
+  });
+
+  test("is refused in a data directory with mode 755, and the directory keeps its mode", async () => {
+    const endpoint = await endpointIn(0o755);
+    expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.directory, reason: "has mode 755, not 700" })]);
+    expect(modeOf(endpoint.directory)).toBe(0o755);
+  });
+
+  test("is refused where a regular file holds its path, and the file stays", async () => {
+    const endpoint = await endpointIn();
+    fs.writeFileSync(endpoint.path, "kept", { mode: 0o600 });
+    expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.path, reason: "is not a socket" })]);
+    expect(fs.readFileSync(endpoint.path, "utf8")).toBe("kept");
+  });
+
+  test("replaces the socket file of an engine that was killed with SIGKILL", async () => {
+    const endpoint = await endpointIn();
+    const engine = await engineIn(endpoint);
+    engine.kill("SIGKILL");
+    await engine.exited;
+    expect(await Effect.runPromise(connectSocket(endpoint))).toBe("absent");
+    expect(Exit.isSuccess(await listened(endpoint))).toBe(true);
+    const duplex = await Effect.runPromise(connectSocket(endpoint));
+    expect(duplex).not.toBe("absent");
+    if (duplex !== "absent") duplex.destroy();
+  });
+
+  test("is refused while another engine answers on it, and that engine keeps its socket", async () => {
+    const endpoint = await endpointIn();
+    await listened(endpoint);
+    const held = fs.lstatSync(endpoint.path).ino;
+    expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EngineAlreadyRunning", endpoint: endpoint.path })]);
+    expect(fs.lstatSync(endpoint.path).ino).toBe(held);
+  });
+
+  test("is refused while another engine holds it and accepts no connection, and that engine keeps its socket", async () => {
+    const endpoint = await endpointIn();
+    const engine = await engineIn(endpoint);
+    const held = fs.lstatSync(endpoint.path).ino;
+    engine.kill("SIGSTOP");
+    const queued = await fillBacklog(endpoint.path);
+    expect({ refusal: failure(await listened(endpoint)), inode: fs.lstatSync(endpoint.path).ino, queued: queued > 0 }).toEqual({
+      refusal: [expect.objectContaining({ _tag: "EngineAlreadyRunning", endpoint: endpoint.path })],
+      inode: held,
+      queued: true,
+    });
+  });
+
+  test("reports a lock that fails for another reason than a running engine as unavailable, with the reason", async () => {
+    const endpoint = await endpointIn();
+    expect(lockFailure(endpoint, -1)).toEqual(expect.objectContaining({ _tag: "EndpointUnavailable", endpoint: endpoint.path, reason: `the lock on ${endpoint.lock} failed with EBADF` }));
+  });
+
+  test("is refused where a symbolic link holds the path of its lock file, and the link and its target stay", async () => {
+    const endpoint = await endpointIn();
+    const target = path.join(path.dirname(endpoint.directory), "target");
+    fs.writeFileSync(target, "kept", { mode: 0o600 });
+    fs.symlinkSync(target, endpoint.lock);
+    expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.lock, reason: "is not a regular file" })]);
+    expect([fs.lstatSync(endpoint.lock).isSymbolicLink(), fs.readFileSync(target, "utf8"), fs.existsSync(endpoint.path)]).toEqual([true, "kept", false]);
+  });
+});

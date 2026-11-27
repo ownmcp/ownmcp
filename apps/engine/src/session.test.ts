@@ -1,0 +1,112 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { type Front, maxOpenRequests, serveConnection } from "@ownmcp/front/server";
+import { Effect, Fiber } from "effect";
+import { type Duplex, endMarker, openSession } from "./session.ts";
+import { statusTool } from "./status.ts";
+import { makeToolbox } from "./tools.ts";
+
+const encoder = new TextEncoder();
+const frame = (message: object) => encoder.encode(`${JSON.stringify(message)}\n`);
+const opening = [
+  frame({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0.0" } } }),
+  frame({ jsonrpc: "2.0", method: "notifications/initialized" }),
+];
+const grace = 600;
+const status = (id: number) => frame({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "ownmcp_status", arguments: {} } });
+
+const within = <A>(promise: Promise<A>, ms: number): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+const running: Fiber.Fiber<void>[] = [];
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((fiber) => Effect.runPromise(Fiber.interrupt(fiber))));
+});
+
+const serve = async (duplex: Duplex) => {
+  const { catalog, dispatcher } = await Effect.runPromise(makeToolbox({ tools: [statusTool], resources: [] }));
+  const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog, dispatcher };
+  const fiber = Effect.runFork(serveConnection(front, openSession(duplex, grace).streams));
+  running.push(fiber);
+  return fiber;
+};
+
+const ids = (bytes: Uint8Array) =>
+  new TextDecoder()
+    .decode(bytes)
+    .split("\n")
+    .filter((line) => line !== "" && line !== String.fromCharCode(endMarker))
+    .map((line): unknown => JSON.parse(line))
+    .map((message) => (typeof message === "object" && message !== null && "id" in message ? message.id : undefined));
+
+const peer = (input: readonly Uint8Array[], writeMs: number) => {
+  const received: Uint8Array[] = [];
+  const destroyed = Promise.withResolvers<void>();
+  let closeInput: (() => void) | undefined;
+  let gone = false;
+  const duplex: Duplex = {
+    readable: new ReadableStream<Uint8Array>({
+      start: (controller) => {
+        for (const chunk of input) controller.enqueue(chunk);
+        closeInput = () => controller.close();
+      },
+    }),
+    write: async (chunk) => {
+      const copy = chunk.slice();
+      if (copy.includes(endMarker)) closeInput?.();
+      await Bun.sleep(writeMs);
+      if (!gone) received.push(copy);
+    },
+    destroy: () => {
+      gone = true;
+      destroyed.resolve();
+    },
+  };
+  return { duplex, destroyed: destroyed.promise, received: () => Buffer.concat(received) };
+};
+
+describe("an engine session", () => {
+  test("holds a bounded number of bytes for a client that sends requests and never reads, and cuts it after the grace", async () => {
+    const requests = [...opening, ...Array.from({ length: 3_000 }, (_, index) => status(index + 2))];
+    let pulled = 0;
+    let handed = 0;
+    const destroyed = Promise.withResolvers<number>();
+    const started = performance.now();
+    await serve({
+      readable: new ReadableStream<Uint8Array>({
+        pull: (controller) => {
+          const next = requests[pulled];
+          pulled += 1;
+          if (next === undefined) controller.close();
+          else controller.enqueue(next);
+        },
+      }),
+      write: (chunk) => {
+        handed += chunk.length;
+        return new Promise(() => undefined);
+      },
+      destroy: () => destroyed.resolve(performance.now() - started),
+    });
+    const cutAfter = await within(destroyed.promise, 3 * grace);
+    expect({ cutAfterGrace: cutAfter >= grace - 50, pulledFew: pulled < maxOpenRequests + 10, handedFew: handed < 64 * 1024 }).toEqual({ cutAfterGrace: true, pulledFew: true, handedFew: true });
+  });
+
+  test("delivers every response whose write completes late before it ends the session", async () => {
+    const client = peer([...opening, status(2), status(3), Uint8Array.of(endMarker)], grace / 3);
+    await serve(client.duplex);
+    await within(client.destroyed, 5_000);
+    expect({ ids: ids(client.received()), last: client.received().at(-1) }).toEqual({ ids: [1, 2, 3], last: endMarker });
+  });
+
+  test("ignores the bytes a client sends after its end marker", async () => {
+    const client = peer([...opening, status(2), Uint8Array.of(endMarker, ...status(3))], 0);
+    await serve(client.duplex);
+    await within(client.destroyed, 5_000);
+    expect(ids(client.received())).toEqual([1, 2]);
+  });
+});

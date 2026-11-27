@@ -1,0 +1,217 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Effect, Fiber, Option, Schema } from "effect";
+import { daemon } from "./daemon.ts";
+import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
+import { type Duplex, endMarker } from "./session.ts";
+import { engineTool, makeToolbox } from "./tools.ts";
+import { connect } from "./transport.ts";
+import { currentUserSid } from "./windows/pipe.ts";
+
+const slowCall = 300;
+const grace = 450;
+const largeText = 2 * 1024 * 1024;
+
+const slowTool = (started: () => void) =>
+  engineTool(
+    { name: "slow", description: "Answers after a pause.", input: Schema.Struct({}), output: Schema.Struct({ done: Schema.Boolean }), annotations: { readOnlyHint: true } },
+    () => Effect.sync(started).pipe(Effect.andThen(Effect.sleep(slowCall)), Effect.as({ done: true })),
+  );
+
+const largeTool = engineTool(
+  { name: "large", description: "Answers with the number of characters it is asked for.", input: Schema.Struct({ bytes: Schema.Number }), output: Schema.Struct({ text: Schema.String }), annotations: { readOnlyHint: true } },
+  ({ bytes }) => Effect.succeed({ text: "x".repeat(bytes) }),
+);
+
+const encoder = new TextEncoder();
+const frame = (message: object) => encoder.encode(`${JSON.stringify(message)}\n`);
+const opening = [
+  frame({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1.0.0" } } }),
+  frame({ jsonrpc: "2.0", method: "notifications/initialized" }),
+];
+const slowRequest = frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "slow", arguments: {} } });
+const largeRequest = (bytes = largeText) => frame({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "large", arguments: { bytes } } });
+
+const within = <A>(promise: Promise<A>, ms = 5_000): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+});
+
+const testEndpoint = async (): Promise<Endpoint> => {
+  if (process.platform === "win32") return pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid());
+  const directory = await mkdtemp("/tmp/ownmcp-test-");
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  return socketIn(directory);
+};
+
+const connected = async (target: Endpoint): Promise<Duplex> => {
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(20)) {
+    const duplex = await Effect.runPromise(connect(target));
+    if (duplex !== "absent") return duplex;
+  }
+  throw new Error(`No engine answered on ${target.path}.`);
+};
+
+const running = async () => {
+  const target = await testEndpoint();
+  const called = Promise.withResolvers<void>();
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), grace, target));
+  cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  return { target, fiber, called: called.promise };
+};
+
+const read = async (duplex: Duplex) => {
+  const decoder = new TextDecoder();
+  let text = "";
+  for await (const chunk of duplex.readable) {
+    const marker = chunk.indexOf(endMarker);
+    text += decoder.decode(marker === -1 ? chunk : chunk.subarray(0, marker), { stream: true });
+    if (marker !== -1) return { ended: true, text };
+  }
+  return { ended: false, text };
+};
+
+const parsed = (text: string) =>
+  text
+    .split("\n")
+    .filter((line) => line !== "")
+    .map((line): unknown => JSON.parse(line));
+
+const received = async (duplex: Duplex) => parsed((await read(duplex)).text);
+
+const LargeAnswer = Schema.Struct({ id: Schema.Literal(2), result: Schema.Struct({ structuredContent: Schema.Struct({ text: Schema.String }) }) });
+
+const largeAnswerLength = (text: string) => text.split("\n").flatMap((line) => Option.toArray(Schema.decodeUnknownOption(Schema.fromJsonString(LargeAnswer))(line)))[0]?.result.structuredContent.text.length;
+
+const reader = `
+import sys, time
+path, first, step, pause, rounds, stall = sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), float(sys.argv[4]), int(sys.argv[5]), float(sys.argv[6])
+request = sys.stdin.buffer.read()
+if sys.platform == "win32":
+    pipe = open(path, "r+b", buffering=0)
+    send, receive = pipe.write, pipe.read
+else:
+    import socket
+    connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    connection.connect(path)
+    send, receive = connection.sendall, connection.recv
+send(request)
+received = bytearray()
+done = False
+round = 0
+while not done:
+    taken = 0
+    wanted = first if round == 0 else step
+    while taken < wanted:
+        try:
+            chunk = receive(wanted - taken)
+        except OSError:
+            chunk = b""
+        if not chunk or 0 in chunk:
+            received += chunk
+            done = True
+            break
+        taken += len(chunk)
+        received += chunk
+    round += 1
+    time.sleep(stall if round == rounds else pause)
+sys.stdout.buffer.write(bytes(received))
+`;
+
+const system = process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux";
+
+const quantum = { darwin: 4 * 1024, linux: 160 * 1024, win32: 8 * 1024 }[system];
+
+const buffered = { darwin: 8 * 1024, linux: 192 * 1024, win32: 64 * 1024 }[system];
+
+const pacedText = buffered + 2 * quantum;
+
+const readPaced = async (target: Endpoint, request: Uint8Array, stopAfter = 0) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-reader-"));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  const script = path.join(directory, "reader.py");
+  await writeFile(script, reader);
+  const pause = grace / 3 / 1000;
+  const child = Bun.spawn([process.platform === "win32" ? "python" : "python3", script, target.path, String(buffered), String(quantum), String(pause), String(stopAfter), String((3 * grace) / 1000)], {
+    stdin: new Blob([request]),
+    stdout: "pipe",
+    stderr: "inherit",
+  });
+  cleanups.push(async () => {
+    child.kill("SIGKILL");
+    await child.exited;
+  });
+  const bytes = await new Response(child.stdout).bytes();
+  const marker = bytes.indexOf(endMarker);
+  return { ended: marker !== -1, text: new TextDecoder().decode(marker === -1 ? bytes : bytes.subarray(0, marker)) };
+};
+
+const endOfInput = Uint8Array.of(endMarker);
+
+describe("a connection to the daemon", () => {
+  test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${grace / 3} ms after the buffered bytes`, async () => {
+    const { target } = await running();
+    await connected(target).then((probe) => probe.destroy());
+    const { ended, text } = await within(readPaced(target, Buffer.concat([...opening, largeRequest(pacedText), endOfInput])), 20_000);
+    expect({ ended, length: largeAnswerLength(text) }).toEqual({ ended: true, length: pacedText });
+   }, 20_000);
+
+  test("cuts a client that stops taking the output in the middle of a response", async () => {
+    const { target } = await running();
+    await connected(target).then((probe) => probe.destroy());
+    const { ended, text } = await within(readPaced(target, Buffer.concat([...opening, largeRequest(pacedText), endOfInput]), 2), 20_000);
+    expect({ ended, whole: largeAnswerLength(text) === pacedText }).toEqual({ ended: false, whole: false });
+   }, 20_000);
+
+  test("returns the result of a call that the client sent before it ended its input", async () => {
+    const { target } = await running();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, slowRequest, endOfInput]) await duplex.write(chunk);
+    expect(await within(received(duplex))).toContainEqual(expect.objectContaining({ id: 2, result: expect.objectContaining({ structuredContent: { done: true } }) }));
+  });
+
+  test("returns the result of a call in flight when the daemon stops", async () => {
+    const { target, fiber, called } = await running();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, slowRequest]) await duplex.write(chunk);
+    const messages = within(received(duplex));
+    await within(called);
+    process.emit("SIGTERM");
+    expect(await messages).toContainEqual(expect.objectContaining({ id: 2, result: expect.objectContaining({ structuredContent: { done: true } }) }));
+    expect(await within(Effect.runPromise(Fiber.await(fiber)))).toMatchObject({ _tag: "Success" });
+  });
+
+  test(`gives every byte of a 2 MiB last response to a client that waits ${grace / 3} ms before it reads`, async () => {
+    const { target } = await running();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, largeRequest(), endOfInput]) await duplex.write(chunk);
+    await Bun.sleep(grace / 3);
+    const { ended, text } = await within(read(duplex));
+    expect({ ended, length: largeAnswerLength(text) }).toEqual({ ended: true, length: largeText });
+  });
+
+  test.each([
+    ["at the end of its session", [endOfInput]],
+    ["while its session is open", []],
+  ])("cuts a client that reads none of a 2 MiB response for three times the grace %s, and serves the next client", async (_, end) => {
+    const { target } = await running();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, largeRequest(), ...end]) await duplex.write(chunk);
+    await Bun.sleep(3 * grace);
+    const cut = await within(read(duplex));
+    const next = await connected(target);
+    for (const chunk of [...opening, endOfInput]) await next.write(chunk);
+    expect({ ended: cut.ended, complete: cut.text.length > largeText, next: (await within(read(next))).ended }).toEqual({ ended: false, complete: false, next: true });
+  });
+});

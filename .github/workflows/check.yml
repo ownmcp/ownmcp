@@ -16,6 +16,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 10
     strategy:
+      fail-fast: false
       matrix:
         include:
           - runner: ubuntu-latest
@@ -40,3 +41,6 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
       - run: bun install --frozen-lockfile --ignore-scripts
       - run: bun run ${{ matrix.script }}
+      - run: bun run e2e:skeleton
+      - run: bun run e2e:front
+      - run: bun run e2e:local-boundary

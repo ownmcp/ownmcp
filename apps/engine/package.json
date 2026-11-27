@@ -1,0 +1,18 @@
+{
+  "name": "@ownmcp/engine",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "dependencies": {
+    "@ownmcp/actions": "workspace:*",
+    "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/core": "workspace:*",
+    "@ownmcp/front": "workspace:*",
+    "effect": "4.1.5"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/sdk": "1.32.1"
+  }
+}
