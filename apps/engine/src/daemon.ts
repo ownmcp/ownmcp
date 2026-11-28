@@ -6,6 +6,7 @@ import { type Endpoint, endpoint } from "./endpoint.ts";
 import { serveRpc } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
+import { SupervisorChannel } from "./supervised.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 
@@ -66,7 +67,9 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
       const run = yield* FiberSet.runtime(admitted)<ActionServices>();
       yield* Scope.provide(transport.listen(where, (duplex) => void run(serve(duplex)), report), listening);
       yield* Effect.logInfo(`listening on ${where.path}`);
-      yield* Effect.logInfo(`stopping on ${yield* terminated}`);
+      const supervisor = yield* SupervisorChannel;
+      yield* supervisor.announce(where.path);
+      yield* Effect.logInfo(`stopping on ${yield* Effect.raceFirst(terminated, Effect.as(supervisor.ended, "the end of stdin"))}`);
       yield* Scope.close(listening, Exit.void);
       yield* Deferred.succeed(stopping, undefined);
       yield* Effect.timeoutOption(FiberSet.awaitEmpty(admitted), shutdownGrace);

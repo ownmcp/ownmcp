@@ -37,6 +37,7 @@ export const CatalogError = Schema.TaggedUnion({
   CapabilityNotGranted: {},
   CursorExpired: {},
   ProviderOrderViolation: {},
+  SettingRefused: { setting: Schema.String },
 });
 
 export type CatalogError = typeof CatalogError.Type;
@@ -90,6 +91,7 @@ export const catalog = {
   CapabilityNotGranted: { code: "capability_not_granted", summary: "The operation is outside the declared request set.", next: correctInput },
   CursorExpired: { code: "cursor_expired", summary: "The cursor expired.", next: correctInput },
   ProviderOrderViolation: { code: "provider_order_violation", summary: "The provider returned rows out of order.", next: repairIntegration },
+  SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", detail: (error) => `The setting is ${error.setting}.`, next: askTheUser },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;

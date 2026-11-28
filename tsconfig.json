@@ -17,5 +17,5 @@
     "noEmit": true
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
-  "exclude": ["node_modules"]
+  "exclude": ["node_modules", "apps/desktop"]
 }

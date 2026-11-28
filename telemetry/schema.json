@@ -1759,6 +1759,80 @@
         "error_code"
       ],
       "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "integration": {
+          "$ref": "#/$defs/Name"
+        },
+        "integration_version": {
+          "$ref": "#/$defs/Name"
+        },
+        "tool": {
+          "$ref": "#/$defs/Name"
+        },
+        "client_family": {
+          "$ref": "#/$defs/Name"
+        },
+        "client_version_line": {
+          "$ref": "#/$defs/Name"
+        },
+        "protocol_era": {
+          "$ref": "#/$defs/ProtocolEra"
+        },
+        "duration_ms": {
+          "$ref": "#/$defs/Count"
+        },
+        "request_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "response_bytes": {
+          "$ref": "#/$defs/Count"
+        },
+        "time": {
+          "$ref": "#/$defs/Time"
+        },
+        "diagnostic_id": {
+          "$ref": "#/$defs/DiagnosticId"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "error"
+          ]
+        },
+        "error_class": {
+          "type": "string",
+          "enum": [
+            "SettingRefused"
+          ]
+        },
+        "error_code": {
+          "type": "string",
+          "enum": [
+            "setting_refused"
+          ]
+        },
+        "failed_step": {
+          "$ref": "#/$defs/Name"
+        }
+      },
+      "required": [
+        "tool",
+        "client_family",
+        "client_version_line",
+        "protocol_era",
+        "duration_ms",
+        "request_bytes",
+        "response_bytes",
+        "time",
+        "diagnostic_id",
+        "status",
+        "error_class",
+        "error_code"
+      ],
+      "additionalProperties": false
     }
   ],
   "title": "Usage event",

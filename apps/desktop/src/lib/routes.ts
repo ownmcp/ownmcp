@@ -1,0 +1,60 @@
+export const sections = { activity: "Activity", settings: "Settings" } as const;
+
+export type Section = keyof typeof sections;
+
+export type Inputs = ReadonlyArray<readonly [string, string]>;
+
+export type Destination =
+  | { readonly view: "section"; readonly section: Section }
+  | { readonly view: "integration"; readonly id: string }
+  | { readonly view: "tool"; readonly integration: string; readonly name: string; readonly inputs: Inputs };
+
+const isSection = (value: string): value is Section => Object.hasOwn(sections, value);
+
+const routes: ReadonlyArray<{ readonly pattern: RegExp; readonly destination: (parts: readonly string[], query: URLSearchParams) => Destination | undefined }> = [
+  { pattern: /^\/$/, destination: () => ({ view: "section", section: "activity" }) },
+  { pattern: /^\/([^/]+)$/, destination: ([section = ""]) => (isSection(section) ? { view: "section", section } : undefined) },
+  { pattern: /^\/integration\/([^/]+)$/, destination: ([id = ""]) => ({ view: "integration", id }) },
+  { pattern: /^\/tool\/([^/]+)\/([^/]+)$/, destination: ([integration = "", name = ""], query) => ({ view: "tool", integration, name, inputs: [...query.entries()] }) },
+];
+
+const decoded = (part: string) => {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return undefined;
+  }
+};
+
+export const destinationOf = (location: string): Destination => {
+  const url = new URL(location, "http://ownmcp.invalid");
+  for (const { pattern, destination } of routes) {
+    const parts = pattern.exec(url.pathname)?.slice(1).map(decoded);
+    if (parts === undefined || parts.some((part) => part === undefined || part === "")) continue;
+    const found = destination(parts.filter((part) => part !== undefined), url.searchParams);
+    if (found !== undefined) return found;
+  }
+  return { view: "section", section: "activity" };
+};
+
+export const sectionPath = (section: Section) => `/${section}`;
+
+export const pathOf = (destination: Destination) => {
+  switch (destination.view) {
+    case "section":
+      return sectionPath(destination.section);
+    case "integration":
+      return `/integration/${encodeURIComponent(destination.id)}`;
+    case "tool": {
+      const query = new URLSearchParams(destination.inputs.map(([key, value]) => [key, value])).toString();
+      return `/tool/${encodeURIComponent(destination.integration)}/${encodeURIComponent(destination.name)}${query === "" ? "" : `?${query}`}`;
+    }
+  }
+};
+
+export const linkPath = (link: string) => {
+  const url = URL.parse(link);
+  if (url === null || url.protocol !== "ownmcp:") return undefined;
+  const destination = destinationOf(`/${url.host}${url.pathname}${url.search}`);
+  return destination.view === "section" ? undefined : pathOf(destination);
+};

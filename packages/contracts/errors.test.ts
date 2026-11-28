@@ -36,6 +36,7 @@ describe("the error catalog", () => {
       CapabilityNotGranted: "capability_not_granted",
       CursorExpired: "cursor_expired",
       ProviderOrderViolation: "provider_order_violation",
+      SettingRefused: "setting_refused",
     });
   });
 });

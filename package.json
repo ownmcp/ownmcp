@@ -8,7 +8,8 @@
     "packages/*"
   ],
   "scripts": {
-    "check": "bun run lint && bun run check:platform",
+    "check": "bun run lint && bun run check:desktop && bun run check:platform",
+    "check:desktop": "bun run --cwd apps/desktop check",
     "check:platform": "bun run typecheck && bun run check:boundaries && bun test",
     "build:engine": "bun apps/engine/build.ts",
     "build:engine:development": "bun apps/engine/build.ts development",

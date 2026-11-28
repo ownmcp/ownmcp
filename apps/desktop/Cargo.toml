@@ -1,0 +1,35 @@
+[workspace]
+resolver = "3"
+members = ["src-tauri", "crates/control", "crates/control-generate", "crates/supervisor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "Elastic-2.0"
+publish = false
+
+[workspace.dependencies]
+ownmcp-control = { path = "crates/control" }
+ownmcp-supervisor = { path = "crates/supervisor" }
+objc2 = "=0.6.5"
+prettyplease = "=0.2.37"
+rustix = { version = "=1.1.6", default-features = false }
+schemars = "=0.8.22"
+serde = { version = "=1.0.229", features = ["derive"] }
+serde_json = "=1.0.154"
+syn = { version = "=2.0.119", features = ["full"] }
+tauri = "=2.12.7"
+tauri-build = "=2.7.6"
+tauri-plugin-autostart = "=2.7.0"
+tauri-plugin-deep-link = "=2.6.3"
+tauri-plugin-single-instance = "=2.5.5"
+tokio = "=1.54.1"
+typify = { version = "=0.10.1", default-features = false }
+windows-sys = "=0.61.2"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+all = { level = "deny", priority = -1 }
