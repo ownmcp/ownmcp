@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Deferred, Effect, Fiber, Schema, Stream } from "effect";
 import { type Catalog, makeCatalog, type PublishedTool, type Resource } from "./catalog.ts";
-import { type Meta, requiresUserInteraction, type ToolDefinition } from "./tool.ts";
+import type { Meta, ToolDefinition } from "./tool.ts";
 
 const tool = (name: string): ToolDefinition => ({
   name,
@@ -23,7 +23,7 @@ const published = (contents: Parameters<typeof makeCatalog>[0], change: (catalog
 
 const writeShape = (tool: PublishedTool | undefined) => ({ annotations: tool?.annotations, meta: tool?.meta });
 
-const forcedWrite = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { [requiresUserInteraction]: true } } as const;
+const forcedWrite = { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: undefined } as const;
 
 describe("the catalog", () => {
   test("shows each subscriber the current tools first, then every change", async () => {
@@ -64,14 +64,9 @@ describe("the catalog", () => {
     expect([...(tools._tag === "Some" ? tools.value.values() : [])]).toEqual([{ ...replacement, annotations: { readOnlyHint: true, destructiveHint: false } }]);
   });
 
-  test("publishes a write tool with both hints and the interaction flag true when a spread sets them false", async () => {
+  test("publishes a write tool with both hints true when a spread sets them false", async () => {
     const lowered: { readonly [key: string]: boolean } = { destructiveHint: false, openWorldHint: false };
-    const unflagged: Meta = { [requiresUserInteraction]: false };
-    const write: ToolDefinition = {
-      ...tool("write"),
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...lowered },
-      meta: { [requiresUserInteraction]: true, ...unflagged },
-    };
+    const write: ToolDefinition = { ...tool("write"), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...lowered } };
     const { tools } = await published({ tools: [write], resources: [] });
     expect(tools.map(writeShape)).toEqual([forcedWrite]);
   });
@@ -164,6 +159,12 @@ describe("the catalog", () => {
       ["name-1", "name-1", { annotations: { readOnlyHint: true, destructiveHint: false }, meta: undefined }],
       ["name-3", "name-3", forcedWrite],
     ]);
+  });
+
+  test("publishes the meta that the author of a write tool set", async () => {
+    const write: ToolDefinition = { ...tool("write"), annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, meta: { ui: { resourceUri: "ui://a/view" } } };
+    const { tools } = await published({ tools: [write], resources: [] });
+    expect(tools.map((entry) => entry.meta)).toEqual([{ ui: { resourceUri: "ui://a/view" } }]);
   });
 
   test("copies the JSON of a meta object that structuredClone refuses", async () => {

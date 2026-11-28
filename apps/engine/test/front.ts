@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
 import path from "node:path";
-import { requiresUserInteraction } from "@ownmcp/core/tool";
 import { Option, Schema } from "effect";
 import { version } from "../src/version.ts";
 import {
@@ -50,13 +49,9 @@ await script(async () => {
     return verdict(["ownmcp_status", "read", "view", "write"].every((name) => listed.includes(name)), JSON.stringify(listed));
   });
 
-  await row(`${era.name}: the write tool carries the four annotations and the interaction flag`, async () => {
-    const write = (await client.listTools()).tools.find((tool) => tool.name === "write");
-    const seen = { annotations: write?.annotations, meta: write?._meta };
-    return verdict(
-      same(seen, { annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true }, meta: { [requiresUserInteraction]: true } }),
-      JSON.stringify(seen),
-    );
+  await row(`${era.name}: the write tool carries the four annotations`, async () => {
+    const annotations = (await client.listTools()).tools.find((tool) => tool.name === "write")?.annotations;
+    return verdict(same(annotations, { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true }), JSON.stringify(annotations));
   });
 
   await row(`${era.name}: the view tool carries the _meta that points to its ui:// resource`, async () => {

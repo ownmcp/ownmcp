@@ -1,4 +1,3 @@
-import { requiresUserInteraction } from "@ownmcp/core/tool";
 import { Effect, Schema } from "effect";
 import { runEngine } from "../src/engine.ts";
 import { statusTool } from "../src/status.ts";
@@ -36,7 +35,6 @@ const writeTool = (toolbox: Toolbox) =>
       input: Schema.Struct({ value: Schema.String.check(Schema.isMinLength(3)) }),
       output: Answer,
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true },
-      meta: { [requiresUserInteraction]: true },
     },
     ({ value }) => toolbox.add(readTool(value)).pipe(Effect.as({ tool: "write" })),
   );
