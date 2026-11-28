@@ -1,7 +1,5 @@
 import type { Schema } from "effect";
 
-export const requiresUserInteraction = "anthropic/requiresUserInteraction";
-
 export type Meta = { readonly [key: string]: Schema.Json };
 
 export type ReadAnnotations = {
@@ -25,16 +23,11 @@ type Described = {
   readonly description: string;
   readonly input: Schema.Codec<unknown, JsonObject>;
   readonly output: Schema.Codec<unknown, JsonObject>;
-};
-
-export type ReadTool = Described & {
-  readonly annotations: ReadAnnotations;
   readonly meta?: Meta;
 };
 
-export type WriteTool = Described & {
-  readonly annotations: WriteAnnotations;
-  readonly meta: Meta & { readonly [requiresUserInteraction]: true };
-};
+export type ReadTool = Described & { readonly annotations: ReadAnnotations };
+
+export type WriteTool = Described & { readonly annotations: WriteAnnotations };
 
 export type ToolDefinition = ReadTool | WriteTool;

@@ -1,5 +1,5 @@
 import { Effect, type Schema, Stream, SubscriptionRef } from "effect";
-import { type Meta, type ReadTool, requiresUserInteraction, type ToolDefinition, type WriteTool } from "./tool.ts";
+import type { Meta, ReadTool, ToolDefinition, WriteTool } from "./tool.ts";
 
 export type Resource = {
   readonly uri: `ui://${string}`;
@@ -30,14 +30,14 @@ const copied = (value: Schema.Json): Schema.Json => {
 
 const published = ({ name, title, description, input, output, annotations, meta }: ToolDefinition): readonly [string, PublishedTool] => {
   const { readOnlyHint, idempotentHint, openWorldHint } = annotations;
-  const described = { name, ...(title === undefined ? {} : { title }), description, input, output };
+  const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }) };
   const idempotent = idempotentHint === undefined ? {} : { idempotentHint };
   if (readOnlyHint === true) {
     const read = { readOnlyHint, destructiveHint: false as const, ...idempotent, ...(openWorldHint === undefined ? {} : { openWorldHint }) };
-    return [name, { ...described, annotations: read, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }) }];
+    return [name, { ...described, annotations: read }];
   }
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...idempotent } as const;
-  return [name, { ...described, annotations: write, meta: { ...(meta === undefined ? {} : copiedMeta(meta)), [requiresUserInteraction]: true } }];
+  return [name, { ...described, annotations: write }];
 };
 
 export const makeCatalog = Effect.fnUntraced(function* (contents: { readonly tools: readonly ToolDefinition[]; readonly resources: readonly Resource[] }) {

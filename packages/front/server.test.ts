@@ -3,7 +3,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
-import { type JsonObject, type Meta, requiresUserInteraction, type ToolDefinition } from "@ownmcp/core/tool";
+import type { JsonObject, Meta, ToolDefinition } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { maxLineBytes } from "./lines.ts";
@@ -44,7 +44,6 @@ const writeTool: ToolDefinition = {
   input: Schema.Struct({ value: Schema.String.check(Schema.isMinLength(3)) }),
   output: ToolOutput,
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true },
-  meta: { [requiresUserInteraction]: true },
 };
 
 const fixtureTools = [readTool("read"), writeTool, readTool("view", { ui: { resourceUri: viewUri } })];
@@ -227,14 +226,13 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     expect(names(await connected.listTools())).toEqual(["read", "view", "write"]);
   });
 
-  test("lists a write tool with the four annotations, the interaction flag and its input schema", async () => {
+  test("lists a write tool with the four annotations and its input schema", async () => {
     const connected = await (await host()).open();
     const write = (await connected.listTools()).tools.find((tool) => tool.name === "write");
     expect(write).toMatchObject({
       title: "Write a value",
       description: "Writes a value.",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      _meta: { [requiresUserInteraction]: true },
       inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" } } },
       outputSchema: { type: "object", required: ["tool"] },
     });
