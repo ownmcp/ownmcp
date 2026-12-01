@@ -25,7 +25,7 @@ tauri-plugin-autostart = "=2.7.0"
 tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = "=2.5.5"
 tokio = "=1.54.1"
-typify = { version = "=0.10.1", default-features = false }
+typify = { version = "=0.10.2", default-features = false }
 windows-sys = "=0.61.2"
 
 [workspace.lints.rust]
