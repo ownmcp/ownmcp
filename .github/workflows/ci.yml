@@ -120,3 +120,5 @@ jobs:
           check: verdict
           expected-jobs: '["check_linux", "check_macos", "check_windows"]'
           job-results: ${{ toJSON(needs) }}
+
+  broken: [
