@@ -1,0 +1,117 @@
+export type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+export type Reading =
+  | { readonly state: "value"; readonly value: Json }
+  | { readonly state: "disabled" }
+  | { readonly state: "forbidden" }
+  | { readonly state: "unavailable"; readonly status: number };
+
+export type Inventory = Readonly<Record<string, Reading>>;
+
+export type Expected = { readonly repository: string; readonly settings: Inventory };
+
+export type Fetch = (path: string) => Promise<{ readonly status: number; readonly body: Json }>;
+
+type Source = { readonly path: string; readonly presence?: true; readonly pick?: (value: Json) => Json };
+
+const apiVersion = "2026-03-10";
+
+const volatile = new Set(["_links", "node_id", "created_at", "updated_at", "current_user_can_bypass"]);
+
+const isObject = (value: Json): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const stable = (value: Json): Json => {
+  if (Array.isArray(value)) return value.map(stable);
+  if (!isObject(value)) return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .filter((key) => !volatile.has(key) && !key.endsWith("url"))
+      .sort()
+      .map((key) => [key, stable(value[key] ?? null)]),
+  );
+};
+
+const field = (value: Json, keys: readonly string[]): Json => (isObject(value) ? Object.fromEntries(keys.map((key) => [key, value[key] ?? null])) : value);
+
+const sources: Readonly<Record<string, Source>> = {
+  repository: { path: "", pick: (value) => field(value, ["visibility", "private", "security_and_analysis"]) },
+  mainProtection: { path: "/branches/main/protection" },
+  mainRules: { path: "/rules/branches/main" },
+  rulesets: { path: "/rulesets?includes_parents=true" },
+  actionsPermissions: { path: "/actions/permissions" },
+  workflowPermissions: { path: "/actions/permissions/workflow" },
+  forkPullRequestApproval: { path: "/actions/permissions/fork-pr-contributor-approval" },
+  privateVulnerabilityReporting: { path: "/private-vulnerability-reporting" },
+  immutableReleases: { path: "/immutable-releases" },
+  vulnerabilityAlerts: { path: "/vulnerability-alerts", presence: true },
+  automatedSecurityFixes: { path: "/automated-security-fixes" },
+};
+
+const classify = (source: Source, status: number, body: Json): Reading => {
+  if (source.presence && status === 204) return { state: "value", value: true };
+  if (source.presence && status === 404) return { state: "disabled" };
+  if (status === 200) return { state: "value", value: stable(source.pick ? source.pick(body) : body) };
+  if (status === 403) return { state: "forbidden" };
+  if (status === 404 || status === 409 || status === 422) return { state: "unavailable", status };
+  throw new Error(`GitHub answered ${status} for ${source.path || "the repository"}.`);
+};
+
+const rulesetDetails = async (fetch: Fetch, base: string, reading: Reading): Promise<Reading> => {
+  if (reading.state !== "value" || !Array.isArray(reading.value)) return reading;
+  const details = await Promise.all(
+    reading.value.map(async (ruleset) => {
+      const id = isObject(ruleset) ? ruleset.id : null;
+      if (typeof id !== "number") throw new Error("GitHub listed a ruleset without a numeric id.");
+      const { status, body } = await fetch(`${base}/rulesets/${id}?includes_parents=true`);
+      return classify({ path: `/rulesets/${id}` }, status, body);
+    }),
+  );
+  return { state: "value", value: details.map((detail) => (detail.state === "value" ? detail.value : detail)) };
+};
+
+export const readInventory = async (fetch: Fetch, repository: string): Promise<Inventory> => {
+  const base = `/repos/${repository}`;
+  const entries = await Promise.all(
+    Object.entries(sources).map(async ([name, source]) => {
+      const { status, body } = await fetch(`${base}${source.path}`);
+      const reading = classify(source, status, body);
+      return [name, name === "rulesets" ? await rulesetDetails(fetch, base, reading) : reading] as const;
+    }),
+  );
+  return Object.fromEntries(entries);
+};
+
+const canonical = (reading: Reading | undefined) => (reading === undefined ? undefined : JSON.stringify(stable(reading)));
+
+export const drift = (expected: Inventory, actual: Inventory): string[] =>
+  [...new Set([...Object.keys(expected), ...Object.keys(actual)])]
+    .sort()
+    .filter((name) => canonical(expected[name]) !== canonical(actual[name]))
+    .map((name) => `${name}: expected ${canonical(expected[name]) ?? "nothing"}, read ${canonical(actual[name]) ?? "nothing"}`);
+
+export const githubFetch =
+  (token: string): Fetch =>
+  async (path) => {
+    const response = await fetch(`https://api.github.com${path}`, {
+      headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": apiVersion },
+    });
+    const text = await response.text();
+    return { status: response.status, body: text === "" ? null : (JSON.parse(text) as Json) };
+  };
+
+const expectedFile = new URL("../.github/expected-settings.json", import.meta.url);
+
+if (import.meta.main) {
+  const token = Bun.env.GH_TOKEN ?? Bun.env.GITHUB_TOKEN;
+  if (!token) throw new Error("Set GH_TOKEN to a token that can read the repository's administration settings, for example GH_TOKEN=$(gh auth token).");
+  const expected = (await Bun.file(expectedFile).json()) as Expected;
+  const actual = await readInventory(githubFetch(token), expected.repository);
+  if (Bun.argv.includes("--print")) {
+    console.log(JSON.stringify({ repository: expected.repository, settings: actual }, null, 2));
+  } else {
+    const found = drift(expected.settings, actual);
+    for (const line of found) console.error(line);
+    console.log(found.length === 0 ? `The settings of ${expected.repository} match .github/expected-settings.json.` : `${found.length} settings differ.`);
+    process.exitCode = found.length === 0 ? 0 : 1;
+  }
+}

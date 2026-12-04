@@ -1,0 +1,13 @@
+/.github/workflows/ @stickerdaniel
+/.github/expected-settings.json @stickerdaniel
+/scripts/check-boundaries.ts @stickerdaniel
+/scripts/guardrails-verify.ts @stickerdaniel
+/scripts/no-comments.ts @stickerdaniel
+/eslint.config.ts @stickerdaniel
+/apps/desktop/src-tauri/tauri.conf.json @stickerdaniel
+/apps/desktop/src-tauri/capabilities/ @stickerdaniel
+/bun.lock @stickerdaniel
+/apps/desktop/Cargo.lock @stickerdaniel
+/package.json @stickerdaniel
+/bunfig.toml @stickerdaniel
+/.github/CODEOWNERS @stickerdaniel
