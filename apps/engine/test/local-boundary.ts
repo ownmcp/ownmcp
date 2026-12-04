@@ -37,18 +37,15 @@ await script(async () => {
   const tcpListeners: { readonly [S in System]: (pid: number) => Promise<string[]> } = {
     darwin: async (pid) => (await run(["lsof", "-nP", "-a", "-p", String(pid), "-iTCP", "-sTCP:LISTEN", "-Fn"])).stdout.split("\n").filter((line) => line.startsWith("n")),
     linux: async (pid) => (await run(["ss", "-Hltnp"])).stdout.split("\n").filter((line) => line.includes(`pid=${pid},`)),
-    win32: async (pid) =>
-      (
-        await run([
-          "powershell.exe",
-          "-NoProfile",
-          "-Command",
-          `Get-NetTCPConnection -State Listen -OwningProcess ${pid} -ErrorAction SilentlyContinue | ForEach-Object { "$($_.LocalAddress):$($_.LocalPort)" }`,
-        ])
-      ).stdout
+    win32: async (pid) => {
+      const netstat = await run(["netstat.exe", "-ano"]);
+      if (netstat.exitCode !== 0) throw new Error(`netstat exited with ${netstat.exitCode}: ${netstat.stderr}`);
+      return netstat.stdout
         .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line !== ""),
+        .map((line) => line.trim().split(/\s+/))
+        .filter(([protocol, , , state, owner]) => protocol === "TCP" && state === "LISTENING" && owner === String(pid))
+        .map((fields) => fields.join(" "));
+    },
   };
 
   const listenersOf = (pid: number) => tcpListeners[system](pid);
