@@ -20,7 +20,7 @@ type Wire = ReturnType<typeof onWire>;
 
 const wireOf = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => RpcGroup.make(...[...group.requests.values()].map(onWire));
 
-const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
+const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods, close: Effect.Effect<void>) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
   const fits = (message: RpcMessage.ResponseExitEncoded) => {
     const rpc = group.requests.get(methods.get(String(message.requestId)) ?? "");
     return rpc === undefined || Exit.isSuccess(Schema.decodeUnknownExit(protocol.codecFor(Rpc.exitSchema(rpc)), Context.get(rpc.annotations, Rpc.ParseOptions))(message.exit));
@@ -33,20 +33,21 @@ const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) => (proto
         onSome: (call) => Effect.uninterruptible(Effect.andThen(Effect.sync(() => methods.set(String(request.id), request.tag)), Scope.addFinalizer(call, Effect.sync(() => methods.delete(String(request.id)))))),
       }),
     );
-  let lost = false;
-  const lose = Effect.sync(() => {
-    lost = true;
-  });
   return {
     ...protocol,
-    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(lose, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
-    send: (clientId, request, transferables) =>
-      request._tag === "Request" ? Effect.suspend(() => (lost ? Effect.fail(outsideSchema) : Effect.andThen(remember(request), protocol.send(clientId, request, transferables)))) : protocol.send(clientId, request, transferables),
+    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(close, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
+    send: (clientId, request, transferables) => (request._tag === "Request" ? Effect.andThen(remember(request), protocol.send(clientId, request, transferables)) : protocol.send(clientId, request, transferables)),
   };
 };
 
 const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
-  Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) }), outcomeLost(group, methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
+  Layer.effect(RpcClient.Protocol)(
+    Effect.gen(function* () {
+      const writer = yield* (yield* Socket.Socket).writer;
+      const protocol = yield* RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) });
+      return outcomeLost(group, methods, Effect.ignore(writer.write(new Socket.CloseEvent())))(protocol);
+    }),
+  ).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
 const strict = { onExcessProperty: "error" } as const;
 
