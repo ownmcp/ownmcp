@@ -177,6 +177,14 @@ describe("the comparison with the expected settings", () => {
     expect(drift(read, await inventory(organization({ ...widened, id: 51 }))).map((line) => line.split(":")[0])).toEqual(["organizationActionsPolicies"]);
   });
 
+  test("keeps the listed policy next to details it cannot read, so a changed listing still differs", async () => {
+    const unread = (summary: Json) => ({ "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [summary] } }, "/actions/policies/42": { status: 403, body: null } });
+    const recorded = await inventory(unread(listed(policy("active"))));
+    expect(drift(await inventory(), recorded).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+    expect(drift(recorded, await inventory(unread(listed(policy("disabled"))))).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+    expect(drift(recorded, await inventory({ ...unread({ ...listed(policy("active")), id: 43 }), "/actions/policies/43": { status: 403, body: null } })).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+  });
+
   test("refuses Actions policy details that answer for another id", async () => {
     expect(inventory({ "/actions/policies/42": { status: 200, body: { ...policy("active"), id: 43 } } })).rejects.toThrow("GitHub answered the details of Actions policy 42 with the id 43.");
   });
@@ -223,7 +231,7 @@ describe("the approval rule of a single maintainer", () => {
   test("names a ruleset whose details it could not read and rule answers of the wrong shape, in the file and live alike", async () => {
     const unread = await inventory({ "/rulesets/7?includes_parents=true": { status: 404, body: { message: "Not Found" } }, "/rules/branches/main": { status: 200, body: { unexpected: "response" } } });
     expect(drift(unread, unread)).toEqual([]);
-    expect(approvalViolations(unread)).toEqual(["mainRules is not a list.", 'rulesets holds a ruleset without readable rules: {"state":"unavailable","status":404}.']);
+    expect(approvalViolations(unread)).toEqual(["mainRules is not a list.", 'rulesets holds a ruleset without readable rules: {"detail":{"state":"unavailable","status":404},"enforcement":"active","id":7,"name":"release tags","target":"tag"}.']);
     const shapes = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: { unexpected: "response" } }, ...pullRequestRule({ ...open, required_reviewers: "everyone" }) });
     expect(approvalViolations(shapes)).toEqual(['mainRules has a pull request rule with path-scoped reviewers: "everyone".', "rulesets is not a list."]);
     expect(approvalViolations(await inventory({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request" }, { name: "untyped" }, { type: "pull_request", parameters: { required_approving_review_count: 0 } }] } }))).toEqual([

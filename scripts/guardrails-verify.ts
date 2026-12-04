@@ -84,7 +84,7 @@ const readDetails = async (fetch: Fetch, prefix: string, listPath: string, { ite
       const { status, body } = await fetch(`${prefix}${path}${query === undefined ? "" : `?${query}`}`);
       if (status === 200 && (!isObject(body) || body.id !== id)) throw new Error(`GitHub answered the details of ${entry} ${id} with the id ${JSON.stringify(isObject(body) ? (body.id ?? null) : body)}.`);
       const detail = classify({ path }, status, body);
-      return detail.state === "value" ? detail.value : detail;
+      return detail.state === "value" ? detail.value : { detail, ...(isObject(item) ? item : {}) };
     }),
   );
   return { state: "value", value: items === undefined ? details : { ...(isObject(reading.value) ? reading.value : {}), [items]: details } };
