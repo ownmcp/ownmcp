@@ -107,4 +107,23 @@ describe("an engine session", () => {
     await within(client.destroyed, 5_000);
     expect(ids(client.received())).toEqual([1, 2]);
   });
+
+  test("destroys the transport once when a write fails while the input stays open", async () => {
+    let destroyed = 0;
+    const session = openSession(
+      {
+        readable: new ReadableStream<Uint8Array>(),
+        write: () => Promise.reject(new Error("The socket failed.")),
+        destroy: () => {
+          destroyed += 1;
+        },
+      },
+      grace,
+    );
+    const outcome = await session.streams.writable.getWriter().write(Uint8Array.of(65)).then(
+      () => "written",
+      (error: unknown) => (error instanceof Error ? error.message : "failed"),
+    );
+    expect({ outcome, destroyed }).toEqual({ outcome: "The socket failed.", destroyed: 1 });
+  });
 });

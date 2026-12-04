@@ -109,7 +109,11 @@ export const openSession = (duplex: Duplex, grace: number, sleep = defaultSleep)
   };
 
   const delivered = async (bytes: Uint8Array) => {
-    if (await paced(fencedWrite, bytes, grace, sleep)) return;
+    const completed = await paced(fencedWrite, bytes, grace, sleep).catch((error: unknown) => {
+      forceEnd();
+      throw error;
+    });
+    if (completed) return;
     forceEnd();
     throw new Error(`The peer completed no write for ${grace} ms.`);
   };
