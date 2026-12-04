@@ -1,18 +1,78 @@
 use schemars::schema::Schema;
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
+use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, Visitor};
+use serde_json::Value;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
+use std::fmt;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-pub const DOCUMENT: &str = include_str!("../../../../../packages/actions/control.openrpc.json");
-pub const CAUSES: &str = include_str!("../../../../../packages/actions/control.causes.json");
+pub const DOCUMENT: &str = include_str!("../../../../../packages/actions/control.schema.json");
 pub const MODULE: &str = "crates/control/src/generated.rs";
 
-fn type_name(method: &str) -> String {
-    method
-        .split('.')
+struct Definitions(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for Definitions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = Definitions;
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a map of named schemas")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Definitions, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Definitions(entries))
+            }
+        }
+        deserializer.deserialize_map(Entries)
+    }
+}
+
+#[derive(Deserialize)]
+struct Document {
+    definitions: Definitions,
+}
+
+fn words(name: &str) -> Vec<String> {
+    let characters: Vec<char> = name.chars().collect();
+    let mut words: Vec<String> = Vec::new();
+    let mut current = String::new();
+    for (index, &character) in characters.iter().enumerate() {
+        if !character.is_ascii_alphanumeric() {
+            words.extend((!current.is_empty()).then(|| std::mem::take(&mut current)));
+            continue;
+        }
+        let previous = index.checked_sub(1).map(|at| characters[at]);
+        let next = characters.get(index + 1).copied();
+        let boundary = match previous {
+            Some(previous) if character.is_ascii_uppercase() => {
+                previous.is_ascii_lowercase()
+                    || previous.is_ascii_digit()
+                    || (previous.is_ascii_uppercase() && next.is_some_and(|next| next.is_ascii_lowercase()))
+            }
+            Some(previous) if character.is_ascii_digit() => !previous.is_ascii_digit(),
+            Some(previous) => previous.is_ascii_digit(),
+            None => false,
+        };
+        if boundary {
+            words.extend((!current.is_empty()).then(|| std::mem::take(&mut current)));
+        }
+        current.push(character);
+    }
+    words.extend((!current.is_empty()).then_some(current));
+    words
+}
+
+pub fn rust_identifier(name: &str) -> String {
+    words(name)
+        .iter()
         .map(|word| {
-            let mut letters = word.chars();
+            let lower = word.to_ascii_lowercase();
+            let mut letters = lower.chars();
             letters
                 .next()
                 .map(|first| first.to_ascii_uppercase().to_string() + letters.as_str())
@@ -21,34 +81,45 @@ fn type_name(method: &str) -> String {
         .collect()
 }
 
-fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, Box<dyn Error>> {
-    value[field].as_str().ok_or_else(|| format!("the field {field} is no string").into())
+fn references<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| references(item, found)),
+        Value::Object(members) => members.iter().for_each(|(key, member)| match (key.as_str(), member) {
+            ("$ref", Value::String(target)) => found.push(target),
+            _ => references(member, found),
+        }),
+        _ => {}
+    }
 }
 
-pub fn generate(document: &str, causes: &str) -> Result<String, Box<dyn Error>> {
-    let document: Value = serde_json::from_str(document)?;
-    let causes: Value = serde_json::from_str(causes)?;
-    let mut roots: BTreeMap<String, Schema> = serde_json::from_value(causes["definitions"].clone())?;
-    if document["components"]["schemas"].as_object().is_some_and(|schemas| !schemas.is_empty()) {
-        return Err("the document holds shared schemas, which the generator does not read".into());
-    }
-    let methods = document["methods"].as_array().ok_or("the document holds no methods")?;
-    let none = json!({ "type": "null" });
-    for method in methods {
-        let name = type_name(text(method, "name")?);
-        let params = match method.get("x-effect-params-schema") {
-            Some(schema) => schema,
-            None if method["params"] == json!([]) => &none,
-            None => return Err(format!("{name} has parameters without their full schema").into()),
-        };
-        for (suffix, schema) in [("Params", params), ("Result", &method["result"]["schema"])] {
-            let key = format!("{name}{suffix}");
-            if roots.insert(key.clone(), serde_json::from_value(schema.clone())?).is_some() {
-                return Err(format!("the definition {key} exists twice").into());
-            }
+pub fn generate(document: &str) -> Result<String, Box<dyn Error>> {
+    let Document {
+        definitions: Definitions(entries),
+    } = serde_json::from_str(document)?;
+    let mut identifiers: HashMap<String, &str> = HashMap::new();
+    let mut roots: BTreeMap<String, Value> = BTreeMap::new();
+    for (name, schema) in &entries {
+        if roots.insert(name.clone(), schema.clone()).is_some() {
+            return Err(format!("the definition {name} exists twice").into());
+        }
+        let identifier = rust_identifier(name);
+        if let Some(other) = identifiers.insert(identifier.clone(), name) {
+            return Err(format!("the definitions {other} and {name} are both {identifier} in Rust").into());
         }
     }
+    let mut targets = Vec::new();
+    entries.iter().for_each(|(_, schema)| references(schema, &mut targets));
+    if let Some(target) = targets
+        .into_iter()
+        .find(|target| target.strip_prefix("#/definitions/").is_none_or(|name| !roots.contains_key(name)))
+    {
+        return Err(format!("the reference {target} has no target").into());
+    }
+    let schemas = roots
+        .into_iter()
+        .map(|(name, schema)| Ok((name, serde_json::from_value::<Schema>(schema)?)))
+        .collect::<Result<BTreeMap<String, Schema>, serde_json::Error>>()?;
     let mut types = TypeSpace::new(&TypeSpaceSettings::default());
-    types.add_ref_types(roots)?;
+    types.add_ref_types(schemas)?;
     Ok(prettyplease::unparse(&syn::parse2(types.to_stream()?)?))
 }

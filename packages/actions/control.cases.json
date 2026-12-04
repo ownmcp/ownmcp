@@ -1,0 +1,27 @@
+{
+  "admission": [
+    { "method": "autostart.show", "params": {}, "admitted": true },
+    { "method": "autostart.show", "params": null, "admitted": false },
+    { "method": "autostart.show", "params": [], "admitted": false },
+    { "method": "autostart.show", "params": 0, "admitted": false },
+    { "method": "autostart.show", "params": "", "admitted": false },
+    { "method": "autostart.show", "params": true, "admitted": false },
+    { "method": "autostart.show", "params": { "enabled": true }, "admitted": false },
+    { "method": "autostart.set", "params": { "enabled": true }, "admitted": true },
+    { "method": "autostart.set", "params": { "enabled": false }, "admitted": true },
+    { "method": "autostart.set", "params": {}, "admitted": false },
+    { "method": "autostart.set", "params": { "enabled": null }, "admitted": false },
+    { "method": "autostart.set", "params": { "enabled": "true" }, "admitted": false },
+    { "method": "autostart.set", "params": { "enabled": 1 }, "admitted": false },
+    { "method": "autostart.set", "params": { "enabled": true, "extra": 1 }, "admitted": false },
+    { "method": "autostart.set", "params": [true], "admitted": false },
+    { "method": "autostart.set", "params": null, "admitted": false }
+  ],
+  "replies": [
+    { "method": "autostart.show", "params": {}, "shell": { "enabled": true }, "result": { "enabled": true } },
+    { "method": "autostart.show", "params": {}, "shell": { "refused": "locked" }, "cause": [{ "_tag": "Fail", "error": { "_tag": "SettingRefused", "reason": "locked" } }] },
+    { "method": "autostart.set", "params": { "enabled": true }, "shell": { "enabled": false }, "result": { "enabled": true } },
+    { "method": "autostart.set", "params": { "enabled": true }, "shell": { "refused": "locked" }, "cause": [{ "_tag": "Fail", "error": { "_tag": "SettingRefused", "reason": "locked" } }] },
+    { "method": "autostart.set", "params": { "enabled": true }, "shell": { "unreadable": "unreadable" }, "cause": [{ "_tag": "Die", "defect": "unreadable" }] }
+  ]
+}

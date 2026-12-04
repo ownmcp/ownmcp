@@ -64,7 +64,7 @@ export const supervisorChannel = Effect.gen(function* () {
   );
   const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
   const shell: ShellControl = {
-    autostart: answered(client("autostart.show", undefined)),
+    autostart: answered(client("autostart.show", {})),
     setAutostart: (enabled) => answered(client("autostart.set", { enabled })),
   };
   return { channel: { announce: (endpoint) => say(`ready ${endpoint}`), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };

@@ -1,21 +1,29 @@
 use ownmcp_control::{Autostart, answer};
+use serde::Deserialize;
+use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
 #[derive(Default)]
 struct Entry {
     enabled: Cell<bool>,
-    refusal: Option<&'static str>,
+    refusal: Option<String>,
+    unreadable: Option<String>,
+    reads: Cell<usize>,
     writes: RefCell<Vec<bool>>,
 }
 
 impl Autostart for Entry {
     fn enabled(&self) -> Result<bool, String> {
-        self.refusal.map_or(Ok(self.enabled.get()), |reason| Err(reason.into()))
+        self.reads.set(self.reads.get() + 1);
+        match (&self.refusal, &self.unreadable) {
+            (Some(reason), _) | (None, Some(reason)) => Err(reason.clone()),
+            (None, None) => Ok(self.enabled.get()),
+        }
     }
 
     fn set(&self, enabled: bool) -> Result<(), String> {
-        if let Some(reason) = self.refusal {
-            return Err(reason.into());
+        if let Some(reason) = &self.refusal {
+            return Err(reason.clone());
         }
         self.writes.borrow_mut().push(enabled);
         self.enabled.set(enabled);
@@ -23,86 +31,166 @@ impl Autostart for Entry {
     }
 }
 
-fn refusing() -> Entry {
-    Entry {
-        refusal: Some("locked"),
-        ..Entry::default()
+impl Entry {
+    fn dispatches(&self) -> usize {
+        self.reads.get() + self.writes.borrow().len()
     }
 }
 
-#[test]
-fn a_refusal_is_the_frame_that_the_engine_decodes_as_a_typed_failure() {
-    let reply = answer(r#"{"jsonrpc":"2.0","method":"autostart.show","params":null,"id":0}"#, &refusing());
-    assert_eq!(
-        reply.as_deref(),
-        Some(
-            r#"{"jsonrpc":"2.0","id":0,"error":{"_tag":"Cause","code":0,"message":"[{\"_tag\":\"Fail\",\"error\":{\"_tag\":\"SettingRefused\",\"reason\":\"locked\"}}]","data":[{"_tag":"Fail","error":{"_tag":"SettingRefused","reason":"locked"}}]}}"#
-        )
-    );
+#[derive(Deserialize)]
+struct Shell {
+    enabled: Option<bool>,
+    refused: Option<String>,
+    unreadable: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Admission {
+    method: String,
+    params: Value,
+    admitted: bool,
+}
+
+#[derive(Deserialize)]
+struct Emitted {
+    method: String,
+    params: Value,
+    shell: Shell,
+    result: Option<Value>,
+    cause: Option<Value>,
+}
+
+#[derive(Deserialize)]
+struct Cases {
+    admission: Vec<Admission>,
+    replies: Vec<Emitted>,
+}
+
+fn cases() -> Cases {
+    serde_json::from_str(include_str!("../../../../../packages/actions/control.cases.json")).expect("control.cases.json holds the cases")
+}
+
+fn reply(input: &str, entry: &Entry) -> Value {
+    serde_json::from_str(&answer(input, entry).expect("the shell answers")).expect("the reply is JSON")
+}
+
+fn request(method: &str, params: &Value, id: Value) -> String {
+    json!({ "jsonrpc": "2.0", "method": method, "params": params, "id": id }).to_string()
+}
+
+fn refusal(id: Value, code: i32) -> Value {
+    let message = match code {
+        -32700 => "Parse error",
+        -32600 => "Invalid Request",
+        -32602 => "Invalid params",
+        _ => "Method not found",
+    };
+    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
 }
 
 #[test]
-fn a_refused_write_leaves_the_setting_unchanged() {
-    let entry = refusing();
-    let reply = answer(r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true},"id":"4"}"#, &entry);
-    assert!(reply.is_some_and(|reply| reply.starts_with(r#"{"jsonrpc":"2.0","id":"4","error":{"_tag":"Cause""#)));
-    assert!(!entry.enabled.get());
-}
-
-#[test]
-fn show_takes_null_parameters_and_answers_under_the_request_id() {
-    let entry = Entry::default();
-    entry.enabled.set(true);
-    let reply = answer(
-        r#"{"jsonrpc":"2.0","method":"autostart.show","params":null,"id":"9","traceId":"t","spanId":"s","sampled":true}"#,
-        &entry,
-    );
-    assert_eq!(reply.as_deref(), Some(r#"{"jsonrpc":"2.0","id":"9","result":{"enabled":true}}"#));
-}
-
-#[test]
-fn show_as_the_engine_sends_it_without_parameters_gets_the_setting() {
-    let entry = Entry::default();
-    let reply = answer(
-        r#"{"jsonrpc":"2.0","method":"autostart.show","id":0,"traceId":"e028aca97a74ad4340ccd34c20cb35ee","spanId":"92ff5654f8ad0fb7","sampled":true}"#,
-        &entry,
-    );
-    assert_eq!(reply.as_deref(), Some(r#"{"jsonrpc":"2.0","id":0,"result":{"enabled":false}}"#));
-}
-
-#[test]
-fn set_applies_once_and_returns_the_setting_that_holds() {
-    let entry = Entry::default();
-    let reply = answer(r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true},"id":1}"#, &entry);
-    assert_eq!(reply.as_deref(), Some(r#"{"jsonrpc":"2.0","id":1,"result":{"enabled":true}}"#));
-    assert_eq!(*entry.writes.borrow(), vec![true]);
-}
-
-#[test]
-fn parameters_outside_the_schema_apply_nothing() {
-    let entry = Entry::default();
-    for params in [r#"{"enabled":true,"extra":1}"#, r#"{"enabled":"yes"}"#, "{}", "[true]"] {
-        let reply = answer(&format!(r#"{{"jsonrpc":"2.0","method":"autostart.set","params":{params},"id":2}}"#), &entry);
-        assert_eq!(
-            reply.as_deref(),
-            Some(r#"{"jsonrpc":"2.0","id":2,"error":{"code":-32602,"message":"Invalid params"}}"#),
-            "{params}"
+fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
+    for case in cases().admission {
+        let entry = Entry::default();
+        let answered = reply(&request(&case.method, &case.params, json!(7)), &entry);
+        let admitted = answered.get("result").is_some() && entry.dispatches() > 0;
+        let refused = answered == refusal(json!(7), -32602) && entry.dispatches() == 0;
+        assert!(
+            admitted == case.admitted && refused != case.admitted,
+            "{} {}: {answered}",
+            case.method,
+            case.params
         );
     }
-    assert!(entry.writes.borrow().is_empty());
+}
+
+#[test]
+fn the_shell_emits_the_recorded_result_or_cause_under_the_request_id() {
+    for case in cases().replies {
+        let entry = Entry {
+            enabled: Cell::new(case.shell.enabled.unwrap_or_default()),
+            refusal: case.shell.refused,
+            unreadable: case.shell.unreadable,
+            ..Entry::default()
+        };
+        let expected = match (case.result, case.cause) {
+            (Some(result), None) => json!({ "jsonrpc": "2.0", "id": "r", "result": result }),
+            (None, Some(cause)) => {
+                json!({ "jsonrpc": "2.0", "id": "r", "error": { "_tag": "Cause", "code": 0, "message": "The shell refused the call.", "data": cause } })
+            }
+            _ => panic!("a reply case names either a result or a cause"),
+        };
+        assert_eq!(reply(&request(&case.method, &case.params, json!("r")), &entry), expected, "{}", case.method);
+    }
+}
+
+#[test]
+fn repeated_omitted_and_positional_parameters_get_invalid_params_before_any_dispatch() {
+    let entry = Entry::default();
+    for input in [
+        r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true,"enabled":false},"id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true},"params":{"enabled":false},"id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.set","id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.set","params":[true],"id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.show","id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.show","params":[],"id":3}"#,
+    ] {
+        assert_eq!(reply(input, &entry), refusal(json!(3), -32602), "{input}");
+    }
+    assert_eq!(entry.dispatches(), 0);
+}
+
+#[test]
+fn the_reply_keeps_a_string_or_an_integer_id_exactly() {
+    let entry = Entry::default();
+    for id in [json!("18446744073709551615"), json!(0), json!(18446744073709551615u64), json!(-1)] {
+        let answered = reply(&request("autostart.show", &json!({}), id.clone()), &entry);
+        assert_eq!(answered, json!({ "jsonrpc": "2.0", "id": id, "result": { "enabled": false } }));
+    }
+}
+
+#[test]
+fn a_frame_outside_the_envelope_gets_invalid_request_and_no_dispatch() {
+    let entry = Entry::default();
+    for (input, id) in [
+        (r#"{"jsonrpc":"1.0","method":"autostart.show","params":{},"id":4}"#, json!(4)),
+        (r#"{"method":"autostart.show","params":{},"id":"4"}"#, json!("4")),
+        (r#"{"jsonrpc":"2.0","method":7,"params":{},"id":4}"#, json!(4)),
+        (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":4,"extra":true}"#, json!(4)),
+        (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":null}"#, Value::Null),
+        (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":1.5}"#, Value::Null),
+        (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":{"n":1}}"#, Value::Null),
+        (r#"{"jsonrpc":"1.0","method":"autostart.show","params":{}}"#, Value::Null),
+        (r#"[{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":4}]"#, Value::Null),
+        ("4", Value::Null),
+    ] {
+        assert_eq!(reply(input, &entry), refusal(id, -32600), "{input}");
+    }
+    assert_eq!(entry.dispatches(), 0);
+}
+
+#[test]
+fn a_line_that_is_no_json_gets_the_parse_error() {
+    assert_eq!(reply("autostart", &Entry::default()), refusal(Value::Null, -32700));
+}
+
+#[test]
+fn trace_fields_of_the_engine_pass_and_the_request_id_stays() {
+    let entry = Entry::default();
+    let input = r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":"9","headers":[["a","b"]],"traceId":"e028aca97a74ad4340ccd34c20cb35ee","spanId":"92ff5654f8ad0fb7","sampled":true}"#;
+    assert_eq!(reply(input, &entry), json!({ "jsonrpc": "2.0", "id": "9", "result": { "enabled": false } }));
 }
 
 #[test]
 fn an_unknown_method_is_refused_under_its_id() {
-    let reply = answer(r#"{"jsonrpc":"2.0","method":"autostart.toggle","params":null,"id":5}"#, &Entry::default());
     assert_eq!(
-        reply.as_deref(),
-        Some(r#"{"jsonrpc":"2.0","id":5,"error":{"code":-32601,"message":"Method not found"}}"#)
+        reply(&request("autostart.toggle", &json!({}), json!(5)), &Entry::default()),
+        refusal(json!(5), -32601)
     );
 }
 
 #[test]
-fn a_ping_of_the_caller_gets_a_pong_and_other_control_messages_get_nothing() {
+fn a_ping_of_the_caller_gets_a_pong_and_other_notifications_get_nothing() {
     let entry = Entry::default();
     assert_eq!(
         answer(r#"{"jsonrpc":"2.0","method":"@effect/rpc/Ping"}"#, &entry).as_deref(),
@@ -113,41 +201,13 @@ fn a_ping_of_the_caller_gets_a_pong_and_other_control_messages_get_nothing() {
         None
     );
     assert_eq!(answer(r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true}}"#, &entry), None);
-    assert!(entry.writes.borrow().is_empty());
+    assert_eq!(entry.dispatches(), 0);
 }
 
 #[test]
-fn a_line_that_is_no_json_gets_the_parse_error() {
-    assert_eq!(
-        answer("autostart", &Entry::default()).as_deref(),
-        Some(r#"{"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"Parse error"}}"#)
-    );
-}
-
-struct WrittenButUnreadable(RefCell<Vec<bool>>);
-
-impl Autostart for WrittenButUnreadable {
-    fn enabled(&self) -> Result<bool, String> {
-        Err("unreadable".into())
-    }
-
-    fn set(&self, enabled: bool) -> Result<(), String> {
-        self.0.borrow_mut().push(enabled);
-        Ok(())
-    }
-}
-
-#[test]
-fn a_write_that_succeeded_and_cannot_be_read_back_is_no_refusal() {
-    let entry = WrittenButUnreadable(RefCell::default());
-    let reply = answer(r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":true},"id":"5"}"#, &entry);
-    assert_eq!(
-        (entry.0.borrow().clone(), reply.as_deref()),
-        (
-            vec![true],
-            Some(
-                r#"{"jsonrpc":"2.0","id":"5","error":{"_tag":"Cause","code":0,"message":"[{\"_tag\":\"Die\",\"defect\":\"unreadable\"}]","data":[{"_tag":"Die","defect":"unreadable"}]}}"#
-            )
-        )
-    );
+fn a_write_applies_once_and_returns_the_setting_that_holds() {
+    let entry = Entry::default();
+    let answered = reply(&request("autostart.set", &json!({ "enabled": true }), json!(1)), &entry);
+    assert_eq!(answered, json!({ "jsonrpc": "2.0", "id": 1, "result": { "enabled": true } }));
+    assert_eq!(*entry.writes.borrow(), vec![true]);
 }

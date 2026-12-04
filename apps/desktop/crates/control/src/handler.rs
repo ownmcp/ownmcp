@@ -4,7 +4,8 @@ use crate::generated::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
+use serde_json::{Map, Value};
 
 pub trait Autostart {
     fn enabled(&self) -> Result<bool, String>;
@@ -12,12 +13,9 @@ pub trait Autostart {
 }
 
 #[derive(Deserialize)]
-struct Frame {
-    jsonrpc: String,
-    id: Option<Value>,
-    method: String,
-    #[serde(default)]
-    params: Value,
+struct Params<'a> {
+    #[serde(borrow, default)]
+    params: Option<&'a RawValue>,
 }
 
 #[derive(Serialize)]
@@ -40,7 +38,7 @@ struct WireError {
     #[serde(rename = "_tag", skip_serializing_if = "Option::is_none")]
     tag: Option<&'static str>,
     code: i32,
-    message: String,
+    message: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     data: Option<Value>,
 }
@@ -52,44 +50,35 @@ struct Control {
 }
 
 const PING: &str = "@effect/rpc/Ping";
-const CONTROL: &str = "@effect/rpc/";
+const MEMBERS: [&str; 9] = ["jsonrpc", "id", "method", "params", "headers", "discard", "traceId", "spanId", "sampled"];
 
 enum Failure {
     Cause(Value),
+    Parse,
+    InvalidRequest,
     InvalidParams,
     UnknownMethod,
 }
 
 impl Failure {
     fn wire(self) -> WireError {
-        match self {
-            Failure::Cause(cause) => WireError {
-                tag: Some("Cause"),
-                code: 0,
-                message: cause.to_string(),
-                data: Some(cause),
-            },
-            Failure::InvalidParams => WireError {
-                tag: None,
-                code: -32602,
-                message: "Invalid params".into(),
-                data: None,
-            },
-            Failure::UnknownMethod => WireError {
-                tag: None,
-                code: -32601,
-                message: "Method not found".into(),
-                data: None,
-            },
-        }
+        let (tag, code, message, data) = match self {
+            Failure::Cause(cause) => (Some("Cause"), 0, "The shell refused the call.", Some(cause)),
+            Failure::Parse => (None, -32700, "Parse error", None),
+            Failure::InvalidRequest => (None, -32600, "Invalid Request", None),
+            Failure::InvalidParams => (None, -32602, "Invalid params", None),
+            Failure::UnknownMethod => (None, -32601, "Method not found", None),
+        };
+        WireError { tag, code, message, data }
     }
 }
 
-fn parse<T: DeserializeOwned>(params: Value) -> Result<T, Failure> {
-    if params.is_array() {
+fn parse<T: DeserializeOwned>(params: Option<&RawValue>) -> Result<T, Failure> {
+    let params = params.ok_or(Failure::InvalidParams)?;
+    if !params.get().trim_start().starts_with('{') {
         return Err(Failure::InvalidParams);
     }
-    serde_json::from_value(params).map_err(|_| Failure::InvalidParams)
+    serde_json::from_str(params.get()).map_err(|_| Failure::InvalidParams)
 }
 
 fn encoded<T: Serialize>(value: T) -> Value {
@@ -112,10 +101,10 @@ fn set_unverified(reason: String) -> Failure {
     Failure::Cause(encoded(AutostartSetCause(vec![AutostartSetCauseItem::Die { defect: Value::String(reason) }])))
 }
 
-fn call(method: &str, params: Value, autostart: &dyn Autostart) -> Result<Value, Failure> {
+fn call(method: &str, params: Option<&RawValue>, autostart: &dyn Autostart) -> Result<Value, Failure> {
     match method {
         "autostart.show" => {
-            let AutostartShowParams(()) = parse(params)?;
+            let AutostartShowParams {} = parse(params)?;
             let enabled = autostart.enabled().map_err(show_refused)?;
             Ok(encoded(AutostartShowResult { enabled }))
         }
@@ -133,42 +122,62 @@ fn line<T: Serialize>(value: &T) -> Option<String> {
     serde_json::to_string(value).ok()
 }
 
+fn reply(id: &Value, reply: Reply) -> Option<String> {
+    line(&Response { jsonrpc: "2.0", id, reply })
+}
+
+fn refuse(id: &Value, failure: Failure) -> Option<String> {
+    reply(id, Reply::Error(failure.wire()))
+}
+
+enum Id {
+    Absent,
+    Valid(Value),
+    Invalid,
+}
+
+fn id_of(frame: &Map<String, Value>) -> Id {
+    match frame.get("id") {
+        None => Id::Absent,
+        Some(id @ Value::String(_)) => Id::Valid(id.clone()),
+        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => Id::Valid(Value::Number(number.clone())),
+        Some(_) => Id::Invalid,
+    }
+}
+
+fn in_profile(frame: &Map<String, Value>) -> Option<&str> {
+    let version = frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
+    let members = frame.keys().all(|key| MEMBERS.contains(&key.as_str()));
+    frame.get("method").and_then(Value::as_str).filter(|_| version && members)
+}
+
 pub fn answer(input: &str, autostart: &dyn Autostart) -> Option<String> {
-    let Ok(frame) = serde_json::from_str::<Frame>(input) else {
-        return line(&Response {
-            jsonrpc: "2.0",
-            id: &Value::Null,
-            reply: Reply::Error(WireError {
-                tag: None,
-                code: -32700,
-                message: "Parse error".into(),
-                data: None,
-            }),
-        });
+    let Ok(value) = serde_json::from_str::<Value>(input) else {
+        return refuse(&Value::Null, Failure::Parse);
     };
-    if frame.jsonrpc != "2.0" {
-        return None;
-    }
-    let Some(id) = frame.id else {
-        return (frame.method == PING)
-            .then(|| {
-                line(&Control {
-                    jsonrpc: "2.0",
-                    method: "@effect/rpc/Pong",
+    let Value::Object(frame) = &value else {
+        return refuse(&Value::Null, Failure::InvalidRequest);
+    };
+    let (id, method) = match (id_of(frame), in_profile(frame)) {
+        (Id::Invalid, _) | (Id::Absent, None) => return refuse(&Value::Null, Failure::InvalidRequest),
+        (Id::Valid(id), None) => return refuse(&id, Failure::InvalidRequest),
+        (Id::Absent, Some(method)) => {
+            return (method == PING)
+                .then(|| {
+                    line(&Control {
+                        jsonrpc: "2.0",
+                        method: "@effect/rpc/Pong",
+                    })
                 })
-            })
-            .flatten();
+                .flatten();
+        }
+        (Id::Valid(id), Some(method)) => (id, method),
     };
-    if frame.method.starts_with(CONTROL) {
-        return None;
+    let Ok(Params { params }) = serde_json::from_str::<Params>(input) else {
+        return refuse(&id, Failure::InvalidParams);
+    };
+    match call(method, params, autostart) {
+        Ok(result) => reply(&id, Reply::Result(result)),
+        Err(failure) => refuse(&id, failure),
     }
-    let reply = match call(&frame.method, frame.params, autostart) {
-        Ok(result) => Reply::Result(result),
-        Err(failure) => Reply::Error(failure.wire()),
-    };
-    line(&Response {
-        jsonrpc: "2.0",
-        id: &id,
-        reply,
-    })
 }

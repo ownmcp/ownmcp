@@ -11,7 +11,7 @@ const entry = path.join(import.meta.dir, "main.ts");
 
 type Request = { readonly method: string; readonly id?: unknown; readonly params?: unknown };
 
-type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" };
+type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | { readonly reply: (id: unknown) => object } };
 
 const lines = (stream: ReadableStream<Uint8Array>) => {
   const reader = stream.getReader();
@@ -66,6 +66,7 @@ const desktopShell = async (initial: Shell) => {
   if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
   let shell = initial;
   const received: string[] = [];
+  const shown: unknown[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
     await child.stdin.flush();
@@ -73,7 +74,11 @@ const desktopShell = async (initial: Shell) => {
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
     received.push(request.method);
-    if (request.method === "autostart.show") return reply({ jsonrpc: "2.0", id: request.id, result: { enabled: shell.enabled } });
+    if (request.method === "autostart.show") {
+      shown.push(request.params);
+      return reply({ jsonrpc: "2.0", id: request.id, result: { enabled: shell.enabled } });
+    }
+    if (typeof shell.onSet === "object") return reply(shell.onSet.reply(request.id));
     if (shell.onSet === "exit") return void child.stdin.end();
     if (shell.onSet === "refuse") return reply(refusal(request.id));
     const { enabled } = request.params as { readonly enabled: boolean };
@@ -89,7 +94,7 @@ const desktopShell = async (initial: Shell) => {
   const scope = await Effect.runPromise(Scope.make());
   scopes.push(scope);
   const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
-  return { client, received, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited };
+  return { client, received, shown, setting: () => shell.enabled, change: (next: Shell) => void (shell = next), exited: child.exited };
 };
 
 const unsupervised = async () => {
@@ -118,7 +123,7 @@ describe("the Start at login setting of a supervised engine", () => {
     const written = await within(Effect.runPromise(shell.client["settings set"]({ autostart: true })));
     shell.change({ enabled: false, onSet: "apply" });
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
-    expect({ written, read, received: shell.received }).toEqual({ written: { autostart: true }, read: { autostart: false }, received: ["autostart.set", "autostart.show"] });
+    expect({ written, read, received: shell.received, shown: shell.shown }).toEqual({ written: { autostart: true }, read: { autostart: false }, received: ["autostart.set", "autostart.show"], shown: [{}] });
   });
 
   test("answers a refused write with SettingRefused, and the next read finds the setting unchanged", async () => {
@@ -139,5 +144,22 @@ describe("the Start at login setting of a supervised engine", () => {
     const unknown = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true }))));
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
     expect({ unknown, read, received: shell.received }).toEqual({ unknown: { _tag: "OutcomeUnknown" }, read: { autostart: true }, received: ["autostart.set", "autostart.show"] });
+  });
+
+  test("answers a write whose reply lies outside the result and cause schemas with OutcomeUnknown", async () => {
+    const cause = [{ _tag: "Fail", error: { _tag: "SettingRefused", reason: "locked" } }];
+    const malformed = [
+      (id: unknown) => ({ jsonrpc: "2.0", id, result: { enabled: "yes" } }),
+      (id: unknown) => ({ jsonrpc: "2.0", id, result: { enabled: true, extra: 1 } }),
+      (id: unknown) => ({ jsonrpc: "2.0", id, result: {} }),
+      (id: unknown) => ({ jsonrpc: "2.0", id, error: { code: 0, message: "refused", data: cause } }),
+    ];
+    const shell = await desktopShell({ enabled: false, onSet: "apply" });
+    const answers: unknown[] = [];
+    for (const reply of malformed) {
+      shell.change({ enabled: false, onSet: { reply } });
+      answers.push(await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true })))));
+    }
+    expect(answers).toEqual(malformed.map(() => ({ _tag: "OutcomeUnknown" })));
   });
 });
