@@ -13,7 +13,7 @@ type Request = { readonly method: string; readonly id?: unknown; readonly params
 
 type Reply = (id: unknown) => object;
 
-type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | { readonly reply: Reply }; readonly onShow?: Reply };
+type Shell = { readonly enabled: boolean; readonly onSet: "apply" | "refuse" | "exit" | "unverified" | "reverse" | { readonly reply: Reply }; readonly onShow?: Reply };
 
 type Corpus = { readonly malformed: { readonly result: readonly unknown[]; readonly cause: readonly unknown[]; readonly unmarked: readonly unknown[] } };
 
@@ -73,6 +73,7 @@ const desktopShell = async (initial: Shell) => {
   let shell = initial;
   const received: string[] = [];
   const shown: unknown[] = [];
+  const held: Request[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
     await child.stdin.flush();
@@ -80,6 +81,12 @@ const desktopShell = async (initial: Shell) => {
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
     received.push(request.method);
+    if (shell.onSet === "reverse") {
+      held.push(request);
+      if (held.length < 2) return;
+      for (const waiting of held.splice(0).reverse()) await reply({ jsonrpc: "2.0", id: waiting.id, result: waiting.method === "autostart.set" ? waiting.params : { enabled: shell.enabled } });
+      return;
+    }
     if (request.method === "autostart.show") {
       shown.push(request.params);
       return reply(shell.onShow?.(request.id) ?? { jsonrpc: "2.0", id: request.id, result: { enabled: shell.enabled } });
@@ -137,6 +144,12 @@ describe("the Start at login setting of a supervised engine", () => {
     const refused = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true }))));
     const read = await within(Effect.runPromise(shell.client["settings show"]({})));
     expect({ refused, read }).toEqual({ refused: { _tag: "SettingRefused", setting: "autostart" }, read: { autostart: false } });
+  });
+
+  test("matches replies that arrive in reverse order to their calls by id", async () => {
+    const shell = await desktopShell({ enabled: false, onSet: "reverse" });
+    const answers = await within(Effect.runPromise(Effect.all([shell.client["settings show"]({}), shell.client["settings set"]({ autostart: true })], { concurrency: 2 })));
+    expect({ answers, received: [...shell.received].sort() }).toEqual({ answers: [{ autostart: false }, { autostart: true }], received: ["autostart.set", "autostart.show"] });
   });
 
   test("answers a write whose reply the shell's exit lost with OutcomeUnknown", async () => {
