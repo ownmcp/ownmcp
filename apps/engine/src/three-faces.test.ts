@@ -115,8 +115,35 @@ const help = async (env: Environment, verb: string) => {
   return { exitCode, flags };
 };
 
-const mcp = async (env: Environment) => {
-  const transport = new StdioClientTransport({ command: process.execPath, args: [fixture, "stdio"], env, stderr: "pipe" });
+type McpTransport = Parameters<Client["connect"]>[0];
+
+const rewriting = (env: Environment, rewrite: (line: string) => string): McpTransport => {
+  const child = Bun.spawn([process.execPath, fixture, "stdio"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const transport: McpTransport = {
+    start: async () => {
+      void (async () => {
+        let pending = "";
+        for await (const chunk of child.stdout.pipeThrough(new TextDecoderStream())) {
+          const lines = (pending + chunk).split("\n");
+          pending = lines.pop() ?? "";
+          for (const line of lines) if (line !== "") transport.onmessage?.(JSON.parse(line));
+        }
+      })();
+    },
+    send: async (message) => {
+      child.stdin.write(rewrite(`${JSON.stringify(message)}\n`));
+      await child.stdin.flush();
+    },
+    close: async () => {
+      child.kill();
+      await child.exited;
+      transport.onclose?.();
+    },
+  };
+  return transport;
+};
+
+const mcp = async (env: Environment, transport: McpTransport = new StdioClientTransport({ command: process.execPath, args: [fixture, "stdio"], env, stderr: "pipe" })) => {
   const client = new Client({ name: "ownmcp-three-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
   closers.push(() => client.close());
@@ -237,6 +264,28 @@ describe("one declared read and write on every face", () => {
       ],
       ["mcp, omitted", { structured: omitted("8"), text: omitted("8") }, [`notes add {"text":"007","at":"${at}"}`, "write 007"]],
     ]);
+  });
+
+  test("an input with a duplicate key runs with the same decoded value through standard input and the MCP tool", async () => {
+    const { env, handled } = await engine();
+    let rewritten = 0;
+    const twice = (line: string) => {
+      const doubled = line.replace('"text":"second"', '"text":"first","text":"second"');
+      if (doubled !== line) rewritten += 1;
+      return doubled;
+    };
+    const client = await mcp(env, rewriting(env, twice));
+    const calls = [
+      ["cli stdin", await cli(env, ["notes", "add", "--input", "-", "--json"], twice(JSON.stringify({ text: "second", at }))), handled()],
+      ["mcp", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "second", at } }))), handled()],
+    ];
+    expect({ rewritten, calls }).toEqual({
+      rewritten: 2,
+      calls: [
+        ["cli stdin", { exitCode: 0, output: { number: "1", text: "second", at } }, [`notes add {"text":"second","at":"${at}"}`, "write second"]],
+        ["mcp", { structured: { number: "2", text: "second", at }, text: { number: "2", text: "second", at } }, [`notes add {"text":"second","at":"${at}"}`, "write second"]],
+      ],
+    });
   });
 
   test("an input outside the schema, a write through the read tool included, returns InputInvalid, sends no RPC request and reaches no handler", async () => {
