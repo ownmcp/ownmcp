@@ -1,13 +1,16 @@
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { actions, effectOf, layerRunningWrites } from "@ownmcp/actions/registry";
-import { Effect, Layer, Schema } from "effect";
+import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
+import type { JsonObject } from "@ownmcp/core/tool";
+import { type ActionName, actions, admittedWrite, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
+import { OpenRpc, type Rpc } from "effect/rpc";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
+import { type EngineTool, engineTool } from "./tools.ts";
 
 const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 
 const documentOf = (schema: Schema.Top) => {
-  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema);
+  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
   return Effect.orDie(Schema.decodeUnknownEffect(JsonSchemaDocument)(Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions }));
 };
 
@@ -17,22 +20,49 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-export const layerActions = Layer.mergeAll(
-  actions.toLayer(
-    actions.of({
-      schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
-      "status show": showStatus,
-      "settings show": () =>
-        Effect.gen(function* () {
-          const shell = yield* ShellControl;
-          return { autostart: yield* shell.autostart };
-        }),
-      "settings set": ({ autostart }) =>
-        Effect.gen(function* () {
-          const shell = yield* ShellControl;
-          return { autostart: yield* shell.setAutostart(autostart) };
-        }),
+type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
+
+const handlers: Handlers = {
+  schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
+  "status show": showStatus,
+  "settings show": () =>
+    Effect.gen(function* () {
+      const shell = yield* ShellControl;
+      return { autostart: yield* shell.autostart };
     }),
-  ),
-  layerRunningWrites,
-);
+  "settings set": ({ autostart }) =>
+    Effect.gen(function* () {
+      const shell = yield* ShellControl;
+      return { autostart: yield* shell.setAutostart(autostart) };
+    }),
+};
+
+export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
+
+const asToolError = (error: CatalogError): Effect.Effect<never, ToolResultError> =>
+  error._tag === "DesktopAppNotRunning" ? Effect.die(new Error("The engine runs without the desktop app.")) : Effect.fail(error);
+
+const describedBy = (rpc: Rpc.Any) => Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => rpc._tag);
+
+const read = { readOnlyHint: true } as const;
+
+const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true } as const;
+
+type Codec = Schema.Codec<unknown, JsonObject>;
+
+const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError>) => {
+  const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema };
+  const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
+  return effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
+};
+
+const tools: { readonly [A in ActionName]: EngineTool } = {
+  schema: toolOf(schema, handlers.schema),
+  "status show": toolOf(statusShow, handlers["status show"]),
+  "settings show": toolOf(settingsShow, handlers["settings show"]),
+  "settings set": toolOf(settingsSet, handlers["settings set"]),
+};
+
+export const actionTools = Object.values(tools);
+
+export const statusTool = tools["status show"];

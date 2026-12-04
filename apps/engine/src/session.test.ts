@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { type Front, maxOpenRequests, serveConnection } from "@ownmcp/front/server";
 import { Effect, Fiber } from "effect";
 import { type Duplex, endMarker, openSession } from "./session.ts";
-import { statusTool } from "./status.ts";
+import { statusTool } from "./actions.ts";
 import { makeToolbox } from "./tools.ts";
 
 const encoder = new TextEncoder();
@@ -10,7 +10,7 @@ const frame = (message: object) => encoder.encode(`${JSON.stringify(message)}\n`
 const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
 const opening = [frame({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta } })];
 const grace = 600;
-const status = (id: number) => frame({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "ownmcp_status", arguments: {}, _meta } });
+const status = (id: number) => frame({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "ownmcp_status_show", arguments: {}, _meta } });
 
 const within = <A>(promise: Promise<A>, ms: number): Promise<A> => {
   let timer: ReturnType<typeof setTimeout> | undefined;

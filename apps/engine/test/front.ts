@@ -44,9 +44,9 @@ await script(async () => {
   const era = july;
   const client = await connect(era);
 
-  await row(`${era.name}: the catalog lists the fixture tools and ownmcp_status`, async () => {
+  await row(`${era.name}: the catalog lists the fixture tools and ownmcp_status_show`, async () => {
     const listed = names(await client.listTools());
-    return verdict(["ownmcp_status", "read", "view", "write"].every((name) => listed.includes(name)), JSON.stringify(listed));
+    return verdict(["ownmcp_status_show", "read", "view", "write"].every((name) => listed.includes(name)), JSON.stringify(listed));
   });
 
   await row(`${era.name}: the write tool carries the four annotations`, async () => {
@@ -188,7 +188,7 @@ await script(async () => {
     const exitCode = await within(shim.exited, fixtureGrace + 3_000, "The exit of the unread shim").catch(() => "none");
     const ms = Math.round(performance.now() - started);
     const next = names(await (await connect(july)).listTools());
-    return verdict(exitCode !== "none" && ms >= fixtureGrace && next.includes("ownmcp_status"), `shim exit ${exitCode} after ${ms} ms, next client lists ${JSON.stringify(next)}`);
+    return verdict(exitCode !== "none" && ms >= fixtureGrace && next.includes("ownmcp_status_show"), `shim exit ${exitCode} after ${ms} ms, next client lists ${JSON.stringify(next)}`);
   });
 
   await row("the stdio shim of a call whose daemon gets killed exits non-zero and names the lost engine on stderr", async () => {

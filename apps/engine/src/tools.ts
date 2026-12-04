@@ -13,7 +13,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
   definition: Definition,
   handler: (input: Definition["input"]["Type"]) => Effect.Effect<Definition["output"]["Type"], ToolResultError>,
 ): EngineTool => {
-  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input));
+  const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" });
   const encode = Schema.encodeEffect(Schema.toCodecJson(definition.output));
   return {
     definition,

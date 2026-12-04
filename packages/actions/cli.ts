@@ -1,0 +1,130 @@
+import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { Console, Context, Effect, FileSystem, Option, Runtime, Schema, Stdio, Stream } from "effect";
+import { Command, Flag } from "effect/cli";
+import { OpenRpc, type Rpc, type RpcGroup } from "effect/rpc";
+import { CommandPath } from "./registry.ts";
+
+type Declared = Rpc.AnyWithProps & { readonly payloadSchema: Schema.Codec<unknown, unknown>; readonly successSchema: Schema.Codec<unknown, unknown> };
+
+export type Call<E, R> = (name: string, input: unknown) => Effect.Effect<unknown, CatalogError | E, R>;
+
+export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFailed", { error: CatalogError }) {
+  override readonly [Runtime.errorReported] = false;
+  override get [Runtime.errorExitCode]() {
+    return this.error._tag === "DesktopAppNotRunning" ? 3 : 1;
+  }
+}
+
+const isCatalogError = Schema.is(CatalogError);
+
+const Fields = Schema.Struct({
+  properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json) }))),
+});
+
+type Scalar = "string" | "boolean" | "number";
+
+const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
+  if (type === "string") return "string";
+  if (type === "boolean") return "boolean";
+  if (type === "number" || type === "integer") return "number";
+  return undefined;
+};
+
+const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> => {
+  const { schema } = Schema.toJsonSchemaDocument(Schema.toCodecJson(rpc.payloadSchema));
+  const { properties = {} } = Schema.decodeUnknownSync(Fields)(schema);
+  return Object.entries(properties).flatMap(([name, property]) => {
+    const scalar = scalarOf(property.type);
+    return scalar === undefined ? [] : [[name, scalar] as const];
+  });
+};
+
+const invalid = (message: string) => new ActionFailed({ error: { _tag: "InputInvalid", message } });
+
+const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
+  if (scalar === "string") return Effect.succeed(text);
+  if (scalar === "boolean") return text === "true" || text === "false" ? Effect.succeed(text === "true") : Effect.fail(invalid(`--${name} takes true or false.`));
+  const number = Number(text);
+  return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalid(`--${name} takes a number.`));
+};
+
+const parsed = (text: string, source: string) =>
+  Effect.try({ try: (): unknown => JSON.parse(text), catch: () => invalid(`The input from ${source} is no JSON.`) });
+
+const inputFrom = (source: string) =>
+  Effect.gen(function* () {
+    if (source === "-") {
+      const stdio = yield* Stdio.Stdio;
+      const text = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString, Effect.mapError(() => invalid("Standard input cannot be read.")));
+      return yield* parsed(text, "standard input");
+    }
+    const fs = yield* FileSystem.FileSystem;
+    const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid(`The file ${source} cannot be read.`)));
+    return yield* parsed(text, source);
+  });
+
+const encodeError = Schema.encodeSync(CatalogError);
+
+const shown = (value: unknown, json: boolean) => (json ? JSON.stringify(value) : JSON.stringify(value, null, 2));
+
+export const failureText = (error: CatalogError) => `${error._tag} (${catalog[error._tag].code}): ${catalog[error._tag].summary}`;
+
+const tagOf = (failure: unknown) => (typeof failure === "object" && failure !== null && "_tag" in failure && typeof failure._tag === "string" ? failure._tag : "Unknown");
+
+const machineError = (failure: unknown) => (failure instanceof ActionFailed ? { ...encodeError(failure.error), code: catalog[failure.error._tag].code } : { _tag: tagOf(failure) });
+
+const strict = { onExcessProperty: "error" } as const;
+
+const pathOf = (rpc: Declared) => Context.get(rpc.annotations, CommandPath);
+
+const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
+  const fields = scalarFields(rpc);
+  const decodeInput = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
+  const encodeOutput = Schema.encodeEffect(Schema.toCodecJson(rpc.successSchema));
+  const config = {
+    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON.")),
+    input: Flag.String("input").pipe(Flag.withDescription("Reads the whole input as JSON from a file, or from standard input with -."), Flag.optional),
+    fields: Object.fromEntries(fields.map(([name]) => [name, Flag.String(name).pipe(Flag.optional)])),
+  };
+  return Command.make(word, config, ({ json, input, fields: given }) =>
+    Effect.gen(function* () {
+      const flagged = fields.flatMap(([field, scalar]) => Option.match(given[field] ?? Option.none(), { onNone: () => [], onSome: (text) => [[field, scalar, text] as const] }));
+      if (Option.isSome(input) && flagged.length > 0) return yield* invalid("Give the input either with --input or with field flags.");
+      const value = Option.isSome(input)
+        ? yield* inputFrom(input.value)
+        : Object.fromEntries(yield* Effect.forEach(flagged, ([field, scalar, text]) => Effect.map(valueOf(field, scalar, text), (decoded) => [field, decoded] as const)));
+      const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => invalid(issue.message)));
+      const result = yield* call(rpc._tag, decoded).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
+      const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
+      yield* Console.log(shown(encoded, json));
+    }).pipe(
+      Effect.tapError((failure) => {
+        if (json) return Console.log(JSON.stringify({ error: machineError(failure) }));
+        return failure instanceof ActionFailed ? Console.error(failureText(failure.error)) : Effect.void;
+      }),
+    ),
+  ).pipe(Command.withDescription(Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => pathOf(rpc).join(" "))));
+};
+
+type Branch = { readonly leaf: Option.Option<Declared>; readonly children: ReadonlyMap<string, Branch> };
+
+const branchesOf = (rpcs: readonly Declared[], depth: number): ReadonlyMap<string, Branch> => {
+  const wordOf = (rpc: Declared) => pathOf(rpc)[depth] ?? rpc._tag;
+  return new Map(
+    [...new Set(rpcs.map(wordOf))].map((word) => {
+      const members = rpcs.filter((rpc) => wordOf(rpc) === word);
+      const ends = (rpc: Declared) => pathOf(rpc).length <= depth + 1;
+      return [word, { leaf: Option.fromUndefinedOr(members.find(ends)), children: branchesOf(members.filter((rpc) => !ends(rpc)), depth + 1) }];
+    }),
+  );
+};
+
+const third = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) => [...branches].flatMap(([word, { leaf }]) => (Option.isSome(leaf) ? [commandOf(leaf.value, word, call)] : []));
+
+const second = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
+  [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(third(children, call)))));
+
+const first = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
+  [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(second(children, call)))));
+
+export const actionCommands = <Rpcs extends Declared, E, R>(group: RpcGroup.RpcGroup<Rpcs>, call: Call<E, R>) => first(branchesOf([...group.requests.values()], 0), call);

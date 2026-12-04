@@ -45,7 +45,7 @@ const unknownOutcome = (call: Effect.Effect<unknown, CatalogError | RpcClientErr
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
-const makeClient = Effect.gen(function* () {
+const makeMethods = Effect.gen(function* () {
   const client = yield* RpcClient.make(actions, { flatten: true });
   const method = (rpc: Actions) => {
     const check = Schema.decodeUnknownResult(Schema.toType(rpc.payloadSchema), strict);
@@ -55,8 +55,23 @@ const makeClient = Effect.gen(function* () {
         onSuccess: (payload) => unknownOutcome(client(rpc._tag, payload)),
       });
   };
-  return Object.fromEntries([...actions.requests.values()].map((rpc) => [rpc._tag, method(rpc)])) as Client;
+  return new Map<string, (input: unknown) => Effect.Effect<unknown, CatalogError>>([...actions.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));
 });
 
-export const connect = (socket: Socket.Socket, methods: Methods = new Map()) =>
-  Effect.flatMap(Layer.build(Layer.provide(layerProtocol(methods), Layer.succeed(Socket.Socket)(socket))), (context) => Effect.provide(makeClient, context));
+const makeClient = Effect.map(makeMethods, (methods) => Object.fromEntries(methods) as Client);
+
+export type Caller = (name: string, input: unknown) => Effect.Effect<unknown, CatalogError>;
+
+const makeCaller = Effect.map(
+  makeMethods,
+  (methods): Caller =>
+    (name, input) =>
+      methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", message: `No action is named ${name}.` }),
+);
+
+const built = <A>(make: Effect.Effect<A, never, RpcClient.Protocol | Scope.Scope>) => (socket: Socket.Socket, methods: Methods) =>
+  Effect.flatMap(Layer.build(Layer.provide(layerProtocol(methods), Layer.succeed(Socket.Socket)(socket))), (context) => Effect.provide(make, context));
+
+export const connect = (socket: Socket.Socket, methods: Methods = new Map()) => built(makeClient)(socket, methods);
+
+export const connectCaller = (socket: Socket.Socket, methods: Methods = new Map()) => built(makeCaller)(socket, methods);

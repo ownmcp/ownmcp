@@ -1,6 +1,6 @@
 import { Effect, Schema } from "effect";
 import { runEngine } from "../src/engine.ts";
-import { statusTool } from "../src/status.ts";
+import { statusTool } from "../src/actions.ts";
 import { engineTool, makeToolbox, type Toolbox } from "../src/tools.ts";
 import { fixtureGrace } from "./grace.ts";
 

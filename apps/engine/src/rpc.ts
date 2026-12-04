@@ -1,4 +1,4 @@
-import { connect } from "@ownmcp/actions/client";
+import { connect, connectCaller } from "@ownmcp/actions/client";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
 import { Deferred, Effect, Layer } from "effect";
@@ -70,3 +70,9 @@ export const connectRpc = (target: Endpoint) =>
     );
     return yield* connect(yield* Socket.fromTransformStream(connection));
   });
+
+export const callerOver = (duplex: Duplex) =>
+  Effect.flatMap(
+    Socket.fromTransformStream(Effect.as(Effect.tryPromise({ try: () => duplex.write(preface("rpc")), catch: opened }), streamsOf(duplex))),
+    (socket) => connectCaller(socket),
+  );

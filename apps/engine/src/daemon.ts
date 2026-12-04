@@ -1,7 +1,7 @@
-import { type ActionServices, RunningWrites } from "@ownmcp/actions/registry";
+import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { type Front, openConnection } from "@ownmcp/front/server";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Ref, Scope } from "effect";
+import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, SubscriptionRef } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { serveRpc } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
@@ -72,8 +72,8 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
       yield* Effect.logInfo(`stopping on ${yield* Effect.raceFirst(terminated, Effect.as(supervisor.ended, "the end of stdin"))}`);
       yield* Scope.close(listening, Exit.void);
       yield* Deferred.succeed(stopping, undefined);
-      yield* Effect.timeoutOption(FiberSet.awaitEmpty(admitted), shutdownGrace);
-      const abandoned = yield* Ref.get(yield* RunningWrites);
+      yield* Effect.timeoutOption(Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled), shutdownGrace);
+      const abandoned = yield* SubscriptionRef.get(yield* RunningWrites);
       if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
     }),
   );
