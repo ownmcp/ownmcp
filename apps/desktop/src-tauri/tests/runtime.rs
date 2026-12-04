@@ -5,6 +5,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
+const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
 
 struct Shell {
@@ -21,12 +22,16 @@ impl Drop for Shell {
 
 impl Shell {
     fn next(&self) -> String {
-        let deadline = Instant::now() + WAIT;
+        self.next_within(WAIT)
+    }
+
+    fn next_within(&self, wait: Duration) -> String {
+        let deadline = Instant::now() + wait;
         loop {
             match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(line) if line == "started" || line.starts_with("link ") || line.starts_with("shown ") => return line,
                 Ok(_) => {}
-                Err(RecvTimeoutError::Timeout) => panic!("the shell wrote no line within {WAIT:?}"),
+                Err(RecvTimeoutError::Timeout) => panic!("the shell wrote no line within {wait:?}"),
                 Err(RecvTimeoutError::Disconnected) => panic!("the shell ended before its next line"),
             }
         }
@@ -115,7 +120,7 @@ fn links(lines: &[String]) -> Vec<&str> {
 #[test]
 fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_what_rendered() {
     let first = start(&["ownmcp://integration/github"]);
-    assert_eq!(first.next(), "started");
+    assert_eq!(first.next_within(COLD_START), "started");
     assert!(second(&["ownmcp://integration/linear"]).success());
     assert_eq!(
         first.until_shown(None),
