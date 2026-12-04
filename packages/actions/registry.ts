@@ -18,7 +18,11 @@ type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never
 
 export type ActionNameForm<Name extends string> = Name extends "schema"
   ? Name
-  : Name extends `${infer Noun} ${infer Verb}`
+  : Name extends `app records ${infer Verb}`
+    ? [Word<Verb>] extends [never]
+      ? never
+      : Name
+    : Name extends `${infer Noun} ${infer Verb}`
     ? [Word<Noun>, Word<Verb>] extends [never, unknown] | [unknown, never]
       ? never
       : Name
