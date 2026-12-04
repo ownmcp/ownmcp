@@ -12,7 +12,9 @@ export type Expected = { readonly repository: string; readonly settings: Invento
 
 export type Fetch = (path: string) => Promise<{ readonly status: number; readonly body: Json; readonly next?: boolean }>;
 
-type Source = { readonly path: string; readonly organization?: true; readonly presence?: true; readonly pick?: (value: Json) => Json; readonly pages?: { readonly items: string | undefined } };
+type Pages = { readonly items: string | undefined; readonly entry: "ruleset" | "Actions policy" };
+
+type Source = { readonly path: string; readonly organization?: true; readonly presence?: true; readonly pick?: (value: Json) => Json; readonly pages?: Pages };
 
 export const perPage = 100;
 
@@ -44,7 +46,7 @@ const sources: Readonly<Record<string, Source>> = {
   repository: { path: "", pick: (value) => field(value, ["visibility", "private", "security_and_analysis"]) },
   mainProtection: { path: "/branches/main/protection" },
   mainRules: { path: "/rules/branches/main" },
-  rulesets: { path: "/rulesets?includes_parents=true", pages: { items: undefined } },
+  rulesets: { path: "/rulesets?includes_parents=true", pages: { items: undefined, entry: "ruleset" } },
   actionsPermissions: { path: "/actions/permissions" },
   workflowPermissions: { path: "/actions/permissions/workflow" },
   forkPullRequestApproval: { path: "/actions/permissions/fork-pr-contributor-approval" },
@@ -52,8 +54,8 @@ const sources: Readonly<Record<string, Source>> = {
   immutableReleases: { path: "/immutable-releases" },
   vulnerabilityAlerts: { path: "/vulnerability-alerts", presence: true },
   automatedSecurityFixes: { path: "/automated-security-fixes" },
-  actionsPolicies: { path: "/actions/policies", pages: { items: "policies" } },
-  organizationActionsPolicies: { path: "/actions/policies", organization: true, pages: { items: "policies" } },
+  actionsPolicies: { path: "/actions/policies", pages: { items: "policies", entry: "Actions policy" } },
+  organizationActionsPolicies: { path: "/actions/policies", organization: true, pages: { items: "policies", entry: "Actions policy" } },
 };
 
 const classify = (source: Source, status: number, body: Json): Reading => {
@@ -65,23 +67,27 @@ const classify = (source: Source, status: number, body: Json): Reading => {
   throw new Error(`GitHub answered ${status} for ${source.path || "the repository"}.`);
 };
 
-const rulesetDetails = async (fetch: Fetch, base: string, reading: Reading): Promise<Reading> => {
-  if (reading.state !== "value" || !Array.isArray(reading.value)) return reading;
-  const details = await Promise.all(
-    reading.value.map(async (ruleset) => {
-      const id = isObject(ruleset) ? ruleset.id : null;
-      if (typeof id !== "number") throw new Error("GitHub listed a ruleset without a numeric id.");
-      const { status, body } = await fetch(`${base}/rulesets/${id}?includes_parents=true`);
-      if (status === 200 && (!isObject(body) || body.id !== id)) throw new Error(`GitHub answered the details of ruleset ${id} with the id ${JSON.stringify(isObject(body) ? (body.id ?? null) : body)}.`);
-      return classify({ path: `/rulesets/${id}` }, status, body);
-    }),
-  );
-  return { state: "value", value: details.map((detail) => (detail.state === "value" ? detail.value : detail)) };
-};
-
 const pageItems = (body: Json, items: string | undefined): readonly Json[] | undefined => {
   const list = items === undefined ? body : isObject(body) ? body[items] : undefined;
   return Array.isArray(list) ? list : undefined;
+};
+
+const readDetails = async (fetch: Fetch, prefix: string, listPath: string, { items, entry }: Pages, reading: Reading): Promise<Reading> => {
+  const listed = reading.state === "value" ? pageItems(reading.value, items) : undefined;
+  if (reading.state !== "value" || listed === undefined) return reading;
+  const [list, query] = listPath.split("?");
+  const details = await Promise.all(
+    listed.map(async (item) => {
+      const id = isObject(item) ? item.id : null;
+      if (typeof id !== "number") throw new Error(`GitHub listed ${/^[AEIOU]/.test(entry) ? "an" : "a"} ${entry} without a numeric id.`);
+      const path = `${list}/${id}`;
+      const { status, body } = await fetch(`${prefix}${path}${query === undefined ? "" : `?${query}`}`);
+      if (status === 200 && (!isObject(body) || body.id !== id)) throw new Error(`GitHub answered the details of ${entry} ${id} with the id ${JSON.stringify(isObject(body) ? (body.id ?? null) : body)}.`);
+      const detail = classify({ path }, status, body);
+      return detail.state === "value" ? detail.value : detail;
+    }),
+  );
+  return { state: "value", value: items === undefined ? details : { ...(isObject(reading.value) ? reading.value : {}), [items]: details } };
 };
 
 const readPages = async (fetch: Fetch, path: string, items: string | undefined) => {
@@ -104,10 +110,11 @@ export const readInventory = async (fetch: Fetch, repository: string): Promise<I
   const organization = `/orgs/${repository.split("/")[0]}`;
   const entries = await Promise.all(
     Object.entries(sources).map(async ([name, source]) => {
-      const path = `${source.organization ? organization : base}${source.path}`;
+      const prefix = source.organization ? organization : base;
+      const path = `${prefix}${source.path}`;
       const { status, body } = source.pages ? await readPages(fetch, path, source.pages.items) : await fetch(path);
       const reading = classify(source, status, body);
-      return [name, name === "rulesets" ? await rulesetDetails(fetch, base, reading) : reading] as const;
+      return [name, source.pages ? await readDetails(fetch, prefix, source.path, source.pages, reading) : reading] as const;
     }),
   );
   return Object.fromEntries(entries);

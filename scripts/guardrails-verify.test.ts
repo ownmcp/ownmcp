@@ -46,6 +46,8 @@ const policy = (enforcement: string) => ({
   updated_at: "2026-12-04T10:00:00Z",
 });
 
+const listed = ({ conditions: _, rules: __, ...summary }: ReturnType<typeof policy>) => summary;
+
 type Answer = { status: number; body: Json; next?: boolean };
 
 const responses = (overrides: Readonly<Record<string, Answer>> = {}): Fetch => {
@@ -62,7 +64,8 @@ const responses = (overrides: Readonly<Record<string, Answer>> = {}): Fetch => {
     "/immutable-releases": { status: 403, body: { message: "Must have admin rights to Repository." } },
     "/vulnerability-alerts": { status: 204, body: null },
     "/automated-security-fixes": { status: 422, body: { message: "Validation Failed" } },
-    "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [policy("active")] } },
+    "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [listed(policy("active"))] } },
+    "/actions/policies/42": { status: 200, body: policy("active") },
     "/orgs/ownmcp/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 0, policies: [] } },
     ...overrides,
   };
@@ -131,9 +134,12 @@ describe("the comparison with the expected settings", () => {
 
   test("reads every page of the Actions policies and names a change on the second page", async () => {
     const full = Array.from({ length: perPage }, (_, index) => ({ ...policy("active"), id: 1000 + index }));
+    const details = Object.fromEntries(full.map((entry) => [`/actions/policies/${entry.id}`, { status: 200, body: entry }]));
     const pages = (last: string) => ({
-      "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: perPage + 1, policies: full }, next: true },
-      "/actions/policies?per_page=100&page=2": { status: 200, body: { total_count: perPage + 1, policies: [policy(last)] } },
+      "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: perPage + 1, policies: full.map(listed) }, next: true },
+      "/actions/policies?per_page=100&page=2": { status: 200, body: { total_count: perPage + 1, policies: [listed(policy(last))] } },
+      "/actions/policies/42": { status: 200, body: policy(last) },
+      ...details,
     });
     const active = await inventory(pages("active"));
     expect(active.actionsPolicies?.state === "value" && JSON.stringify(active.actionsPolicies.value).match(/"id":/g)?.length).toBe(perPage + 1);
@@ -155,8 +161,24 @@ describe("the comparison with the expected settings", () => {
   });
 
   test("names an Actions policy whose enforcement changed", async () => {
-    const disabled = await inventory({ "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [policy("disabled")] } } });
+    const disabled = await inventory({ "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [listed(policy("disabled"))] } }, "/actions/policies/42": { status: 200, body: policy("disabled") } });
     expect(drift(await inventory(), disabled).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+  });
+
+  test("names an Actions policy whose workflows or events changed while its listing stayed the same, in the repository and the organization", async () => {
+    const organization = (body: Json) => ({
+      "/orgs/ownmcp/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [listed({ ...policy("active"), id: 51 })] } },
+      "/orgs/ownmcp/actions/policies/51": { status: 200, body },
+    });
+    const read = await inventory(organization({ ...policy("active"), id: 51 }));
+    const scoped = { ...policy("active"), conditions: { workflow_path: { include: [".github/workflows/metadata.yml"], exclude: [] } } };
+    const widened = { ...policy("active"), rules: [{ type: "restrict_action_events", parameters: { allowed_events: ["push", "pull_request", "pull_request_target"] } }] };
+    expect(drift(read, await inventory({ ...organization({ ...policy("active"), id: 51 }), "/actions/policies/42": { status: 200, body: scoped } })).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+    expect(drift(read, await inventory(organization({ ...widened, id: 51 }))).map((line) => line.split(":")[0])).toEqual(["organizationActionsPolicies"]);
+  });
+
+  test("refuses Actions policy details that answer for another id", async () => {
+    expect(inventory({ "/actions/policies/42": { status: 200, body: { ...policy("active"), id: 43 } } })).rejects.toThrow("GitHub answered the details of Actions policy 42 with the id 43.");
   });
 
   test("names each setting that differs, is missing or is new", async () => {
