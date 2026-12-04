@@ -32,10 +32,12 @@ export const knownProfile = (profile: string) =>
     Effect.gen(function* () {
       const target = yield* endpoint;
       const duplex = yield* Effect.acquireRelease(dial(target), (opened) => Effect.sync(opened.destroy));
-      const call = yield* callerOver(duplex, actions);
-      return yield* Effect.timeout(call("client list", {}), "10 seconds");
+      return yield* Effect.orElseSucceed(
+        Effect.flatMap(callerOver(duplex, actions), (call) => Effect.timeout(call("client list", {}), "10 seconds")),
+        () => undefined,
+      );
     }),
   ).pipe(
-    Effect.orElseSucceed(() => undefined),
+    Effect.catchTag("EndpointAbsent", () => Effect.succeed(undefined)),
     Effect.flatMap((listed) => (isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void)),
   );

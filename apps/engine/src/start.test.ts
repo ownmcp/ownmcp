@@ -15,7 +15,7 @@ const duplex: Duplex = { readable: new ReadableStream(), write: async () => unde
 
 type Answer = (now: number) => Effect.Effect<Duplex | "absent", EngineError | PipeBusy>;
 
-const started = (answer: Answer) =>
+const started = (answer: Answer, run: Effect.Effect<unknown, EngineError, Transport | DesktopApp> = Effect.scoped(reach(target))) =>
   Effect.gen(function* () {
     const attempts: number[] = [];
     let launches = 0;
@@ -27,7 +27,7 @@ const started = (answer: Answer) =>
       Layer.succeed(DesktopApp)({ start: Effect.sync(() => void (launches += 1)) }),
     );
     const fiber = yield* Effect.forkChild(
-      Effect.scoped(reach(target)).pipe(
+      run.pipe(
         Effect.exit,
         Effect.flatMap((exit) => Effect.map(Clock.currentTimeMillis, (at) => ({ exit, at }))),
         Effect.provide(services),
@@ -109,5 +109,15 @@ describe("the profile check of an explicit stdio launch", () => {
       ),
     );
     expect({ passed: Exit.isSuccess(exit), attempts, launches }).toEqual({ passed: true, attempts: 1, launches: 0 });
+  });
+
+  test("ends a continuously busy pipe at 2 s with EndpointUnavailable and starts no desktop app", async () => {
+    const seen = await started(() => Effect.fail(new PipeBusy({ endpoint: target.path, reason: "CreateFileW failed with error 231" })), knownProfile("work"));
+    expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches }).toEqual({ outcome: "EndpointUnavailable", at: 2_000, launches: 0 });
+  });
+
+  test("ends at the first attempt with EndpointForeign on an endpoint of another user", async () => {
+    const seen = await started(() => Effect.fail(new EndpointForeign({ endpoint: target.path })), knownProfile("work"));
+    expect(seen).toEqual({ outcome: "EndpointForeign", at: 0, attempts: [0], launches: 0 });
   });
 });
