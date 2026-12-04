@@ -235,10 +235,23 @@ jobs:
     env: *desktop-env
     steps: *desktop
 
+  workflow_lint:
+    name: workflow lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - *checkout
+      - *verify
+      - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
+        with:
+          check: workflow-lint
+          workflow-exceptions: >-
+            [{"path": ".github/workflows/labels.yml", "job": "labels", "event": "pull_request_target", "permissions": {"pull-requests": "write"}}]
+
   required:
     name: required
     if: always()
-    needs: [check_linux, check_macos, check_windows, desktop_linux, desktop_macos, desktop_windows]
+    needs: [check_linux, check_macos, check_windows, desktop_linux, desktop_macos, desktop_windows, workflow_lint]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -246,5 +259,5 @@ jobs:
       - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
         with:
           check: verdict
-          expected-jobs: '["check_linux", "check_macos", "check_windows", "desktop_linux", "desktop_macos", "desktop_windows"]'
+          expected-jobs: '["check_linux", "check_macos", "check_windows", "desktop_linux", "desktop_macos", "desktop_windows", "workflow_lint"]'
           job-results: ${{ toJSON(needs) }}
