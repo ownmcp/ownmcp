@@ -1,0 +1,14 @@
+name: Chore
+description: Maintenance with no change in behavior, such as a dependency or a cleanup.
+labels: [chore]
+body:
+  - type: markdown
+    attributes:
+      value: Report a security vulnerability privately through [the advisory form](https://github.com/ownmcp/ownmcp/security/advisories/new), never in an issue.
+  - type: textarea
+    id: task
+    attributes:
+      label: Task
+      description: What to change and why.
+    validations:
+      required: true

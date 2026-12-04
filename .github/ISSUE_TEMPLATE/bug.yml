@@ -1,0 +1,44 @@
+name: Bug
+description: Something in OwnMCP does not work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Report a security vulnerability privately through [the advisory form](https://github.com/ownmcp/ownmcp/security/advisories/new), never in an issue.
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: The steps that show the bug, from a fresh start where you can.
+      placeholder: |
+        1.
+        2.
+        3.
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Expected and observed
+      description: What you expected, and what happened instead. Paste the error text as text.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The OwnMCP version from Settings, or the commit you built.
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: The operating system with its version and the architecture, for example macOS 15.5 arm64.
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: MCP client
+      description: The client and its version, if a client was involved.

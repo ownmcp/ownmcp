@@ -1,0 +1,26 @@
+name: Feature
+description: Propose a capability that OwnMCP lacks.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: Report a security vulnerability privately through [the advisory form](https://github.com/ownmcp/ownmcp/security/advisories/new), never in an issue.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you want to do and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change you have in mind and how you would use it.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives
+      description: Other ways you tried or considered.
