@@ -16,6 +16,7 @@ const Nested = Schema.Struct({ filter: Schema.Struct({ kinds: Schema.Array(Schem
 const synthetic = group(
   declared("clock shift", "write", Shift, Shift),
   declared("clock stop", "write", Schema.Struct({}), Schema.Struct({})),
+  declared("clock drift", "read", Schema.Struct({}), Shift),
   declared("app records export", "read", Nested, Nested),
   declared("app records count", "read", Schema.Struct({ limit: Schema.optionalKey(Schema.Int) }), Schema.Struct({ limit: Schema.optionalKey(Schema.NumberFromString) })),
 );
@@ -24,6 +25,7 @@ const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
 
 const call = (name: string, input: unknown): Effect.Effect<unknown, CatalogError> => {
   if (name === "clock stop") return Effect.fail(refused);
+  if (name === "clock drift") return Effect.succeed({ at: "not a date" });
   if (name === "clock shift") {
     const shift = input as typeof Shift.Type;
     return Effect.succeed({ ...shift, at: DateTime.add(shift.at, { hours: 1 }) });

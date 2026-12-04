@@ -45,6 +45,10 @@ describe("the command line projected from declarations", () => {
     ]);
   });
 
+  test("prints a result outside the output schema as OutcomeUnknown and no result", async () => {
+    expect(await run(["clock", "drift", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } });
+  });
+
   test("prints a typed refusal of the call as the catalog error", async () => {
     expect(await run(["clock", "stop", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } } });
   });

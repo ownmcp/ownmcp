@@ -95,7 +95,8 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
         : Object.fromEntries(yield* Effect.forEach(flagged, ([field, scalar, text]) => Effect.map(valueOf(field, scalar, text), (decoded) => [field, decoded] as const)));
       const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => invalid(issue.message)));
       const result = yield* call(rpc._tag, decoded).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
-      yield* Console.log(shown(yield* Effect.orDie(encodeOutput(result)), json));
+      const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
+      yield* Console.log(shown(encoded, json));
     }).pipe(
       Effect.tapError((failure) => {
         if (json) return Console.log(JSON.stringify({ error: machineError(failure) }));

@@ -66,7 +66,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
     const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
     const outputJson = Schema.toCodecJson(output);
-    const fits = Schema.decodeUnknownEffect(outputJson);
+    const fits = Schema.decodeUnknownEffect(outputJson, { onExcessProperty: "error" });
     const fitted = (value: Schema.Json) =>
       fits(value).pipe(
         Effect.as(value),

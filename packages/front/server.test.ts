@@ -61,7 +61,7 @@ const fixtureDispatcher = () => {
         if (call.tool === "boom") return Effect.die(new Error("The secret text of a defect."));
         if (call.tool === "stray") return Effect.succeed({ count: "many" });
         if (call.tool === "counted") return Effect.succeed({ count: "7" });
-        if (call.tool === "extended") return Effect.succeed({ tool: call.tool, extra: "kept" });
+        if (call.tool === "extended" || call.tool === "closed") return Effect.succeed({ tool: call.tool, extra: "kept" });
         return call.input !== null && typeof call.input === "object" && "value" in call.input && call.input.value === "denied"
           ? Effect.fail(denied)
           : Effect.succeed({ tool: call.tool });
@@ -408,7 +408,8 @@ describe("the results of a tool registered from the catalog", () => {
       readTool("boom"),
       readTool("stray"),
       { ...readTool("counted"), output: Schema.Struct({ count: Schema.NumberFromString }) },
-      readTool("extended"),
+      { ...readTool("extended"), output: Schema.StructWithRest(ToolOutput, [Schema.Record(Schema.String, Schema.Json)]) },
+      readTool("closed"),
       { ...readTool("defaulted"), output: Schema.Struct({ tool: Schema.String, note: Schema.String.pipe(Schema.withDecodingDefaultKey(Effect.succeed("fallback"))) }) },
     ]);
     return { fixture, connected: await fixture.open() };
@@ -446,6 +447,20 @@ describe("the results of a tool registered from the catalog", () => {
   test("return a transformed field of the output in its encoded form", async () => {
     const { connected } = await results();
     expect(await connected.callTool("counted", {})).toMatchObject({ content: [{ type: "text", text: '{"count":"7"}' }], structuredContent: { count: "7" } });
+  });
+
+  test("end an extra member in a closed output as a defect with no structured result", async () => {
+    const { fixture, connected } = await results();
+    const failure = await connected.callTool("closed", {}).then(
+      (result) => ({ result }),
+      (error: unknown) => ({ error }),
+    );
+    const listed = (await connected.listTools()).tools.find((tool) => tool.name === "closed");
+    expect({ failure, errors: fixture.errors.map((error) => error.message), listed }).toMatchObject({
+      failure: { error: { code: -32603 } },
+      errors: [expect.stringMatching(/^The tool closed returned a value outside its output schema: /)],
+      listed: { outputSchema: { additionalProperties: false } },
+    });
   });
 
   test("return a value that fits the output schema as the dispatcher gave it", async () => {

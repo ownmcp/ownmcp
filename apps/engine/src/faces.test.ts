@@ -225,6 +225,11 @@ describe("one action on every face", () => {
 });
 
 describe("the command line before it reaches the engine", () => {
+  test("leaves a usage error on stderr with exit 2 and prints nothing on stdout, also under --json", async () => {
+    const output = await cli(isolatedEnvironment(), ["settings", "set", "--json", "--colour", "red"]);
+    expect([output.exitCode, output.stdout, output.stderr.includes("--colour")]).toEqual([2, "", true]);
+  });
+
   test("refuses an input outside the schema with InputInvalid while no engine runs, and starts no desktop app", async () => {
     const env = isolatedEnvironment();
     const outputs = [
@@ -239,7 +244,7 @@ describe("the command line before it reaches the engine", () => {
 
   test.skipIf(process.platform === "win32")("prints a connection failure before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const directory = path.join(env.HOME ?? "", ".local/share/dev.ownmcp.desktop");
+    const directory = path.join(env.HOME ?? "", ...(process.platform === "darwin" ? ["Library", "Application Support"] : [".local", "share"]), "dev.ownmcp.desktop");
     fs.mkdirSync(directory, { recursive: true });
     fs.chmodSync(directory, 0o000);
     const output = await cli(env, ["settings", "show", "--json"]);
@@ -253,10 +258,17 @@ describe("a write through the MCP tool", () => {
     const shell = await desktop("hold");
     const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).catch(() => undefined);
     await within(shell.writing());
+    const signalled = performance.now();
     shell.child.kill("SIGTERM");
     const exit = await within(shell.child.exited);
+    const waited = performance.now() - signalled;
     await call;
-    expect({ exit, writes: shell.writes, logs: (await shell.logs).includes("writes still running at the stop: 1") }).toEqual({ exit: 0, writes: [{ enabled: true }], logs: true });
+    expect({ exit, bound: waited >= 4_500 && waited < 10_000, writes: shell.writes, logs: (await shell.logs).includes("writes still running at the stop: 1") }).toEqual({
+      exit: 0,
+      bound: true,
+      writes: [{ enabled: true }],
+      logs: true,
+    });
   });
 
   test.skipIf(process.platform === "win32")("that the shell finishes inside the stop bound returns its result and leaves no running write", async () => {
@@ -281,5 +293,23 @@ describe("a write through the MCP tool", () => {
     await shell.release();
     const read = await cli(shell.env, ["settings", "show", "--json"]);
     expect({ writes: shell.writes, read: JSON.parse(read.stdout) }).toEqual({ writes: [{ enabled: true }], read: { autostart: true } });
+  });
+
+  test.skipIf(process.platform === "win32")("whose client cancelled it and left before the stop still finishes inside the stop bound, and the stop waits for it", async () => {
+    const shell = await desktop("hold");
+    const client = await mcp(shell.env);
+    const cancelled = new AbortController();
+    const call = client.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }, { signal: cancelled.signal }).catch(() => undefined);
+    await within(shell.writing());
+    cancelled.abort();
+    await call;
+    await client.close();
+    await Bun.sleep(500);
+    shell.child.kill("SIGTERM");
+    await Bun.sleep(1_000);
+    const before = shell.child.exitCode;
+    await shell.release();
+    const exit = await within(shell.child.exited);
+    expect({ before, exit, writes: shell.writes, logs: (await shell.logs).includes("writes still running") }).toEqual({ before: null, exit: 0, writes: [{ enabled: true }], logs: false });
   });
 });

@@ -1,5 +1,5 @@
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Context, Effect, Layer, Ref, Schema } from "effect";
+import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
@@ -57,15 +57,20 @@ export const collisionsOf = (rpcs: readonly Rpc.Any[]): readonly ActionCollision
   ];
 };
 
-export const RunningWrites = Context.Reference<Ref.Ref<number>>("ownmcp/actions/RunningWrites", { defaultValue: () => Ref.makeUnsafe(0) });
+export const RunningWrites = Context.Reference<SubscriptionRef.SubscriptionRef<number>>("ownmcp/actions/RunningWrites", { defaultValue: () => Effect.runSync(SubscriptionRef.make(0)) });
 
 export const admittedWrite = <A, E, R>(request: Effect.Effect<A, E, R>) =>
   Effect.gen(function* () {
     const running = yield* RunningWrites;
-    return yield* Effect.uninterruptible(Effect.ensuring(Effect.andThen(Ref.update(running, (count) => count + 1), request), Ref.update(running, (count) => count - 1)));
+    return yield* Effect.uninterruptible(Effect.ensuring(Effect.andThen(SubscriptionRef.update(running, (count) => count + 1), request), SubscriptionRef.update(running, (count) => count - 1)));
   });
 
-export const layerRunningWrites = Layer.effect(RunningWrites)(Ref.make(0));
+export const layerRunningWrites = Layer.effect(RunningWrites)(SubscriptionRef.make(0));
+
+export const writesSettled = Effect.gen(function* () {
+  const running = yield* RunningWrites;
+  yield* SubscriptionRef.changes(running).pipe(Stream.filter((count) => count === 0), Stream.take(1), Stream.runDrain);
+});
 
 export const wholeWrite = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
   Effect.succeed(<A, E, R>(request: Effect.Effect<A, E, R>, { tag }: { readonly tag: string }) => {
