@@ -6,7 +6,7 @@
   "type": "module",
   "exports": {
     "./errors": "./errors.ts",
-    "./usage-event": "./usage-event.ts"
+    "./voluntary-count": "./voluntary-count.ts"
   },
   "dependencies": {
     "effect": "4.1.5"
