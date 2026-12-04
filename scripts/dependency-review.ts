@@ -2,18 +2,29 @@ export type Ecosystem = "npm" | "crates.io";
 
 export type Package = { readonly ecosystem: Ecosystem; readonly name: string; readonly version: string };
 
-export type Resolution = { readonly kind: "external"; readonly package: Package } | { readonly kind: "workspace" } | { readonly kind: "unread"; readonly source: string };
+export type Resolution =
+  | { readonly kind: "external"; readonly package: Package; readonly integrity: string }
+  | { readonly kind: "workspace" }
+  | { readonly kind: "unread"; readonly source: string };
 
-export type Lock = ReadonlyMap<string, Resolution>;
+export type Entry = { readonly resolution: Resolution; readonly raw: string };
 
-export type Placement = { readonly lock: string; readonly key: string; readonly resolution: Resolution };
+export type Lock = ReadonlyMap<string, Entry>;
+
+export type LockPair = { readonly file: string; readonly base: Lock | undefined; readonly head: Lock | undefined };
+
+export type LockAtHead = { readonly file: string; readonly lock: Lock | undefined };
 
 export type Advisory = { readonly id: string; readonly severity: string | undefined; readonly informational: string | undefined };
 
+export type Published = { readonly time: Date | undefined; readonly integrity: string | undefined };
+
 export type Sources = {
-  readonly publishedAt: (pkg: Package) => Promise<Date | undefined>;
+  readonly registry: (pkg: Package) => Promise<Published>;
   readonly advisories: (packages: readonly Package[]) => Promise<ReadonlyMap<string, readonly Advisory[]>>;
 };
+
+export type Verdict = { readonly failures: readonly string[]; readonly records: readonly string[] };
 
 export const lockFiles = { bun: "bun.lock", cargo: "apps/desktop/Cargo.lock" } as const;
 
@@ -21,20 +32,31 @@ export const releaseAgeMs = 72 * 60 * 60 * 1000;
 
 const crates = "registry+https://github.com/rust-lang/crates.io-index";
 
+const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+
+const passingSeverities = new Set(["LOW", "MODERATE", "MEDIUM"]);
+
 export const packageId = ({ ecosystem, name, version }: Package) => `${ecosystem}:${name}@${version}`;
 
 const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const unreadFormat = (file: string) => new Error(`${file} has a format this review cannot read.`);
+const unreadFormat = (file: string, detail = "a format this review cannot read") => new Error(`${file} has ${detail}.`);
 
-const npmResolution = (spec: unknown, registry: unknown): Resolution => {
+const identity = (resolution: Resolution | undefined) => {
+  if (resolution === undefined) return "absent";
+  if (resolution.kind === "external") return packageId(resolution.package);
+  return resolution.kind === "workspace" ? "workspace" : `unread ${resolution.source}`;
+};
+
+const npmResolution = (value: readonly unknown[]): Resolution => {
+  const [spec, registry = "", , integrity] = value;
   if (typeof spec !== "string") return { kind: "unread", source: String(spec) };
   const at = spec.lastIndexOf("@");
   const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
   if (at <= 0) return { kind: "unread", source: spec };
   if (version.startsWith("workspace:")) return { kind: "workspace" };
-  if (registry !== "" || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/.test(version)) return { kind: "unread", source: spec };
-  return { kind: "external", package: { ecosystem: "npm", name, version } };
+  if (registry !== "" || !semver.test(version) || typeof integrity !== "string" || integrity === "") return { kind: "unread", source: spec };
+  return { kind: "external", package: { ecosystem: "npm", name, version }, integrity };
 };
 
 export const readBunLock = (text: string): Lock => {
@@ -43,82 +65,109 @@ export const readBunLock = (text: string): Lock => {
   return new Map(
     Object.entries(lock.packages).map(([key, value]) => {
       if (!Array.isArray(value)) throw unreadFormat(lockFiles.bun);
-      return [key, npmResolution(value[0], value[1] ?? "")];
+      return [key, { resolution: npmResolution(value), raw: JSON.stringify(value) }];
     }),
   );
+};
+
+const crateResolution = (entry: Record<string, unknown>, name: string, version: string): Resolution => {
+  if (entry.source === undefined) return { kind: "workspace" };
+  if (entry.source !== crates || typeof entry.checksum !== "string" || entry.checksum === "") return { kind: "unread", source: String(entry.source) };
+  return { kind: "external", package: { ecosystem: "crates.io", name, version }, integrity: entry.checksum };
 };
 
 export const readCargoLock = (text: string): Lock => {
   const lock: unknown = Bun.TOML.parse(text);
   if (!isObject(lock) || lock.version !== 4 || !Array.isArray(lock.package)) throw unreadFormat(lockFiles.cargo);
-  return new Map(
-    lock.package.map((entry: unknown): [string, Resolution] => {
-      if (!isObject(entry) || typeof entry.name !== "string" || typeof entry.version !== "string") throw unreadFormat(lockFiles.cargo);
-      const key = `${entry.name}@${entry.version}`;
-      if (entry.source === undefined) return [key, { kind: "workspace" }];
-      if (entry.source !== crates) return [key, { kind: "unread", source: String(entry.source) }];
-      return [key, { kind: "external", package: { ecosystem: "crates.io", name: entry.name, version: entry.version } }];
-    }),
-  );
+  const entries = new Map<string, Entry>();
+  for (const entry of lock.package) {
+    if (!isObject(entry) || typeof entry.name !== "string" || entry.name === "" || typeof entry.version !== "string" || !semver.test(entry.version)) throw unreadFormat(lockFiles.cargo, "a package without a valid name and version");
+    const key = entry.source === undefined || entry.source === crates ? `${entry.name}@${entry.version}` : `${entry.name}@${entry.version} from ${String(entry.source)}`;
+    if (entries.has(key)) throw unreadFormat(lockFiles.cargo, `the package ${key} twice`);
+    entries.set(key, { resolution: crateResolution(entry, entry.name, entry.version), raw: JSON.stringify(entry) });
+  }
+  return entries;
 };
 
-const same = (left: Resolution, right: Resolution) => JSON.stringify(left) === JSON.stringify(right);
+export type Change = { readonly lock: string; readonly key: string; readonly before: Resolution | undefined; readonly after: Resolution | undefined };
 
-const differsFrom =
-  (other: Lock) =>
-  ([key, resolution]: readonly [string, Resolution]) => {
-    const before = other.get(key);
-    return before === undefined || !same(before, resolution);
-  };
+export const changedEntries = (file: string, base: Lock, head: Lock): Change[] =>
+  [...new Set([...base.keys(), ...head.keys()])]
+    .sort()
+    .filter((key) => base.get(key)?.raw !== head.get(key)?.raw)
+    .map((key) => ({ lock: file, key, before: base.get(key)?.resolution, after: head.get(key)?.resolution }));
 
-const placed = (lock: string) => ([key, resolution]: readonly [string, Resolution]): Placement => ({ lock, key, resolution });
-
-export const changedPlacements = (file: string, base: Lock, head: Lock) => ({
-  introduced: [...head].filter(differsFrom(base)).map(placed(file)),
-  replaced: [...base].filter(differsFrom(head)).map(placed(file)),
-});
+const externals = (resolutions: readonly (Resolution | undefined)[]) => resolutions.flatMap((resolution) => (resolution?.kind === "external" ? [resolution] : []));
 
 const unique = (packages: readonly Package[]) => [...new Map(packages.map((pkg) => [packageId(pkg), pkg])).values()];
 
-const high = (advisories: readonly Advisory[]) => advisories.filter(({ severity, informational }) => informational === undefined && (severity === undefined || severity === "HIGH" || severity === "CRITICAL"));
+const blocking = (advisories: readonly Advisory[]) => advisories.filter(({ severity, informational }) => informational === undefined && !passingSeverities.has(severity?.toUpperCase() ?? ""));
 
-const notices = (packages: readonly Package[], found: ReadonlyMap<string, readonly Advisory[]>) =>
-  packages.flatMap((pkg) => (found.get(packageId(pkg)) ?? []).flatMap(({ id, informational }) => (informational === undefined ? [] : [`${packageId(pkg)} has the notice ${id} (${informational}).`])));
+const describe = (advisories: readonly Advisory[]) => advisories.map(({ id, severity, informational }) => `${id} (${informational ?? severity ?? "no severity"})`).join(", ");
 
-const advisoryFailures = (packages: readonly Package[], found: ReadonlyMap<string, readonly Advisory[]>) =>
-  packages.flatMap((pkg) => {
+const checkAdvisories = (packages: readonly Package[], found: ReadonlyMap<string, readonly Advisory[]>) =>
+  packages.map((pkg) => {
     const advisories = found.get(packageId(pkg));
-    if (advisories === undefined) return [`OSV gave no result for ${packageId(pkg)}.`];
-    const blocking = high(advisories);
-    return blocking.length === 0 ? [] : [`${packageId(pkg)} has the advisory ${blocking.map(({ id, severity }) => `${id} (${severity ?? "no severity"})`).join(", ")}.`];
+    if (advisories === undefined) return { pkg, failure: `OSV gave no result for ${packageId(pkg)}.`, receipt: "OSV gave no result" };
+    const failing = blocking(advisories);
+    return {
+      pkg,
+      failure: failing.length === 0 ? undefined : `${packageId(pkg)} has the advisory ${describe(failing)}.`,
+      receipt: advisories.length === 0 ? "OSV lists no advisory" : `OSV lists ${describe(advisories)}`,
+    };
   });
 
-export type Verdict = { readonly failures: readonly string[]; readonly records: readonly string[] };
+const unreadFailures = (lock: string, entries: readonly (readonly [string, Resolution | undefined])[]) =>
+  entries.flatMap(([key, resolution]) => (resolution?.kind === "unread" ? [`${lock} places ${key.includes(resolution.source) ? key : `${key} from ${resolution.source}`}, which this review cannot read.`] : []));
 
-export const review = async (placements: readonly Placement[], decidedAt: Date, sources: Sources): Promise<Verdict> => {
+const checkRegistry = async (resolution: Extract<Resolution, { kind: "external" }>, known: ReadonlySet<string>, cutoff: Date, sources: Sources) => {
+  const id = packageId(resolution.package);
+  if (resolution.package.ecosystem !== "npm") return { failures: [], receipt: "crates.io checksum recorded" };
+  const published = await sources.registry(resolution.package);
+  const failures: string[] = [];
+  if (published.integrity === undefined) failures.push(`${id} has no integrity in the registry.`);
+  else if (published.integrity !== resolution.integrity) failures.push(`${id} has the integrity ${resolution.integrity} in the lock and ${published.integrity} in the registry.`);
+  if (known.has(id)) return { failures, receipt: "already locked at the base, integrity checked" };
+  if (published.time === undefined || Number.isNaN(published.time.getTime())) failures.push(`${id} has no valid publication time in the registry.`);
+  else if (published.time > cutoff) failures.push(`${id} was published at ${published.time.toISOString()}, after the cutoff ${cutoff.toISOString()}.`);
+  return { failures, receipt: `published ${published.time?.toISOString() ?? "at no valid time"}, integrity checked` };
+};
+
+export const review = async (pairs: readonly LockPair[], decidedAt: Date, sources: Sources): Promise<Verdict> => {
   const cutoff = new Date(decidedAt.getTime() - releaseAgeMs);
-  const unread = placements.flatMap(({ lock, key, resolution }) => (resolution.kind === "unread" ? [`${lock} places ${key} from ${resolution.source}, which this review cannot read.`] : []));
-  const packages = unique(placements.flatMap(({ resolution }) => (resolution.kind === "external" ? [resolution.package] : [])));
-  const ages = await Promise.all(
-    packages
-      .filter(({ ecosystem }) => ecosystem === "npm")
-      .map(async (pkg) => {
-        const published = await sources.publishedAt(pkg);
-        if (published === undefined || Number.isNaN(published.getTime())) return [`${packageId(pkg)} has no valid publication time in the registry.`];
-        return published > cutoff ? [`${packageId(pkg)} was published at ${published.toISOString()}, after the cutoff ${cutoff.toISOString()}.`] : [];
-      }),
-  );
-  const advisories = packages.length === 0 ? new Map<string, readonly Advisory[]>() : await sources.advisories(packages);
+  const missing = pairs.flatMap(({ file, head }) => (head === undefined ? [`${file} is missing at the head.`] : []));
+  const changes = pairs.flatMap(({ file, base, head }) => (head === undefined ? [] : changedEntries(file, base ?? new Map(), head)));
+  const known = new Set(pairs.flatMap(({ base }) => externals([...(base ?? new Map<string, Entry>()).values()].map(({ resolution }) => resolution)).map(({ package: pkg }) => packageId(pkg))));
+  const admitted = [...new Map(externals(changes.map(({ after }) => after)).map((resolution) => [`${packageId(resolution.package)} ${resolution.integrity}`, resolution])).values()];
+  const registry = await Promise.all(admitted.map(async (resolution) => ({ resolution, ...(await checkRegistry(resolution, known, cutoff, sources)) })));
+  const packages = unique(admitted.map(({ package: pkg }) => pkg));
+  const advisories = checkAdvisories(packages, packages.length === 0 ? new Map() : await sources.advisories(packages));
   return {
-    failures: [...unread, ...ages.flat(), ...advisoryFailures(packages, advisories)],
-    records: [`Decision ${decidedAt.toISOString()}, cutoff ${cutoff.toISOString()}.`, `${placements.length} changed placements, ${packages.length} new external versions, all checked against OSV.`, ...notices(packages, advisories)],
+    failures: [...missing, ...changes.flatMap(({ lock, key, after }) => unreadFailures(lock, [[key, after]])), ...registry.flatMap(({ failures }) => failures), ...advisories.flatMap(({ failure }) => (failure === undefined ? [] : [failure]))],
+    records: [
+      `Decision ${decidedAt.toISOString()}, cutoff ${cutoff.toISOString()}.`,
+      ...pairs.flatMap(({ file, base }) => (base === undefined ? [`${file} is new at the head, so every entry counts as introduced.`] : [])),
+      `${changes.length} changed entries, ${packages.length} admitted external versions.`,
+      ...changes.map(({ lock, key, before, after }) => `${lock} ${key}: ${identity(before)} -> ${identity(after)}`),
+      ...registry.map(({ resolution, receipt }) => `${packageId(resolution.package)} ${resolution.integrity}: ${receipt}.`),
+      ...advisories.map(({ pkg, receipt }) => `${packageId(pkg)}: ${receipt}.`),
+    ],
   };
 };
 
-export const audit = async (locks: readonly Lock[], sources: Sources): Promise<Verdict> => {
-  const packages = unique(locks.flatMap((lock) => [...lock.values()].flatMap((resolution) => (resolution.kind === "external" ? [resolution.package] : []))));
-  const found = await sources.advisories(packages);
-  return { failures: advisoryFailures(packages, found), records: [`${packages.length} external versions checked against OSV.`, ...notices(packages, found)] };
+export const audit = async (locks: readonly LockAtHead[], sources: Sources): Promise<Verdict> => {
+  const missing = locks.flatMap(({ file, lock }) => (lock === undefined ? [`${file} is missing.`] : []));
+  const read = locks.flatMap(({ file, lock }) => (lock === undefined ? [] : [{ file, entries: [...lock].map(([key, { resolution }]) => [key, resolution] as const) }]));
+  const packages = unique(read.flatMap(({ entries }) => externals(entries.map(([, resolution]) => resolution)).map(({ package: pkg }) => pkg)));
+  const advisories = checkAdvisories(packages, await sources.advisories(packages));
+  return {
+    failures: [...missing, ...read.flatMap(({ file, entries }) => unreadFailures(file, entries)), ...advisories.flatMap(({ failure }) => (failure === undefined ? [] : [failure]))],
+    records: [
+      ...read.map(({ file, entries }) => `${file}: ${entries.length} entries, ${externals(entries.map(([, resolution]) => resolution)).length} external.`),
+      `${packages.length} external versions checked against OSV.`,
+      ...advisories.flatMap(({ pkg, receipt }) => (receipt === "OSV lists no advisory" ? [] : [`${packageId(pkg)}: ${receipt}.`])),
+    ],
+  };
 };
 
 const json = async (response: Response): Promise<unknown> => {
@@ -126,11 +175,21 @@ const json = async (response: Response): Promise<unknown> => {
   return response.json();
 };
 
+const advisoryOf = (detail: unknown, labels: ReadonlyMap<string, string>): Advisory => {
+  const id = isObject(detail) ? String(detail.id) : "unknown";
+  const aliases = isObject(detail) && Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
+  const affected = isObject(detail) && Array.isArray(detail.affected) ? detail.affected : [];
+  const informational = affected.flatMap((entry: unknown) => (isObject(entry) && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" ? [entry.database_specific.informational] : []))[0];
+  return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational };
+};
+
 export const liveSources: Sources = {
-  publishedAt: async ({ name, version }) => {
+  registry: async ({ name, version }) => {
     const document = await json(await fetch(`https://registry.npmjs.org/${name.replace("/", "%2f")}`));
     const time = isObject(document) && isObject(document.time) ? document.time[version] : undefined;
-    return typeof time === "string" ? new Date(time) : undefined;
+    const manifest = isObject(document) && isObject(document.versions) ? document.versions[version] : undefined;
+    const integrity = isObject(manifest) && isObject(manifest.dist) ? manifest.dist.integrity : undefined;
+    return { time: typeof time === "string" ? new Date(time) : undefined, integrity: typeof integrity === "string" ? integrity : undefined };
   },
   advisories: async (packages) => {
     const found = new Map<string, Advisory[]>();
@@ -145,20 +204,15 @@ export const liveSources: Sources = {
       const results = isObject(answer) && Array.isArray(answer.results) ? answer.results : [];
       if (results.length !== batch.length) throw new Error("OSV answered with a different number of results.");
       for (const [index, result] of results.entries()) {
-        const vulns = isObject(result) && Array.isArray(result.vulns) ? result.vulns : [];
-        const details = await Promise.all(vulns.map(async (vuln: unknown) => json(await fetch(`https://api.osv.dev/v1/vulns/${isObject(vuln) ? String(vuln.id) : ""}`))));
-        const labels = new Map(details.flatMap((detail) => (isObject(detail) && isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
         const pkg = batch[index];
-        if (pkg === undefined) continue;
+        if (pkg === undefined || !isObject(result)) throw new Error(`OSV answered result ${index} without a result object.`);
+        if (isObject(result) && "next_page_token" in result) throw new Error(`OSV paged the result for ${packageId(pkg)}.`);
+        const vulns = Array.isArray(result.vulns) ? result.vulns : [];
+        const details = await Promise.all(vulns.map(async (vuln: unknown) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(isObject(vuln) ? String(vuln.id) : "")}`))));
+        const labels = new Map(details.flatMap((detail) => (isObject(detail) && isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
         found.set(
           packageId(pkg),
-          details.map((detail) => {
-            const id = isObject(detail) ? String(detail.id) : "unknown";
-            const aliases = isObject(detail) && Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
-            const affected = isObject(detail) && Array.isArray(detail.affected) ? detail.affected : [];
-            const informational = affected.flatMap((entry: unknown) => (isObject(entry) && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" ? [entry.database_specific.informational] : []))[0];
-            return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational };
-          }),
+          details.map((detail) => advisoryOf(detail, labels)),
         );
       }
     }
@@ -166,14 +220,14 @@ export const liveSources: Sources = {
   },
 };
 
-const readLocks = async (show: (file: string) => Promise<string | undefined>) => {
-  const [bun, cargo] = await Promise.all([show(lockFiles.bun), show(lockFiles.cargo)]);
-  return { bun: bun === undefined ? new Map() : readBunLock(bun), cargo: cargo === undefined ? new Map() : readCargoLock(cargo) };
+const readLock = (file: string, text: string | undefined) => {
+  if (text === undefined) return undefined;
+  return file === lockFiles.bun ? readBunLock(text) : readCargoLock(text);
 };
 
-const atRevision = (revision: string) => async (file: string) => {
+const atRevision = (revision: string) => (file: string) => {
   const shown = Bun.spawnSync(["git", "show", `${revision}:${file}`]);
-  return shown.exitCode === 0 ? shown.stdout.toString() : undefined;
+  return Promise.resolve(shown.exitCode === 0 ? shown.stdout.toString() : undefined);
 };
 
 const inWorkingTree = async (file: string) => {
@@ -181,20 +235,25 @@ const inWorkingTree = async (file: string) => {
   return (await handle.exists()) ? handle.text() : undefined;
 };
 
+const readAll = (show: (file: string) => Promise<string | undefined>) => Promise.all(Object.values(lockFiles).map(async (file) => ({ file, lock: readLock(file, await show(file)) })));
+
+const run = async (mode: string | undefined, base: string | undefined): Promise<Verdict> => {
+  const head = await readAll(inWorkingTree);
+  if (mode === "audit") return audit(head, liveSources);
+  if (mode !== "review" || base === undefined) throw new Error("Run bun scripts/dependency-review.ts review <base> or bun scripts/dependency-review.ts audit.");
+  if (Bun.spawnSync(["git", "cat-file", "-e", `${base}^{commit}`]).exitCode !== 0) throw new Error(`The base revision ${base} is not in this checkout.`);
+  const before = await readAll(atRevision(base));
+  const verdict = await review(
+    head.map(({ file, lock }) => ({ file, base: before.find((entry) => entry.file === file)?.lock, head: lock })),
+    new Date(),
+    liveSources,
+  );
+  return { ...verdict, records: [`Base ${base}.`, ...verdict.records] };
+};
+
 if (import.meta.main) {
   const [mode, base] = Bun.argv.slice(2);
-  const head = await readLocks(inWorkingTree);
-  const verdict =
-    mode === "audit"
-      ? await audit([head.bun, head.cargo], liveSources)
-      : await (async () => {
-          if (base === undefined) throw new Error("Name the base revision: bun scripts/dependency-review.ts review <base>.");
-          const before = await readLocks(atRevision(base));
-          const changes = [changedPlacements(lockFiles.bun, before.bun, head.bun), changedPlacements(lockFiles.cargo, before.cargo, head.cargo)];
-          const verdict = await review(changes.flatMap(({ introduced }) => introduced), new Date(), liveSources);
-          const replaced = changes.reduce((count, { replaced }) => count + replaced.length, 0);
-          return { ...verdict, records: [`Base ${base}.`, ...verdict.records, `${replaced} replaced placements.`] };
-        })();
+  const verdict = await run(mode, base).catch((error: unknown): Verdict => ({ failures: [error instanceof Error ? error.message : String(error)], records: [] }));
   for (const record of verdict.records) console.log(record);
   for (const failure of verdict.failures) console.error(`::error::${failure}`);
   process.exitCode = verdict.failures.length === 0 ? 0 : 1;

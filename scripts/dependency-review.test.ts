@@ -1,113 +1,166 @@
 import { describe, expect, test } from "bun:test";
-import { type Advisory, audit, changedPlacements, type Package, packageId, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
+import { type Advisory, audit, changedEntries, type Lock, type Package, packageId, type Published, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
 
 const bunLock = (packages: Record<string, readonly unknown[]>) =>
   `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {},\n  "packages": ${JSON.stringify(packages, null, 2).replace(/\n}$/, ",\n}")},\n}\n`;
 
 const eslint = ["eslint@10.16.0", "", { dependencies: { "cross-spawn": "^7.0.6" } }, "sha512-Xu3P"];
-const spawn = (version: string) => [`cross-spawn@${version}`, "", { dependencies: { "path-key": "^3.1.0" } }, "sha512-Q1"];
+const npm = (name: string, version: string, integrity = `sha512-${version}`) => [`${name}@${version}`, "", {}, integrity];
+const spawn = (version: string, integrity = `sha512-${version}`) => [`cross-spawn@${version}`, "", { dependencies: { "path-key": "^3.1.0" } }, integrity];
 
 const cargoLock = (packages: string) => `version = 4\n\n${packages}`;
-const crate = (name: string, version: string, source = 'source = "registry+https://github.com/rust-lang/crates.io-index"') => `[[package]]\nname = "${name}"\nversion = "${version}"\n${source}\n\n`;
+const crate = (name: string, version: string, source = 'source = "registry+https://github.com/rust-lang/crates.io-index"\nchecksum = "aa11"') => `[[package]]\nname = "${name}"\nversion = "${version}"\n${source}\n\n`;
 
 const decidedAt = new Date("2026-12-04T12:00:00.000Z");
 const cutoff = new Date(decidedAt.getTime() - releaseAgeMs);
 
-const sources = (published: Readonly<Record<string, Date | undefined>>, advisories: Readonly<Record<string, readonly Advisory[]>> = {}) => {
+const published = (time: Date | undefined, version: string): Published => ({ time, integrity: `sha512-${version}` });
+
+const sources = (registry: Readonly<Record<string, Published>>, advisories: Readonly<Record<string, readonly Advisory[]>> = {}, answered = true) => {
   const lookups: string[] = [];
   const fake: Sources = {
-    publishedAt: async (pkg) => {
+    registry: async (pkg) => {
       lookups.push(packageId(pkg));
-      return published[packageId(pkg)];
+      return registry[packageId(pkg)] ?? { time: undefined, integrity: undefined };
     },
-    advisories: async (packages: readonly Package[]) => new Map(packages.flatMap((pkg) => (packageId(pkg) in advisories || !("missing" in advisories) ? [[packageId(pkg), advisories[packageId(pkg)] ?? []] as const] : []))),
+    advisories: async (packages: readonly Package[]) => new Map(packages.flatMap((pkg) => (answered || packageId(pkg) in advisories ? [[packageId(pkg), advisories[packageId(pkg)] ?? []] as const] : []))),
   };
   return { fake, lookups };
 };
 
-const introduced = (base: Record<string, readonly unknown[]>, head: Record<string, readonly unknown[]>) => changedPlacements("bun.lock", readBunLock(bunLock(base)), readBunLock(bunLock(head))).introduced;
+const bun = (packages: Record<string, readonly unknown[]>) => readBunLock(bunLock(packages));
+const pair = (base: Lock | undefined, head: Lock | undefined) => [{ file: "bun.lock", base, head }];
+const resolutions = (lock: Lock) => Object.fromEntries([...lock].map(([key, { resolution }]) => [key, resolution]));
 
 describe("reading the locks", () => {
-  test("tells external, workspace and unread placements of bun.lock apart", () => {
-    const lock = readBunLock(
-      bunLock({
-        eslint,
-        "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
-        fork: ["fork@github:someone/fork#0a1b2c3", {}, "someone-fork-0a1b2c3"],
-        mirrored: ["mirrored@1.0.0", "https://npm.example.com/", {}, "sha512-AA"],
-      }),
-    );
-    expect(Object.fromEntries(lock)).toEqual({
-      eslint: { kind: "external", package: { ecosystem: "npm", name: "eslint", version: "10.16.0" } },
+  test("tells external, workspace and unread entries of bun.lock apart", () => {
+    const lock = bun({
+      eslint,
+      "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+      fork: ["fork@github:someone/fork#0a1b2c3", {}, "someone-fork-0a1b2c3"],
+      mirrored: ["mirrored@1.0.0", "https://npm.example.com/", {}, "sha512-AA"],
+      bare: ["bare@1.0.0", "", {}],
+    });
+    expect(resolutions(lock)).toEqual({
+      eslint: { kind: "external", package: { ecosystem: "npm", name: "eslint", version: "10.16.0" }, integrity: "sha512-Xu3P" },
       "@ownmcp/actions": { kind: "workspace" },
       fork: { kind: "unread", source: "fork@github:someone/fork#0a1b2c3" },
       mirrored: { kind: "unread", source: "mirrored@1.0.0" },
+      bare: { kind: "unread", source: "bare@1.0.0" },
     });
   });
 
-  test("tells registry, workspace and git crates of Cargo.lock apart", () => {
-    const lock = readCargoLock(cargoLock(crate("adler2", "2.0.1") + crate("ownmcp", "0.1.0", "") + crate("forked", "0.3.0", 'source = "git+https://github.com/someone/forked?rev=0a1b#0a1b2c3d"')));
-    expect(Object.fromEntries(lock)).toEqual({
-      "adler2@2.0.1": { kind: "external", package: { ecosystem: "crates.io", name: "adler2", version: "2.0.1" } },
+  test("keeps one crate version from two sources apart and tells registry, workspace and git crates apart", () => {
+    const git = 'source = "git+https://github.com/someone/same?rev=0a1b#0a1b2c3d"';
+    const lock = readCargoLock(cargoLock(crate("same", "1.0.0", git) + crate("same", "1.0.0") + crate("ownmcp", "0.1.0", "")));
+    expect(resolutions(lock)).toEqual({
+      "same@1.0.0 from git+https://github.com/someone/same?rev=0a1b#0a1b2c3d": { kind: "unread", source: "git+https://github.com/someone/same?rev=0a1b#0a1b2c3d" },
+      "same@1.0.0": { kind: "external", package: { ecosystem: "crates.io", name: "same", version: "1.0.0" }, integrity: "aa11" },
       "ownmcp@0.1.0": { kind: "workspace" },
-      "forked@0.3.0": { kind: "unread", source: "git+https://github.com/someone/forked?rev=0a1b#0a1b2c3d" },
     });
   });
 
-  test("refuses a lock format it does not know", () => {
+  test("refuses a lock format it does not know, a crate without a valid version and a crate listed twice", () => {
     expect(() => readCargoLock("version = 3\n")).toThrow("apps/desktop/Cargo.lock has a format this review cannot read.");
     expect(() => readBunLock('{ "lockfileVersion": 1, "packages": {} }')).toThrow("bun.lock has a format this review cannot read.");
+    expect(() => readCargoLock(cargoLock(crate("empty", "")))).toThrow("apps/desktop/Cargo.lock has a package without a valid name and version.");
+    expect(() => readCargoLock(cargoLock(crate("", "1.0.0")))).toThrow("apps/desktop/Cargo.lock has a package without a valid name and version.");
+    expect(() => readCargoLock(cargoLock(crate("twice", "1.0.0") + crate("twice", "1.0.0")))).toThrow("apps/desktop/Cargo.lock has the package twice@1.0.0 twice.");
   });
 });
 
-describe("the review of changed placements", () => {
-  test("lists a moved version as introduced and its old version as replaced, and leaves unchanged entries out", () => {
-    const changes = changedPlacements("bun.lock", readBunLock(bunLock({ eslint, "cross-spawn": spawn("7.0.6") })), readBunLock(bunLock({ eslint, "cross-spawn": spawn("7.1.2") })));
-    expect(changes.introduced.map(({ key, resolution }) => [key, resolution.kind === "external" ? resolution.package.version : resolution.kind])).toEqual([["cross-spawn", "7.1.2"]]);
-    expect(changes.replaced.map(({ key }) => key)).toEqual(["cross-spawn"]);
+describe("the review of changed entries", () => {
+  test("lists a moved version and a changed integrity, and leaves unchanged entries out", () => {
+    const changes = changedEntries("bun.lock", bun({ eslint, "cross-spawn": spawn("7.0.6"), "path-key": npm("path-key", "3.1.1") }), bun({ eslint, "cross-spawn": spawn("7.1.2"), "path-key": npm("path-key", "3.1.1", "sha512-other") }));
+    expect(changes.map(({ key, before, after }) => [key, before?.kind === "external" && before.package.version, after?.kind === "external" && after.package.version])).toEqual([
+      ["cross-spawn", "7.0.6", "7.1.2"],
+      ["path-key", "3.1.1", "3.1.1"],
+    ]);
   });
 
   test("passes a version published at the cutoff and fails one published a millisecond later", async () => {
-    const placements = introduced({ eslint }, { eslint, "cross-spawn": spawn("7.1.2"), "eslint/cross-spawn": spawn("7.1.1") });
-    const { fake } = sources({ "npm:cross-spawn@7.1.2": cutoff, "npm:cross-spawn@7.1.1": new Date(cutoff.getTime() + 1) });
-    expect((await review(placements, decidedAt, fake)).failures).toEqual([`npm:cross-spawn@7.1.1 was published at ${new Date(cutoff.getTime() + 1).toISOString()}, after the cutoff ${cutoff.toISOString()}.`]);
+    const head = bun({ eslint, "cross-spawn": spawn("7.1.2"), "eslint/cross-spawn": spawn("7.1.1") });
+    const late = new Date(cutoff.getTime() + 1);
+    const { fake } = sources({ "npm:cross-spawn@7.1.2": published(cutoff, "7.1.2"), "npm:cross-spawn@7.1.1": published(late, "7.1.1") });
+    expect((await review(pair(bun({ eslint }), head), decidedAt, fake)).failures).toEqual([`npm:cross-spawn@7.1.1 was published at ${late.toISOString()}, after the cutoff ${cutoff.toISOString()}.`]);
   });
 
-  test("looks up one version once for two placements", async () => {
-    const placements = introduced({}, { "cross-spawn": spawn("7.1.2"), "eslint/cross-spawn": spawn("7.1.2") });
-    const { fake, lookups } = sources({ "npm:cross-spawn@7.1.2": cutoff });
-    expect({ verdict: (await review(placements, decidedAt, fake)).failures, lookups }).toEqual({ verdict: [], lookups: ["npm:cross-spawn@7.1.2"] });
+  test("looks up one version once for two placements and names both placements and the receipt", async () => {
+    const { fake, lookups } = sources({ "npm:cross-spawn@7.1.2": published(cutoff, "7.1.2") });
+    const verdict = await review(pair(bun({}), bun({ "cross-spawn": spawn("7.1.2"), "eslint/cross-spawn": spawn("7.1.2") })), decidedAt, fake);
+    expect({ failures: verdict.failures, lookups }).toEqual({ failures: [], lookups: ["npm:cross-spawn@7.1.2"] });
+    expect(verdict.records).toEqual(
+      expect.arrayContaining([
+        "bun.lock cross-spawn: absent -> npm:cross-spawn@7.1.2",
+        "bun.lock eslint/cross-spawn: absent -> npm:cross-spawn@7.1.2",
+        `npm:cross-spawn@7.1.2 sha512-7.1.2: published ${cutoff.toISOString()}, integrity checked.`,
+        "npm:cross-spawn@7.1.2: OSV lists no advisory.",
+      ]),
+    );
   });
 
-  test("fails a version without a publication time, an unread source and a missing OSV result", async () => {
-    const placements = introduced({}, { "cross-spawn": spawn("7.1.2"), fork: ["fork@github:someone/fork#0a1b2c3", {}, "x"] });
-    const { fake } = sources({}, { missing: [] });
-    expect((await review(placements, decidedAt, fake)).failures).toEqual([
+  test("fails a missing publication time, an unread source, a missing OSV result and an integrity the registry does not hold", async () => {
+    const head = bun({ "cross-spawn": spawn("7.1.2"), "path-key": npm("path-key", "3.1.1"), fork: ["fork@github:someone/fork#0a1b2c3", {}, "x"] });
+    const { fake } = sources({ "npm:path-key@3.1.1": { time: cutoff, integrity: "sha512-registry" } }, { "npm:path-key@3.1.1": [] }, false);
+    expect((await review(pair(bun({}), head), decidedAt, fake)).failures).toEqual([
       "bun.lock places fork from fork@github:someone/fork#0a1b2c3, which this review cannot read.",
+      "npm:cross-spawn@7.1.2 has no integrity in the registry.",
       "npm:cross-spawn@7.1.2 has no valid publication time in the registry.",
+      "npm:path-key@3.1.1 has the integrity sha512-3.1.1 in the lock and sha512-registry in the registry.",
       "OSV gave no result for npm:cross-spawn@7.1.2.",
     ]);
   });
 
-  test("fails a high or unrated advisory and records an informational one", async () => {
-    const placements = introduced({}, { "cross-spawn": spawn("7.0.6"), eslint });
+  test("checks the integrity of a version already at the base without its release age", async () => {
+    const { fake } = sources({ "npm:cross-spawn@7.1.2": { time: new Date(decidedAt), integrity: "sha512-changed" } });
+    const verdict = await review(pair(bun({ "cross-spawn": spawn("7.1.2") }), bun({ "cross-spawn": spawn("7.1.2", "sha512-changed") })), decidedAt, fake);
+    expect(verdict.failures).toEqual([]);
+    expect(verdict.records).toContain("npm:cross-spawn@7.1.2 sha512-changed: already locked at the base, integrity checked.");
+  });
+
+  test("fails when the head has no lock", async () => {
+    const { fake } = sources({});
+    expect((await review(pair(bun({ eslint }), undefined), decidedAt, fake)).failures).toEqual(["bun.lock is missing at the head."]);
+  });
+
+  test("fails a high, critical, unrated or unknown severity in any case and passes a low or moderate one", async () => {
+    const head = bun({ "cross-spawn": spawn("7.0.6"), eslint: npm("eslint", "10.16.0") });
     const { fake } = sources(
-      { "npm:cross-spawn@7.0.6": cutoff, "npm:eslint@10.16.0": cutoff },
+      { "npm:cross-spawn@7.0.6": published(cutoff, "7.0.6"), "npm:eslint@10.16.0": published(cutoff, "10.16.0") },
       {
-        "npm:cross-spawn@7.0.6": [{ id: "GHSA-ghv9-86vm-4v8m", severity: "CRITICAL", informational: undefined }, { id: "GHSA-low", severity: "LOW", informational: undefined }],
-        "npm:eslint@10.16.0": [{ id: "RUSTSEC-unrated", severity: undefined, informational: undefined }, { id: "RUSTSEC-old", severity: undefined, informational: "unmaintained" }],
+        "npm:cross-spawn@7.0.6": [
+          { id: "GHSA-lower", severity: "critical", informational: undefined },
+          { id: "GHSA-high", severity: "HIGH", informational: undefined },
+          { id: "GHSA-low", severity: "low", informational: undefined },
+          { id: "GHSA-moderate", severity: "MODERATE", informational: undefined },
+        ],
+        "npm:eslint@10.16.0": [
+          { id: "RUSTSEC-unrated", severity: undefined, informational: undefined },
+          { id: "GHSA-odd", severity: "severe", informational: undefined },
+          { id: "RUSTSEC-old", severity: undefined, informational: "unmaintained" },
+        ],
       },
     );
-    const verdict = await review(placements, decidedAt, fake);
-    expect(verdict.failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-ghv9-86vm-4v8m (CRITICAL).", "npm:eslint@10.16.0 has the advisory RUSTSEC-unrated (no severity)."]);
-    expect(verdict.records).toContain("npm:eslint@10.16.0 has the notice RUSTSEC-old (unmaintained).");
+    const verdict = await review(pair(bun({}), head), decidedAt, fake);
+    expect(verdict.failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-lower (critical), GHSA-high (HIGH).", "npm:eslint@10.16.0 has the advisory RUSTSEC-unrated (no severity), GHSA-odd (severe)."]);
+    expect(verdict.records).toContain("npm:eslint@10.16.0: OSV lists RUSTSEC-unrated (no severity), GHSA-odd (severe), RUSTSEC-old (unmaintained).");
   });
 });
 
 describe("the audit of the whole lock", () => {
   test("finds a new advisory on an unchanged version", async () => {
-    const lock = readBunLock(bunLock({ eslint, "cross-spawn": spawn("7.0.6") }));
     const { fake } = sources({}, { "npm:cross-spawn@7.0.6": [{ id: "GHSA-ghv9-86vm-4v8m", severity: "CRITICAL", informational: undefined }] });
-    expect((await audit([lock], fake)).failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-ghv9-86vm-4v8m (CRITICAL)."]);
+    expect((await audit([{ file: "bun.lock", lock: bun({ eslint, "cross-spawn": spawn("7.0.6") }) }], fake)).failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-ghv9-86vm-4v8m (CRITICAL)."]);
+  });
+
+  test("fails a missing lock, an unread entry and a version without an OSV result", async () => {
+    const git = 'source = "git+https://github.com/unknown/fork#deadbeef"';
+    const cargo = readCargoLock(cargoLock(crate("fork", "1.0.0", git) + crate("adler2", "2.0.1")));
+    const { fake } = sources({}, {}, false);
+    expect((await audit([{ file: "bun.lock", lock: undefined }, { file: "apps/desktop/Cargo.lock", lock: cargo }], fake)).failures).toEqual([
+      "bun.lock is missing.",
+      "apps/desktop/Cargo.lock places fork@1.0.0 from git+https://github.com/unknown/fork#deadbeef, which this review cannot read.",
+      "OSV gave no result for crates.io:adler2@2.0.1.",
+    ]);
   });
 });
