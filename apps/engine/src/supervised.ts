@@ -1,5 +1,6 @@
 import { control } from "@ownmcp/actions/control";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { lines } from "@ownmcp/front/lines";
 import { Context, Deferred, Effect, Layer, Schedule, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -35,6 +36,12 @@ const answered = <E extends { readonly _tag: string }>(call: Effect.Effect<{ rea
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
+export const supervisorRecordBytes = 65_536;
+
+const decoder = new TextDecoder();
+
+export const supervisorRecords = <E>(bytes: Stream.Stream<Uint8Array, E>) => Stream.map(lines(bytes, supervisorRecordBytes), (line) => decoder.decode(line).replace(/\r?\n$/u, ""));
+
 export const supervisorChannel = Effect.gen(function* () {
   const stdout = Bun.stdout.writer();
   const write = (text: string | Uint8Array) =>
@@ -47,10 +54,10 @@ export const supervisorChannel = Effect.gen(function* () {
   const replies = new TransformStream<Uint8Array, Uint8Array>();
   const forward = replies.writable.getWriter();
   const encoder = new TextEncoder();
-  const lines = Stream.fromReadableStream({ evaluate: () => Bun.stdin.stream(), onError: () => "stdin failed" }).pipe(Stream.decodeText(), Stream.splitLines);
+  const records = supervisorRecords(Stream.fromReadableStream({ evaluate: () => Bun.stdin.stream(), onError: () => "stdin failed" }));
   const route = (line: string) => (line === "ping" ? say("pong") : Effect.promise(() => forward.write(encoder.encode(`${line}\n`))));
   yield* Effect.forkScoped(
-    Stream.runForEach(lines, route).pipe(
+    Stream.runForEach(records, route).pipe(
       Effect.ignore,
       Effect.ensuring(Effect.promise(() => forward.close().catch(() => undefined))),
       Effect.ensuring(Deferred.succeed(ended, undefined)),
