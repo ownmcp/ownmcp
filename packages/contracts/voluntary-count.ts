@@ -9,7 +9,11 @@ const Count = Schema.Finite.check(Schema.isMultipleOf(1, { toJsonSchema: () => (
 
 const Calls = Count.check(Schema.isGreaterThanOrEqualTo(1)).annotate({ identifier: "Calls" });
 
-const Day = Schema.String.check(Schema.isPattern(/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/u)).annotate({ identifier: "Day" });
+const Day = Schema.String.check(
+  Schema.isPattern(
+    /^(\d{4}-((0[13578]|1[02])-(0[1-9]|[12]\d|3[01])|(0[469]|11)-(0[1-9]|[12]\d|30)|02-(0[1-9]|1\d|2[0-8]))|(\d{2}(0[48]|[2468][048]|[13579][26])|([02468][048]|[13579][26])00)-02-29)$/u,
+  ),
+).annotate({ identifier: "Day" });
 
 const Outcome = Schema.Literals(["ok", ...Record.keys(catalog)]).annotate({ identifier: "Outcome" });
 

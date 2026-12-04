@@ -30,7 +30,7 @@ const verdicts = (counts: ReadonlyArray<unknown>) => ({ document: counts.map((co
 
 describe("the voluntary count", () => {
   test("telemetry/schema.json equals the output of its generator", async () => {
-    expect((await Bun.file(telemetrySchemaFile).text()).replaceAll("\r\n", "\n")).toBe(renderTelemetrySchema());
+    expect(await Bun.file(telemetrySchemaFile).text()).toBe(renderTelemetrySchema());
   });
 
   test("lists tool, integration, client, duration, byte counts and status, and requires all but the integration", () => {
@@ -76,9 +76,10 @@ describe("the voluntary count", () => {
     expect(verdicts(counts)).toEqual({ document: expected, decoder: expected });
   });
 
-  test("the document and the decoder refuse a day that is no calendar day in the form YYYY-MM-DD", () => {
-    const counts = ["2026-12-4", "2026-13-01", "2026-12-00", "2026-12-04T00:00:00Z"].map((day) => ({ ...bucket, duration: { ...bucket.duration, day } }));
-    expect(verdicts(counts)).toEqual({ document: [false, false, false, false], decoder: [false, false, false, false] });
+  test("the document and the decoder accept each calendar day in the form YYYY-MM-DD and refuse any other day", () => {
+    const days = ["2024-02-29", "2000-02-29", "2026-02-28", "2026-04-30", "2026-12-31", "2026-02-29", "1900-02-29", "2026-02-30", "2026-04-31", "2026-12-4", "2026-13-01", "2026-12-00", "2026-12-04T00:00:00Z"];
+    const expected = [true, true, true, true, true, false, false, false, false, false, false, false, false];
+    expect(verdicts(days.map((day) => ({ ...bucket, duration: { ...bucket.duration, day } })))).toEqual({ document: expected, decoder: expected });
   });
 
   test("Ajv refuses to compile a copy with a misspelled assertion keyword and names the keyword", () => {
