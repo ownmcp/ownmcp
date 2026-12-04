@@ -3,6 +3,7 @@
 /scripts/check-boundaries.ts @stickerdaniel
 /scripts/guardrails-verify.ts @stickerdaniel
 /scripts/no-comments.ts @stickerdaniel
+/scripts/dependency-review.ts @stickerdaniel
 /eslint.config.ts @stickerdaniel
 /apps/desktop/src-tauri/tauri.conf.json @stickerdaniel
 /apps/desktop/src-tauri/capabilities/ @stickerdaniel
