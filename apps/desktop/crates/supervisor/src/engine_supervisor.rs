@@ -1,9 +1,10 @@
 use crate::decisions::{Beat, Crashes, Heartbeat};
+use crate::record::{RECORD_BYTES, records};
 use crate::tree::Tree;
 use ownmcp_control::{Autostart, answer};
 use std::ffi::OsString;
 use std::fs::File;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -248,7 +249,7 @@ impl Worker {
         if let Some(stdout) = tree.stdout() {
             let tx = self.tx.clone();
             thread::Builder::new().name("engine-stdout".into()).spawn(move || {
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                for line in records(BufReader::new(stdout), RECORD_BYTES) {
                     if tx.send(Msg::Line(generation, line)).is_err() {
                         return;
                     }

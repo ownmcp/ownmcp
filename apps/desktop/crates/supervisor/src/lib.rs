@@ -1,6 +1,7 @@
 mod decisions;
 mod endpoint;
 mod engine_supervisor;
+mod record;
 mod tree;
 
 pub use endpoint::pipe_belongs_to;
