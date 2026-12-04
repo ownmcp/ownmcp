@@ -117,6 +117,38 @@ export const drift = (expected: Inventory, actual: Inventory): string[] =>
     .filter((name) => canonical(expected[name]) !== canonical(actual[name]))
     .map((name) => `${name}: expected ${canonical(expected[name]) ?? "nothing"}, read ${canonical(actual[name]) ?? "nothing"}`);
 
+const pullRequestRules = (value: Json): Json[] => {
+  if (Array.isArray(value)) return value.flatMap(pullRequestRules);
+  if (!isObject(value)) return [];
+  if (value.type === "pull_request") return [value.parameters ?? null];
+  return pullRequestRules(value.rules ?? null);
+};
+
+export const approvalViolations = (settings: Inventory): string[] => {
+  const protection = settings.mainProtection;
+  const reviews = protection?.state === "value" && isObject(protection.value) ? (protection.value.required_pull_request_reviews ?? null) : null;
+  const branch = isObject(reviews)
+    ? [
+        ...(reviews.required_approving_review_count === 0 ? [] : [`mainProtection requires ${JSON.stringify(reviews.required_approving_review_count ?? null)} approvals instead of 0.`]),
+        ...(reviews.require_code_owner_reviews === false ? [] : ["mainProtection does not have code-owner review off."]),
+      ]
+    : ["mainProtection has no readable pull request review settings."];
+  const rules = (["mainRules", "rulesets"] as const).flatMap((name) => {
+    const reading = settings[name];
+    if (reading?.state !== "value") return [`${name} is not readable, so its approval rules are unknown.`];
+    return pullRequestRules(reading.value).flatMap((parameters) => {
+      if (!isObject(parameters)) return [`${name} has a pull request rule without parameters.`];
+      const reviewers = Array.isArray(parameters.required_reviewers) ? parameters.required_reviewers : [];
+      return [
+        ...(parameters.required_approving_review_count === 0 ? [] : [`${name} has a pull request rule with ${JSON.stringify(parameters.required_approving_review_count ?? null)} required approvals.`]),
+        ...(parameters.require_code_owner_review === true ? [`${name} has a pull request rule with code-owner review.`] : []),
+        ...(reviewers.length === 0 ? [] : [`${name} has a pull request rule with ${reviewers.length} path-scoped reviewer requirements.`]),
+      ];
+    });
+  });
+  return [...branch, ...rules];
+};
+
 export const githubFetch =
   (token: string): Fetch =>
   async (path) => {
@@ -137,7 +169,7 @@ if (import.meta.main) {
   if (Bun.argv.includes("--print")) {
     console.log(JSON.stringify({ repository: expected.repository, settings: actual }, null, 2));
   } else {
-    const found = drift(expected.settings, actual);
+    const found = [...drift(expected.settings, actual), ...approvalViolations(expected.settings).map((line) => `expected file: ${line}`), ...approvalViolations(actual).map((line) => `live: ${line}`)];
     for (const line of found) console.error(line);
     console.log(found.length === 0 ? `The settings of ${expected.repository} match .github/expected-settings.json.` : `${found.length} settings differ.`);
     process.exitCode = found.length === 0 ? 0 : 1;

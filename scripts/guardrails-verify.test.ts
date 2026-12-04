@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { drift, type Fetch, type Json, perPage, readInventory } from "./guardrails-verify.ts";
+import { approvalViolations, drift, type Expected, type Fetch, type Json, perPage, readInventory } from "./guardrails-verify.ts";
 
 const base = "https://api.github.com/repos/ownmcp/ownmcp";
 
@@ -12,6 +12,7 @@ const protection = {
     contexts_url: `${base}/branches/main/protection/required_status_checks/contexts`,
     checks: [{ context: "required", app_id: 15368 }],
   },
+  required_pull_request_reviews: { url: `${base}/branches/main/protection/required_pull_request_reviews`, required_approving_review_count: 0, require_code_owner_reviews: false, dismiss_stale_reviews: false },
   enforce_admins: { url: `${base}/branches/main/protection/enforce_admins`, enabled: true },
   required_linear_history: { enabled: true },
   allow_force_pushes: { enabled: false },
@@ -81,6 +82,7 @@ describe("the settings inventory", () => {
         allow_force_pushes: { enabled: false },
         enforce_admins: { enabled: true },
         required_linear_history: { enabled: true },
+        required_pull_request_reviews: { dismiss_stale_reviews: false, require_code_owner_reviews: false, required_approving_review_count: 0 },
         required_status_checks: { checks: [{ app_id: 15368, context: "required" }], contexts: ["required"], strict: false },
       },
     });
@@ -154,5 +156,32 @@ describe("the comparison with the expected settings", () => {
     const changed = await inventory({ "/actions/permissions/workflow": { status: 200, body: { default_workflow_permissions: "write", can_approve_pull_request_reviews: false } } });
     const { rulesets: _, ...withoutRulesets } = read;
     expect(drift({ ...withoutRulesets, extra: { state: "disabled" } }, changed).map((line) => line.split(":")[0])).toEqual(["extra", "rulesets", "workflowPermissions"]);
+  });
+});
+
+describe("the approval rule of a single maintainer", () => {
+  const pullRequestRule = (parameters: Json) => ({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request", ruleset_id: 9, parameters }] } });
+  const open = { required_approving_review_count: 0, require_code_owner_review: false, required_reviewers: [] };
+
+  test("holds in .github/expected-settings.json", async () => {
+    const expected: Expected = await Bun.file(new URL("../.github/expected-settings.json", import.meta.url)).json();
+    expect(approvalViolations(expected.settings)).toEqual([]);
+  });
+
+  test("passes zero approvals, code-owner review off and a pull request rule without reviewers", async () => {
+    expect(approvalViolations(await inventory(pullRequestRule(open)))).toEqual([]);
+  });
+
+  test("names a required approval, code-owner review and a path-scoped reviewer", async () => {
+    const strict = await inventory({
+      "/branches/main/protection": { status: 200, body: { ...protection, required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true } } },
+      ...pullRequestRule({ ...open, required_reviewers: [{ minimum_approvals: 1, file_patterns: [".github/workflows/**"], reviewer: { id: 3, type: "Team" } }] }),
+    });
+    expect(approvalViolations(strict)).toEqual(["mainProtection requires 1 approvals instead of 0.", "mainProtection does not have code-owner review off.", "mainRules has a pull request rule with 1 path-scoped reviewer requirements."]);
+  });
+
+  test("names a ruleset whose pull request rule requires code owners, and settings it cannot read", async () => {
+    const read = await inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { ...tagRuleset, rules: [{ type: "pull_request", parameters: { ...open, require_code_owner_review: true } }] } }, "/rules/branches/main": { status: 403, body: null } });
+    expect(approvalViolations(read)).toEqual(["mainRules is not readable, so its approval rules are unknown.", "rulesets has a pull request rule with code-owner review."]);
   });
 });
