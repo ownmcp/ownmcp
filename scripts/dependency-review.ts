@@ -38,6 +38,8 @@ const semver = new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(
 
 const crateName = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
+const npmName = /^(?=.{1,214}$)(?:@[a-z0-9][a-z0-9._~-]*\/)?[a-z0-9][a-z0-9._~-]*$/;
+
 const passingSeverities = new Set(["LOW", "MODERATE", "MEDIUM"]);
 
 export const packageId = ({ ecosystem, name, version }: Package) => `${ecosystem}:${name}@${version}`;
@@ -52,24 +54,25 @@ const identity = (resolution: Resolution | undefined) => {
   return resolution.kind === "workspace" ? "workspace" : `unread ${resolution.source}`;
 };
 
-const npmResolution = (value: readonly unknown[]): Resolution => {
+const npmResolution = (value: readonly unknown[], workspaces: ReadonlyMap<string, string>): Resolution => {
   const [spec, registry = "", , integrity] = value;
   if (typeof spec !== "string") return { kind: "unread", source: String(spec) };
   const at = spec.lastIndexOf("@");
   const [name, version] = [spec.slice(0, at), spec.slice(at + 1)];
-  if (at <= 0) return { kind: "unread", source: spec };
-  if (version.startsWith("workspace:")) return { kind: "workspace" };
+  if (at <= 0 || !npmName.test(name)) return { kind: "unread", source: spec };
+  if (version.startsWith("workspace:")) return value.length === 1 && workspaces.get(version.slice("workspace:".length)) === name ? { kind: "workspace" } : { kind: "unread", source: spec };
   if (registry !== "" || !semver.test(version) || typeof integrity !== "string" || integrity === "") return { kind: "unread", source: spec };
   return { kind: "external", package: { ecosystem: "npm", name, version }, integrity };
 };
 
 export const readBunLock = (text: string): Lock => {
   const lock: unknown = Bun.JSONC.parse(text);
-  if (!isObject(lock) || lock.lockfileVersion !== 2 || !isObject(lock.packages)) throw unreadFormat(lockFiles.bun);
+  if (!isObject(lock) || lock.lockfileVersion !== 2 || !isObject(lock.packages) || !isObject(lock.workspaces)) throw unreadFormat(lockFiles.bun);
+  const workspaces = new Map(Object.entries(lock.workspaces).flatMap(([path, workspace]) => (path !== "" && isObject(workspace) && typeof workspace.name === "string" ? [[path, workspace.name] as const] : [])));
   return new Map(
     Object.entries(lock.packages).map(([key, value]) => {
       if (!Array.isArray(value)) throw unreadFormat(lockFiles.bun);
-      return [key, { resolution: npmResolution(value), raw: JSON.stringify(value) }];
+      return [key, { resolution: npmResolution(value, workspaces), raw: JSON.stringify(value) }];
     }),
   );
 };
@@ -105,9 +108,9 @@ const externals = (resolutions: readonly (Resolution | undefined)[]) => resoluti
 
 const unique = (packages: readonly Package[]) => [...new Map(packages.map((pkg) => [packageId(pkg), pkg])).values()];
 
-const blocking = (advisories: readonly Advisory[]) => advisories.filter(({ severity, informational }) => informational === undefined && !passingSeverities.has(severity?.toUpperCase() ?? ""));
+const blocking = (advisories: readonly Advisory[]) => advisories.filter(({ severity, informational }) => !(informational !== undefined && severity === undefined) && !passingSeverities.has(severity?.toUpperCase() ?? ""));
 
-const describe = (advisories: readonly Advisory[]) => advisories.map(({ id, severity, informational }) => `${id} (${informational ?? severity ?? "no severity"})`).join(", ");
+const describe = (advisories: readonly Advisory[]) => advisories.map(({ id, severity, informational }) => `${id} (${[severity, informational].filter((part) => part !== undefined).join(", ") || "no severity"})`).join(", ");
 
 const checkAdvisories = (packages: readonly Package[], found: ReadonlyMap<string, readonly Advisory[]>) =>
   packages.map((pkg) => {
@@ -197,7 +200,14 @@ export const readQueryBatch = (answer: unknown, size: number): readonly (readonl
   });
 };
 
-export const readAdvisories = (ids: readonly string[], details: readonly unknown[]): readonly Advisory[] => {
+const informationalFor = (pkg: Package, affected: readonly unknown[]) =>
+  affected.flatMap((entry: unknown) =>
+    isObject(entry) && isObject(entry.package) && entry.package.ecosystem === pkg.ecosystem && entry.package.name === pkg.name && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" && entry.database_specific.informational !== ""
+      ? [entry.database_specific.informational]
+      : [],
+  )[0];
+
+export const readAdvisories = (pkg: Package, ids: readonly string[], details: readonly unknown[]): readonly Advisory[] => {
   if (details.length !== ids.length) throw malformed(`${details.length} vulnerability records for ${ids.length} ids`);
   const records = details.map((detail, index) => {
     if (!isObject(detail) || detail.id !== ids[index]) throw malformed(`a vulnerability record that is not ${ids[index] ?? "requested"}`);
@@ -208,8 +218,7 @@ export const readAdvisories = (ids: readonly string[], details: readonly unknown
     const id = String(detail.id);
     const aliases = Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
     const affected = Array.isArray(detail.affected) ? detail.affected : [];
-    const informational = affected.flatMap((entry: unknown) => (isObject(entry) && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" ? [entry.database_specific.informational] : []))[0];
-    return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational };
+    return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational: informationalFor(pkg, affected) };
   });
 };
 
@@ -235,7 +244,7 @@ export const liveSources: Sources = {
       for (const [index, pkg] of batch.entries()) {
         const requested = ids[index] ?? [];
         const details = await Promise.all(requested.map(async (id) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`))));
-        found.set(packageId(pkg), readAdvisories(requested, details));
+        found.set(packageId(pkg), readAdvisories(pkg, requested, details));
       }
     }
     return found;

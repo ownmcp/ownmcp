@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { type Advisory, audit, changedEntries, readAdvisories, readQueryBatch, type Lock, type Package, packageId, type Published, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
 
+const workspaces = { "": { name: "ownmcp" }, "packages/actions": { name: "@ownmcp/actions" } };
+
 const bunLock = (packages: Record<string, readonly unknown[]>) =>
-  `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {},\n  "packages": ${JSON.stringify(packages, null, 2).replace(/\n}$/, ",\n}")},\n}\n`;
+  `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": ${JSON.stringify(workspaces)},\n  "packages": ${JSON.stringify(packages, null, 2).replace(/\n}$/, ",\n}")},\n}\n`;
 
 const eslint = ["eslint@10.16.0", "", { dependencies: { "cross-spawn": "^7.0.6" } }, "sha512-Xu3P"];
 const npm = (name: string, version: string, integrity = `sha512-${version}`) => [`${name}@${version}`, "", {}, integrity];
@@ -40,6 +42,12 @@ describe("reading the locks", () => {
       fork: ["fork@github:someone/fork#0a1b2c3", {}, "someone-fork-0a1b2c3"],
       mirrored: ["mirrored@1.0.0", "https://npm.example.com/", {}, "sha512-AA"],
       bare: ["bare@1.0.0", "", {}],
+      spaced: ["bad name@1.0.0", "", {}, "sha512-AA"],
+      upper: ["Upper@1.0.0", "", {}, "sha512-AA"],
+      "@scope/ok": ["@scope/ok@1.0.0", "", {}, "sha512-AA"],
+      targetless: ["targetless@workspace:"],
+      elsewhere: ["@ownmcp/other@workspace:packages/actions"],
+      undeclared: ["@ownmcp/core@workspace:packages/core"],
     });
     expect(resolutions(lock)).toEqual({
       eslint: { kind: "external", package: { ecosystem: "npm", name: "eslint", version: "10.16.0" }, integrity: "sha512-Xu3P" },
@@ -47,7 +55,14 @@ describe("reading the locks", () => {
       fork: { kind: "unread", source: "fork@github:someone/fork#0a1b2c3" },
       mirrored: { kind: "unread", source: "mirrored@1.0.0" },
       bare: { kind: "unread", source: "bare@1.0.0" },
+      spaced: { kind: "unread", source: "bad name@1.0.0" },
+      upper: { kind: "unread", source: "Upper@1.0.0" },
+      "@scope/ok": { kind: "external", package: { ecosystem: "npm", name: "@scope/ok", version: "1.0.0" }, integrity: "sha512-AA" },
+      targetless: { kind: "unread", source: "targetless@workspace:" },
+      elsewhere: { kind: "unread", source: "@ownmcp/other@workspace:packages/actions" },
+      undeclared: { kind: "unread", source: "@ownmcp/core@workspace:packages/core" },
     });
+    expect(() => readBunLock('{ "lockfileVersion": 2, "packages": {} }')).toThrow("bun.lock has a format this review cannot read.");
   });
 
   test("keeps one crate version from two sources apart and tells registry, workspace and git crates apart", () => {
@@ -172,19 +187,34 @@ describe("the OSV answer", () => {
     expect(() => readQueryBatch({ results: [] }, 1)).toThrow("OSV answered a batch without 1 results.");
   });
 
-  test("takes the severity from an alias, keeps an informational notice and refuses a record that is not the requested one", () => {
+  const glib: Package = { ecosystem: "crates.io", name: "glib", version: "0.18.5" };
+  const notice = (name: string, informational: string) => ({ package: { ecosystem: "crates.io", name }, database_specific: { informational } });
+
+  test("takes the severity from an alias, keeps the notice of the queried package and refuses a record that is not the requested one", () => {
     const details = [
       { id: "GHSA-a", database_specific: { severity: "HIGH" } },
-      { id: "RUSTSEC-b", aliases: ["GHSA-a"], affected: [{ database_specific: { informational: "unmaintained" } }] },
+      { id: "RUSTSEC-b", aliases: ["GHSA-a"], affected: [notice("glib", "unsound")] },
+      { id: "RUSTSEC-c", affected: [notice("other", "unmaintained"), { package: { ecosystem: "crates.io", name: "glib" }, database_specific: { informational: "" } }] },
     ];
-    expect(readAdvisories(["GHSA-a", "RUSTSEC-b"], details)).toEqual([
+    expect(readAdvisories(glib, ["GHSA-a", "RUSTSEC-b", "RUSTSEC-c"], details)).toEqual([
       { id: "GHSA-a", severity: "HIGH", informational: undefined },
-      { id: "RUSTSEC-b", severity: "HIGH", informational: "unmaintained" },
+      { id: "RUSTSEC-b", severity: "HIGH", informational: "unsound" },
+      { id: "RUSTSEC-c", severity: undefined, informational: undefined },
     ]);
-    expect(() => readAdvisories(["GHSA-a"], [{ summary: "no id" }])).toThrow("OSV answered a vulnerability record that is not GHSA-a.");
-    expect(() => readAdvisories(["GHSA-high"], [{ id: "GHSA-other", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
-    expect(() => readAdvisories(["GHSA-high"], [{ id: "", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
-    expect(() => readAdvisories(["GHSA-a", "GHSA-b"], [{ id: "GHSA-a" }])).toThrow("OSV answered 1 vulnerability records for 2 ids.");
+    expect(() => readAdvisories(glib, ["GHSA-a"], [{ summary: "no id" }])).toThrow("OSV answered a vulnerability record that is not GHSA-a.");
+    expect(() => readAdvisories(glib, ["GHSA-high"], [{ id: "GHSA-other", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
+    expect(() => readAdvisories(glib, ["GHSA-high"], [{ id: "", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
+    expect(() => readAdvisories(glib, ["GHSA-a", "GHSA-b"], [{ id: "GHSA-a" }])).toThrow("OSV answered 1 vulnerability records for 2 ids.");
+  });
+
+  test("blocks a high advisory with a notice of the queried package, and passes a notice without a severity", async () => {
+    const cargo = readCargoLock(cargoLock(crate("glib", "0.18.5")));
+    const advisories = readAdvisories(glib, ["RUSTSEC-high", "RUSTSEC-old"], [
+      { id: "RUSTSEC-high", database_specific: { severity: "HIGH" }, affected: [notice("glib", "unsound")] },
+      { id: "RUSTSEC-old", affected: [notice("glib", "unmaintained")] },
+    ]);
+    const { fake } = sources({}, { "crates.io:glib@0.18.5": advisories });
+    expect((await audit([{ file: "apps/desktop/Cargo.lock", lock: cargo }], fake)).failures).toEqual(["crates.io:glib@0.18.5 has the advisory RUSTSEC-high (HIGH, unsound)."]);
   });
 });
 
