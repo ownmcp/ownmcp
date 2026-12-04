@@ -10,13 +10,13 @@
             "status": "disabled"
           },
           "secret_scanning": {
-            "status": "disabled"
+            "status": "enabled"
           },
           "secret_scanning_non_provider_patterns": {
             "status": "disabled"
           },
           "secret_scanning_push_protection": {
-            "status": "disabled"
+            "status": "enabled"
           },
           "secret_scanning_validity_checks": {
             "status": "disabled"
@@ -117,7 +117,7 @@
     "privateVulnerabilityReporting": {
       "state": "value",
       "value": {
-        "enabled": false
+        "enabled": true
       }
     },
     "immutableReleases": {
@@ -141,8 +141,37 @@
     "actionsPolicies": {
       "state": "value",
       "value": {
-        "policies": [],
-        "total_count": 0
+        "policies": [
+          {
+            "conditions": {
+              "workflow_path": {
+                "exclude": [],
+                "include": [
+                  ".github/workflows/labels.yml",
+                  ".github/workflows/metadata.yml",
+                  ".github/workflows/rendered-media.yml"
+                ]
+              }
+            },
+            "enforcement": "active",
+            "id": 23363,
+            "name": "Allow pull_request_target for metadata",
+            "rules": [
+              {
+                "parameters": {
+                  "allowed_events": [
+                    "pull_request_target"
+                  ]
+                },
+                "type": "restrict_action_events"
+              }
+            ],
+            "source": "ownmcp/ownmcp",
+            "source_type": "Repository",
+            "target": "actions"
+          }
+        ],
+        "total_count": 1
       }
     },
     "organizationActionsPolicies": {
