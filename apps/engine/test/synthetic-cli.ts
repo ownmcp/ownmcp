@@ -1,24 +1,26 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { actionCommands } from "@ownmcp/actions/cli";
-import { ActionEffect, CommandPath, group } from "@ownmcp/actions/registry";
+import { action, group } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Runtime, Schema } from "effect";
 import { Command } from "effect/cli";
-import { Rpc } from "effect/rpc";
-
-const declared = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top>(name: Name, effect: "read" | "write", payload: Payload, success: Success) =>
-  Rpc.make(name, { payload, success, error: CatalogError }).annotate(ActionEffect, effect).annotate(CommandPath, name.split(" ")).annotate(Rpc.ParseOptions, { onExcessProperty: "error" });
 
 const Shift = Schema.Struct({ at: Schema.DateTimeUtcFromString, note: Schema.optionalKey(Schema.String) });
 
 const Nested = Schema.Struct({ filter: Schema.Struct({ kinds: Schema.Array(Schema.String) }), labels: Schema.Record(Schema.String, Schema.String) });
 
 const synthetic = group(
-  declared("clock shift", "write", Shift, Shift),
-  declared("clock stop", "write", Schema.Struct({}), Schema.Struct({})),
-  declared("clock drift", "read", Schema.Struct({}), Shift),
-  declared("app records export", "read", Nested, Nested),
-  declared("app records count", "read", Schema.Struct({ limit: Schema.optionalKey(Schema.Int) }), Schema.Struct({ limit: Schema.optionalKey(Schema.NumberFromString) })),
+  action("clock shift", { description: "Moves the clock by one hour.", effect: "write", payload: Shift, success: Shift, error: CatalogError }),
+  action("clock stop", { description: "Stops the clock.", effect: "write", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }),
+  action("clock drift", { description: "Returns the drift of the clock.", effect: "read", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
+  action("app records export", { description: "Returns the records it gets.", effect: "read", payload: Nested, success: Nested, error: CatalogError }),
+  action("app records count", {
+    description: "Returns the limit it gets.",
+    effect: "read",
+    payload: Schema.Struct({ limit: Schema.optionalKey(Schema.Int) }),
+    success: Schema.Struct({ limit: Schema.optionalKey(Schema.NumberFromString) }),
+    error: CatalogError,
+  }),
 );
 
 const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };

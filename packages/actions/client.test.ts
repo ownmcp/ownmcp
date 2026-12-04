@@ -13,6 +13,10 @@ export type NamesOutsideNounAndVerbAreRefused = Holds<
   [Refused<"status">, Refused<"status show extra">, Refused<" show">, Refused<"status ">, Refused<"status  show">] extends [true, true, true, true, true] ? true : false
 >;
 export type NamesOfNounAndVerbAreAccepted = Holds<[Refused<"schema">, Refused<"settings set">, Refused<"app delete-data">] extends [false, false, false] ? true : false>;
+export type NamesOfThreeWordsOutsideAppRecordsAreRefused = Holds<
+  [Refused<"user records export">, Refused<"app records export all">, Refused<"app records ">, Refused<"app records  export">] extends [true, true, true, true] ? true : false
+>;
+export type NamesUnderAppRecordsAreAccepted = Holds<[Refused<"app records export">, Refused<"app records restore">] extends [false, false] ? true : false>;
 
 type Fields = { readonly payload: typeof Schema.Void; readonly success: typeof Schema.Void; readonly error: typeof CatalogError };
 export type ADeclarationWithoutAnEffectClassIsRefused = Holds<[Fields & { readonly description: string }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;

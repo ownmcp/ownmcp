@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
+import { Context, Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
 import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
-import { action, group, layerRunningWrites, wholeWrite } from "./registry.ts";
+import { action, CommandPath, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
 
 const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
 
@@ -46,5 +46,14 @@ describe("a write whose caller stopped", () => {
       return yield* client["pair show"]({});
     }).pipe(Effect.scoped, Effect.runPromise);
     expect(seen).toEqual({ first: 1, second: 1 });
+  });
+});
+
+describe("an action name", () => {
+  const options = { description: "Returns the records.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError } as const;
+
+  test("of three words under app records keeps all three words as its command path and in its MCP name", () => {
+    const exported = action("app records export", options);
+    expect([Context.get(exported.annotations, CommandPath), mcpNameOf(exported)]).toEqual([["app", "records", "export"], "ownmcp_app_records_export"]);
   });
 });
