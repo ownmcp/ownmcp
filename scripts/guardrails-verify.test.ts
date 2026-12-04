@@ -30,6 +30,21 @@ const tagRuleset = {
   rules: [{ type: "update" }, { type: "deletion" }],
 };
 
+const policy = (enforcement: string) => ({
+  id: 42,
+  name: "workflow events",
+  target: "actions",
+  source_type: "Repository",
+  source: "ownmcp/ownmcp",
+  enforcement,
+  conditions: { workflow_path: { include: ["~ALL"], exclude: [] } },
+  rules: [{ type: "restrict_action_events", parameters: { allowed_events: ["push", "pull_request"] } }],
+  node_id: "AP_1",
+  _links: { self: { href: `${base}/actions/policies/42` } },
+  created_at: "2026-12-04T10:00:00Z",
+  updated_at: "2026-12-04T10:00:00Z",
+});
+
 const responses = (overrides: Readonly<Record<string, { status: number; body: Json }>> = {}): Fetch => {
   const answers: Readonly<Record<string, { status: number; body: Json }>> = {
     "": { status: 200, body: { id: 1, name: "ownmcp", private: false, visibility: "public", html_url: "https://github.com/ownmcp/ownmcp", security_and_analysis: { secret_scanning: { status: "enabled" } } } },
@@ -44,10 +59,12 @@ const responses = (overrides: Readonly<Record<string, { status: number; body: Js
     "/immutable-releases": { status: 403, body: { message: "Must have admin rights to Repository." } },
     "/vulnerability-alerts": { status: 204, body: null },
     "/automated-security-fixes": { status: 422, body: { message: "Validation Failed" } },
+    "/actions/policies": { status: 200, body: { total_count: 1, policies: [policy("active")] } },
+    "/orgs/ownmcp/actions/policies": { status: 200, body: { total_count: 0, policies: [] } },
     ...overrides,
   };
   return async (path) => {
-    const answer = answers[path.replace("/repos/ownmcp/ownmcp", "")];
+    const answer = answers[path.startsWith("/orgs/") ? path : path.replace("/repos/ownmcp/ownmcp", "")];
     if (answer === undefined) throw new Error(`No fixture for ${path}.`);
     return answer;
   };
@@ -70,7 +87,7 @@ describe("the settings inventory", () => {
     expect(read.repository).toEqual({ state: "value", value: { visibility: "public", private: false, security_and_analysis: { secret_scanning: { status: "enabled" } } } });
     expect(read.rulesets).toEqual({
       state: "value",
-      value: [{ bypass_actors: [], enforcement: "active", id: 7, name: "release tags", rules: [{ type: "update" }, { type: "deletion" }], target: "tag" }],
+      value: [{ bypass_actors: [], enforcement: "active", id: 7, name: "release tags", rules: [{ type: "deletion" }, { type: "update" }], target: "tag" }],
     });
   });
 
@@ -93,6 +110,24 @@ describe("the comparison with the expected settings", () => {
     const reordered = reversed(read) as typeof read;
     expect(Object.keys(reordered)).not.toEqual(Object.keys(read));
     expect(drift(reordered, read)).toEqual([]);
+  });
+
+  test("passes two rulesets that GitHub lists in another order", async () => {
+    const second = { ...tagRuleset, id: 8, name: "main", target: "branch" };
+    const list = (first: Json, other: Json) => ({
+      "/rulesets?includes_parents=true": { status: 200, body: [first, other] },
+      "/rulesets/8?includes_parents=true": { status: 200, body: second },
+    });
+    const listed = await inventory(list({ id: 7 }, { id: 8 }));
+    const reversed = await inventory(list({ id: 8 }, { id: 7 }));
+    expect(drift(listed, reversed)).toEqual([]);
+    const bypassed = await inventory({ ...list({ id: 8 }, { id: 7 }), "/rulesets/8?includes_parents=true": { status: 200, body: { ...second, bypass_actors: [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }] } } });
+    expect(drift(listed, bypassed).map((line) => line.split(":")[0])).toEqual(["rulesets"]);
+  });
+
+  test("names an Actions policy whose enforcement changed", async () => {
+    const disabled = await inventory({ "/actions/policies": { status: 200, body: { total_count: 1, policies: [policy("disabled")] } } });
+    expect(drift(await inventory(), disabled).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
   });
 
   test("names each setting that differs, is missing or is new", async () => {

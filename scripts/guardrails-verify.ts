@@ -12,7 +12,7 @@ export type Expected = { readonly repository: string; readonly settings: Invento
 
 export type Fetch = (path: string) => Promise<{ readonly status: number; readonly body: Json }>;
 
-type Source = { readonly path: string; readonly presence?: true; readonly pick?: (value: Json) => Json };
+type Source = { readonly path: string; readonly organization?: true; readonly presence?: true; readonly pick?: (value: Json) => Json };
 
 const apiVersion = "2026-03-10";
 
@@ -20,8 +20,13 @@ const volatile = new Set(["_links", "node_id", "created_at", "updated_at", "curr
 
 const isObject = (value: Json): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 
+const byContent = (left: Json, right: Json) => {
+  const [a, b] = [JSON.stringify(left), JSON.stringify(right)];
+  return a < b ? -1 : a > b ? 1 : 0;
+};
+
 export const stable = (value: Json): Json => {
-  if (Array.isArray(value)) return value.map(stable);
+  if (Array.isArray(value)) return value.map(stable).sort(byContent);
   if (!isObject(value)) return value;
   return Object.fromEntries(
     Object.keys(value)
@@ -45,6 +50,8 @@ const sources: Readonly<Record<string, Source>> = {
   immutableReleases: { path: "/immutable-releases" },
   vulnerabilityAlerts: { path: "/vulnerability-alerts", presence: true },
   automatedSecurityFixes: { path: "/automated-security-fixes" },
+  actionsPolicies: { path: "/actions/policies" },
+  organizationActionsPolicies: { path: "/actions/policies", organization: true },
 };
 
 const classify = (source: Source, status: number, body: Json): Reading => {
@@ -71,9 +78,10 @@ const rulesetDetails = async (fetch: Fetch, base: string, reading: Reading): Pro
 
 export const readInventory = async (fetch: Fetch, repository: string): Promise<Inventory> => {
   const base = `/repos/${repository}`;
+  const organization = `/orgs/${repository.split("/")[0]}`;
   const entries = await Promise.all(
     Object.entries(sources).map(async ([name, source]) => {
-      const { status, body } = await fetch(`${base}${source.path}`);
+      const { status, body } = await fetch(`${source.organization ? organization : base}${source.path}`);
       const reading = classify(source, status, body);
       return [name, name === "rulesets" ? await rulesetDetails(fetch, base, reading) : reading] as const;
     }),
