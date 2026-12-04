@@ -12,7 +12,7 @@ const protection = {
     contexts_url: `${base}/branches/main/protection/required_status_checks/contexts`,
     checks: [{ context: "required", app_id: 15368 }],
   },
-  required_pull_request_reviews: { url: `${base}/branches/main/protection/required_pull_request_reviews`, required_approving_review_count: 0, require_code_owner_reviews: false, dismiss_stale_reviews: false },
+  required_pull_request_reviews: { url: `${base}/branches/main/protection/required_pull_request_reviews`, required_approving_review_count: 0, require_code_owner_reviews: false, require_last_push_approval: false, dismiss_stale_reviews: false },
   enforce_admins: { url: `${base}/branches/main/protection/enforce_admins`, enabled: true },
   required_linear_history: { enabled: true },
   allow_force_pushes: { enabled: false },
@@ -84,7 +84,7 @@ describe("the settings inventory", () => {
         allow_force_pushes: { enabled: false },
         enforce_admins: { enabled: true },
         required_linear_history: { enabled: true },
-        required_pull_request_reviews: { dismiss_stale_reviews: false, require_code_owner_reviews: false, required_approving_review_count: 0 },
+        required_pull_request_reviews: { dismiss_stale_reviews: false, require_code_owner_reviews: false, require_last_push_approval: false, required_approving_review_count: 0 },
         required_status_checks: { checks: [{ app_id: 15368, context: "required" }], contexts: ["required"], strict: false },
       },
     });
@@ -169,7 +169,7 @@ describe("the comparison with the expected settings", () => {
 
 describe("the approval rule of a single maintainer", () => {
   const pullRequestRule = (parameters: Json) => ({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request", ruleset_id: 9, parameters }] } });
-  const open = { required_approving_review_count: 0, require_code_owner_review: false, required_reviewers: [] };
+  const open = { required_approving_review_count: 0, require_code_owner_review: false, require_last_push_approval: false, required_reviewers: [] };
 
   test("holds in .github/expected-settings.json", async () => {
     const expected: Expected = await Bun.file(new URL("../.github/expected-settings.json", import.meta.url)).json();
@@ -182,12 +182,13 @@ describe("the approval rule of a single maintainer", () => {
 
   test("names a required approval, code-owner review and a path-scoped reviewer", async () => {
     const strict = await inventory({
-      "/branches/main/protection": { status: 200, body: { ...protection, required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true } } },
+      "/branches/main/protection": { status: 200, body: { ...protection, required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true, require_last_push_approval: true } } },
       ...pullRequestRule({ ...open, required_reviewers: [{ minimum_approvals: 1, file_patterns: [".github/workflows/**"], reviewer: { id: 3, type: "Team" } }] }),
     });
     expect(approvalViolations(strict)).toEqual([
       "mainProtection requires 1 approvals instead of 0.",
       "mainProtection does not have code-owner review off.",
+      "mainProtection does not have last-push approval off.",
       'mainRules has a pull request rule with path-scoped reviewers: [{"file_patterns":[".github/workflows/**"],"minimum_approvals":1,"reviewer":{"id":3,"type":"Team"}}].',
     ]);
   });
@@ -206,7 +207,20 @@ describe("the approval rule of a single maintainer", () => {
     expect(approvalViolations(await inventory({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request" }, { name: "untyped" }, { type: "pull_request", parameters: { required_approving_review_count: 0 } }] } }))).toEqual([
       "mainRules holds a rule without a type.",
       "mainRules has a pull request rule without code-owner review off.",
+      "mainRules has a pull request rule without last-push approval off.",
       "mainRules has a pull request rule without parameters.",
     ]);
+  });
+
+  test("names a null reviewer list, an empty rule type, last-push approval and a ruleset without an id", async () => {
+    const rules = await inventory({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request", parameters: { ...open, required_reviewers: null } }, { type: "" }, { type: "pull_request", parameters: { ...open, require_last_push_approval: true } }] } });
+    expect(approvalViolations(rules)).toEqual(["mainRules has a pull request rule with path-scoped reviewers: null.", "mainRules has a pull request rule without last-push approval off.", "mainRules holds a rule without a type."]);
+    const settings = await inventory();
+    expect(approvalViolations({ ...settings, rulesets: { state: "value", value: [{ rules: [] }] } })).toEqual(['rulesets holds a ruleset without readable rules: {"rules":[]}.']);
+  });
+
+  test("refuses ruleset details that answer for another id or without one", async () => {
+    expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { ...tagRuleset, id: 8 } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id 8.");
+    expect(inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { rules: [] } } })).rejects.toThrow("GitHub answered the details of ruleset 7 with the id null.");
   });
 });

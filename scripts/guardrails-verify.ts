@@ -72,6 +72,7 @@ const rulesetDetails = async (fetch: Fetch, base: string, reading: Reading): Pro
       const id = isObject(ruleset) ? ruleset.id : null;
       if (typeof id !== "number") throw new Error("GitHub listed a ruleset without a numeric id.");
       const { status, body } = await fetch(`${base}/rulesets/${id}?includes_parents=true`);
+      if (status === 200 && (!isObject(body) || body.id !== id)) throw new Error(`GitHub answered the details of ruleset ${id} with the id ${JSON.stringify(isObject(body) ? (body.id ?? null) : body)}.`);
       return classify({ path: `/rulesets/${id}` }, status, body);
     }),
   );
@@ -128,7 +129,7 @@ const ruleLists = (name: "mainRules" | "rulesets", reading: Reading | undefined)
   if (name === "mainRules") return { rules: reading.value, unread: [] };
   return reading.value.reduce<RuleList>(
     (found, ruleset) =>
-      isObject(ruleset) && Array.isArray(ruleset.rules) && !("state" in ruleset)
+      isObject(ruleset) && typeof ruleset.id === "number" && Array.isArray(ruleset.rules) && !("state" in ruleset)
         ? { rules: [...found.rules, ...ruleset.rules], unread: found.unread }
         : { rules: found.rules, unread: [...found.unread, `rulesets holds a ruleset without readable rules: ${JSON.stringify(ruleset)}.`] },
     { rules: [], unread: [] },
@@ -136,14 +137,15 @@ const ruleLists = (name: "mainRules" | "rulesets", reading: Reading | undefined)
 };
 
 const pullRequestViolations = (name: string, rule: Json): string[] => {
-  if (!isObject(rule) || typeof rule.type !== "string") return [`${name} holds a rule without a type.`];
+  if (!isObject(rule) || typeof rule.type !== "string" || rule.type === "") return [`${name} holds a rule without a type.`];
   if (rule.type !== "pull_request") return [];
   const parameters = rule.parameters ?? null;
   if (!isObject(parameters)) return [`${name} has a pull request rule without parameters.`];
-  const reviewers = parameters.required_reviewers ?? [];
+  const reviewers = "required_reviewers" in parameters ? parameters.required_reviewers : [];
   return [
     ...(parameters.required_approving_review_count === 0 ? [] : [`${name} has a pull request rule with ${JSON.stringify(parameters.required_approving_review_count ?? null)} required approvals.`]),
     ...(parameters.require_code_owner_review === false ? [] : [`${name} has a pull request rule without code-owner review off.`]),
+    ...(parameters.require_last_push_approval === false ? [] : [`${name} has a pull request rule without last-push approval off.`]),
     ...(Array.isArray(reviewers) && reviewers.length === 0 ? [] : [`${name} has a pull request rule with path-scoped reviewers: ${JSON.stringify(reviewers)}.`]),
   ];
 };
@@ -155,6 +157,7 @@ export const approvalViolations = (settings: Inventory): string[] => {
     ? [
         ...(reviews.required_approving_review_count === 0 ? [] : [`mainProtection requires ${JSON.stringify(reviews.required_approving_review_count ?? null)} approvals instead of 0.`]),
         ...(reviews.require_code_owner_reviews === false ? [] : ["mainProtection does not have code-owner review off."]),
+        ...(reviews.require_last_push_approval === false ? [] : ["mainProtection does not have last-push approval off."]),
       ]
     : ["mainProtection has no readable pull request review settings."];
   const rules = (["mainRules", "rulesets"] as const).flatMap((name) => {
