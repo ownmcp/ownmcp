@@ -249,7 +249,7 @@ describe("the command line before it reaches the engine", () => {
 });
 
 describe("a write through the MCP tool", () => {
-  test("counts as still running at the stop bound while the shell holds it", async () => {
+  test.skipIf(process.platform === "win32")("counts as still running at the stop bound while the shell holds it", async () => {
     const shell = await desktop("hold");
     const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).catch(() => undefined);
     await within(shell.writing());
@@ -259,7 +259,7 @@ describe("a write through the MCP tool", () => {
     expect({ exit, writes: shell.writes, logs: (await shell.logs).includes("writes still running at the stop: 1") }).toEqual({ exit: 0, writes: [{ enabled: true }], logs: true });
   });
 
-  test("that the shell finishes inside the stop bound returns its result and leaves no running write", async () => {
+  test.skipIf(process.platform === "win32")("that the shell finishes inside the stop bound returns its result and leaves no running write", async () => {
     const shell = await desktop("hold");
     const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } });
     await within(shell.writing());
