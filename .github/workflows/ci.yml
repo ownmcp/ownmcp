@@ -1,0 +1,122 @@
+name: ci
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check_linux:
+    name: ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps: &check
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the checked-out candidate
+        env:
+          EVENT: ${{ github.event_name }}
+          EXPECTED: ${{ github.event_name == 'push' && github.event.after || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The checkout is $actual, and the $EVENT event names $EXPECTED."
+            exit 1
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
+            if [ "$parents" != "$BASE $HEAD" ]; then
+              echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
+              exit 1
+            fi
+          fi
+      - name: Require the lockfile and an exact Bun pin
+        run: |
+          test -f bun.lock || { echo "::error file=bun.lock::bun.lock is missing. Run bun install and commit bun.lock."; exit 1; }
+          pin=$(jq -r '.packageManager // ""' package.json)
+          if [[ ! "$pin" =~ ^bun@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=package.json::packageManager is '$pin', and it must be bun@<major>.<minor>.<patch>."
+            exit 1
+          fi
+          echo "BUN_PIN=${pin#bun@}" >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: Compare the installed Bun with the pin
+        run: |
+          installed=$(bun --version)
+          if [ "$installed" != "$BUN_PIN" ]; then
+            echo "::error::Bun $installed is installed, and package.json pins $BUN_PIN."
+            exit 1
+          fi
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Lint
+        if: runner.os == 'Linux'
+        run: bun run lint
+      - run: bun run check:desktop
+      - run: bun run check:platform
+      - run: bun run e2e:skeleton
+      - run: bun run e2e:front
+      - run: bun run e2e:local-boundary
+      - run: bun run e2e:development
+      - if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+      - name: Record the tested candidate
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "| Commit | Event | Result | System | Architecture | Image | Bun |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            echo "| $(git rev-parse HEAD) | $GITHUB_EVENT_NAME | $STATUS | $RUNNER_OS | $RUNNER_ARCH | ${ImageOS:-none} ${ImageVersion:-none} | $(bun --version 2>/dev/null || echo none) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  check_macos:
+    name: macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps: *check
+
+  check_windows:
+    name: windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps: *check
+
+  required:
+    name: required
+    if: always()
+    needs: [check_linux, check_macos, check_windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
+        with:
+          check: verdict
+          expected-jobs: '["check_linux", "check_macos", "check_windows"]'
+          job-results: ${{ toJSON(needs) }}
