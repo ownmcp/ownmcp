@@ -231,7 +231,7 @@ describe("the approval rule of a single maintainer", () => {
   test("names a ruleset whose details it could not read and rule answers of the wrong shape, in the file and live alike", async () => {
     const unread = await inventory({ "/rulesets/7?includes_parents=true": { status: 404, body: { message: "Not Found" } }, "/rules/branches/main": { status: 200, body: { unexpected: "response" } } });
     expect(drift(unread, unread)).toEqual([]);
-    expect(approvalViolations(unread)).toEqual(["mainRules is not a list.", 'rulesets holds a ruleset without readable rules: {"detail":{"state":"unavailable","status":404},"enforcement":"active","id":7,"name":"release tags","target":"tag"}.']);
+    expect(approvalViolations(unread)).toEqual(["mainRules is not a list.", 'rulesets holds a ruleset without readable rules: {"enforcement":"active","id":7,"name":"release tags","target":"tag","detail":{"state":"unavailable","status":404}}.']);
     const shapes = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: { unexpected: "response" } }, ...pullRequestRule({ ...open, required_reviewers: "everyone" }) });
     expect(approvalViolations(shapes)).toEqual(['mainRules has a pull request rule with path-scoped reviewers: "everyone".', "rulesets is not a list."]);
     expect(approvalViolations(await inventory({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request" }, { name: "untyped" }, { type: "pull_request", parameters: { required_approving_review_count: 0 } }] } }))).toEqual([
@@ -247,6 +247,15 @@ describe("the approval rule of a single maintainer", () => {
     expect(approvalViolations(rules)).toEqual(["mainRules has a pull request rule with path-scoped reviewers: null.", "mainRules has a pull request rule without last-push approval off.", "mainRules holds a rule without a type."]);
     const settings = await inventory();
     expect(approvalViolations({ ...settings, rulesets: { state: "value", value: [{ rules: [] }] } })).toEqual(['rulesets holds a ruleset without readable rules: {"rules":[]}.']);
+  });
+
+  test("names a ruleset whose details it could not read even when its listing carries rules", async () => {
+    const unread = await inventory({
+      "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: [{ id: 7, name: "release tags", target: "tag", enforcement: "active", rules: [], detail: null }] },
+      "/rulesets/7?includes_parents=true": { status: 404, body: null },
+    });
+    expect(drift(unread, unread)).toEqual([]);
+    expect(approvalViolations(unread)).toEqual(['rulesets holds a ruleset without readable rules: {"detail":{"state":"unavailable","status":404},"enforcement":"active","id":7,"name":"release tags","rules":[],"target":"tag"}.']);
   });
 
   test("refuses ruleset details that answer for another id or without one", async () => {

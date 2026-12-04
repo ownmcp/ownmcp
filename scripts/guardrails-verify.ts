@@ -84,7 +84,7 @@ const readDetails = async (fetch: Fetch, prefix: string, listPath: string, { ite
       const { status, body } = await fetch(`${prefix}${path}${query === undefined ? "" : `?${query}`}`);
       if (status === 200 && (!isObject(body) || body.id !== id)) throw new Error(`GitHub answered the details of ${entry} ${id} with the id ${JSON.stringify(isObject(body) ? (body.id ?? null) : body)}.`);
       const detail = classify({ path }, status, body);
-      return detail.state === "value" ? detail.value : { detail, ...(isObject(item) ? item : {}) };
+      return detail.state === "value" ? detail.value : { ...(isObject(item) ? item : {}), detail };
     }),
   );
   return { state: "value", value: items === undefined ? details : { ...(isObject(reading.value) ? reading.value : {}), [items]: details } };
@@ -136,7 +136,7 @@ const ruleLists = (name: "mainRules" | "rulesets", reading: Reading | undefined)
   if (name === "mainRules") return { rules: reading.value, unread: [] };
   return reading.value.reduce<RuleList>(
     (found, ruleset) =>
-      isObject(ruleset) && typeof ruleset.id === "number" && Array.isArray(ruleset.rules) && !("state" in ruleset)
+      isObject(ruleset) && typeof ruleset.id === "number" && Array.isArray(ruleset.rules) && !("state" in ruleset) && !("detail" in ruleset)
         ? { rules: [...found.rules, ...ruleset.rules], unread: found.unread }
         : { rules: found.rules, unread: [...found.unread, `rulesets holds a ruleset without readable rules: ${JSON.stringify(ruleset)}.`] },
     { rules: [], unread: [] },
