@@ -46,8 +46,10 @@ const policy = (enforcement: string) => ({
   updated_at: "2026-12-04T10:00:00Z",
 });
 
-const responses = (overrides: Readonly<Record<string, { status: number; body: Json }>> = {}): Fetch => {
-  const answers: Readonly<Record<string, { status: number; body: Json }>> = {
+type Answer = { status: number; body: Json; next?: boolean };
+
+const responses = (overrides: Readonly<Record<string, Answer>> = {}): Fetch => {
+  const answers: Readonly<Record<string, Answer>> = {
     "": { status: 200, body: { id: 1, name: "ownmcp", private: false, visibility: "public", html_url: "https://github.com/ownmcp/ownmcp", security_and_analysis: { secret_scanning: { status: "enabled" } } } },
     "/branches/main/protection": { status: 200, body: protection },
     "/rules/branches/main": { status: 200, body: [] },
@@ -71,7 +73,7 @@ const responses = (overrides: Readonly<Record<string, { status: number; body: Js
   };
 };
 
-const inventory = (overrides?: Readonly<Record<string, { status: number; body: Json }>>) => readInventory(responses(overrides), "ownmcp/ownmcp");
+const inventory = (overrides?: Readonly<Record<string, Answer>>) => readInventory(responses(overrides), "ownmcp/ownmcp");
 
 describe("the settings inventory", () => {
   test("keeps the settings and drops links, ids of nodes and times", async () => {
@@ -130,7 +132,7 @@ describe("the comparison with the expected settings", () => {
   test("reads every page of the Actions policies and names a change on the second page", async () => {
     const full = Array.from({ length: perPage }, (_, index) => ({ ...policy("active"), id: 1000 + index }));
     const pages = (last: string) => ({
-      "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: perPage + 1, policies: full } },
+      "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: perPage + 1, policies: full }, next: true },
       "/actions/policies?per_page=100&page=2": { status: 200, body: { total_count: perPage + 1, policies: [policy(last)] } },
     });
     const active = await inventory(pages("active"));
@@ -138,12 +140,18 @@ describe("the comparison with the expected settings", () => {
     expect(drift(active, await inventory(pages("disabled"))).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
   });
 
-  test("stops after an empty page when a full page ends the list, and refuses a later page without a list", async () => {
-    const full = Array.from({ length: perPage }, (_, index) => ({ id: index + 1 }));
-    const details = Object.fromEntries(full.map(({ id }) => [`/rulesets/${id}?includes_parents=true`, { status: 200, body: { ...tagRuleset, id } }]));
-    const read = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: full }, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 200, body: [] }, ...details });
-    expect(read.rulesets?.state === "value" && Array.isArray(read.rulesets.value) && read.rulesets.value.length).toBe(perPage);
-    expect(inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: full }, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 502, body: null }, ...details })).rejects.toThrow("GitHub answered 502 for page 2");
+  test("follows the next link past a short page, stops without one, and refuses a later page without a list", async () => {
+    const rulesets = (count: number, from: number) => Array.from({ length: count }, (_, index) => ({ id: from + index }));
+    const details = Object.fromEntries(rulesets(70, 1).map(({ id }) => [`/rulesets/${id}?includes_parents=true`, { status: 200, body: { ...tagRuleset, id } }]));
+    const first = { status: 200, body: rulesets(40, 1), next: true };
+    const read = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": first, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 200, body: rulesets(30, 41) }, ...details });
+    expect(read.rulesets?.state === "value" && Array.isArray(read.rulesets.value) && read.rulesets.value.length).toBe(70);
+    expect(inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": first, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 502, body: null }, ...details })).rejects.toThrow("GitHub answered 502 for page 2");
+  });
+
+  test("refuses a policy list shorter than its total count", async () => {
+    const short = { status: 200, body: { total_count: 120, policies: Array.from({ length: 60 }, (_, index) => ({ ...policy("active"), id: index })) } };
+    expect(inventory({ "/actions/policies?per_page=100&page=1": short })).rejects.toThrow("GitHub listed 60 of 120 entries of /repos/ownmcp/ownmcp/actions/policies.");
   });
 
   test("names an Actions policy whose enforcement changed", async () => {

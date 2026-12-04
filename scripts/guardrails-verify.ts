@@ -10,7 +10,7 @@ export type Inventory = Readonly<Record<string, Reading>>;
 
 export type Expected = { readonly repository: string; readonly settings: Inventory };
 
-export type Fetch = (path: string) => Promise<{ readonly status: number; readonly body: Json }>;
+export type Fetch = (path: string) => Promise<{ readonly status: number; readonly body: Json; readonly next?: boolean }>;
 
 type Source = { readonly path: string; readonly organization?: true; readonly presence?: true; readonly pick?: (value: Json) => Json; readonly pages?: { readonly items: string | undefined } };
 
@@ -91,7 +91,10 @@ const readPages = async (fetch: Fetch, path: string, items: string | undefined) 
     if (found === undefined && page === 1) return answer;
     if (found === undefined) throw new Error(`GitHub answered ${answer.status} for page ${page} of ${path} without a list.`);
     collected.push(...found);
-    if (found.length < perPage) return { status: 200, body: items === undefined ? collected : { ...(isObject(answer.body) ? answer.body : {}), [items]: collected } };
+    if (answer.next === true) continue;
+    const total = isObject(answer.body) ? answer.body.total_count : undefined;
+    if (items !== undefined && total !== collected.length) throw new Error(`GitHub listed ${collected.length} of ${JSON.stringify(total ?? null)} entries of ${path}.`);
+    return { status: 200, body: items === undefined ? collected : { ...(isObject(answer.body) ? answer.body : {}), [items]: collected } };
   }
 };
 
@@ -156,7 +159,7 @@ export const githubFetch =
       headers: { accept: "application/vnd.github+json", authorization: `Bearer ${token}`, "x-github-api-version": apiVersion },
     });
     const text = await response.text();
-    return { status: response.status, body: text === "" ? null : (JSON.parse(text) as Json) };
+    return { status: response.status, body: text === "" ? null : (JSON.parse(text) as Json), next: /<[^>]*>;\s*rel="next"/.test(response.headers.get("link") ?? "") };
   };
 
 const expectedFile = new URL("../.github/expected-settings.json", import.meta.url);
