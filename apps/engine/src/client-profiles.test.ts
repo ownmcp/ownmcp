@@ -247,4 +247,18 @@ describe("client profiles", () => {
     const [profile] = listing.output.profiles;
     expect({ label: profile.label, used: typeof profile.usedAt, again }).toEqual({ label: "labelled-assistant", used: "string", again: desktopControl });
   });
+
+  test("a request without a client name updates the time of use and keeps the label a client reported before", async () => {
+    const env = environment();
+    const { target } = await daemon(env);
+    const profileNow = async () => (await cli(env, ["client", "list"])).output.profiles[0];
+    await answerTo(target, "default", { jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
+    const unnamed = await profileNow();
+    const client = await mcp(env, "labelled-assistant");
+    await listed(client);
+    const named = await profileNow();
+    await answerTo(target, "default", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
+    const later = await profileNow();
+    expect({ unnamed: [unnamed.label, typeof unnamed.usedAt], kept: later.label, moved: later.usedAt >= named.usedAt }).toEqual({ unnamed: [undefined, "string"], kept: "labelled-assistant", moved: true });
+  });
 });

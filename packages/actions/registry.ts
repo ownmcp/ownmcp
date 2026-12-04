@@ -114,7 +114,7 @@ export const statusShow = action("status show", { description: "Returns the vers
 
 const EffectiveFor = Schema.Union([Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) })]);
 
-const Effective = Schema.Struct({ state: Schema.Literals(["available", "blocked"]), source: Schema.optionalKey(Schema.Literals(["group_off"])) });
+const Effective = Schema.Union([Schema.Struct({ state: Schema.Literal("available") }), Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literal("group_off") })]);
 
 export const settingsShow = action("settings show", {
   description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",

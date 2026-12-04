@@ -1,11 +1,11 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { DateTime, Effect, Fiber, Stream } from "effect";
-  import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
+  import type { CatalogError } from "@ownmcp/contracts/errors";
   import type { ClientProfile } from "@ownmcp/actions/registry";
   import BotIcon from "@lucide/svelte/icons/bot";
   import { Switch } from "$lib/components/ui/switch/index.js";
-  import { readings } from "$lib/setting.ts";
+  import { inOrder, rereads } from "$lib/current.ts";
   import { engine, enginePhases } from "$lib/shell.ts";
   import { usedAgo } from "$lib/used.ts";
 
@@ -25,56 +25,23 @@
     ),
   );
 
+  const settle = inOrder<ClientProfile>((reading) => {
+    now = new Date();
+    if ("failure" in reading) failure = reading.failure;
+    else {
+      profile = reading.answer;
+      failure = undefined;
+    }
+  });
+
   onMount(() => {
-    const watching = Effect.runFork(
-      Stream.runForEach(readings(enginePhases, read), (reading) =>
-        Effect.sync(() => {
-          if ("failure" in reading) failure = reading.failure;
-          else {
-            profile = reading.answer;
-            failure = undefined;
-          }
-        }),
-      ),
-    );
-    const refresh = () =>
-      void Effect.runFork(
-        Effect.match(read, {
-          onFailure: (error) => {
-            failure = catalog[error._tag].summary;
-          },
-          onSuccess: (answer) => {
-            profile = answer;
-            failure = undefined;
-          },
-        }),
-      );
-    const tick = setInterval(() => {
-      now = new Date();
-    }, 60_000);
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearInterval(tick);
-      window.removeEventListener("focus", refresh);
-      void Effect.runFork(Fiber.interrupt(watching));
-    };
+    const watching = Effect.runFork(Stream.runForEach(rereads(enginePhases), () => settle(read)));
+    return () => void Effect.runFork(Fiber.interrupt(watching));
   });
 
   const change = async (desktopControl: boolean) => {
     pending = true;
-    const answer = await Effect.runPromise(
-      Effect.match(Effect.scoped(Effect.flatMap(engine, (client) => client["client group"]({ id, desktopControl }))), {
-        onFailure: (error): ClientProfile | undefined => {
-          failure = catalog[error._tag].summary;
-          return undefined;
-        },
-        onSuccess: (value): ClientProfile | undefined => {
-          failure = undefined;
-          return value;
-        },
-      }),
-    );
-    if (answer !== undefined) profile = answer;
+    await Effect.runPromise(settle(Effect.scoped(Effect.flatMap(engine, (client) => client["client group"]({ id, desktopControl })))));
     pending = false;
   };
 </script>

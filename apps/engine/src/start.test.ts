@@ -3,6 +3,7 @@ import { Clock, Effect, Exit, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { socketIn } from "./endpoint.ts";
 import { EndpointForeign, type EngineError, PipeBusy } from "./errors.ts";
+import { knownProfile } from "./cli.ts";
 import { DesktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
 import { reach } from "./shim.ts";
@@ -86,5 +87,27 @@ describe("the start of the stdio shim", () => {
     const busy = Effect.fail(new PipeBusy({ endpoint: target.path, reason: "CreateFileW failed with error 231" }));
     const seen = await started((now) => (now === 0 ? Effect.andThen(Effect.sleep("500 millis"), busy) : busy));
     expect({ outcome: seen.outcome, second: seen.attempts[1], last: seen.attempts.at(-1) }).toEqual({ outcome: "EndpointUnavailable", second: 520, last: 2_000 });
+  });
+});
+
+describe("the profile check of an explicit stdio launch", () => {
+  test("starts no desktop app and passes on after one attempt while no engine listens", async () => {
+    let attempts = 0;
+    let launches = 0;
+    const exit = await Effect.runPromise(
+      Effect.exit(knownProfile("work")).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            Layer.succeed(Transport)({ attempt: () =>
+              Effect.sync(() => {
+                attempts += 1;
+                return "absent" as const;
+              }), listen: () => Effect.die(new Error("The check opens no listener.")) }),
+            Layer.succeed(DesktopApp)({ start: Effect.sync(() => void (launches += 1)) }),
+          ),
+        ),
+      ),
+    );
+    expect({ passed: Exit.isSuccess(exit), attempts, launches }).toEqual({ passed: true, attempts: 1, launches: 0 });
   });
 });

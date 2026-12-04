@@ -1,13 +1,12 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { DateTime, Effect, Fiber, Stream } from "effect";
-  import { catalog } from "@ownmcp/contracts/errors";
   import type { ClientProfile } from "@ownmcp/actions/registry";
   import BotIcon from "@lucide/svelte/icons/bot";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
   import { go } from "$lib/history.svelte.ts";
   import { pathOf } from "$lib/routes.ts";
-  import { readings } from "$lib/setting.ts";
+  import { inOrder, rereads } from "$lib/current.ts";
   import { engine, enginePhases } from "$lib/shell.ts";
   import { usedAgo } from "$lib/used.ts";
 
@@ -17,39 +16,18 @@
 
   const read = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles)));
 
+  const settle = inOrder<readonly ClientProfile[]>((reading) => {
+    now = new Date();
+    if ("failure" in reading) failure = reading.failure;
+    else {
+      profiles = reading.answer;
+      failure = undefined;
+    }
+  });
+
   onMount(() => {
-    const watching = Effect.runFork(
-      Stream.runForEach(readings(enginePhases, read), (reading) =>
-        Effect.sync(() => {
-          if ("failure" in reading) failure = reading.failure;
-          else {
-            profiles = reading.answer;
-            failure = undefined;
-          }
-        }),
-      ),
-    );
-    const refresh = () =>
-      void Effect.runFork(
-        Effect.match(read, {
-          onFailure: (error) => {
-            failure = catalog[error._tag].summary;
-          },
-          onSuccess: (answer) => {
-            profiles = answer;
-            failure = undefined;
-          },
-        }),
-      );
-    const tick = setInterval(() => {
-      now = new Date();
-    }, 60_000);
-    window.addEventListener("focus", refresh);
-    return () => {
-      clearInterval(tick);
-      window.removeEventListener("focus", refresh);
-      void Effect.runFork(Fiber.interrupt(watching));
-    };
+    const watching = Effect.runFork(Stream.runForEach(rereads(enginePhases), () => settle(read)));
+    return () => void Effect.runFork(Fiber.interrupt(watching));
   });
 
   const open = (event: MouseEvent, path: string) => {

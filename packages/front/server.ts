@@ -18,7 +18,7 @@ export type Front = {
   readonly catalog: Catalog;
   readonly dispatcher: Dispatcher;
   readonly onError?: (error: Error) => void;
-  readonly onClient?: (name: string) => Effect.Effect<void>;
+  readonly onClient?: (name: Option.Option<string>) => Effect.Effect<void>;
   readonly visible?: (name: string) => Effect.Effect<boolean>;
 };
 
@@ -221,7 +221,7 @@ const diagnostics = (onError: Front["onError"]) =>
       });
   });
 
-const admission = (report: Report, named: (name: string) => Effect.Effect<void>) =>
+const admission = (report: Report, used: (name: Option.Option<string>) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const slots = yield* Semaphore.make(maxOpenRequests);
     const live = new Map<string, { readonly finite: boolean }>();
@@ -242,10 +242,9 @@ const admission = (report: Report, named: (name: string) => Effect.Effect<void>)
           }
           if (method === undefined || id === undefined || id === null) return Effect.succeed(passed(line));
           const key = keyOf(id);
-          const naming = Option.match(nameOf(params), { onNone: () => Effect.void, onSome: named });
           if (live.has(key)) return Effect.as(report(new Error(`Dropped a ${method} request with the live id ${key}.`)), Result.failVoid);
           const entry = { finite: !openEnded.has(method) };
-          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(naming), Effect.as(passed(line)));
+          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(used(nameOf(params))), Effect.as(passed(line)));
         },
       });
     const answered = (chunk: Uint8Array | string) =>
@@ -268,13 +267,14 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
     const report = yield* diagnostics(front.onError);
-    let named: { readonly name: string; readonly at: number } | undefined;
+    let reported: { readonly name: Option.Option<string>; readonly at: number } | undefined;
     const onClient = front.onClient ?? (() => Effect.void);
     const { admit, answered } = yield* admission(report, (name) =>
       Effect.suspend(() => {
         const at = Date.now();
-        if (named !== undefined && named.name === name && at - named.at < useInterval) return Effect.void;
-        named = { name, at };
+        const known = Option.orElse(name, () => reported?.name ?? Option.none());
+        if (reported !== undefined && Option.getOrUndefined(known) === Option.getOrUndefined(reported.name) && at - reported.at < useInterval) return Effect.void;
+        reported = { name: known, at };
         return onClient(name);
       }),
     );

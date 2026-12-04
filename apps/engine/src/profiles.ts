@@ -10,7 +10,7 @@ export type Profiles = {
   readonly find: (id: string) => Effect.Effect<Option.Option<Profile>>;
   readonly changes: (id: string) => Stream.Stream<Profile>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
-  readonly used: (id: string, label: string) => Effect.Effect<void>;
+  readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
 };
 
 const initial: readonly Profile[] = [{ id: defaultProfile, desktopControl: true }];
@@ -50,7 +50,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<readonly Profile[]>, save: (
         Stream.changesWith((before, after) => before.desktopControl === after.desktopControl),
       ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
-    used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, label, usedAt })))),
+    used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
   };
 };
 

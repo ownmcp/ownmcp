@@ -2,14 +2,14 @@ import { actionCommands } from "@ownmcp/actions/cli";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { actions } from "@ownmcp/actions/registry";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime, Schema } from "effect";
+import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
-import { callEngine } from "./cli.ts";
+import { callEngine, knownProfile } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { profilesFile } from "./endpoint.ts";
 import { doctor } from "./doctor.ts";
-import { ClientProfileUnknown, UsageError } from "./errors.ts";
+import { UsageError } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { layerProfiles } from "./profiles.ts";
@@ -51,15 +51,6 @@ const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
 export const productCommands = actionCommands(actions, callEngine(actions));
 
-const Listed = Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema.String })) });
-
-const isListed = Schema.is(Listed);
-
-const known = (profile: string) =>
-  Effect.flatMap(Effect.orElseSucceed(Effect.timeout(callEngine(actions)("client list", {}), "10 seconds"), () => undefined), (listed) =>
-    isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void,
-  );
-
 type Commands = typeof productCommands;
 
 const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
@@ -72,7 +63,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
         ),
       ),
       Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
-        Effect.scoped(Option.match(profile, { onNone: () => stdio(grace), onSome: (selected) => Effect.andThen(known(selected), stdio(grace, selected)) })),
+        Effect.scoped(Option.match(profile, { onNone: () => stdio(grace), onSome: (selected) => Effect.andThen(knownProfile(selected), stdio(grace, selected)) })),
       ),
       Command.make("doctor", {}, () => doctor),
       Command.make("cli").pipe(Command.withSubcommands(commands)),
