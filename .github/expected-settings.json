@@ -137,6 +137,20 @@
         "enabled": false,
         "paused": false
       }
+    },
+    "actionsPolicies": {
+      "state": "value",
+      "value": {
+        "policies": [],
+        "total_count": 0
+      }
+    },
+    "organizationActionsPolicies": {
+      "state": "value",
+      "value": {
+        "policies": [],
+        "total_count": 0
+      }
     }
   }
 }
