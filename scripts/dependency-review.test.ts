@@ -198,13 +198,36 @@ describe("the OSV answer", () => {
     ];
     expect(readAdvisories(glib, ["GHSA-a", "RUSTSEC-b", "RUSTSEC-c"], details)).toEqual([
       { id: "GHSA-a", severity: "HIGH", informational: undefined },
-      { id: "RUSTSEC-b", severity: "HIGH", informational: "unsound" },
+      { id: "RUSTSEC-b", severity: "HIGH", informational: undefined },
       { id: "RUSTSEC-c", severity: undefined, informational: undefined },
     ]);
     expect(() => readAdvisories(glib, ["GHSA-a"], [{ summary: "no id" }])).toThrow("OSV answered a vulnerability record that is not GHSA-a.");
     expect(() => readAdvisories(glib, ["GHSA-high"], [{ id: "GHSA-other", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
     expect(() => readAdvisories(glib, ["GHSA-high"], [{ id: "", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
     expect(() => readAdvisories(glib, ["GHSA-a", "GHSA-b"], [{ id: "GHSA-a" }])).toThrow("OSV answered 1 vulnerability records for 2 ids.");
+    expect(() => readAdvisories(glib, ["RUSTSEC-a"], [{ id: "RUSTSEC-a", database_specific: { severity: 9 }, affected: [notice("glib", "unsound")] }])).toThrow("OSV answered RUSTSEC-a with a severity label that is not text.");
+  });
+
+  test("passes only a known notice that every entry of the queried package carries without any severity", async () => {
+    const critical = [{ type: "CVSS_V3", score: "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H" }];
+    const unsound = notice("glib", "unsound");
+    const records = {
+      "RUSTSEC-blank": [notice("glib", " ")],
+      "RUSTSEC-unknown": [notice("glib", "not-a-known-notice")],
+      "RUSTSEC-mixed": [{ package: { ecosystem: "crates.io", name: "glib" }, versions: ["0.18.5"] }, { ...unsound, versions: ["0.17.0"] }],
+      "RUSTSEC-entry-cvss": [{ ...unsound, severity: critical }],
+    };
+    const ids = [...Object.keys(records), "RUSTSEC-cvss", "RUSTSEC-old"];
+    const advisories = readAdvisories(glib, ids, [
+      ...Object.entries(records).map(([id, affected]) => ({ id, affected })),
+      { id: "RUSTSEC-cvss", severity: critical, affected: [unsound] },
+      { id: "RUSTSEC-old", affected: [notice("glib", "unmaintained"), notice("other", "unsound")] },
+    ]);
+    const { fake } = sources({}, { "crates.io:glib@0.18.5": advisories });
+    const failure = "crates.io:glib@0.18.5 has the advisory RUSTSEC-blank (no severity), RUSTSEC-unknown (no severity), RUSTSEC-mixed (no severity), RUSTSEC-entry-cvss (no severity), RUSTSEC-cvss (no severity).";
+    const file = "apps/desktop/Cargo.lock";
+    expect((await audit([{ file, lock: readCargoLock(cargoLock(crate("glib", "0.18.5"))) }], fake)).failures).toEqual([failure]);
+    expect((await review([{ file, base: readCargoLock(cargoLock(crate("glib", "0.18.4"))), head: readCargoLock(cargoLock(crate("glib", "0.18.5"))) }], decidedAt, fake)).failures).toEqual([failure]);
   });
 
   test("blocks a high advisory with a notice of the queried package, and passes a notice without a severity", async () => {
@@ -214,7 +237,7 @@ describe("the OSV answer", () => {
       { id: "RUSTSEC-old", affected: [notice("glib", "unmaintained")] },
     ]);
     const { fake } = sources({}, { "crates.io:glib@0.18.5": advisories });
-    expect((await audit([{ file: "apps/desktop/Cargo.lock", lock: cargo }], fake)).failures).toEqual(["crates.io:glib@0.18.5 has the advisory RUSTSEC-high (HIGH, unsound)."]);
+    expect((await audit([{ file: "apps/desktop/Cargo.lock", lock: cargo }], fake)).failures).toEqual(["crates.io:glib@0.18.5 has the advisory RUSTSEC-high (HIGH)."]);
   });
 });
 

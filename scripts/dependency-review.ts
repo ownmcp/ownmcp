@@ -200,12 +200,17 @@ export const readQueryBatch = (answer: unknown, size: number): readonly (readonl
   });
 };
 
-const informationalFor = (pkg: Package, affected: readonly unknown[]) =>
-  affected.flatMap((entry: unknown) =>
-    isObject(entry) && isObject(entry.package) && entry.package.ecosystem === pkg.ecosystem && entry.package.name === pkg.name && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" && entry.database_specific.informational !== ""
-      ? [entry.database_specific.informational]
-      : [],
-  )[0];
+const notices = new Set(["unmaintained", "unsound", "notice"]);
+
+const rated = (value: Record<string, unknown>) => "severity" in value && !(Array.isArray(value.severity) && value.severity.length === 0);
+
+const noticeFor = (pkg: Package, detail: Record<string, unknown>, affected: readonly unknown[]) => {
+  const matching = affected.filter((entry) => isObject(entry) && isObject(entry.package) && entry.package.ecosystem === pkg.ecosystem && entry.package.name === pkg.name);
+  if (rated(detail) || affected.some((entry) => isObject(entry) && rated(entry))) return undefined;
+  const kinds = new Set(matching.map((entry) => (isObject(entry) && isObject(entry.database_specific) ? entry.database_specific.informational : undefined)));
+  const [kind] = kinds;
+  return kinds.size === 1 && typeof kind === "string" && notices.has(kind) ? kind : undefined;
+};
 
 export const readAdvisories = (pkg: Package, ids: readonly string[], details: readonly unknown[]): readonly Advisory[] => {
   if (details.length !== ids.length) throw malformed(`${details.length} vulnerability records for ${ids.length} ids`);
@@ -213,12 +218,20 @@ export const readAdvisories = (pkg: Package, ids: readonly string[], details: re
     if (!isObject(detail) || detail.id !== ids[index]) throw malformed(`a vulnerability record that is not ${ids[index] ?? "requested"}`);
     return detail;
   });
-  const labels = new Map(records.flatMap((detail) => (isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
+  const labels = new Map(
+    records.flatMap((detail) => {
+      if (!isObject(detail.database_specific) || !("severity" in detail.database_specific)) return [];
+      const { severity } = detail.database_specific;
+      if (typeof severity !== "string" || severity === "") throw malformed(`${String(detail.id)} with a severity label that is not text`);
+      return [[String(detail.id), severity] as const];
+    }),
+  );
   return records.map((detail) => {
     const id = String(detail.id);
     const aliases = Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
     const affected = Array.isArray(detail.affected) ? detail.affected : [];
-    return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational: informationalFor(pkg, affected) };
+    const severity = labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined);
+    return { id, severity, informational: severity === undefined ? noticeFor(pkg, detail, affected) : undefined };
   });
 };
 
