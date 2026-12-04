@@ -4,9 +4,7 @@ import { control } from "./control.ts";
 
 export const controlSchemaFile = new URL("./control.schema.json", import.meta.url);
 
-const capitalized = (word: string) => `${word.charAt(0).toUpperCase()}${word.slice(1).toLowerCase()}`;
-
-export const rustIdentifier = (name: string) => (name.match(/[A-Z]+(?![a-z])|[A-Z]?[a-z]+|[0-9]+/gu) ?? []).map(capitalized).join("");
+const typeName = /^(?!Self$)(?:[A-Z][a-z]+)+$/u;
 
 export const rootNames = (method: string) => {
   const type = method
@@ -34,12 +32,8 @@ export const assemble = (roots: ReadonlyArray<readonly [string, Schema.Json]>, s
     if (Object.hasOwn(definitions, name)) throw new Error(`The definition ${name} exists twice.`);
     definitions[name] = root;
   }
-  const named = new Map<string, string>();
   for (const name of Object.keys(definitions)) {
-    const identifier = rustIdentifier(name);
-    const other = named.get(identifier);
-    if (other !== undefined) throw new Error(`The definitions ${other} and ${name} are both ${identifier} in Rust.`);
-    named.set(identifier, name);
+    if (!typeName.test(name)) throw new Error(`The definition name ${name} is not capitalized words other than Self.`);
   }
   for (const reference of references(definitions)) {
     if (!reference.startsWith(prefix) || !Object.hasOwn(definitions, reference.slice(prefix.length))) throw new Error(`The reference ${reference} has no target.`);

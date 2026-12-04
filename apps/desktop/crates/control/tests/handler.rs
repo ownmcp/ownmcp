@@ -109,11 +109,20 @@ fn the_shell_dispatches_exactly_the_parameters_that_its_draft_7_roots_admit() {
     for case in cases().admission {
         let entry = Entry::default();
         let answered = reply(&request(&case.method, &case.params, json!(7)), &entry);
-        let admitted = answered.get("result").is_some() && entry.dispatches() > 0;
-        let refused = answered == refusal(json!(7), -32602) && entry.dispatches() == 0;
-        assert!(
-            admitted == case.admitted && refused != case.admitted,
-            "{} {}: {answered}",
+        let written = match (case.admitted, case.method.as_str()) {
+            (true, "autostart.set") => vec![case.params["enabled"].as_bool().expect("an admitted write names enabled")],
+            _ => Vec::new(),
+        };
+        let answered_as_recorded = if case.admitted {
+            answered.get("result").is_some()
+        } else {
+            answered == refusal(json!(7), -32602)
+        };
+        assert!(answered_as_recorded, "{} {}: {answered}", case.method, case.params);
+        assert_eq!(
+            (entry.reads.get(), entry.writes.borrow().clone()),
+            (usize::from(case.admitted), written),
+            "{} {}",
             case.method,
             case.params
         );

@@ -2,7 +2,7 @@ use schemars::schema::Schema;
 use serde::Deserialize;
 use serde::de::{Deserializer, MapAccess, Visitor};
 use serde_json::Value;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::fmt;
 use typify::{TypeSpace, TypeSpaceSettings};
@@ -39,48 +39,12 @@ struct Document {
     definitions: Definitions,
 }
 
-fn words(name: &str) -> Vec<String> {
-    let characters: Vec<char> = name.chars().collect();
-    let mut words: Vec<String> = Vec::new();
-    let mut current = String::new();
-    for (index, &character) in characters.iter().enumerate() {
-        if !character.is_ascii_alphanumeric() {
-            words.extend((!current.is_empty()).then(|| std::mem::take(&mut current)));
-            continue;
-        }
-        let previous = index.checked_sub(1).map(|at| characters[at]);
-        let next = characters.get(index + 1).copied();
-        let boundary = match previous {
-            Some(previous) if character.is_ascii_uppercase() => {
-                previous.is_ascii_lowercase()
-                    || previous.is_ascii_digit()
-                    || (previous.is_ascii_uppercase() && next.is_some_and(|next| next.is_ascii_lowercase()))
-            }
-            Some(previous) if character.is_ascii_digit() => !previous.is_ascii_digit(),
-            Some(previous) => previous.is_ascii_digit(),
-            None => false,
-        };
-        if boundary {
-            words.extend((!current.is_empty()).then(|| std::mem::take(&mut current)));
-        }
-        current.push(character);
-    }
-    words.extend((!current.is_empty()).then_some(current));
-    words
-}
-
-pub fn rust_identifier(name: &str) -> String {
-    words(name)
-        .iter()
-        .map(|word| {
-            let lower = word.to_ascii_lowercase();
-            let mut letters = lower.chars();
-            letters
-                .next()
-                .map(|first| first.to_ascii_uppercase().to_string() + letters.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
+fn is_type_name(name: &str) -> bool {
+    name != "Self"
+        && name.starts_with(|first: char| first.is_ascii_uppercase())
+        && !name.ends_with(|last: char| last.is_ascii_uppercase())
+        && name.chars().all(|character| character.is_ascii_alphabetic())
+        && !name.as_bytes().windows(2).any(|pair| pair.iter().all(u8::is_ascii_uppercase))
 }
 
 fn references<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
@@ -98,15 +62,13 @@ pub fn generate(document: &str) -> Result<String, Box<dyn Error>> {
     let Document {
         definitions: Definitions(entries),
     } = serde_json::from_str(document)?;
-    let mut identifiers: HashMap<String, &str> = HashMap::new();
     let mut roots: BTreeMap<String, Value> = BTreeMap::new();
     for (name, schema) in &entries {
         if roots.insert(name.clone(), schema.clone()).is_some() {
             return Err(format!("the definition {name} exists twice").into());
         }
-        let identifier = rust_identifier(name);
-        if let Some(other) = identifiers.insert(identifier.clone(), name) {
-            return Err(format!("the definitions {other} and {name} are both {identifier} in Rust").into());
+        if !is_type_name(name) {
+            return Err(format!("the definition name {name} is not capitalized words other than Self").into());
         }
     }
     let mut targets = Vec::new();

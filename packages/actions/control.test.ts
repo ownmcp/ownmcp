@@ -89,7 +89,7 @@ describe("the assembly of the control document", () => {
     expect(() => assemble([["AutostartShowParams", object]], { AutostartShowParams: object })).toThrow("The definition AutostartShowParams exists twice.");
   });
 
-  test("refuses two names that are one identifier in Rust", () => {
-    expect(() => assemble([["Setting_refused", object]], { SettingRefused: object })).toThrow("The definitions SettingRefused and Setting_refused are both SettingRefused in Rust.");
+  test.each(["Setting_refused", "Owner's", "X1", "1", "ABC", "AutostartSetParamsX", "Self", "settingRefused"])("refuses the name %s, which Rust could spell differently", (name) => {
+    expect(() => assemble([[name, object]], { SettingRefused: object })).toThrow(`The definition name ${name} is not capitalized words other than Self.`);
   });
 });

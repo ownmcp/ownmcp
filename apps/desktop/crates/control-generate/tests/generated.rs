@@ -35,12 +35,15 @@ fn a_root_name_that_exists_twice_fails_the_generation() {
 }
 
 #[test]
-fn two_names_that_are_one_rust_identifier_fail_the_generation() {
-    let document = format!(r#"{{"definitions":{{"SettingRefused":{OBJECT},"Setting_refused":{OBJECT}}}}}"#);
-    assert_eq!(
-        refusal(&document),
-        "the definitions SettingRefused and Setting_refused are both SettingRefused in Rust"
-    );
+fn a_name_that_rust_could_spell_differently_fails_the_generation() {
+    for name in ["Setting_refused", "Owner's", "X1", "1", "ABC", "AutostartSetParamsX", "Self", "settingRefused"] {
+        let document = format!(r#"{{"definitions":{{"SettingRefused":{OBJECT},"{name}":{OBJECT}}}}}"#);
+        assert_eq!(
+            refusal(&document),
+            format!("the definition name {name} is not capitalized words other than Self"),
+            "{name}"
+        );
+    }
 }
 
 #[test]
