@@ -13,6 +13,9 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  BUN_PIN: 1.4.5
+
 defaults:
   run:
     shell: bash
@@ -52,11 +55,10 @@ jobs:
         run: |
           test -f bun.lock || { echo "::error file=bun.lock::bun.lock is missing. Run bun install and commit bun.lock."; exit 1; }
           pin=$(jq -r '.packageManager // ""' package.json)
-          if [[ ! "$pin" =~ ^bun@[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error file=package.json::packageManager is '$pin', and it must be bun@<major>.<minor>.<patch>."
+          if [ "$pin" != "bun@$BUN_PIN" ]; then
+            echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
             exit 1
           fi
-          echo "BUN_PIN=${pin#bun@}" >> "$GITHUB_ENV"
       - &setup-bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
@@ -148,7 +150,7 @@ jobs:
       - name: Build the interface
         run: bun run --cwd apps/desktop build
       - name: Test the interface
-        run: bun test apps/desktop
+        run: bun run test apps/desktop
       - name: Check the format
         if: runner.os == 'Linux'
         working-directory: apps/desktop
