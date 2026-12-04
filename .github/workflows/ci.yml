@@ -242,6 +242,16 @@ jobs:
     steps:
       - *checkout
       - *verify
+      - name: Verify the action lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LOCK_VERSION: v0.5.1
+          LOCK_SHA256: 94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a
+        run: |
+          gh release download "$LOCK_VERSION" --repo github/gh-actions-lock --pattern linux-amd64 --output "$RUNNER_TEMP/gh-actions-lock"
+          echo "$LOCK_SHA256  $RUNNER_TEMP/gh-actions-lock" | sha256sum --check --strict
+          chmod +x "$RUNNER_TEMP/gh-actions-lock"
+          "$RUNNER_TEMP/gh-actions-lock" --no-narrow --verify
       - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
         with:
           check: workflow-lint
