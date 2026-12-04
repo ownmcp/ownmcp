@@ -1,0 +1,104 @@
+import { describe, expect, test } from "bun:test";
+import { drift, type Fetch, type Json, readInventory } from "./guardrails-verify.ts";
+
+const base = "https://api.github.com/repos/ownmcp/ownmcp";
+
+const protection = {
+  url: `${base}/branches/main/protection`,
+  required_status_checks: {
+    url: `${base}/branches/main/protection/required_status_checks`,
+    strict: false,
+    contexts: ["required"],
+    contexts_url: `${base}/branches/main/protection/required_status_checks/contexts`,
+    checks: [{ context: "required", app_id: 15368 }],
+  },
+  enforce_admins: { url: `${base}/branches/main/protection/enforce_admins`, enabled: true },
+  required_linear_history: { enabled: true },
+  allow_force_pushes: { enabled: false },
+};
+
+const tagRuleset = {
+  id: 7,
+  name: "release tags",
+  target: "tag",
+  enforcement: "active",
+  node_id: "RRS_1",
+  _links: { self: { href: `${base}/rulesets/7` } },
+  created_at: "2026-12-04T10:00:00Z",
+  updated_at: "2026-12-04T10:00:00Z",
+  bypass_actors: [],
+  rules: [{ type: "update" }, { type: "deletion" }],
+};
+
+const responses = (overrides: Readonly<Record<string, { status: number; body: Json }>> = {}): Fetch => {
+  const answers: Readonly<Record<string, { status: number; body: Json }>> = {
+    "": { status: 200, body: { id: 1, name: "ownmcp", private: false, visibility: "public", html_url: "https://github.com/ownmcp/ownmcp", security_and_analysis: { secret_scanning: { status: "enabled" } } } },
+    "/branches/main/protection": { status: 200, body: protection },
+    "/rules/branches/main": { status: 200, body: [] },
+    "/rulesets?includes_parents=true": { status: 200, body: [{ id: 7, name: "release tags", target: "tag", enforcement: "active" }] },
+    "/rulesets/7?includes_parents=true": { status: 200, body: tagRuleset },
+    "/actions/permissions": { status: 200, body: { enabled: true, allowed_actions: "all", sha_pinning_required: false } },
+    "/actions/permissions/workflow": { status: 200, body: { default_workflow_permissions: "read", can_approve_pull_request_reviews: false } },
+    "/actions/permissions/fork-pr-contributor-approval": { status: 200, body: { approval_policy: "first_time_contributors" } },
+    "/private-vulnerability-reporting": { status: 200, body: { enabled: true } },
+    "/immutable-releases": { status: 403, body: { message: "Must have admin rights to Repository." } },
+    "/vulnerability-alerts": { status: 204, body: null },
+    "/automated-security-fixes": { status: 422, body: { message: "Validation Failed" } },
+    ...overrides,
+  };
+  return async (path) => {
+    const answer = answers[path.replace("/repos/ownmcp/ownmcp", "")];
+    if (answer === undefined) throw new Error(`No fixture for ${path}.`);
+    return answer;
+  };
+};
+
+const inventory = (overrides?: Readonly<Record<string, { status: number; body: Json }>>) => readInventory(responses(overrides), "ownmcp/ownmcp");
+
+describe("the settings inventory", () => {
+  test("keeps the settings and drops links, ids of nodes and times", async () => {
+    const read = await inventory();
+    expect(read.mainProtection).toEqual({
+      state: "value",
+      value: {
+        allow_force_pushes: { enabled: false },
+        enforce_admins: { enabled: true },
+        required_linear_history: { enabled: true },
+        required_status_checks: { checks: [{ app_id: 15368, context: "required" }], contexts: ["required"], strict: false },
+      },
+    });
+    expect(read.repository).toEqual({ state: "value", value: { visibility: "public", private: false, security_and_analysis: { secret_scanning: { status: "enabled" } } } });
+    expect(read.rulesets).toEqual({
+      state: "value",
+      value: [{ bypass_actors: [], enforcement: "active", id: 7, name: "release tags", rules: [{ type: "update" }, { type: "deletion" }], target: "tag" }],
+    });
+  });
+
+  test("records forbidden, unavailable and disabled settings apart from values", async () => {
+    const read = await inventory({ "/vulnerability-alerts": { status: 404, body: { message: "Vulnerability alerts are disabled." } } });
+    expect([read.immutableReleases, read.automatedSecurityFixes, read.vulnerabilityAlerts]).toEqual([{ state: "forbidden" }, { state: "unavailable", status: 422 }, { state: "disabled" }]);
+    expect((await inventory()).vulnerabilityAlerts).toEqual({ state: "value", value: true });
+  });
+
+  test("refuses an answer it cannot classify", async () => {
+    expect(inventory({ "/actions/permissions": { status: 500, body: null } })).rejects.toThrow("GitHub answered 500 for /actions/permissions.");
+  });
+});
+
+describe("the comparison with the expected settings", () => {
+  test("passes the same inventory in another key order", async () => {
+    const read = await inventory();
+    const reversed = (value: unknown): unknown =>
+      Array.isArray(value) ? value.map(reversed) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).reverse().map(([key, inner]) => [key, reversed(inner)])) : value;
+    const reordered = reversed(read) as typeof read;
+    expect(Object.keys(reordered)).not.toEqual(Object.keys(read));
+    expect(drift(reordered, read)).toEqual([]);
+  });
+
+  test("names each setting that differs, is missing or is new", async () => {
+    const read = await inventory();
+    const changed = await inventory({ "/actions/permissions/workflow": { status: 200, body: { default_workflow_permissions: "write", can_approve_pull_request_reviews: false } } });
+    const { rulesets: _, ...withoutRulesets } = read;
+    expect(drift({ ...withoutRulesets, extra: { state: "disabled" } }, changed).map((line) => line.split(":")[0])).toEqual(["extra", "rulesets", "workflowPermissions"]);
+  });
+});

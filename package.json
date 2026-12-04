@@ -18,6 +18,7 @@
     "e2e:front": "bun apps/engine/test/front.ts",
     "e2e:local-boundary": "bun apps/engine/test/local-boundary.ts",
     "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
+    "guardrails:verify": "bun scripts/guardrails-verify.ts",
     "generate:telemetry-schema": "bun scripts/telemetry-schema.ts",
     "lint": "bun --bun eslint .",
     "test": "bun test --timeout 60000",
