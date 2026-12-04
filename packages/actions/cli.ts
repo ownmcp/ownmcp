@@ -1,4 +1,4 @@
-import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { catalog, CatalogError, type Detail } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
@@ -37,7 +37,8 @@ const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> =
   });
 };
 
-const invalid = (message: string) => new ActionFailed({ error: { _tag: "InputInvalid", message } });
+const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
+  new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }, ...input.map((text): Detail => ({ origin: "caller", text }))] } });
 
 const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
   if (scalar === "string") return Effect.succeed(text);
@@ -47,7 +48,7 @@ const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Sche
 };
 
 const parsed = (text: string, source: string) =>
-  Effect.try({ try: (): unknown => JSON.parse(text), catch: () => invalid(`The input from ${source} is no JSON.`) });
+  Effect.try({ try: (): unknown => JSON.parse(text), catch: () => invalid("The input is no JSON.", source) });
 
 const inputFrom = (source: string) =>
   Effect.gen(function* () {
@@ -57,7 +58,7 @@ const inputFrom = (source: string) =>
       return yield* parsed(text, "standard input");
     }
     const fs = yield* FileSystem.FileSystem;
-    const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid(`The file ${source} cannot be read.`)));
+    const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid("The file cannot be read.", source)));
     return yield* parsed(text, source);
   });
 

@@ -16,7 +16,7 @@ const documentOf = (schema: Schema.Top) => {
 
 const describe = (name: string) => {
   const rpc = actions.requests.get(name);
-  if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", message: `No action is named ${name}.` });
+  if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 

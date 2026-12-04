@@ -19,7 +19,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
     definition,
     run: (input) =>
       decode(input).pipe(
-        Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", message: issue.message })),
+        Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: issue.message }] })),
         Effect.flatMap(handler),
         Effect.flatMap((output) => Effect.orDie(encode(output))),
       ),

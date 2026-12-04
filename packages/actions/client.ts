@@ -72,7 +72,7 @@ const makeMethods = (group: RpcGroup.RpcGroup<Wire>) =>
     const check = Schema.decodeUnknownResult(Schema.toType(rpc.payloadSchema), strict);
     return (input: unknown): Effect.Effect<unknown, CatalogError> =>
       Result.match(check(input), {
-        onFailure: (issue) => Effect.fail<CatalogError>({ _tag: "InputInvalid", message: issue.message }),
+        onFailure: (issue) => Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: issue.message }] }),
         onSuccess: (payload) => unknownOutcome(client(rpc._tag, payload)),
       });
   };
@@ -88,7 +88,7 @@ const makeCaller = (group: RpcGroup.RpcGroup<Wire>) =>
   makeMethods(group),
   (methods): Caller =>
     (name, input) =>
-      methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", message: `No action is named ${name}.` }),
+      methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }] }),
 );
 
 const built = <A>(group: RpcGroup.RpcGroup<Wire>, make: Effect.Effect<A, never, RpcClient.Protocol | Scope.Scope>) => (socket: Socket.Socket, methods: Methods) =>
