@@ -30,7 +30,7 @@ const verdicts = (counts: ReadonlyArray<unknown>) => ({ document: counts.map((co
 
 describe("the voluntary count", () => {
   test("telemetry/schema.json equals the output of its generator", async () => {
-    expect(await Bun.file(telemetrySchemaFile).text()).toBe(renderTelemetrySchema());
+    expect(await Bun.file(telemetrySchemaFile).bytes()).toEqual(new TextEncoder().encode(renderTelemetrySchema()));
   });
 
   test("lists tool, integration, client, duration, byte counts and status, and requires all but the integration", () => {
