@@ -1,0 +1,21 @@
+name: Documentation
+description: A page or a message is wrong, missing or unclear.
+labels: [documentation]
+body:
+  - type: markdown
+    attributes:
+      value: Report a security vulnerability privately through [the advisory form](https://github.com/ownmcp/ownmcp/security/advisories/new), never in an issue.
+  - type: input
+    id: location
+    attributes:
+      label: Location
+      description: The page, file path or message text.
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is wrong, missing or unclear, and what a reader needs instead.
+    validations:
+      required: true
