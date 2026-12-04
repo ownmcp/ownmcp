@@ -27,4 +27,9 @@ describe("the records the engine reads from its supervisor", () => {
     const { seen, ended } = await read("pi", "ng\r\n", "b".repeat(65_536));
     expect({ seen, ended }).toEqual({ seen: ["ping"], ended: "end of input" });
   });
+
+  test("keep a byte order mark as a character, so a marked ping is no plain ping", async () => {
+    const { seen } = await read("pong\n", "\u{FEFF}ping\n");
+    expect(seen).toEqual(["pong", "\u{FEFF}ping"]);
+  });
 });

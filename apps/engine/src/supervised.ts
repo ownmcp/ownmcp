@@ -38,7 +38,7 @@ const answered = <E extends { readonly _tag: string }>(call: Effect.Effect<{ rea
 
 export const supervisorRecordBytes = 65_536;
 
-const decoder = new TextDecoder();
+const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export const supervisorRecords = <E>(bytes: Stream.Stream<Uint8Array, E>) => Stream.map(lines(bytes, supervisorRecordBytes), (line) => decoder.decode(line).replace(/\r?\n$/u, ""));
 
