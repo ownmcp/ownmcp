@@ -7,6 +7,7 @@ on:
       - apps/desktop/src-tauri/tauri.conf.json
       - apps/desktop/src-tauri/tauri.release.json
       - apps/desktop/src-tauri/icons/**
+      - apps/desktop/src-tauri/src/main.rs
       - apps/engine/build.ts
   workflow_dispatch:
 
@@ -82,6 +83,11 @@ jobs:
           suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir -p apps/desktop/src-tauri/binaries
           cp "apps/engine/dist/ownmcp-engine$suffix" "apps/desktop/src-tauri/binaries/ownmcp-engine-$triple$suffix"
+      - name: Turn the macOS app icon into icon.icns
+        working-directory: apps/desktop
+        run: |
+          bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
+          cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
       - name: Bundle the shell and the engine without a signature
         working-directory: apps/desktop
         run: |
