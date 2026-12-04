@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { type Advisory, audit, changedEntries, type Lock, type Package, packageId, type Published, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
+import { type Advisory, audit, changedEntries, readAdvisories, readQueryBatch, type Lock, type Package, packageId, type Published, readBunLock, readCargoLock, releaseAgeMs, review, type Sources } from "./dependency-review.ts";
 
 const bunLock = (packages: Record<string, readonly unknown[]>) =>
   `{\n  "lockfileVersion": 2,\n  "configVersion": 1,\n  "workspaces": {},\n  "packages": ${JSON.stringify(packages, null, 2).replace(/\n}$/, ",\n}")},\n}\n`;
@@ -66,6 +66,12 @@ describe("reading the locks", () => {
     expect(() => readCargoLock(cargoLock(crate("empty", "")))).toThrow("apps/desktop/Cargo.lock has a package without a valid name and version.");
     expect(() => readCargoLock(cargoLock(crate("", "1.0.0")))).toThrow("apps/desktop/Cargo.lock has a package without a valid name and version.");
     expect(() => readCargoLock(cargoLock(crate("twice", "1.0.0") + crate("twice", "1.0.0")))).toThrow("apps/desktop/Cargo.lock has the package twice@1.0.0 twice.");
+    for (const [name, version] of [[" ", "1.0.0"], ["test", "1.0.0-.."], ["test", "01.0.0"], ["test", "1.0.0-01"], ["9lives", "1.0.0"]] as const) {
+      expect(() => readCargoLock(cargoLock(crate(name, version)))).toThrow("apps/desktop/Cargo.lock has a package without a valid name and version.");
+    }
+    expect(resolutions(readCargoLock(cargoLock(crate("windows_x86_64-msvc", "0.52.6-rc.1+build.5"))))).toEqual({
+      "windows_x86_64-msvc@0.52.6-rc.1+build.5": { kind: "external", package: { ecosystem: "crates.io", name: "windows_x86_64-msvc", version: "0.52.6-rc.1+build.5" }, integrity: "aa11" },
+    });
   });
 });
 
@@ -118,6 +124,12 @@ describe("the review of changed entries", () => {
     expect(verdict.records).toContain("npm:cross-spawn@7.1.2 sha512-changed: already locked at the base, integrity checked.");
   });
 
+  test("fails an unread entry that the head shares with the base", async () => {
+    const fork = ["fork@github:example/repo#deadbeef", {}, "x"];
+    const { fake } = sources({});
+    expect((await review(pair(bun({ eslint, fork }), bun({ eslint, fork })), decidedAt, fake)).failures).toEqual(["bun.lock places fork from fork@github:example/repo#deadbeef, which this review cannot read."]);
+  });
+
   test("fails when the head has no lock", async () => {
     const { fake } = sources({});
     expect((await review(pair(bun({ eslint }), undefined), decidedAt, fake)).failures).toEqual(["bun.lock is missing at the head."]);
@@ -147,10 +159,38 @@ describe("the review of changed entries", () => {
   });
 });
 
+describe("the OSV answer", () => {
+  test("reads a missing vulns field and an empty list as no advisory, and the ids of a list", () => {
+    expect(readQueryBatch({ results: [{}, { vulns: [] }, { vulns: [{ id: "GHSA-1", modified: "2026-01-01" }] }] }, 3)).toEqual([[], [], ["GHSA-1"]]);
+  });
+
+  test("refuses a result that is not an object, vulns that are not a list, an entry without an id, a further page and a wrong count", () => {
+    expect(() => readQueryBatch({ results: ["clean"] }, 1)).toThrow("OSV answered result 0 without an object.");
+    expect(() => readQueryBatch({ results: [{ vulns: "not an array" }] }, 1)).toThrow("OSV answered result 0 with vulns that are not a list.");
+    expect(() => readQueryBatch({ results: [{ vulns: [{}] }] }, 1)).toThrow("OSV answered result 0 with a vulnerability without an id.");
+    expect(() => readQueryBatch({ results: [{ vulns: [], next_page_token: "x" }] }, 1)).toThrow("OSV answered result 0 with a further page.");
+    expect(() => readQueryBatch({ results: [] }, 1)).toThrow("OSV answered a batch without 1 results.");
+  });
+
+  test("takes the severity from an alias, keeps an informational notice and refuses a record without an id", () => {
+    const details = [
+      { id: "GHSA-a", database_specific: { severity: "HIGH" } },
+      { id: "RUSTSEC-b", aliases: ["GHSA-a"], affected: [{ database_specific: { informational: "unmaintained" } }] },
+    ];
+    expect(readAdvisories(details)).toEqual([
+      { id: "GHSA-a", severity: "HIGH", informational: undefined },
+      { id: "RUSTSEC-b", severity: "HIGH", informational: "unmaintained" },
+    ]);
+    expect(() => readAdvisories([{ summary: "no id" }])).toThrow("OSV answered a vulnerability record without an id.");
+  });
+});
+
 describe("the audit of the whole lock", () => {
   test("finds a new advisory on an unchanged version", async () => {
     const { fake } = sources({}, { "npm:cross-spawn@7.0.6": [{ id: "GHSA-ghv9-86vm-4v8m", severity: "CRITICAL", informational: undefined }] });
-    expect((await audit([{ file: "bun.lock", lock: bun({ eslint, "cross-spawn": spawn("7.0.6") }) }], fake)).failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-ghv9-86vm-4v8m (CRITICAL)."]);
+    const verdict = await audit([{ file: "bun.lock", lock: bun({ eslint, "cross-spawn": spawn("7.0.6") }) }], fake);
+    expect(verdict.failures).toEqual(["npm:cross-spawn@7.0.6 has the advisory GHSA-ghv9-86vm-4v8m (CRITICAL)."]);
+    expect(verdict.records).toEqual(expect.arrayContaining(["npm:eslint@10.16.0: OSV lists no advisory.", "npm:cross-spawn@7.0.6: OSV lists GHSA-ghv9-86vm-4v8m (CRITICAL)."]));
   });
 
   test("fails a missing lock, an unread entry and a version without an OSV result", async () => {

@@ -32,7 +32,11 @@ export const releaseAgeMs = 72 * 60 * 60 * 1000;
 
 const crates = "registry+https://github.com/rust-lang/crates.io-index";
 
-const semver = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const identifier = "(?:0|[1-9]\\d*|\\d*[A-Za-z-][0-9A-Za-z-]*)";
+
+const semver = new RegExp(`^(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)\\.(?:0|[1-9]\\d*)(?:-${identifier}(?:\\.${identifier})*)?(?:\\+[0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*)?$`);
+
+const crateName = /^[A-Za-z][A-Za-z0-9_-]{0,63}$/;
 
 const passingSeverities = new Set(["LOW", "MODERATE", "MEDIUM"]);
 
@@ -81,7 +85,7 @@ export const readCargoLock = (text: string): Lock => {
   if (!isObject(lock) || lock.version !== 4 || !Array.isArray(lock.package)) throw unreadFormat(lockFiles.cargo);
   const entries = new Map<string, Entry>();
   for (const entry of lock.package) {
-    if (!isObject(entry) || typeof entry.name !== "string" || entry.name === "" || typeof entry.version !== "string" || !semver.test(entry.version)) throw unreadFormat(lockFiles.cargo, "a package without a valid name and version");
+    if (!isObject(entry) || typeof entry.name !== "string" || !crateName.test(entry.name) || typeof entry.version !== "string" || !semver.test(entry.version)) throw unreadFormat(lockFiles.cargo, "a package without a valid name and version");
     const key = entry.source === undefined || entry.source === crates ? `${entry.name}@${entry.version}` : `${entry.name}@${entry.version} from ${String(entry.source)}`;
     if (entries.has(key)) throw unreadFormat(lockFiles.cargo, `the package ${key} twice`);
     entries.set(key, { resolution: crateResolution(entry, entry.name, entry.version), raw: JSON.stringify(entry) });
@@ -137,13 +141,14 @@ export const review = async (pairs: readonly LockPair[], decidedAt: Date, source
   const cutoff = new Date(decidedAt.getTime() - releaseAgeMs);
   const missing = pairs.flatMap(({ file, head }) => (head === undefined ? [`${file} is missing at the head.`] : []));
   const changes = pairs.flatMap(({ file, base, head }) => (head === undefined ? [] : changedEntries(file, base ?? new Map(), head)));
+  const unread = pairs.flatMap(({ file, head }) => unreadFailures(file, [...(head ?? new Map<string, Entry>())].map(([key, { resolution }]) => [key, resolution] as const)));
   const known = new Set(pairs.flatMap(({ base }) => externals([...(base ?? new Map<string, Entry>()).values()].map(({ resolution }) => resolution)).map(({ package: pkg }) => packageId(pkg))));
   const admitted = [...new Map(externals(changes.map(({ after }) => after)).map((resolution) => [`${packageId(resolution.package)} ${resolution.integrity}`, resolution])).values()];
   const registry = await Promise.all(admitted.map(async (resolution) => ({ resolution, ...(await checkRegistry(resolution, known, cutoff, sources)) })));
   const packages = unique(admitted.map(({ package: pkg }) => pkg));
   const advisories = checkAdvisories(packages, packages.length === 0 ? new Map() : await sources.advisories(packages));
   return {
-    failures: [...missing, ...changes.flatMap(({ lock, key, after }) => unreadFailures(lock, [[key, after]])), ...registry.flatMap(({ failures }) => failures), ...advisories.flatMap(({ failure }) => (failure === undefined ? [] : [failure]))],
+    failures: [...missing, ...unread, ...registry.flatMap(({ failures }) => failures), ...advisories.flatMap(({ failure }) => (failure === undefined ? [] : [failure]))],
     records: [
       `Decision ${decidedAt.toISOString()}, cutoff ${cutoff.toISOString()}.`,
       ...pairs.flatMap(({ file, base }) => (base === undefined ? [`${file} is new at the head, so every entry counts as introduced.`] : [])),
@@ -165,7 +170,7 @@ export const audit = async (locks: readonly LockAtHead[], sources: Sources): Pro
     records: [
       ...read.map(({ file, entries }) => `${file}: ${entries.length} entries, ${externals(entries.map(([, resolution]) => resolution)).length} external.`),
       `${packages.length} external versions checked against OSV.`,
-      ...advisories.flatMap(({ pkg, receipt }) => (receipt === "OSV lists no advisory" ? [] : [`${packageId(pkg)}: ${receipt}.`])),
+      ...advisories.map(({ pkg, receipt }) => `${packageId(pkg)}: ${receipt}.`),
     ],
   };
 };
@@ -175,12 +180,36 @@ const json = async (response: Response): Promise<unknown> => {
   return response.json();
 };
 
-const advisoryOf = (detail: unknown, labels: ReadonlyMap<string, string>): Advisory => {
-  const id = isObject(detail) ? String(detail.id) : "unknown";
-  const aliases = isObject(detail) && Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
-  const affected = isObject(detail) && Array.isArray(detail.affected) ? detail.affected : [];
-  const informational = affected.flatMap((entry: unknown) => (isObject(entry) && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" ? [entry.database_specific.informational] : []))[0];
-  return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational };
+const malformed = (what: string) => new Error(`OSV answered ${what}.`);
+
+export const readQueryBatch = (answer: unknown, size: number): readonly (readonly string[])[] => {
+  const results = isObject(answer) ? answer.results : undefined;
+  if (!Array.isArray(results) || results.length !== size) throw malformed(`a batch without ${size} results`);
+  return results.map((result: unknown, index) => {
+    if (!isObject(result)) throw malformed(`result ${index} without an object`);
+    if ("next_page_token" in result) throw malformed(`result ${index} with a further page`);
+    if (result.vulns === undefined) return [];
+    if (!Array.isArray(result.vulns)) throw malformed(`result ${index} with vulns that are not a list`);
+    return result.vulns.map((vuln: unknown) => {
+      if (!isObject(vuln) || typeof vuln.id !== "string" || vuln.id === "") throw malformed(`result ${index} with a vulnerability without an id`);
+      return vuln.id;
+    });
+  });
+};
+
+export const readAdvisories = (details: readonly unknown[]): readonly Advisory[] => {
+  const records = details.map((detail) => {
+    if (!isObject(detail) || typeof detail.id !== "string") throw malformed("a vulnerability record without an id");
+    return detail;
+  });
+  const labels = new Map(records.flatMap((detail) => (isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
+  return records.map((detail) => {
+    const id = String(detail.id);
+    const aliases = Array.isArray(detail.aliases) ? detail.aliases.map(String) : [];
+    const affected = Array.isArray(detail.affected) ? detail.affected : [];
+    const informational = affected.flatMap((entry: unknown) => (isObject(entry) && isObject(entry.database_specific) && typeof entry.database_specific.informational === "string" ? [entry.database_specific.informational] : []))[0];
+    return { id, severity: labels.get(id) ?? aliases.map((alias) => labels.get(alias)).find((label) => label !== undefined), informational };
+  });
 };
 
 export const liveSources: Sources = {
@@ -192,7 +221,7 @@ export const liveSources: Sources = {
     return { time: typeof time === "string" ? new Date(time) : undefined, integrity: typeof integrity === "string" ? integrity : undefined };
   },
   advisories: async (packages) => {
-    const found = new Map<string, Advisory[]>();
+    const found = new Map<string, readonly Advisory[]>();
     for (let start = 0; start < packages.length; start += 1000) {
       const batch = packages.slice(start, start + 1000);
       const answer = await json(
@@ -201,19 +230,10 @@ export const liveSources: Sources = {
           body: JSON.stringify({ queries: batch.map(({ ecosystem, name, version }) => ({ package: { ecosystem, name }, version })) }),
         }),
       );
-      const results = isObject(answer) && Array.isArray(answer.results) ? answer.results : [];
-      if (results.length !== batch.length) throw new Error("OSV answered with a different number of results.");
-      for (const [index, result] of results.entries()) {
-        const pkg = batch[index];
-        if (pkg === undefined || !isObject(result)) throw new Error(`OSV answered result ${index} without a result object.`);
-        if (isObject(result) && "next_page_token" in result) throw new Error(`OSV paged the result for ${packageId(pkg)}.`);
-        const vulns = Array.isArray(result.vulns) ? result.vulns : [];
-        const details = await Promise.all(vulns.map(async (vuln: unknown) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(isObject(vuln) ? String(vuln.id) : "")}`))));
-        const labels = new Map(details.flatMap((detail) => (isObject(detail) && isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
-        found.set(
-          packageId(pkg),
-          details.map((detail) => advisoryOf(detail, labels)),
-        );
+      const ids = readQueryBatch(answer, batch.length);
+      for (const [index, pkg] of batch.entries()) {
+        const details = await Promise.all((ids[index] ?? []).map(async (id) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`))));
+        found.set(packageId(pkg), readAdvisories(details));
       }
     }
     return found;
