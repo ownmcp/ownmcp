@@ -57,18 +57,20 @@ export const collisionsOf = (rpcs: readonly Rpc.Any[]): readonly ActionCollision
   ];
 };
 
-export class RunningWrites extends Context.Service<RunningWrites, Ref.Ref<number>>()("ownmcp/actions/RunningWrites") {}
+export const RunningWrites = Context.Reference<Ref.Ref<number>>("ownmcp/actions/RunningWrites", { defaultValue: () => Ref.makeUnsafe(0) });
+
+export const admittedWrite = <A, E, R>(request: Effect.Effect<A, E, R>) =>
+  Effect.gen(function* () {
+    const running = yield* RunningWrites;
+    return yield* Effect.uninterruptible(Effect.ensuring(Effect.andThen(Ref.update(running, (count) => count + 1), request), Ref.update(running, (count) => count - 1)));
+  });
 
 export const layerRunningWrites = Layer.effect(RunningWrites)(Ref.make(0));
 
 export const wholeWrite = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
-  Effect.gen(function* () {
-    const running = yield* RunningWrites;
-    return <A, E, R>(request: Effect.Effect<A, E, R>, { tag }: { readonly tag: string }) => {
-      const rpc = rpcs.requests.get(tag);
-      if (rpc === undefined || effectOf(rpc) === "read") return request;
-      return Effect.uninterruptible(Effect.ensuring(Effect.andThen(Ref.update(running, (count) => count + 1), request), Ref.update(running, (count) => count - 1)));
-    };
+  Effect.succeed(<A, E, R>(request: Effect.Effect<A, E, R>, { tag }: { readonly tag: string }) => {
+    const rpc = rpcs.requests.get(tag);
+    return rpc === undefined || effectOf(rpc) === "read" ? request : admittedWrite(request);
   });
 
 export const group = <const Rpcs extends readonly Rpc.Any[]>(...rpcs: Rpcs) => {
@@ -104,7 +106,7 @@ export type Actions = RpcGroup.Rpcs<typeof actions>;
 
 export type ActionName = Actions["_tag"];
 
-export type ActionServices = Rpc.ToHandler<Actions> | RunningWrites;
+export type ActionServices = Rpc.ToHandler<Actions>;
 
 type Declaration<A extends ActionName> = Extract<Actions, { readonly _tag: A }>;
 

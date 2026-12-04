@@ -1,7 +1,7 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject } from "@ownmcp/core/tool";
-import { type ActionName, actions, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
-import { Context, Effect, Layer, Option, Schema } from "effect";
+import { type ActionName, actions, admittedWrite, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -53,7 +53,7 @@ type Codec = Schema.Codec<unknown, JsonObject>;
 const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError>) => {
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema };
   const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
-  return effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, run);
+  return effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
 };
 
 const tools: { readonly [A in ActionName]: EngineTool } = {

@@ -16,9 +16,9 @@ const modeOf = (stats: fs.Stats) => stats.mode & 0o777;
 
 const octal = (mode: number) => mode.toString(8).padStart(3, "0");
 
-const statOf = (file: string) => Effect.sync(() => fs.lstatSync(file, { throwIfNoEntry: false }));
-
 const reasonOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+const statOf = (file: string) => Effect.try({ try: () => fs.lstatSync(file, { throwIfNoEntry: false }), catch: (error) => new EndpointUnavailable({ endpoint: file, reason: reasonOf(error) }) });
 
 const owned = (file: string, stats: fs.Stats, kind: string, expected: boolean, mode: number) =>
   !expected

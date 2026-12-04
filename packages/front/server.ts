@@ -3,7 +3,7 @@ import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
-import { McpProtocol, McpSchema, McpServer, Tool } from "effect/ai";
+import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { lines } from "./lines.ts";
 
 export type ByteStreams = {
@@ -44,7 +44,12 @@ const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(
 
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly error: Error }> {}
 
-const inputSchemaOf = (input: ToolDefinition["input"]) => Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...Tool.getJsonSchemaFromSchema(input) }).pipe(Effect.orDie);
+const documentOf = (schema: Schema.Top) => {
+  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
+  return Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions };
+};
+
+const inputSchemaOf = (input: ToolDefinition["input"]) => Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...documentOf(input) }).pipe(Effect.orDie);
 
 const succeeded = (output: Schema.Json) => new McpSchema.CallToolResult({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
 
@@ -58,7 +63,7 @@ type Report = (error: Error) => Effect.Effect<void>;
 const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, description, input, output, annotations, meta }: ToolDefinition) =>
   Effect.gen(function* () {
     const json = Schema.toCodecJson(input);
-    const decode = Schema.decodeUnknownEffect(json);
+    const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
     const outputJson = Schema.toCodecJson(output);
     const fits = Schema.decodeUnknownEffect(outputJson);
@@ -75,7 +80,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
         ...(title === undefined ? {} : { title }),
         description,
         inputSchema: yield* inputSchemaOf(input),
-        outputSchema: Tool.getJsonSchemaFromSchema(output),
+        outputSchema: documentOf(output),
         annotations,
         ...(meta === undefined ? {} : { _meta: meta }),
       }),

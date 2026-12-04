@@ -55,12 +55,12 @@ const makeMethods = Effect.gen(function* () {
         onSuccess: (payload) => unknownOutcome(client(rpc._tag, payload)),
       });
   };
-  return new Map([...actions.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));
+  return new Map<string, (input: unknown) => Effect.Effect<unknown, CatalogError>>([...actions.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));
 });
 
 const makeClient = Effect.map(makeMethods, (methods) => Object.fromEntries(methods) as Client);
 
-export type Caller = (name: ActionName, input: unknown) => Effect.Effect<unknown, CatalogError>;
+export type Caller = (name: string, input: unknown) => Effect.Effect<unknown, CatalogError>;
 
 const makeCaller = Effect.map(
   makeMethods,

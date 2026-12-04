@@ -51,29 +51,38 @@ afterEach(async () => {
   }
 });
 
-const desktop = async (refuse = false) => {
+type Mode = "apply" | "refuse" | "hold";
+
+const desktop = async (mode: Mode = "apply") => {
   const env = isolatedEnvironment();
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
+  const logs = new Response(child.stderr).text();
   const next = lines(child.stdout);
   const ready = await within(next());
   if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
   let enabled = false;
   const writes: unknown[] = [];
+  const held: Request[] = [];
   const reply = async (frame: object) => {
     void child.stdin.write(`${JSON.stringify(frame)}\n`);
     await child.stdin.flush();
   };
+  const applied = (request: Request) => {
+    enabled = (request.params as { readonly enabled: boolean }).enabled;
+    return reply({ jsonrpc: "2.0", id: request.id, result: { enabled } });
+  };
   const answer = async (request: Request) => {
     if (request.method === "@effect/rpc/Ping") return reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
     if (request.method === "autostart.show") return reply({ jsonrpc: "2.0", id: request.id, result: { enabled } });
+    if (request.method !== "autostart.set") return;
     writes.push(request.params);
-    if (refuse) {
+    if (mode === "hold") return void held.push(request);
+    if (mode === "refuse") {
       const cause = [{ _tag: "Fail", error: { _tag: "SettingRefused", reason: "locked" } }];
       return reply({ jsonrpc: "2.0", id: request.id, error: { _tag: "Cause", code: 0, message: "refused", data: cause } });
     }
-    enabled = (request.params as { readonly enabled: boolean }).enabled;
-    return reply({ jsonrpc: "2.0", id: request.id, result: { enabled } });
+    return applied(request);
   };
   void (async () => {
     for (let line = await next(); line !== undefined; line = await next()) {
@@ -83,7 +92,13 @@ const desktop = async (refuse = false) => {
   const scope = await Effect.runPromise(Scope.make());
   scopes.push(scope);
   const client = await within(Effect.runPromise(connectRpc(endpointAt(ready.slice("ready ".length))).pipe(Scope.provide(scope), Effect.provide(Transport.layer))));
-  return { env, client, writes };
+  const writing = async () => {
+    while (held.length === 0) await Bun.sleep(10);
+  };
+  const release = async () => {
+    for (const request of held.splice(0)) await applied(request);
+  };
+  return { env, client, writes, writing, release, child, logs };
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
@@ -99,6 +114,8 @@ const mcp = async (env: Environment) => {
   closers.push(() => client.close());
   return client;
 };
+
+const errorClass = (result: { readonly _meta?: unknown }) => (result._meta as { readonly "ownmcp/error"?: { readonly class?: string } } | undefined)?.["ownmcp/error"]?.class;
 
 const reads = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 
@@ -137,11 +154,15 @@ describe("one action on every face", () => {
       await cli(shell.env, ["settings", "set"]),
     ];
     const viaRpc = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: "yes" } as never))));
-    const viaMcp = await within((await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: "yes" } }));
+    const client = await mcp(shell.env);
+    const viaMcp = [
+      await within(client.callTool({ name: "ownmcp_settings_set", arguments: { autostart: "yes" } })),
+      await within(client.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true, extra: 1 } })),
+    ];
     expect({
       viaCli: viaCli.map(({ exitCode, stderr }) => [exitCode, stderr.startsWith("InputInvalid (input_invalid)")]),
       viaRpc: viaRpc._tag,
-      viaMcp: (viaMcp._meta as { readonly "ownmcp/error"?: { readonly class?: string } } | undefined)?.["ownmcp/error"]?.class,
+      viaMcp: viaMcp.map(errorClass),
       writes: shell.writes,
     }).toEqual({
       viaCli: [
@@ -151,20 +172,20 @@ describe("one action on every face", () => {
         [1, true],
       ],
       viaRpc: "InputInvalid",
-      viaMcp: "InputInvalid",
+      viaMcp: ["InputInvalid", "InputInvalid"],
       writes: [],
     });
   });
 
   test("a refusal of the shell returns the same catalog failure on the command line and the MCP tool", async () => {
-    const shell = await desktop(true);
+    const shell = await desktop("refuse");
     const human = await cli(shell.env, ["settings", "set", "--autostart", "true"]);
     const machine = await cli(shell.env, ["settings", "set", "--autostart", "true", "--json"]);
     const viaMcp = await within((await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }));
     expect({
       human: [human.exitCode, human.stderr.trim()],
       machine: [machine.exitCode, JSON.parse(machine.stdout)],
-      viaMcp: [viaMcp.isError, (viaMcp._meta as { readonly "ownmcp/error"?: { readonly class?: string } } | undefined)?.["ownmcp/error"]?.class],
+      viaMcp: [viaMcp.isError, errorClass(viaMcp)],
     }).toEqual({
       human: [1, "SettingRefused (setting_refused): The operating system refused a setting of the desktop app."],
       machine: [1, { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } }],
@@ -187,5 +208,78 @@ describe("one action on every face", () => {
         ["ownmcp_settings_set", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
       ],
     });
+  });
+
+  test("the MCP listing advertises the input and output schemas that schema returns, on the command line and as a tool", async () => {
+    const shell = await desktop();
+    const client = await mcp(shell.env);
+    const { tools } = await within(client.listTools());
+    const names = ["schema", "status show", "settings show", "settings set"];
+    const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
+    const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
+    expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({
+      viaMcp: viaCli,
+      listed: viaCli.map(({ input, output }) => ({ input: { ...input, type: "object" }, output })),
+    });
+  });
+});
+
+describe("the command line before it reaches the engine", () => {
+  test("refuses an input outside the schema with InputInvalid while no engine runs, and starts no desktop app", async () => {
+    const env = isolatedEnvironment();
+    const outputs = [
+      await cli(env, ["settings", "set", "--autostart", "yes", "--json"]),
+      await cli(env, ["settings", "set", "--input", "-", "--json"], JSON.stringify({ autostart: true, extra: 1 })),
+    ];
+    expect(outputs.map(({ exitCode, stdout, stderr }) => [exitCode, JSON.parse(stdout).error._tag, stderr.includes("starting the desktop app")])).toEqual([
+      [1, "InputInvalid", false],
+      [1, "InputInvalid", false],
+    ]);
+  });
+
+  test.skipIf(process.platform === "win32")("prints a connection failure before the call as JSON under its own exit code", async () => {
+    const env = isolatedEnvironment();
+    const directory = path.join(env.HOME ?? "", ".local/share/dev.ownmcp.desktop");
+    fs.mkdirSync(directory, { recursive: true });
+    fs.chmodSync(directory, 0o000);
+    const output = await cli(env, ["settings", "show", "--json"]);
+    fs.chmodSync(directory, 0o700);
+    expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([7, { error: { _tag: "EndpointUnavailable" } }]);
+  });
+});
+
+describe("a write through the MCP tool", () => {
+  test("counts as still running at the stop bound while the shell holds it", async () => {
+    const shell = await desktop("hold");
+    const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).catch(() => undefined);
+    await within(shell.writing());
+    shell.child.kill("SIGTERM");
+    const exit = await within(shell.child.exited);
+    await call;
+    expect({ exit, writes: shell.writes, logs: (await shell.logs).includes("writes still running at the stop: 1") }).toEqual({ exit: 0, writes: [{ enabled: true }], logs: true });
+  });
+
+  test("that the shell finishes inside the stop bound returns its result and leaves no running write", async () => {
+    const shell = await desktop("hold");
+    const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } });
+    await within(shell.writing());
+    shell.child.kill("SIGTERM");
+    await Bun.sleep(200);
+    await shell.release();
+    const result = await within(call);
+    const exit = await within(shell.child.exited);
+    expect({ result: result.structuredContent, exit, logs: (await shell.logs).includes("writes still running") }).toEqual({ result: { autostart: true }, exit: 0, logs: false });
+  });
+
+  test("whose client leaves while the shell holds it still applies once, and a new read finds it applied", async () => {
+    const shell = await desktop("hold");
+    const client = await mcp(shell.env);
+    const call = client.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).catch(() => undefined);
+    await within(shell.writing());
+    await client.close();
+    await call;
+    await shell.release();
+    const read = await cli(shell.env, ["settings", "show", "--json"]);
+    expect({ writes: shell.writes, read: JSON.parse(read.stdout) }).toEqual({ writes: [{ enabled: true }], read: { autostart: true } });
   });
 });
