@@ -11,10 +11,6 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
         - 'stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12'
-    '.github/workflows/dependency-review.yml':
-        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec'
-        - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     '.github/workflows/labels.yml':
         - 'stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12'
     '.github/workflows/metadata.yml':
@@ -33,11 +29,6 @@ dependencies:
         commit: 'sha1-3d3c42e5aac5ba805825da76410c181273ba90b1'
         owner_id: 44036562
         repo_id: 197814629
-    'actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec':
-        ref: 'v5.0.1'
-        commit: 'sha1-bbc44d14a204704ccc493733616cd1e93a0321ec'
-        owner_id: 44036562
-        repo_id: 476372928
     'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6':
         ref: 'v2.2.0'
         commit: 'sha1-0c5077e51419868618aeaa5fe8019c62421857d6'

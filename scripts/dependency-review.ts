@@ -197,9 +197,10 @@ export const readQueryBatch = (answer: unknown, size: number): readonly (readonl
   });
 };
 
-export const readAdvisories = (details: readonly unknown[]): readonly Advisory[] => {
-  const records = details.map((detail) => {
-    if (!isObject(detail) || typeof detail.id !== "string") throw malformed("a vulnerability record without an id");
+export const readAdvisories = (ids: readonly string[], details: readonly unknown[]): readonly Advisory[] => {
+  if (details.length !== ids.length) throw malformed(`${details.length} vulnerability records for ${ids.length} ids`);
+  const records = details.map((detail, index) => {
+    if (!isObject(detail) || detail.id !== ids[index]) throw malformed(`a vulnerability record that is not ${ids[index] ?? "requested"}`);
     return detail;
   });
   const labels = new Map(records.flatMap((detail) => (isObject(detail.database_specific) && typeof detail.database_specific.severity === "string" ? [[String(detail.id), detail.database_specific.severity] as const] : [])));
@@ -232,8 +233,9 @@ export const liveSources: Sources = {
       );
       const ids = readQueryBatch(answer, batch.length);
       for (const [index, pkg] of batch.entries()) {
-        const details = await Promise.all((ids[index] ?? []).map(async (id) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`))));
-        found.set(packageId(pkg), readAdvisories(details));
+        const requested = ids[index] ?? [];
+        const details = await Promise.all(requested.map(async (id) => json(await fetch(`https://api.osv.dev/v1/vulns/${encodeURIComponent(id)}`))));
+        found.set(packageId(pkg), readAdvisories(requested, details));
       }
     }
     return found;
@@ -245,35 +247,37 @@ const readLock = (file: string, text: string | undefined) => {
   return file === lockFiles.bun ? readBunLock(text) : readCargoLock(text);
 };
 
-const atRevision = (revision: string) => (file: string) => {
-  const shown = Bun.spawnSync(["git", "show", `${revision}:${file}`]);
+const atRevision = (checkout: string, revision: string) => (file: string) => {
+  const shown = Bun.spawnSync(["git", "-C", checkout, "show", `${revision}:${file}`]);
   return Promise.resolve(shown.exitCode === 0 ? shown.stdout.toString() : undefined);
 };
 
-const inWorkingTree = async (file: string) => {
-  const handle = Bun.file(file);
+const inWorkingTree = (checkout: string) => async (file: string) => {
+  const handle = Bun.file(`${checkout}/${file}`);
   return (await handle.exists()) ? handle.text() : undefined;
 };
 
 const readAll = (show: (file: string) => Promise<string | undefined>) => Promise.all(Object.values(lockFiles).map(async (file) => ({ file, lock: readLock(file, await show(file)) })));
 
-const run = async (mode: string | undefined, base: string | undefined): Promise<Verdict> => {
-  const head = await readAll(inWorkingTree);
-  if (mode === "audit") return audit(head, liveSources);
-  if (mode !== "review" || base === undefined) throw new Error("Run bun scripts/dependency-review.ts review <base> or bun scripts/dependency-review.ts audit.");
-  if (Bun.spawnSync(["git", "cat-file", "-e", `${base}^{commit}`]).exitCode !== 0) throw new Error(`The base revision ${base} is not in this checkout.`);
-  const before = await readAll(atRevision(base));
+const usage = "Run bun dependency-review.ts review <base> [<checkout>] or bun dependency-review.ts audit [<checkout>].";
+
+const run = async (args: readonly string[]): Promise<Verdict> => {
+  const [mode, ...rest] = args;
+  if (mode === "audit" && rest.length <= 1) return audit(await readAll(inWorkingTree(rest[0] ?? ".")), liveSources);
+  const [base, checkout = "."] = rest;
+  if (mode !== "review" || base === undefined || rest.length > 2) throw new Error(usage);
+  if (Bun.spawnSync(["git", "-C", checkout, "cat-file", "-e", `${base}^{commit}`]).exitCode !== 0) throw new Error(`The base revision ${base} is not in ${checkout}.`);
+  const [head, before] = await Promise.all([readAll(inWorkingTree(checkout)), readAll(atRevision(checkout, base))]);
   const verdict = await review(
     head.map(({ file, lock }) => ({ file, base: before.find((entry) => entry.file === file)?.lock, head: lock })),
     new Date(),
     liveSources,
   );
-  return { ...verdict, records: [`Base ${base}.`, ...verdict.records] };
+  return { ...verdict, records: [`Base ${base}, checkout ${checkout}.`, ...verdict.records] };
 };
 
 if (import.meta.main) {
-  const [mode, base] = Bun.argv.slice(2);
-  const verdict = await run(mode, base).catch((error: unknown): Verdict => ({ failures: [error instanceof Error ? error.message : String(error)], records: [] }));
+  const verdict = await run(Bun.argv.slice(2)).catch((error: unknown): Verdict => ({ failures: [error instanceof Error ? error.message : String(error)], records: [] }));
   for (const record of verdict.records) console.log(record);
   for (const failure of verdict.failures) console.error(`::error::${failure}`);
   process.exitCode = verdict.failures.length === 0 ? 0 : 1;

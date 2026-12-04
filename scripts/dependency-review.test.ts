@@ -172,16 +172,19 @@ describe("the OSV answer", () => {
     expect(() => readQueryBatch({ results: [] }, 1)).toThrow("OSV answered a batch without 1 results.");
   });
 
-  test("takes the severity from an alias, keeps an informational notice and refuses a record without an id", () => {
+  test("takes the severity from an alias, keeps an informational notice and refuses a record that is not the requested one", () => {
     const details = [
       { id: "GHSA-a", database_specific: { severity: "HIGH" } },
       { id: "RUSTSEC-b", aliases: ["GHSA-a"], affected: [{ database_specific: { informational: "unmaintained" } }] },
     ];
-    expect(readAdvisories(details)).toEqual([
+    expect(readAdvisories(["GHSA-a", "RUSTSEC-b"], details)).toEqual([
       { id: "GHSA-a", severity: "HIGH", informational: undefined },
       { id: "RUSTSEC-b", severity: "HIGH", informational: "unmaintained" },
     ]);
-    expect(() => readAdvisories([{ summary: "no id" }])).toThrow("OSV answered a vulnerability record without an id.");
+    expect(() => readAdvisories(["GHSA-a"], [{ summary: "no id" }])).toThrow("OSV answered a vulnerability record that is not GHSA-a.");
+    expect(() => readAdvisories(["GHSA-high"], [{ id: "GHSA-other", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
+    expect(() => readAdvisories(["GHSA-high"], [{ id: "", database_specific: { severity: "LOW" } }])).toThrow("OSV answered a vulnerability record that is not GHSA-high.");
+    expect(() => readAdvisories(["GHSA-a", "GHSA-b"], [{ id: "GHSA-a" }])).toThrow("OSV answered 1 vulnerability records for 2 ids.");
   });
 });
 
