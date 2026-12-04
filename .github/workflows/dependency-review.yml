@@ -1,0 +1,62 @@
+name: dependency review
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  dependency_review:
+    name: dependency review
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the checked-out candidate
+        env:
+          EXPECTED: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The checkout is $actual, and the pull_request event names $EXPECTED."
+            exit 1
+          fi
+          parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
+          if [ "$parents" != "$BASE $HEAD" ]; then
+            echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
+            exit 1
+          fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Review the changed lock entries
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          scanner="$RUNNER_TEMP/scanner"
+          mkdir "$scanner"
+          if ! git show "$BASE:scripts/dependency-review.ts" > "$scanner/dependency-review.ts"; then
+            echo "::error::The base $BASE has no scripts/dependency-review.ts, so no reviewed scanner exists for this pull request."
+            exit 1
+          fi
+          cd "$scanner"
+          bun --no-install dependency-review.ts review "$BASE" "$GITHUB_WORKSPACE" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
+        with:
+          fail-on-severity: high
+          comment-summary-in-pr: never
