@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { drift, type Fetch, type Json, readInventory } from "./guardrails-verify.ts";
+import { drift, type Fetch, type Json, perPage, readInventory } from "./guardrails-verify.ts";
 
 const base = "https://api.github.com/repos/ownmcp/ownmcp";
 
@@ -50,7 +50,7 @@ const responses = (overrides: Readonly<Record<string, { status: number; body: Js
     "": { status: 200, body: { id: 1, name: "ownmcp", private: false, visibility: "public", html_url: "https://github.com/ownmcp/ownmcp", security_and_analysis: { secret_scanning: { status: "enabled" } } } },
     "/branches/main/protection": { status: 200, body: protection },
     "/rules/branches/main": { status: 200, body: [] },
-    "/rulesets?includes_parents=true": { status: 200, body: [{ id: 7, name: "release tags", target: "tag", enforcement: "active" }] },
+    "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: [{ id: 7, name: "release tags", target: "tag", enforcement: "active" }] },
     "/rulesets/7?includes_parents=true": { status: 200, body: tagRuleset },
     "/actions/permissions": { status: 200, body: { enabled: true, allowed_actions: "all", sha_pinning_required: false } },
     "/actions/permissions/workflow": { status: 200, body: { default_workflow_permissions: "read", can_approve_pull_request_reviews: false } },
@@ -59,8 +59,8 @@ const responses = (overrides: Readonly<Record<string, { status: number; body: Js
     "/immutable-releases": { status: 403, body: { message: "Must have admin rights to Repository." } },
     "/vulnerability-alerts": { status: 204, body: null },
     "/automated-security-fixes": { status: 422, body: { message: "Validation Failed" } },
-    "/actions/policies": { status: 200, body: { total_count: 1, policies: [policy("active")] } },
-    "/orgs/ownmcp/actions/policies": { status: 200, body: { total_count: 0, policies: [] } },
+    "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [policy("active")] } },
+    "/orgs/ownmcp/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 0, policies: [] } },
     ...overrides,
   };
   return async (path) => {
@@ -115,7 +115,7 @@ describe("the comparison with the expected settings", () => {
   test("passes two rulesets that GitHub lists in another order", async () => {
     const second = { ...tagRuleset, id: 8, name: "main", target: "branch" };
     const list = (first: Json, other: Json) => ({
-      "/rulesets?includes_parents=true": { status: 200, body: [first, other] },
+      "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: [first, other] },
       "/rulesets/8?includes_parents=true": { status: 200, body: second },
     });
     const listed = await inventory(list({ id: 7 }, { id: 8 }));
@@ -125,8 +125,27 @@ describe("the comparison with the expected settings", () => {
     expect(drift(listed, bypassed).map((line) => line.split(":")[0])).toEqual(["rulesets"]);
   });
 
+  test("reads every page of the Actions policies and names a change on the second page", async () => {
+    const full = Array.from({ length: perPage }, (_, index) => ({ ...policy("active"), id: 1000 + index }));
+    const pages = (last: string) => ({
+      "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: perPage + 1, policies: full } },
+      "/actions/policies?per_page=100&page=2": { status: 200, body: { total_count: perPage + 1, policies: [policy(last)] } },
+    });
+    const active = await inventory(pages("active"));
+    expect(active.actionsPolicies?.state === "value" && JSON.stringify(active.actionsPolicies.value).match(/"id":/g)?.length).toBe(perPage + 1);
+    expect(drift(active, await inventory(pages("disabled"))).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
+  });
+
+  test("stops after an empty page when a full page ends the list, and refuses a later page without a list", async () => {
+    const full = Array.from({ length: perPage }, (_, index) => ({ id: index + 1 }));
+    const details = Object.fromEntries(full.map(({ id }) => [`/rulesets/${id}?includes_parents=true`, { status: 200, body: { ...tagRuleset, id } }]));
+    const read = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: full }, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 200, body: [] }, ...details });
+    expect(read.rulesets?.state === "value" && Array.isArray(read.rulesets.value) && read.rulesets.value.length).toBe(perPage);
+    expect(inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: full }, "/rulesets?includes_parents=true&per_page=100&page=2": { status: 502, body: null }, ...details })).rejects.toThrow("GitHub answered 502 for page 2");
+  });
+
   test("names an Actions policy whose enforcement changed", async () => {
-    const disabled = await inventory({ "/actions/policies": { status: 200, body: { total_count: 1, policies: [policy("disabled")] } } });
+    const disabled = await inventory({ "/actions/policies?per_page=100&page=1": { status: 200, body: { total_count: 1, policies: [policy("disabled")] } } });
     expect(drift(await inventory(), disabled).map((line) => line.split(":")[0])).toEqual(["actionsPolicies"]);
   });
 
