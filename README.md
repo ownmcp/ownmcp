@@ -4,7 +4,7 @@ OwnMCP is a desktop app that gives AI agents access to your own accounts on your
 
 ## Develop
 
-Install [Bun](https://bun.sh) 1.4.3, then run:
+Install [Bun](https://bun.sh) 1.4.5, then run:
 
 ```sh
 bun install

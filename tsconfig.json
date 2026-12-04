@@ -4,7 +4,7 @@
     "lib": ["esnext"],
     "module": "preserve",
     "moduleResolution": "bundler",
-    "types": ["bun"],
+    "types": ["bun-types"],
     "strict": true,
     "noUncheckedIndexedAccess": true,
     "exactOptionalPropertyTypes": true,
