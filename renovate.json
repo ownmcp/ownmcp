@@ -1,0 +1,19 @@
+{
+	"$schema": "https://docs.renovatebot.com/renovate-schema.json",
+	"extends": ["github>stickerdaniel/pr-guardrails#7916455f2481288de5af859f11d5d24cc6c66b12"],
+	"description": "pr-guardrails v1.0.0",
+	"enabledManagers": ["bun", "cargo", "github-actions", "custom.regex"],
+	"minimumReleaseAge": "3 days",
+	"internalChecksFilter": "strict",
+	"lockFileMaintenance": {
+		"enabled": false
+	},
+	"osvVulnerabilityAlerts": true,
+	"packageRules": [
+		{
+			"description": "Each manifest pins an exact version, and Renovate keeps it exact.",
+			"matchManagers": ["bun", "cargo"],
+			"rangeStrategy": "pin"
+		}
+	]
+}
