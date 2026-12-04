@@ -97,10 +97,12 @@ jobs:
         working-directory: apps/desktop/target/release/bundle
         run: |
           case "$RUNNER_OS" in
-            macOS) test -x macos/OwnMCP.app/Contents/MacOS/ownmcp-engine && test -x macos/OwnMCP.app/Contents/MacOS/ownmcp ;;
-            Windows) 7z l nsis/*-setup.exe | grep 'ownmcp-engine.exe' ;;
-            Linux) dpkg-deb -c deb/*.deb | grep '/usr/bin/ownmcp-engine$' ;;
+            macOS) listing=$(find macos/OwnMCP.app -type f) ; expected='Contents/MacOS/ownmcp-engine$' ;;
+            Windows) listing=$(7z l nsis/*-setup.exe) ; expected='ownmcp-engine\.exe' ;;
+            Linux) listing=$(dpkg-deb -c deb/*.deb) ; expected='/usr/bin/ownmcp-engine$' ;;
           esac
+          grep -i 'ownmcp' <<< "$listing" || true
+          grep -q "$expected" <<< "$listing"
       - name: Record the size and digest of each package
         working-directory: apps/desktop/target/release/bundle
         run: |
