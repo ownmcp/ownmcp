@@ -2,7 +2,7 @@ import { toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
-import { Cause, Context, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
+import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer, Tool } from "effect/ai";
 import { lines } from "./lines.ts";
 
@@ -41,6 +41,8 @@ export const errorLength = 1_024;
 export const registrations = Metric.gauge("ownmcp_front_tool_registrations", { description: "Tool registrations held by the MCP registries of live connections." });
 
 const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
+
+class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly error: Error }> {}
 
 const inputSchemaOf = (input: ToolDefinition["input"]) => Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...Tool.getJsonSchemaFromSchema(input) }).pipe(Effect.orDie);
 
@@ -254,9 +256,9 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const write = (chunk: Uint8Array | string) =>
       Effect.suspend(() => {
         if (broken) return Effect.void;
-        return Effect.tryPromise({ try: () => writer.write(typeof chunk === "string" ? encoder.encode(chunk) : chunk), catch: toError }).pipe(
+        return Effect.tryPromise({ try: () => writer.write(typeof chunk === "string" ? encoder.encode(chunk) : chunk), catch: (cause) => new WriteFailed({ error: toError(cause) }) }).pipe(
           Effect.andThen(answered(chunk)),
-          Effect.catch((error) =>
+          Effect.catch(({ error }) =>
             Effect.suspend(() => {
               broken = true;
               return Effect.andThen(report(error), end);

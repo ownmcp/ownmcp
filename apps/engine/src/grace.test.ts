@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { Effect } from "effect";
+import { Effect, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { type Duplex, SessionTransport, writeGrace } from "./session.ts";
 
@@ -38,7 +38,7 @@ describe("the write grace of a session", () => {
       yield* TestClock.adjust(1);
       yield* settle;
       return { before, after: { state, ...counts } };
-    }).pipe(Effect.scoped, Effect.provide(SessionTransport.native(writeGrace)), Effect.provide(TestClock.layer()), Effect.runPromise);
+    }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(SessionTransport.native(writeGrace), TestClock.layer())), Effect.runPromise);
     expect(seen).toEqual({
       before: { state: "pending", writes: 1, destroyed: 0, afterDestroy: 0 },
       after: { state: "failed", writes: 1, destroyed: 1, afterDestroy: 0 },
@@ -67,7 +67,7 @@ describe("the write grace of a session", () => {
       peer.resolve();
       yield* settle;
       return count;
-    }).pipe(Effect.scoped, Effect.provide(SessionTransport.native(writeGrace)), Effect.provide(TestClock.layer()), Effect.runPromise);
+    }).pipe(Effect.scoped, Effect.provide(Layer.provideMerge(SessionTransport.native(writeGrace), TestClock.layer())), Effect.runPromise);
     expect(destroyed).toBe(1);
   });
 });

@@ -14,7 +14,20 @@
     "isolatedModules": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "noEmit": true
+    "noEmit": true,
+    "plugins": [
+      {
+        "name": "@effect/language-service",
+        "diagnosticSeverity": {
+          "floatingEffect": "error",
+          "missingEffectContext": "error",
+          "layerMergeAllWithDependencies": "error",
+          "unstableApiUsage": "off"
+        },
+        "ignoreEffectErrorsInTscExitCode": false,
+        "includeSuggestionsInTsc": false
+      }
+    ]
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
   "exclude": ["node_modules", "apps/desktop"]
