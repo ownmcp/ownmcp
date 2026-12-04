@@ -57,7 +57,7 @@ jobs:
       - name: Build the interface
         run: bun run --cwd apps/desktop build
       - name: Check the interface
-        run: bun run check:desktop && bun test apps/desktop
+        run: bun run check:desktop && bun run test apps/desktop
       - name: Check the format
         if: runner.os == 'Linux'
         working-directory: apps/desktop
