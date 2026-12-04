@@ -98,8 +98,8 @@ jobs:
         run: |
           case "$RUNNER_OS" in
             macOS) test -x macos/OwnMCP.app/Contents/MacOS/ownmcp-engine && test -x macos/OwnMCP.app/Contents/MacOS/ownmcp ;;
-            Windows) 7z l nsis/*-setup.exe | grep -q 'ownmcp-engine.exe' ;;
-            Linux) dpkg-deb -c deb/*.deb | grep -q '/usr/bin/ownmcp-engine$' ;;
+            Windows) 7z l nsis/*-setup.exe | grep 'ownmcp-engine.exe' ;;
+            Linux) dpkg-deb -c deb/*.deb | grep '/usr/bin/ownmcp-engine$' ;;
           esac
       - name: Record the size and digest of each package
         working-directory: apps/desktop/target/release/bundle
