@@ -1,7 +1,9 @@
+import { actionCommands } from "@ownmcp/actions/cli";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
+import { callEngine } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { doctor } from "./doctor.ts";
 import { UsageError } from "./errors.ts";
@@ -51,6 +53,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
       ),
       Command.make("stdio", {}, () => Effect.scoped(stdio(grace))),
       Command.make("doctor", {}, () => doctor),
+      Command.make("cli").pipe(Command.withSubcommands(actionCommands(callEngine))),
     ]),
   );
 

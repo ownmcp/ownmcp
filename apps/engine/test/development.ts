@@ -113,13 +113,13 @@ const canaries = {
 
 const session = [
   request(1, "server/discover"),
-  request(2, "tools/call", { name: "ownmcp_status", arguments: {} }),
+  request(2, "tools/call", { name: "ownmcp_status_show", arguments: {} }),
   request(3, "resources/read", { uri: `secret://resource.invalid/item?token=${canaries.uri}` }),
   request(canaries.id, "tools/list"),
   request(5, "tools/call", { name: canaries.tool, arguments: {} }),
-  request(6, "tools/call", { name: "ownmcp_status", arguments: { [canaries.argumentKey]: canaries.argumentValue } }),
+  request(6, "tools/call", { name: "ownmcp_status_show", arguments: { [canaries.argumentKey]: canaries.argumentValue } }),
   request(7, "prompts/get", { name: canaries.prompt }),
-  request(8, "tools/call", { name: "ownmcp_status", arguments: {} }, { traceparent: `00-${canaries.traceId}-${canaries.parentId}-01` }),
+  request(8, "tools/call", { name: "ownmcp_status_show", arguments: {} }, { traceparent: `00-${canaries.traceId}-${canaries.parentId}-01` }),
 ].join("");
 
 const visibleRequestSpans = 7;
@@ -129,7 +129,7 @@ const statusAttributes = [
   ["mcp.protocol.version", "2026-07-28"],
   ["network.transport", "pipe"],
   ["gen_ai.operation.name", "execute_tool"],
-  ["gen_ai.tool.name", "ownmcp_status"],
+  ["gen_ai.tool.name", "ownmcp_status_show"],
 ];
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -161,7 +161,7 @@ await script(async () => {
   const stderr = daemon.stderr.text();
   await until(() => answering(developmentEngine, env), 10_000, "The development daemon's answer");
   const call = await run([developmentEngine, "stdio"], { env, stdin: session, timeoutMs: 10_000 });
-  const spanName = "tools/call ownmcp_status";
+  const spanName = "tools/call ownmcp_status_show";
   let daemonConnection: Connection | undefined;
 
   await row(`a WebSocket peer on ${peerHost}:${peerPort} receives the span ${spanName} of the development daemon with its permitted attributes and their values`, async () => {

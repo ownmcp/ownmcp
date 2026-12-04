@@ -7,7 +7,8 @@
   "exports": {
     "./registry": "./registry.ts",
     "./client": "./client.ts",
-    "./control": "./control.ts"
+    "./control": "./control.ts",
+    "./cli": "./cli.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",

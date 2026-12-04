@@ -11,7 +11,7 @@ import { type Duplex, endMarker, SessionTransport } from "./session.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
-import { statusTool } from "./status.ts";
+import { statusTool } from "./actions.ts";
 import { version } from "./version.ts";
 
 const encoder = new TextEncoder();

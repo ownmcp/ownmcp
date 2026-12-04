@@ -60,8 +60,8 @@ await script(async () => {
   const status = async (era: Era, command: string, env: Environment) => {
     const client = await era.connect({ command, env });
     try {
-      const listed = (await client.listTools()).tools.find((tool) => tool.name === "ownmcp_status");
-      const result = await client.callTool("ownmcp_status", {});
+      const listed = (await client.listTools()).tools.find((tool) => tool.name === "ownmcp_status_show");
+      const result = await client.callTool("ownmcp_status_show", {});
       return { annotations: listed?.annotations, structuredContent: result.structuredContent };
     } finally {
       await client.close();
@@ -71,7 +71,7 @@ await script(async () => {
   const expected = JSON.stringify({ annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }, structuredContent: { version } });
 
   const era = july;
-  await row(`${era.name} lists ownmcp_status and receives the engine version from a running daemon`, async () => {
+  await row(`${era.name} lists ownmcp_status_show and receives the engine version from a running daemon`, async () => {
     const env = isolatedEnvironment();
     const daemon = await startDaemon(engine, env);
     const seen = JSON.stringify(await within(status(era, engine, env), 10_000, "The status call"));
@@ -102,7 +102,7 @@ await script(async () => {
     const env = isolatedEnvironment();
     onFinish(() => stopStartedDaemons(env));
     const before = new Set(listed(shellRecords));
-    const shim = await run([bundledEngine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status", arguments: {} }]), timeoutMs: 15_000 });
+    const shim = await run([bundledEngine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 15_000 });
     const shells = listed(shellRecords).filter((record) => !before.has(record)).map(Number);
     const afterExit = shells.filter(running);
     await stopStartedDaemons(env);
@@ -115,7 +115,7 @@ await script(async () => {
   await row("a client that writes server/discover and one tools/call, then ends its input, reads the call's result", async () => {
     const env = isolatedEnvironment();
     const daemon = await startDaemon(engine, env);
-    const shim = await run([engine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status", arguments: {} }]), timeoutMs: 10_000 });
+    const shim = await run([engine, "stdio"], { env, stdin: requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]), timeoutMs: 10_000 });
     await daemon.stop();
     const answer = shim.stdout
       .split("\n")

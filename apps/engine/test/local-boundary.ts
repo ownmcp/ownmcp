@@ -56,7 +56,7 @@ await script(async () => {
   const status = async (env: Environment, cwd: string) => {
     const client = await within(july.connect({ command: engine, env, cwd }), 10_000, "The connection");
     try {
-      return (await client.callTool("ownmcp_status", {})).structuredContent;
+      return (await client.callTool("ownmcp_status_show", {})).structuredContent;
     } finally {
       await client.close();
     }
@@ -136,7 +136,7 @@ await script(async () => {
     return verdict(production.stdout.includes('"env":null') && !production.ran.includes("ran-preload"), `${JSON.stringify(production)}, where an import by a computed name still resolves in the start directory`);
   });
 
-  await row("the stdio shim in the planted directory answers ownmcp_status as in an empty directory, and no planted file runs or reaches its output", async () => {
+  await row("the stdio shim in the planted directory answers ownmcp_status_show as in an empty directory, and no planted file runs or reaches its output", async () => {
     const env = isolatedEnvironment();
     const daemon = await startDaemon(engine, env);
     const empty = scratch("empty");
