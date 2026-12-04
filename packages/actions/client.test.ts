@@ -219,23 +219,25 @@ describe("the record of a call's method", () => {
 const probes = group(action("probe run", { description: "Runs a probe.", effect: "write", payload: Schema.Struct({ n: Schema.Number }), success: Schema.Struct({ n: Schema.Number }), error: CatalogError }));
 
 describe("a caller of a declaration group other than the product", () => {
-  test("ends both calls in flight in OutcomeUnknown when one reply is outside the schema of its own group, closes that connection and sends no later call on it", async () => {
+  test("ends both calls in flight in OutcomeUnknown when one reply is outside the schema of its own group, closes that connection and sends no later call on it, one made at once by a failed caller included", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const engine = yield* standInOf((socket) => connectCaller(probes)(socket));
-        const first = yield* Effect.forkChild(Effect.flip(engine.client("probe run", { n: 1 })));
+        const first = yield* Effect.forkChild(
+          Effect.flip(engine.client("probe run", { n: 1 })).pipe(Effect.flatMap((failure) => Effect.map(Effect.flip(engine.client("probe run", { n: 3 })).pipe(Effect.timeoutOption("5 seconds")), (chained) => [failure, chained]))),
+        );
         const arrived = yield* engine.arrived;
         const second = yield* Effect.forkChild(Effect.flip(engine.client("probe run", { n: 2 })));
         yield* engine.arrived;
         yield* engine.answer(arrived, success({ n: "one" }));
         const ended = [yield* Fiber.join(first), yield* Fiber.join(second)];
         const connection = yield* engine.ended.pipe(Effect.timeoutOption("5 seconds"));
-        const later = yield* Effect.flip(engine.client("probe run", { n: 3 })).pipe(Effect.timeoutOption("5 seconds"));
+        const later = yield* Effect.flip(engine.client("probe run", { n: 4 })).pipe(Effect.timeoutOption("5 seconds"));
         return { ended, connection, later, sent: engine.sent.map(({ action, input }) => [action, input]) };
       }),
     );
     expect(seen).toEqual({
-      ended: [{ _tag: "OutcomeUnknown" }, { _tag: "OutcomeUnknown" }],
+      ended: [[{ _tag: "OutcomeUnknown" }, Option.some({ _tag: "OutcomeUnknown" })], { _tag: "OutcomeUnknown" }],
       connection: Option.some("ended by the client"),
       later: Option.some({ _tag: "OutcomeUnknown" }),
       sent: [

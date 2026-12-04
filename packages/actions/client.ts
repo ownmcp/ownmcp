@@ -33,10 +33,18 @@ const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods, close: Ef
         onSome: (call) => Effect.uninterruptible(Effect.andThen(Effect.sync(() => methods.set(String(request.id), request.tag)), Scope.addFinalizer(call, Effect.sync(() => methods.delete(String(request.id)))))),
       }),
     );
+  let lost = false;
+  const lose = Effect.andThen(
+    Effect.sync(() => {
+      lost = true;
+    }),
+    close,
+  );
   return {
     ...protocol,
-    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(close, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
-    send: (clientId, request, transferables) => (request._tag === "Request" ? Effect.andThen(remember(request), protocol.send(clientId, request, transferables)) : protocol.send(clientId, request, transferables)),
+    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(lose, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
+    send: (clientId, request, transferables) =>
+      request._tag === "Request" ? Effect.suspend(() => (lost ? Effect.fail(outsideSchema) : Effect.andThen(remember(request), protocol.send(clientId, request, transferables)))) : protocol.send(clientId, request, transferables),
   };
 };
 
