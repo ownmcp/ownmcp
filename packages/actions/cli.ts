@@ -1,10 +1,8 @@
 import { catalog, CatalogError } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
-import { OpenRpc, type Rpc, type RpcGroup } from "effect/rpc";
-import { CommandPath } from "./registry.ts";
-
-type Declared = Rpc.AnyWithProps & { readonly payloadSchema: Schema.Codec<unknown, unknown>; readonly successSchema: Schema.Codec<unknown, unknown> };
+import { OpenRpc, type RpcGroup } from "effect/rpc";
+import { CommandPath, type Declared } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown) => Effect.Effect<unknown, CatalogError | E, R>;
 

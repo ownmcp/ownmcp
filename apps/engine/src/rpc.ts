@@ -1,8 +1,8 @@
 import { connect, connectCaller } from "@ownmcp/actions/client";
-import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import { type ActionServices, actions, type Declared, wholeWrite } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
-import { Deferred, Effect, Layer } from "effect";
-import { RpcSerialization, RpcServer } from "effect/rpc";
+import { Context, Deferred, Effect, Layer } from "effect";
+import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
 import type { Endpoint } from "./endpoint.ts";
@@ -46,7 +46,7 @@ const acceptedSocket = (duplex: Duplex): Socket.Socket => {
   });
 };
 
-export const serveRpc = (duplex: Duplex) =>
+export const serveGroup = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>) => (duplex: Duplex) =>
   Effect.gen(function* () {
     const socket = acceptedSocket(duplex);
     const ended = yield* Deferred.make<void>();
@@ -54,10 +54,12 @@ export const serveRpc = (duplex: Duplex) =>
       address: NetAddress.unixPathAddress("ownmcp-engine"),
       run: (handle) => Effect.andThen(Effect.ensuring(Effect.orDie(handle(socket)), Deferred.succeed(ended, undefined)), Effect.never),
     });
-    const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(actions), (onRequest) => Effect.forkScoped(RpcServer.make(actions, { onRequest }))));
+    const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(group), (onRequest) => Effect.forkScoped(RpcServer.make(group, { onRequest }))));
     yield* Layer.build(serving.pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide([server, RpcSerialization.layerNdjson])));
     yield* Deferred.await(ended);
   }).pipe(Effect.scoped);
+
+export const RpcSurface = Context.Reference<(duplex: Duplex) => Effect.Effect<void, never, ActionServices>>("ownmcp/engine/RpcSurface", { defaultValue: () => serveGroup(actions) });
 
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 
@@ -71,8 +73,8 @@ export const connectRpc = (target: Endpoint) =>
     return yield* connect(yield* Socket.fromTransformStream(connection));
   });
 
-export const callerOver = (duplex: Duplex) =>
+export const callerOver = <Rpcs extends Declared>(duplex: Duplex, group: RpcGroup.RpcGroup<Rpcs>) =>
   Effect.flatMap(
     Socket.fromTransformStream(Effect.as(Effect.tryPromise({ try: () => duplex.write(preface("rpc")), catch: opened }), streamsOf(duplex))),
-    (socket) => connectCaller(socket),
+    (socket) => connectCaller(group)(socket),
   );
