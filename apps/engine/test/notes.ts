@@ -2,19 +2,27 @@ import { action, group } from "@ownmcp/actions/registry";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Schema } from "effect";
 
+const Note = {
+  text: Schema.String,
+  at: Schema.DateTimeUtcFromString,
+  pinned: Schema.optionalKey(Schema.Boolean),
+  details: Schema.optionalKey(Schema.NullOr(Schema.Struct({ source: Schema.String }))),
+  labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+};
+
 export const notesCount = action("notes count", {
   description: "Counts the notes, only the archived ones when asked.",
   effect: "read",
   payload: Schema.Struct({ archived: Schema.optionalKey(Schema.Boolean) }),
-  success: Schema.Struct({ count: Schema.NumberFromString, archived: Schema.Boolean }),
+  success: Schema.Struct({ count: Schema.NumberFromString, archived: Schema.optionalKey(Schema.Boolean) }),
   error: CatalogError,
 });
 
 export const notesAdd = action("notes add", {
-  description: "Adds a note for a time and returns its number.",
+  description: "Adds a note for a time and returns it with its number.",
   effect: "write",
-  payload: Schema.Struct({ text: Schema.String, at: Schema.DateTimeUtcFromString, pinned: Schema.optionalKey(Schema.Boolean) }),
-  success: Schema.Struct({ number: Schema.NumberFromString, at: Schema.DateTimeUtcFromString, pinned: Schema.Boolean }),
+  payload: Schema.Struct(Note),
+  success: Schema.Struct({ number: Schema.NumberFromString.check(Schema.isInt()), ...Note }),
   error: CatalogError,
 });
 

@@ -3,9 +3,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { DateTime, Effect, Schema } from "effect";
+import { DateTime, Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
-import { notes, notesAdd, notesCount } from "../test/notes.ts";
+import { notes } from "../test/notes.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { callerOver } from "./rpc.ts";
 import { dial, Transport } from "./transport.ts";
@@ -54,30 +54,65 @@ const engine = async () => {
   const child = Bun.spawn([process.execPath, fixture, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   children.push(child);
   const next = lines(child.stderr);
+  let seen = 0;
+  const handled = () => {
+    const all = fs.readFileSync(log, "utf8").split("\n").filter((entry) => entry !== "");
+    const fresh = all.slice(seen);
+    seen = all.length;
+    return fresh;
+  };
   for (let line = await within(next()); line !== undefined; line = await within(next())) {
     const where = /message="listening on (.+)"$/.exec(line)?.[1];
-    if (where !== undefined) return { env, target: endpointAt(where), dispatched: () => fs.readFileSync(log, "utf8").split("\n").filter((entry) => entry !== "") };
+    if (where !== undefined) return { env, target: endpointAt(where), handled };
   }
   throw new Error("The synthetic engine ended before it listened.");
 };
 
-const rpc = (target: Endpoint, name: string, input: unknown) =>
-  within(
+type Sent = { readonly tag: unknown; readonly payload: unknown };
+
+const rpc = async (target: Endpoint, name: string, input: unknown) => {
+  const requests: Sent[] = [];
+  const decoder = new TextDecoder();
+  const result = await within(
     Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
           const duplex = yield* Effect.acquireRelease(dial(target), (opened) => Effect.sync(opened.destroy));
-          const call = yield* callerOver(duplex, notes);
+          const counted = {
+            ...duplex,
+            write: (chunk: Uint8Array) => {
+              for (const line of decoder.decode(chunk).split("\n")) {
+                const frame: unknown = line.startsWith("{") ? JSON.parse(line) : undefined;
+                if (typeof frame === "object" && frame !== null && "_tag" in frame && frame._tag === "Request") requests.push({ tag: "tag" in frame ? frame.tag : undefined, payload: "payload" in frame ? frame.payload : undefined });
+              }
+              return duplex.write(chunk);
+            },
+          };
+          const call = yield* callerOver(counted, notes);
           return yield* Effect.result(call(name, input));
         }),
       ).pipe(Effect.provide(Transport.layer)),
     ),
   );
+  return { result: result._tag === "Success" ? { value: result.success } : { failure: result.failure }, requests };
+};
+
+const refusedOver = async (target: Endpoint, name: string, input: unknown) => {
+  const { result, requests } = await rpc(target, name, input);
+  return { failure: "failure" in result ? result.failure._tag : undefined, requests };
+};
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
   const child = Bun.spawn([process.execPath, fixture, "cli", ...args], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
+};
+
+const help = async (env: Environment, verb: string) => {
+  const child = Bun.spawn([process.execPath, fixture, "cli", "notes", verb, "--help"], { env, stdout: "pipe", stderr: "pipe" });
+  const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
+  const flags = stdout.slice(stdout.indexOf("FLAGS"), stdout.indexOf("GLOBAL FLAGS")).match(/--[a-z]+/gu);
+  return { exitCode, flags };
 };
 
 const mcp = async (env: Environment) => {
@@ -88,125 +123,170 @@ const mcp = async (env: Environment) => {
   return client;
 };
 
-const errorClass = (result: { readonly _meta?: unknown }) => (result._meta as { readonly "ownmcp/error"?: { readonly class?: string } } | undefined)?.["ownmcp/error"]?.class;
+type ToolResult = { readonly structuredContent?: unknown; readonly content?: unknown; readonly isError?: unknown; readonly _meta?: unknown };
+
+const succeeded = (result: ToolResult) => {
+  const [first] = Array.isArray(result.content) ? result.content : [];
+  const text: unknown = typeof first === "object" && first !== null && "text" in first ? first.text : undefined;
+  return { structured: result.structuredContent, text: typeof text === "string" ? JSON.parse(text) : text };
+};
+
+const failed = (result: ToolResult) => ({ isError: result.isError, error: (result._meta as { readonly "ownmcp/error"?: unknown } | undefined)?.["ownmcp/error"] });
 
 const at = "2026-12-05T10:00:00.000Z";
 
-const encodeAdded = Schema.encodeUnknownSync(Schema.toCodecJson(notesAdd.successSchema));
+const reads = { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true };
 
-const encodeCounted = Schema.encodeUnknownSync(Schema.toCodecJson(notesCount.successSchema));
+const writes = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
+const note = {
+  text: { type: "string" },
+  at: { type: "string" },
+  pinned: { type: "boolean" },
+  details: { anyOf: [{ type: "object", properties: { source: { type: "string" } }, required: ["source"], additionalProperties: false }, { type: "null" }] },
+  labels: { type: "object", additionalProperties: { type: "string" } },
+};
 
 describe("one declared read and write on every face", () => {
-  test("the RPC client, the command line and the MCP tool name the same actions with their own schema and effect class", async () => {
-    const { env } = await engine();
-    const help = await Promise.all(["count", "add"].map(async (verb) => {
-      const child = Bun.spawn([process.execPath, fixture, "cli", "notes", verb, "--help"], { env, stdout: "pipe", stderr: "pipe" });
-      return (await within(Promise.all([new Response(child.stdout).text(), child.exited])))[0];
-    }));
+  test("each face shows the actions with their own names, flags, schemas, descriptions and effect classes", async () => {
+    const { env, target, handled } = await engine();
+    const viaRpc = await rpc(target, "notes count", {});
+    const viaCli = [await help(env, "count"), await help(env, "add")];
     const { tools } = await within((await mcp(env)).listTools());
-    expect({
-      viaRpc: [...notes.requests.keys()],
-      viaCli: help.map((text) => ["--archived", "--text", "--at", "--pinned"].filter((flag) => text.includes(flag))),
-      viaMcp: tools.map((tool) => ({ name: tool.name, annotations: tool.annotations, required: tool.inputSchema.required, properties: Object.keys(tool.inputSchema.properties ?? {}), output: Object.keys(tool.outputSchema?.properties ?? {}) })),
-    }).toEqual({
-      viaRpc: ["notes count", "notes add"],
-      viaCli: [["--archived"], ["--text", "--at", "--pinned"]],
+    expect({ viaRpc: viaRpc.requests, viaCli, viaMcp: tools, handled: handled() }).toEqual({
+      viaRpc: [{ tag: "notes count", payload: {} }],
+      viaCli: [
+        { exitCode: 0, flags: ["--json", "--input", "--archived"] },
+        { exitCode: 0, flags: ["--json", "--input", "--text", "--at", "--pinned"] },
+      ],
       viaMcp: [
-        { name: "ownmcp_notes_count", annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: true }, required: undefined, properties: ["archived"], output: ["count", "archived"] },
-        { name: "ownmcp_notes_add", annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }, required: ["text", "at"], properties: ["text", "at", "pinned"], output: ["number", "at", "pinned"] },
+        {
+          name: "ownmcp_notes_count",
+          description: "Counts the notes, only the archived ones when asked.",
+          inputSchema: { type: "object", properties: { archived: { type: "boolean" } }, additionalProperties: false },
+          outputSchema: { type: "object", properties: { count: { type: "string" }, archived: { type: "boolean" } }, required: ["count"], additionalProperties: false },
+          annotations: reads,
+        },
+        {
+          name: "ownmcp_notes_add",
+          description: "Adds a note for a time and returns it with its number.",
+          inputSchema: { type: "object", properties: note, required: ["text", "at"], additionalProperties: false },
+          outputSchema: { type: "object", properties: { number: { type: "string" }, ...note }, required: ["number", "text", "at"], additionalProperties: false },
+          annotations: writes,
+        },
       ],
+      handled: ["notes count {}"],
     });
   });
 
-  test("the read returns the same encoded value on every face, with its optional flag given or left out, and one dispatch per call", async () => {
-    const { env, target, dispatched } = await engine();
-    const viaRpc = await rpc(target, "notes count", { archived: true });
-    const viaCli = [await cli(env, ["notes", "count", "--archived", "true", "--json"]), await cli(env, ["notes", "count", "--json"])];
-    const viaMcp = await within((await mcp(env)).callTool({ name: "ownmcp_notes_count", arguments: { archived: true } }));
-    expect({
-      viaRpc: viaRpc._tag === "Success" ? encodeCounted(viaRpc.success) : viaRpc,
-      viaCli,
-      viaMcp: viaMcp.structuredContent,
-      dispatched: dispatched(),
-    }).toEqual({
-      viaRpc: { count: "1", archived: true },
-      viaCli: [
-        { exitCode: 0, output: { count: "1", archived: true } },
-        { exitCode: 0, output: { count: "3", archived: false } },
-      ],
-      viaMcp: { count: "1", archived: true },
-      dispatched: ["dispatch notes count", "dispatch notes count", "dispatch notes count", "dispatch notes count"],
-    });
-  });
-
-  test("the write takes its input through the RPC client, flags, a file, standard input and the MCP tool, and each call writes once", async () => {
-    const { env, target, dispatched } = await engine();
-    const file = path.join(scratch("three-faces"), "input.json");
-    fs.writeFileSync(file, JSON.stringify({ text: "c", at }));
-    const viaRpc = await rpc(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), pinned: true });
-    const viaCli = [
-      await cli(env, ["notes", "add", "--text", "b", "--at", at, "--json"]),
-      await cli(env, ["notes", "add", "--input", file, "--json"]),
-      await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "d", at, pinned: true })),
-    ];
-    const viaMcp = await within((await mcp(env)).callTool({ name: "ownmcp_notes_add", arguments: { text: "e", at } }));
-    expect({
-      viaRpc: viaRpc._tag === "Success" ? encodeAdded(viaRpc.success) : viaRpc,
-      viaCli,
-      viaMcp: viaMcp.structuredContent,
-      dispatched: dispatched().filter((line) => line === "write notes add").length,
-    }).toEqual({
-      viaRpc: { number: "1", at, pinned: true },
-      viaCli: [
-        { exitCode: 0, output: { number: "2", at, pinned: false } },
-        { exitCode: 0, output: { number: "3", at, pinned: false } },
-        { exitCode: 0, output: { number: "4", at, pinned: true } },
-      ],
-      viaMcp: { number: "5", at, pinned: false },
-      dispatched: 5,
-    });
-  });
-
-  test("an input outside the schema returns InputInvalid on every face and reaches no handler", async () => {
-    const { env, target, dispatched } = await engine();
-    const viaRpc = await rpc(target, "notes add", { text: "a", at: "tomorrow" });
-    const viaCli = [await cli(env, ["notes", "add", "--text", "a", "--at", "tomorrow", "--json"]), await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "a", at, extra: 1 }))];
+  test("the read keeps an optional flag absent or present on every face, with one dispatch per call", async () => {
+    const { env, target, handled } = await engine();
     const client = await mcp(env);
-    const viaMcp = [
-      await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "a", at: "tomorrow" } })),
-      await within(client.callTool({ name: "ownmcp_notes_count", arguments: { archived: "yes" } })),
+    const calls = [
+      ["rpc, omitted", await rpc(target, "notes count", {}), handled()],
+      ["rpc, given", await rpc(target, "notes count", { archived: true }), handled()],
+      ["cli, omitted", await cli(env, ["notes", "count", "--json"]), handled()],
+      ["cli, given", await cli(env, ["notes", "count", "--archived", "false", "--json"]), handled()],
+      ["mcp, omitted", succeeded(await within(client.callTool({ name: "ownmcp_notes_count", arguments: {} }))), handled()],
+      ["mcp, given", succeeded(await within(client.callTool({ name: "ownmcp_notes_count", arguments: { archived: true } }))), handled()],
     ];
-    expect({
-      viaRpc: viaRpc._tag === "Failure" ? viaRpc.failure._tag : viaRpc,
-      viaCli: viaCli.map(({ exitCode, output }) => [exitCode, output.error._tag]),
-      viaMcp: viaMcp.map(errorClass),
-      dispatched: dispatched(),
-    }).toEqual({
-      viaRpc: "InputInvalid",
-      viaCli: [
-        [1, "InputInvalid"],
-        [1, "InputInvalid"],
+    expect(calls).toEqual([
+      ["rpc, omitted", { result: { value: { count: 3 } }, requests: [{ tag: "notes count", payload: {} }] }, ["notes count {}"]],
+      ["rpc, given", { result: { value: { count: 1, archived: true } }, requests: [{ tag: "notes count", payload: { archived: true } }] }, ['notes count {"archived":true}']],
+      ["cli, omitted", { exitCode: 0, output: { count: "3" } }, ["notes count {}"]],
+      ["cli, given", { exitCode: 0, output: { count: "3", archived: false } }, ['notes count {"archived":false}']],
+      ["mcp, omitted", { structured: { count: "3" }, text: { count: "3" } }, ["notes count {}"]],
+      ["mcp, given", { structured: { count: "1", archived: true }, text: { count: "1", archived: true } }, ['notes count {"archived":true}']],
+    ]);
+  });
+
+  test("the write takes the same input through the RPC client, flags, a file, standard input and the MCP tool, and writes once per call", async () => {
+    const { env, target, handled } = await engine();
+    const client = await mcp(env);
+    const file = path.join(scratch("three-faces"), "input.json");
+    fs.writeFileSync(file, JSON.stringify({ text: "c", at, details: { source: "file" } }));
+    const viaRpc = await rpc(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } });
+    const calls = [
+      ["rpc", viaRpc.result, viaRpc.requests, handled()],
+      ["cli flags", await cli(env, ["notes", "add", "--text", "b", "--at", at, "--json"]), [], handled()],
+      ["cli file", await cli(env, ["notes", "add", "--input", file, "--json"]), [], handled()],
+      ["cli stdin", await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "", at, details: null, labels: { any: "y" } })), [], handled()],
+      ["mcp", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "e", at, details: null, labels: { team: "z" } } }))), [], handled()],
+    ];
+    expect(calls).toEqual([
+      [
+        "rpc",
+        { value: { number: 1, text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } } },
+        [{ tag: "notes add", payload: { text: "a", at, pinned: true, details: null, labels: { team: "x", "007": "" } } }],
+        [`notes add {"text":"a","at":"${at}","pinned":true,"details":null,"labels":{"team":"x","007":""}}`, "write a"],
       ],
-      viaMcp: ["InputInvalid", "InputInvalid"],
-      dispatched: [],
-    });
+      ["cli flags", { exitCode: 0, output: { number: "2", text: "b", at } }, [], [`notes add {"text":"b","at":"${at}"}`, "write b"]],
+      ["cli file", { exitCode: 0, output: { number: "3", text: "c", at, details: { source: "file" } } }, [], [`notes add {"text":"c","at":"${at}","details":{"source":"file"}}`, "write c"]],
+      ["cli stdin", { exitCode: 0, output: { number: "4", text: "", at, details: null, labels: { any: "y" } } }, [], [`notes add {"text":"","at":"${at}","details":null,"labels":{"any":"y"}}`, "write "]],
+      [
+        "mcp",
+        { structured: { number: "5", text: "e", at, details: null, labels: { team: "z" } }, text: { number: "5", text: "e", at, details: null, labels: { team: "z" } } },
+        [],
+        [`notes add {"text":"e","at":"${at}","details":null,"labels":{"team":"z"}}`, "write e"],
+      ],
+    ]);
+  });
+
+  test("an input outside the schema, a write through the read tool included, returns InputInvalid, sends no RPC request and reaches no handler", async () => {
+    const { env, target, handled } = await engine();
+    const client = await mcp(env);
+    const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
+    const calls = [
+      ["rpc, a date outside the schema", await refusedOver(target, "notes add", { text: "a", at: "tomorrow" }), handled()],
+      ["rpc, an extra key", await refusedOver(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), extra: 1 }), handled()],
+      ["rpc, a write through the read", await refusedOver(target, "notes count", { text: "a", at: DateTime.makeUnsafe(at) }), handled()],
+      ["cli, a date outside the schema", await cli(env, ["notes", "add", "--text", "a", "--at", "tomorrow", "--json"]), handled()],
+      ["cli, a nested extra", await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "a", at, details: { source: "x", extra: 1 } })), handled()],
+      ["mcp, a date outside the schema", failed(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "a", at: "tomorrow" } }))), handled()],
+      ["mcp, a nested extra", failed(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "a", at, details: { source: "x", extra: 1 } } }))), handled()],
+      ["mcp, a write through the read", failed(await within(client.callTool({ name: "ownmcp_notes_count", arguments: { text: "a", at } }))), handled()],
+    ];
+    expect(calls).toEqual([
+      ["rpc, a date outside the schema", { failure: "InputInvalid", requests: [] }, []],
+      ["rpc, an extra key", { failure: "InputInvalid", requests: [] }, []],
+      ["rpc, a write through the read", { failure: "InputInvalid", requests: [] }, []],
+      ["cli, a date outside the schema", { exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", code: "input_invalid" }) } }, []],
+      ["cli, a nested extra", { exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", code: "input_invalid" }) } }, []],
+      ["mcp, a date outside the schema", { isError: true, error: invalid }, []],
+      ["mcp, a nested extra", { isError: true, error: invalid }, []],
+      ["mcp, a write through the read", { isError: true, error: invalid }, []],
+    ]);
   });
 
   test("a refused write returns the same catalog failure on every face and writes nothing", async () => {
-    const { env, target, dispatched } = await engine();
-    const viaRpc = await rpc(target, "notes add", { text: "refused", at: DateTime.makeUnsafe(at) });
-    const viaCli = await cli(env, ["notes", "add", "--text", "refused", "--at", at, "--json"]);
-    const viaMcp = await within((await mcp(env)).callTool({ name: "ownmcp_notes_add", arguments: { text: "refused", at } }));
-    expect({
-      viaRpc: viaRpc._tag === "Failure" ? viaRpc.failure : viaRpc,
-      viaCli,
-      viaMcp: [viaMcp.isError, errorClass(viaMcp)],
-      dispatched: dispatched(),
-    }).toEqual({
-      viaRpc: { _tag: "SettingRefused", setting: "autostart" },
-      viaCli: { exitCode: 1, output: { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } } },
-      viaMcp: [true, "SettingRefused"],
-      dispatched: ["dispatch notes add", "dispatch notes add", "dispatch notes add"],
-    });
+    const { env, target, handled } = await engine();
+    const client = await mcp(env);
+    const refusal = `notes add {"text":"refused","at":"${at}"}`;
+    const calls = [
+      ["rpc", (await rpc(target, "notes add", { text: "refused", at: DateTime.makeUnsafe(at) })).result, handled()],
+      ["cli", await cli(env, ["notes", "add", "--text", "refused", "--at", at, "--json"]), handled()],
+      ["mcp", failed(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "refused", at } }))), handled()],
+    ];
+    expect(calls).toEqual([
+      ["rpc", { failure: { _tag: "SettingRefused", setting: "autostart" } }, [refusal]],
+      ["cli", { exitCode: 1, output: { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } } }, [refusal]],
+      ["mcp", { isError: true, error: { class: "SettingRefused", code: "setting_refused", nextAction: { kind: "ask_the_user" } } }, [refusal]],
+    ]);
+  });
+
+  test("a write whose success is outside its schema fails on every face after one write and is not sent again", async () => {
+    const { env, target, handled } = await engine();
+    const client = await mcp(env);
+    const broken = [`notes add {"text":"broken","at":"${at}"}`, "write broken"];
+    const calls = [
+      ["rpc", (await rpc(target, "notes add", { text: "broken", at: DateTime.makeUnsafe(at) })).result, handled()],
+      ["cli", await cli(env, ["notes", "add", "--text", "broken", "--at", at, "--json"]), handled()],
+      ["mcp", await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "broken", at } }).then(() => "a result", (error: unknown) => String(error))), handled()],
+    ];
+    expect(calls).toEqual([
+      ["rpc", { failure: { _tag: "OutcomeUnknown" } }, broken],
+      ["cli", { exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } }, broken],
+      ["mcp", "ProtocolError: Internal error", broken],
+    ]);
   });
 });
