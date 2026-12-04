@@ -1,5 +1,7 @@
+use ownmcp_control::generated::{AutostartSetCause, AutostartSetResult, AutostartShowCause, AutostartShowResult};
 use ownmcp_control::{Autostart, answer};
 use serde::Deserialize;
+use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
 
@@ -61,9 +63,22 @@ struct Emitted {
 }
 
 #[derive(Deserialize)]
+struct Malformed {
+    result: Vec<Value>,
+    cause: Vec<Value>,
+}
+
+#[derive(Deserialize)]
+struct Accepted {
+    cause: Vec<Value>,
+}
+
+#[derive(Deserialize)]
 struct Cases {
     admission: Vec<Admission>,
     replies: Vec<Emitted>,
+    malformed: Malformed,
+    accepted: Accepted,
 }
 
 fn cases() -> Cases {
@@ -134,6 +149,7 @@ fn repeated_omitted_and_positional_parameters_get_invalid_params_before_any_disp
         r#"{"jsonrpc":"2.0","method":"autostart.set","params":[true],"id":3}"#,
         r#"{"jsonrpc":"2.0","method":"autostart.show","id":3}"#,
         r#"{"jsonrpc":"2.0","method":"autostart.show","params":[],"id":3}"#,
+        r#"{"jsonrpc":"2.0","method":"autostart.set","params":{"enabled":1e400},"id":3}"#,
     ] {
         assert_eq!(reply(input, &entry), refusal(json!(3), -32602), "{input}");
     }
@@ -161,6 +177,11 @@ fn a_frame_outside_the_envelope_gets_invalid_request_and_no_dispatch() {
         (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":1.5}"#, Value::Null),
         (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":{"n":1}}"#, Value::Null),
         (r#"{"jsonrpc":"1.0","method":"autostart.show","params":{}}"#, Value::Null),
+        (
+            r#"{"jsonrpc":"2.0","method":"autostart.show","method":"autostart.set","params":{},"id":4}"#,
+            json!(4),
+        ),
+        (r#"{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":4,"id":5}"#, Value::Null),
         (r#"[{"jsonrpc":"2.0","method":"autostart.show","params":{},"id":4}]"#, Value::Null),
         ("4", Value::Null),
     ] {
@@ -210,4 +231,30 @@ fn a_write_applies_once_and_returns_the_setting_that_holds() {
     let answered = reply(&request("autostart.set", &json!({ "enabled": true }), json!(1)), &entry);
     assert_eq!(answered, json!({ "jsonrpc": "2.0", "id": 1, "result": { "enabled": true } }));
     assert_eq!(*entry.writes.borrow(), vec![true]);
+}
+
+fn differs<T: DeserializeOwned>(root: &str, values: &[Value], draft_7: bool) -> Vec<String> {
+    values
+        .iter()
+        .filter(|value| serde_json::from_value::<T>((*value).clone()).is_ok() != draft_7)
+        .map(|value| format!("{root} {value}: Draft 7 {}", if draft_7 { "admits" } else { "refuses" }))
+        .collect()
+}
+
+#[test]
+fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_roots() {
+    let Cases { malformed, accepted, .. } = cases();
+    let differences = [
+        differs::<AutostartShowResult>("AutostartShowResult", &malformed.result, false),
+        differs::<AutostartSetResult>("AutostartSetResult", &malformed.result, false),
+        differs::<AutostartShowCause>("AutostartShowCause", &malformed.cause, false),
+        differs::<AutostartSetCause>("AutostartSetCause", &malformed.cause, false),
+        differs::<AutostartShowCause>("AutostartShowCause", &accepted.cause, true),
+        differs::<AutostartSetCause>("AutostartSetCause", &accepted.cause, true),
+    ]
+    .concat();
+    for difference in &differences {
+        eprintln!("diagnostic: {difference}");
+    }
+    eprintln!("diagnostic: {} raw decode differences", differences.len());
 }

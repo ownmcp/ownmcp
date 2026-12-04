@@ -1,4 +1,10 @@
-use ownmcp_control_generate::{DOCUMENT, generate};
+use ownmcp_control_generate::{DOCUMENT, FIXTURE, generate};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+#[rustfmt::skip]
+#[path = "fixture/sample.rs"]
+mod sample;
 
 #[test]
 fn the_checked_in_module_equals_the_output_of_the_generator() {
@@ -37,7 +43,62 @@ fn two_names_that_are_one_rust_identifier_fail_the_generation() {
 }
 
 #[test]
-fn the_same_roots_without_a_fault_generate() {
-    let document = format!(r##"{{"definitions":{{"Autostart":{OBJECT},"AutostartSetParams":{{"$ref":"#/definitions/Autostart"}}}}}}"##);
-    assert!(generate(&document).is_ok());
+fn the_checked_in_fixture_module_equals_the_output_of_the_generator() {
+    let committed = include_str!("fixture/sample.rs").replace("\r\n", "\n");
+    assert!(
+        committed == generate(FIXTURE).expect("the generator reads the fixture document"),
+        "crates/control-generate/tests/fixture/sample.rs differs from the generator. Run cargo run -p ownmcp-control-generate in apps/desktop."
+    );
+}
+
+fn decodes<T: DeserializeOwned>(value: Value) -> bool {
+    serde_json::from_value::<T>(value).is_ok()
+}
+
+#[test]
+fn a_required_nullable_member_takes_null_and_refuses_omission() {
+    let decoded: sample::SampleNullableParams = serde_json::from_value(json!({ "value": null })).expect("null decodes");
+    assert_eq!(decoded.value, None);
+    assert!(!decodes::<sample::SampleNullableParams>(json!({})));
+}
+
+#[test]
+fn an_optional_member_takes_omission_and_a_string() {
+    let omitted: sample::SampleOptionalParams = serde_json::from_value(json!({})).expect("omission decodes");
+    let given: sample::SampleOptionalParams = serde_json::from_value(json!({ "value": "a" })).expect("a string decodes");
+    assert_eq!((omitted.value, given.value.as_deref()), (None, Some("a")));
+    assert!(!decodes::<sample::SampleOptionalParams>(json!({ "value": 1 })));
+    if decodes::<sample::SampleOptionalParams>(json!({ "value": null })) {
+        eprintln!("diagnostic: the generated SampleOptionalParams takes an explicit null that its Draft 7 root refuses");
+    }
+}
+
+#[test]
+fn a_closed_tuple_takes_exactly_its_two_items() {
+    let decoded: sample::SamplePairParams = serde_json::from_value(json!({ "pair": [true, "a"] })).expect("the pair decodes");
+    assert_eq!(decoded.pair, (true, "a".to_owned()));
+    for pair in [json!([true]), json!([true, "a", 1]), json!(["a", true])] {
+        assert!(!decodes::<sample::SamplePairParams>(json!({ "pair": pair })), "{pair}");
+    }
+}
+
+#[test]
+fn a_shared_definition_becomes_one_newtype_for_both_references() {
+    let decoded: sample::SampleSharedParams = serde_json::from_value(json!({ "first": true, "second": false })).expect("both references decode");
+    let both: [sample::Shared; 2] = [decoded.first, decoded.second];
+    assert_eq!(both.map(|shared| *shared), [true, false]);
+    assert!(!decodes::<sample::SampleSharedParams>(json!({ "first": true, "second": false, "third": true })));
+}
+
+#[test]
+fn a_typed_refusal_keeps_its_tags_and_reason() {
+    let decoded: sample::SampleSharedCause =
+        serde_json::from_value(json!([{ "_tag": "Fail", "error": { "_tag": "SettingRefused", "reason": "locked" } }])).expect("the refusal decodes");
+    let [sample::SampleSharedCauseItem::Fail(sample::SampleSharedCauseItemFail::SettingRefused(reason))] = decoded.as_slice() else {
+        panic!("the cause holds one refusal");
+    };
+    assert_eq!(reason, "locked");
+    assert!(!decodes::<sample::SampleSharedCause>(
+        json!([{ "_tag": "Fail", "error": { "_tag": "Oops", "reason": "locked" } }])
+    ));
 }

@@ -9,6 +9,8 @@ use typify::{TypeSpace, TypeSpaceSettings};
 
 pub const DOCUMENT: &str = include_str!("../../../../../packages/actions/control.schema.json");
 pub const MODULE: &str = "crates/control/src/generated.rs";
+pub const FIXTURE: &str = include_str!("../tests/fixture/sample.schema.json");
+pub const FIXTURE_MODULE: &str = "crates/control-generate/tests/fixture/sample.rs";
 
 struct Definitions(Vec<(String, Value)>);
 

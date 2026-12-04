@@ -10,6 +10,8 @@ const Cases = Schema.Struct({
   replies: Schema.Array(
     Schema.Struct({ method: Schema.String, params: Schema.Json, shell: Schema.Json, result: Schema.optionalKey(Schema.Json), cause: Schema.optionalKey(Schema.Json) }),
   ),
+  malformed: Schema.Struct({ result: Schema.Array(Schema.Json), cause: Schema.Array(Schema.Json), unmarked: Schema.Array(Schema.Json) }),
+  accepted: Schema.Struct({ cause: Schema.Array(Schema.Json) }),
 });
 
 const cases = Schema.decodeUnknownSync(Cases)(await Bun.file(new URL("./control.cases.json", import.meta.url)).json());
@@ -61,12 +63,18 @@ describe("the control document of the shell", () => {
     expect(verdicts).toEqual(cases.replies.map(() => ({ root: true, decoded: true })));
   });
 
-  test("the root and the engine refuse a result with a wrong type, an extra member or no member, and a cause with a foreign error", () => {
-    const replies = [{ result: { enabled: "yes" } }, { result: { enabled: true, extra: 1 } }, { result: {} }, { cause: [{ _tag: "Fail", error: { _tag: "Oops" } }] }, { cause: [{ _tag: "Fail", error: { _tag: "SettingRefused", reason: "no", code: 1 } }] }];
-    const names = rootNames("autostart.set");
-    expect(replies.map((reply) => ({ root: "cause" in reply ? validate(names.cause)(reply.cause) : validate(names.result)(reply.result), decoded: decodesAsExit("autostart.set", reply) }))).toEqual(
-      replies.map(() => ({ root: false, decoded: false })),
-    );
+  test("the root and the engine refuse every malformed result and cause of either method", () => {
+    const replies = [...cases.malformed.result.map((result) => ({ result })), ...cases.malformed.cause.map((cause) => ({ cause }))];
+    const verdicts = [...control.requests.keys()].flatMap((method) => {
+      const names = rootNames(method);
+      return replies.map((reply) => ({ method, reply, root: "cause" in reply ? validate(names.cause)(reply.cause) : validate(names.result)(reply.result), decoded: decodesAsExit(method, reply) }));
+    });
+    expect(verdicts.filter(({ root, decoded }) => root || decoded)).toEqual([]);
+  });
+
+  test("the root and the engine hold the causes the shell never emits but the schema permits", () => {
+    const verdicts = [...control.requests.keys()].flatMap((method) => cases.accepted.cause.map((cause) => ({ method, cause, root: validate(rootNames(method).cause)(cause), decoded: decodesAsExit(method, { cause }) })));
+    expect(verdicts.filter(({ root, decoded }) => !root || !decoded)).toEqual([]);
   });
 });
 

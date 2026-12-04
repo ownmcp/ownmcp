@@ -2,20 +2,65 @@ use crate::generated::{
     AutostartSetCause, AutostartSetCauseItem, AutostartSetCauseItemError, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowCauseItem,
     AutostartShowCauseItemError, AutostartShowParams, AutostartShowResult,
 };
-use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::de::{DeserializeOwned, MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
+use serde_json::Value;
 use serde_json::value::RawValue;
-use serde_json::{Map, Value};
+use std::fmt;
 
 pub trait Autostart {
     fn enabled(&self) -> Result<bool, String>;
     fn set(&self, enabled: bool) -> Result<(), String>;
 }
 
-#[derive(Deserialize)]
-struct Params<'a> {
-    #[serde(borrow, default)]
-    params: Option<&'a RawValue>,
+struct Members<'a>(Vec<(String, &'a RawValue)>);
+
+impl<'de: 'a, 'a> Deserialize<'de> for Members<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Ordered<'a>(std::marker::PhantomData<&'a ()>);
+
+        impl<'de: 'a, 'a> Visitor<'de> for Ordered<'a> {
+            type Value = Members<'a>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<M: MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry::<String, &'de RawValue>()? {
+                    members.push(member);
+                }
+                Ok(Members(members))
+            }
+        }
+
+        deserializer.deserialize_map(Ordered(std::marker::PhantomData))
+    }
+}
+
+enum Member<'a> {
+    Absent,
+    Once(&'a RawValue),
+    Repeated,
+}
+
+impl<'a> Members<'a> {
+    fn get(&self, name: &str) -> Member<'a> {
+        let mut found = self.0.iter().filter(|(key, _)| key == name).map(|(_, value)| *value);
+        match (found.next(), found.next()) {
+            (None, _) => Member::Absent,
+            (Some(value), None) => Member::Once(value),
+            (Some(_), Some(_)) => Member::Repeated,
+        }
+    }
+
+    fn value(&self, name: &str) -> Option<Value> {
+        match self.get(name) {
+            Member::Once(raw) => serde_json::from_str(raw.get()).ok(),
+            Member::Absent | Member::Repeated => None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -136,29 +181,32 @@ enum Id {
     Invalid,
 }
 
-fn id_of(frame: &Map<String, Value>) -> Id {
-    match frame.get("id") {
-        None => Id::Absent,
-        Some(id @ Value::String(_)) => Id::Valid(id.clone()),
-        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => Id::Valid(Value::Number(number.clone())),
-        Some(_) => Id::Invalid,
+fn id_of(frame: &Members) -> Id {
+    match (frame.get("id"), frame.value("id")) {
+        (Member::Absent, _) => Id::Absent,
+        (Member::Once(_), Some(id @ Value::String(_))) => Id::Valid(id),
+        (Member::Once(_), Some(Value::Number(number))) if number.is_i64() || number.is_u64() => Id::Valid(Value::Number(number)),
+        _ => Id::Invalid,
     }
 }
 
-fn in_profile(frame: &Map<String, Value>) -> Option<&str> {
-    let version = frame.get("jsonrpc").and_then(Value::as_str) == Some("2.0");
-    let members = frame.keys().all(|key| MEMBERS.contains(&key.as_str()));
-    frame.get("method").and_then(Value::as_str).filter(|_| version && members)
+fn in_profile(frame: &Members) -> Option<String> {
+    let version = frame.value("jsonrpc") == Some(Value::from("2.0"));
+    let members = frame.0.iter().all(|(key, _)| MEMBERS.contains(&key.as_str()));
+    match frame.value("method") {
+        Some(Value::String(method)) if version && members => Some(method),
+        _ => None,
+    }
 }
 
 pub fn answer(input: &str, autostart: &dyn Autostart) -> Option<String> {
-    let Ok(value) = serde_json::from_str::<Value>(input) else {
+    let Ok(raw) = serde_json::from_str::<&RawValue>(input) else {
         return refuse(&Value::Null, Failure::Parse);
     };
-    let Value::Object(frame) = &value else {
+    let Ok(frame) = serde_json::from_str::<Members>(raw.get()) else {
         return refuse(&Value::Null, Failure::InvalidRequest);
     };
-    let (id, method) = match (id_of(frame), in_profile(frame)) {
+    let (id, method) = match (id_of(&frame), in_profile(&frame)) {
         (Id::Invalid, _) | (Id::Absent, None) => return refuse(&Value::Null, Failure::InvalidRequest),
         (Id::Valid(id), None) => return refuse(&id, Failure::InvalidRequest),
         (Id::Absent, Some(method)) => {
@@ -173,10 +221,12 @@ pub fn answer(input: &str, autostart: &dyn Autostart) -> Option<String> {
         }
         (Id::Valid(id), Some(method)) => (id, method),
     };
-    let Ok(Params { params }) = serde_json::from_str::<Params>(input) else {
-        return refuse(&id, Failure::InvalidParams);
+    let params = match frame.get("params") {
+        Member::Absent => None,
+        Member::Once(params) => Some(params),
+        Member::Repeated => return refuse(&id, Failure::InvalidParams),
     };
-    match call(method, params, autostart) {
+    match call(&method, params, autostart) {
         Ok(result) => reply(&id, Reply::Result(result)),
         Err(failure) => refuse(&id, failure),
     }
