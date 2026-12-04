@@ -111,7 +111,7 @@ const cli = async (env: Environment, args: readonly string[], stdin?: string) =>
 const help = async (env: Environment, verb: string) => {
   const child = Bun.spawn([process.execPath, fixture, "cli", "notes", verb, "--help"], { env, stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
-  const flags = stdout.slice(stdout.indexOf("FLAGS"), stdout.indexOf("GLOBAL FLAGS")).match(/--[a-z]+/gu);
+  const flags = stdout.slice(stdout.indexOf("FLAGS"), stdout.indexOf("GLOBAL FLAGS")).match(/--[a-z0-9-]+/gu);
   return { exitCode, flags };
 };
 
@@ -205,30 +205,37 @@ describe("one declared read and write on every face", () => {
     const client = await mcp(env);
     const file = path.join(scratch("three-faces"), "input.json");
     fs.writeFileSync(file, JSON.stringify({ text: "c", at, details: { source: "file" } }));
-    const viaRpc = await rpc(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } });
     const calls = [
-      ["rpc", viaRpc.result, viaRpc.requests, handled()],
-      ["cli flags", await cli(env, ["notes", "add", "--text", "b", "--at", at, "--json"]), [], handled()],
-      ["cli file", await cli(env, ["notes", "add", "--input", file, "--json"]), [], handled()],
-      ["cli stdin", await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "", at, details: null, labels: { any: "y" } })), [], handled()],
-      ["mcp", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "e", at, details: null, labels: { team: "z" } } }))), [], handled()],
+      ["rpc, null", await rpc(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } }), handled()],
+      ["rpc, omitted", await rpc(target, "notes add", { text: "007", at: DateTime.makeUnsafe(at) }), handled()],
+      ["cli flags", await cli(env, ["notes", "add", "--text", "b", "--at", at, "--pinned", "false", "--json"]), handled()],
+      ["cli file", await cli(env, ["notes", "add", "--input", file, "--json"]), handled()],
+      ["cli stdin, null", await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "", at, details: null, labels: { any: "y" } })), handled()],
+      ["cli stdin, omitted", await cli(env, ["notes", "add", "--input", "-", "--json"], JSON.stringify({ text: "007", at })), handled()],
+      ["mcp, null", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "e", at, details: null, labels: { team: "z" } } }))), handled()],
+      ["mcp, omitted", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "007", at } }))), handled()],
     ];
+    const omitted = (number: string) => ({ number, text: "007", at });
     expect(calls).toEqual([
       [
-        "rpc",
-        { value: { number: 1, text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } } },
-        [{ tag: "notes add", payload: { text: "a", at, pinned: true, details: null, labels: { team: "x", "007": "" } } }],
+        "rpc, null",
+        {
+          result: { value: { number: 1, text: "a", at: DateTime.makeUnsafe(at), pinned: true, details: null, labels: { team: "x", "007": "" } } },
+          requests: [{ tag: "notes add", payload: { text: "a", at, pinned: true, details: null, labels: { team: "x", "007": "" } } }],
+        },
         [`notes add {"text":"a","at":"${at}","pinned":true,"details":null,"labels":{"team":"x","007":""}}`, "write a"],
       ],
-      ["cli flags", { exitCode: 0, output: { number: "2", text: "b", at } }, [], [`notes add {"text":"b","at":"${at}"}`, "write b"]],
-      ["cli file", { exitCode: 0, output: { number: "3", text: "c", at, details: { source: "file" } } }, [], [`notes add {"text":"c","at":"${at}","details":{"source":"file"}}`, "write c"]],
-      ["cli stdin", { exitCode: 0, output: { number: "4", text: "", at, details: null, labels: { any: "y" } } }, [], [`notes add {"text":"","at":"${at}","details":null,"labels":{"any":"y"}}`, "write "]],
+      ["rpc, omitted", { result: { value: { number: 2, text: "007", at: DateTime.makeUnsafe(at) } }, requests: [{ tag: "notes add", payload: { text: "007", at } }] }, [`notes add {"text":"007","at":"${at}"}`, "write 007"]],
+      ["cli flags", { exitCode: 0, output: { number: "3", text: "b", at, pinned: false } }, [`notes add {"text":"b","at":"${at}","pinned":false}`, "write b"]],
+      ["cli file", { exitCode: 0, output: { number: "4", text: "c", at, details: { source: "file" } } }, [`notes add {"text":"c","at":"${at}","details":{"source":"file"}}`, "write c"]],
+      ["cli stdin, null", { exitCode: 0, output: { number: "5", text: "", at, details: null, labels: { any: "y" } } }, [`notes add {"text":"","at":"${at}","details":null,"labels":{"any":"y"}}`, "write "]],
+      ["cli stdin, omitted", { exitCode: 0, output: omitted("6") }, [`notes add {"text":"007","at":"${at}"}`, "write 007"]],
       [
-        "mcp",
-        { structured: { number: "5", text: "e", at, details: null, labels: { team: "z" } }, text: { number: "5", text: "e", at, details: null, labels: { team: "z" } } },
-        [],
+        "mcp, null",
+        { structured: { number: "7", text: "e", at, details: null, labels: { team: "z" } }, text: { number: "7", text: "e", at, details: null, labels: { team: "z" } } },
         [`notes add {"text":"e","at":"${at}","details":null,"labels":{"team":"z"}}`, "write e"],
       ],
+      ["mcp, omitted", { structured: omitted("8"), text: omitted("8") }, [`notes add {"text":"007","at":"${at}"}`, "write 007"]],
     ]);
   });
 
@@ -263,12 +270,12 @@ describe("one declared read and write on every face", () => {
     const client = await mcp(env);
     const refusal = `notes add {"text":"refused","at":"${at}"}`;
     const calls = [
-      ["rpc", (await rpc(target, "notes add", { text: "refused", at: DateTime.makeUnsafe(at) })).result, handled()],
+      ["rpc", await rpc(target, "notes add", { text: "refused", at: DateTime.makeUnsafe(at) }), handled()],
       ["cli", await cli(env, ["notes", "add", "--text", "refused", "--at", at, "--json"]), handled()],
       ["mcp", failed(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "refused", at } }))), handled()],
     ];
     expect(calls).toEqual([
-      ["rpc", { failure: { _tag: "SettingRefused", setting: "autostart" } }, [refusal]],
+      ["rpc", { result: { failure: { _tag: "SettingRefused", setting: "autostart" } }, requests: [{ tag: "notes add", payload: { text: "refused", at } }] }, [refusal]],
       ["cli", { exitCode: 1, output: { error: { _tag: "SettingRefused", setting: "autostart", code: "setting_refused" } } }, [refusal]],
       ["mcp", { isError: true, error: { class: "SettingRefused", code: "setting_refused", nextAction: { kind: "ask_the_user" } } }, [refusal]],
     ]);
@@ -279,12 +286,12 @@ describe("one declared read and write on every face", () => {
     const client = await mcp(env);
     const broken = [`notes add {"text":"broken","at":"${at}"}`, "write broken"];
     const calls = [
-      ["rpc", (await rpc(target, "notes add", { text: "broken", at: DateTime.makeUnsafe(at) })).result, handled()],
+      ["rpc", await rpc(target, "notes add", { text: "broken", at: DateTime.makeUnsafe(at) }), handled()],
       ["cli", await cli(env, ["notes", "add", "--text", "broken", "--at", at, "--json"]), handled()],
       ["mcp", await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "broken", at } }).then(() => "a result", (error: unknown) => String(error))), handled()],
     ];
     expect(calls).toEqual([
-      ["rpc", { failure: { _tag: "OutcomeUnknown" } }, broken],
+      ["rpc", { result: { failure: { _tag: "OutcomeUnknown" } }, requests: [{ tag: "notes add", payload: { text: "broken", at } }] }, broken],
       ["cli", { exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } }, broken],
       ["mcp", "ProtocolError: Internal error", broken],
     ]);
