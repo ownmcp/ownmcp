@@ -99,7 +99,7 @@ jobs:
           case "$RUNNER_OS" in
             macOS) listing=$(find macos/OwnMCP.app -type f) ; expected='Contents/MacOS/ownmcp-engine$' ;;
             Windows) listing=$(7z l nsis/*-setup.exe) ; expected='ownmcp-engine\.exe' ;;
-            Linux) listing=$(dpkg-deb -c deb/*.deb) ; expected='/usr/bin/ownmcp-engine$' ;;
+            Linux) listing=$(dpkg-deb -c deb/*.deb) ; expected=' \.\{0,1\}/\{0,1\}usr/bin/ownmcp-engine$' ;;
           esac
           grep -i 'ownmcp' <<< "$listing" || true
           grep -q "$expected" <<< "$listing"
