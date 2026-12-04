@@ -19,6 +19,7 @@ export type Front = {
   readonly dispatcher: Dispatcher;
   readonly onError?: (error: Error) => void;
   readonly onClient?: (name: string) => Effect.Effect<void>;
+  readonly visible?: (name: string) => Effect.Effect<boolean>;
 };
 
 export type Registry = McpServer.McpServer["Service"];
@@ -38,6 +39,8 @@ export const errorBurst = 10;
 export const errorWindow = 5_000;
 
 export const errorLength = 1_024;
+
+export const useInterval = 60_000;
 
 export const registrations = Metric.gauge("ownmcp_front_tool_registrations", { description: "Tool registrations held by the MCP registries of live connections." });
 
@@ -104,7 +107,10 @@ const follower = (front: Front, id: string, report: Report) =>
       const retired = new Set<string>();
       const registered = new Map<string, ToolDefinition>();
       const held = Metric.withAttributes(registrations, { connection: id });
-      yield* Layer.build(McpServer.visibility(({ method, target }) => Effect.sync(() => !(method.startsWith("tools/") && retired.has(target))), { global: true }));
+      const visible = front.visible ?? (() => Effect.succeed(true));
+      yield* Layer.build(
+        McpServer.visibility(({ method, target }) => (method.startsWith("tools/") ? (retired.has(target) ? Effect.succeed(false) : visible(target)) : Effect.succeed(true)), { global: true }),
+      );
       for (const { uri, name, mimeType, text } of front.catalog.resources) yield* McpServer.registerResource({ uri, name, mimeType, content: Effect.succeed(text) });
 
       const apply = (tools: Tools) =>
@@ -262,12 +268,13 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
     const report = yield* diagnostics(front.onError);
-    let named: string | undefined;
+    let named: { readonly name: string; readonly at: number } | undefined;
     const onClient = front.onClient ?? (() => Effect.void);
     const { admit, answered } = yield* admission(report, (name) =>
       Effect.suspend(() => {
-        if (name === named) return Effect.void;
-        named = name;
+        const at = Date.now();
+        if (named !== undefined && named.name === name && at - named.at < useInterval) return Effect.void;
+        named = { name, at };
         return onClient(name);
       }),
     );

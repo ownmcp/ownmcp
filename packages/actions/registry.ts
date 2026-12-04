@@ -112,7 +112,17 @@ export const schema = action("schema", {
 
 export const statusShow = action("status show", { description: "Returns the version of the engine.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({ version: Schema.String }), error: CatalogError });
 
-export const settingsShow = action("settings show", { description: "Returns the settings of the desktop app.", effect: "read", payload: Schema.Struct({}), success: Settings, error: CatalogError });
+const EffectiveFor = Schema.Union([Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) })]);
+
+const Effective = Schema.Struct({ state: Schema.Literals(["available", "blocked"]), source: Schema.optionalKey(Schema.Literals(["group_off"])) });
+
+export const settingsShow = action("settings show", {
+  description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",
+  effect: "read",
+  payload: Schema.Struct({ effectiveFor: Schema.optionalKey(EffectiveFor) }),
+  success: Schema.Struct({ autostart: Schema.Boolean, effective: Schema.optionalKey(Effective) }),
+  error: CatalogError,
+});
 
 export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", payload: Settings, success: Settings, error: CatalogError });
 

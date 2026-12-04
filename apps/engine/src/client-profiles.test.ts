@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -48,16 +49,28 @@ const daemon = async (env: Environment) => {
   };
   const ready = await within(next());
   if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
+  const writes: unknown[] = [];
+  const reply = async (frame: object) => {
+    void child.stdin.write(`${JSON.stringify(frame)}\n`);
+    await child.stdin.flush();
+  };
   void (async () => {
     for (let line = await next(); line !== undefined; line = await next()) {
-      if (line.includes('"@effect/rpc/Ping"')) {
-        void child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "@effect/rpc/Pong" })}\n`);
-        await child.stdin.flush();
+      if (!line.startsWith("{")) continue;
+      const request = JSON.parse(line) as { readonly method: string; readonly id?: unknown; readonly params?: unknown };
+      if (request.method === "@effect/rpc/Ping") await reply({ jsonrpc: "2.0", method: "@effect/rpc/Pong" });
+      if (request.method === "autostart.show") await reply({ jsonrpc: "2.0", id: request.id, result: { enabled: false } });
+      if (request.method === "autostart.set") {
+        writes.push(request.params);
+        await reply({ jsonrpc: "2.0", id: request.id, result: request.params });
       }
     }
   })();
+  const where = ready.slice("ready ".length);
   return {
-    target: endpointAt(ready.slice("ready ".length)),
+    writes,
+    store: process.platform === "win32" ? path.join(env.LOCALAPPDATA ?? "", "dev.ownmcp.desktop", "profiles.json") : path.join(path.dirname(where), "profiles.json"),
+    target: endpointAt(where),
     stop: async () => {
       child.kill("SIGTERM");
       await child.exited;
@@ -81,19 +94,33 @@ const answerTo = async (target: Endpoint, profile: string, request: object) => {
   return JSON.parse(text.slice(0, text.indexOf("\n")));
 };
 
-const cli = async (env: Environment, args: readonly string[]) => {
-  const child = Bun.spawn([process.execPath, entry, "cli", ...args, "--json"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
+  const child = Bun.spawn([process.execPath, entry, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await within(Promise.all([new Response(child.stdout).text(), child.exited]));
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
-const mcp = async (env: Environment, name: string, profile: readonly string[] = []) => {
+const tapped = async (env: Environment, name: string, profile: readonly string[] = []) => {
   const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio", ...profile], env, stderr: "pipe" });
   const client = new Client({ name, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   closers.push(() => client.close());
+  const arrived: string[] = [];
+  let sent = 0;
+  const send = transport.send.bind(transport);
+  transport.send = (message) => {
+    sent += 1;
+    return send(message);
+  };
   await within(client.connect(transport));
-  return client;
+  const deliver = transport.onmessage;
+  transport.onmessage = (message) => {
+    if ("method" in message) arrived.push(message.method);
+    deliver?.(message);
+  };
+  return { client, arrived, sent: () => sent };
 };
+
+const mcp = async (env: Environment, name: string, profile: readonly string[] = []) => (await tapped(env, name, profile)).client;
 
 const listed = async (client: Client) => (await within(client.listTools())).tools.map((tool) => tool.name).sort();
 
@@ -130,6 +157,55 @@ describe("client profiles", () => {
       status: 0,
       restarted: [],
     });
+  });
+
+  test("a second client of the profile that only listens gets the list change of client group, and a call by a cached name after the switch runs nothing", async () => {
+    const env = environment();
+    const engine = await daemon(env);
+    const active = await mcp(env, "active-assistant");
+    await listed(active);
+    const idle = await tapped(env, "idle-assistant");
+    await within(idle.client.listen({ toolsListChanged: true }));
+    const sentBefore = idle.sent();
+    const off = await cli(env, ["client", "group", "--id", "default", "--desktopControl", "false"]);
+    const call = await within(active.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }).then((result) => JSON.stringify(result), (error: unknown) => String(error)));
+    const deadline = Date.now() + 10_000;
+    while (!idle.arrived.includes("notifications/tools/list_changed") && Date.now() < deadline) await Bun.sleep(20);
+    expect({ off: off.exitCode, call: call.includes("ownmcp_settings_set"), writes: engine.writes, changed: idle.arrived.includes("notifications/tools/list_changed"), sentWhileIdle: idle.sent() - sentBefore }).toEqual({
+      off: 0,
+      call: true,
+      writes: [],
+      changed: true,
+      sentWhileIdle: 0,
+    });
+  });
+
+  test("settings show reports the group of a profile as available or blocked by group_off, and an MCP client reads only its own", async () => {
+    const env = environment();
+    await daemon(env);
+    const client = await mcp(env, "reading-assistant");
+    const effective = async () => (await cli(env, ["settings", "show", "--input", "-"], JSON.stringify({ effectiveFor: { _tag: "group", profile: "default" } }))).output;
+    const viaMcp = (await within(client.callTool({ name: "ownmcp_settings_show", arguments: { effectiveFor: { _tag: "group" } } }))).structuredContent;
+    const other = await within(client.callTool({ name: "ownmcp_settings_show", arguments: { effectiveFor: { _tag: "group", profile: "work" } } }));
+    const before = await effective();
+    await cli(env, ["client", "group", "--id", "default", "--desktopControl", "false"]);
+    expect({ viaMcp, other: other.isError, before, after: await effective() }).toEqual({
+      viaMcp: { autostart: false, effective: { state: "available" } },
+      other: true,
+      before: { autostart: false, effective: { state: "available" } },
+      after: { autostart: false, effective: { state: "blocked", source: "group_off" } },
+    });
+  });
+
+  test("a store that cannot be read starts every profile with desktop control off", async () => {
+    const env = environment();
+    const first = await daemon(env);
+    await cli(env, ["client", "list"]);
+    await first.stop();
+    fs.mkdirSync(path.dirname(first.store), { recursive: true });
+    fs.writeFileSync(first.store, "{ not json");
+    await daemon(env);
+    expect((await cli(env, ["client", "list"])).output).toEqual({ profiles: [{ id: "default", desktopControl: false }] });
   });
 
   test("no MCP client can change the switch of a profile", async () => {

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
   import { DateTime, Effect, Fiber, Stream } from "effect";
+  import { catalog } from "@ownmcp/contracts/errors";
   import type { ClientProfile } from "@ownmcp/actions/registry";
   import BotIcon from "@lucide/svelte/icons/bot";
   import ChevronRightIcon from "@lucide/svelte/icons/chevron-right";
@@ -12,7 +13,7 @@
 
   let profiles = $state<readonly ClientProfile[] | undefined>(undefined);
   let failure = $state<string | undefined>(undefined);
-  const now = new Date();
+  let now = $state(new Date());
 
   const read = Effect.scoped(Effect.flatMap(engine, (client) => Effect.map(client["client list"]({}), (answer) => answer.profiles)));
 
@@ -28,7 +29,27 @@
         }),
       ),
     );
-    return () => void Effect.runFork(Fiber.interrupt(watching));
+    const refresh = () =>
+      void Effect.runFork(
+        Effect.match(read, {
+          onFailure: (error) => {
+            failure = catalog[error._tag].summary;
+          },
+          onSuccess: (answer) => {
+            profiles = answer;
+            failure = undefined;
+          },
+        }),
+      );
+    const tick = setInterval(() => {
+      now = new Date();
+    }, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener("focus", refresh);
+      void Effect.runFork(Fiber.interrupt(watching));
+    };
   });
 
   const open = (event: MouseEvent, path: string) => {

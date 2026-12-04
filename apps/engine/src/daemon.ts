@@ -4,7 +4,7 @@ import { type Front, openConnection, refuseConnection } from "@ownmcp/front/serv
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, Stream, SubscriptionRef } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { Profiles } from "./profiles.ts";
+import { Principal, Profiles } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
@@ -42,7 +42,16 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
           Stream.map(([tools, { desktopControl: on }]) => (on ? tools : new Map([...tools].filter(([name]) => !desktopControl(name))))),
         );
 
-      const frontOf = (profile: string): Front => ({ ...front, catalog: { ...catalog, tools: visibleTo(profile) }, onClient: (name) => profiles.used(profile, name) });
+      const allowed = (profile: string) => (name: string) =>
+        desktopControl(name) ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl)) : Effect.succeed(true);
+
+      const frontOf = (profile: string): Front => ({
+        ...front,
+        catalog: { ...catalog, tools: visibleTo(profile) },
+        dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, Option.some(profile)) },
+        onClient: (name) => profiles.used(profile, name),
+        visible: allowed(profile),
+      });
 
       const serveMcp = (duplex: Duplex, selected: string | undefined) =>
         Effect.gen(function* () {

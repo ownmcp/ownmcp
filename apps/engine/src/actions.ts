@@ -3,7 +3,8 @@ import type { JsonObject } from "@ownmcp/core/tool";
 import { type ActionName, actions, admittedWrite, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
-import { Profiles } from "./profiles.ts";
+import { defaultProfile } from "@ownmcp/contracts/profile";
+import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
@@ -26,10 +27,20 @@ type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect
 const handlers: Handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
   "status show": showStatus,
-  "settings show": () =>
+  "settings show": ({ effectiveFor }) =>
     Effect.gen(function* () {
       const shell = yield* ShellControl;
-      return { autostart: yield* shell.autostart };
+      const autostart = yield* shell.autostart;
+      if (effectiveFor === undefined) return { autostart };
+      const principal = yield* Principal;
+      if (Option.isSome(principal) && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.value) {
+        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", message: "An MCP client reads the group of its own profile only." });
+      }
+      const id = Option.getOrElse(principal, () => effectiveFor.profile ?? defaultProfile);
+      const profiles = yield* Profiles;
+      const profile = yield* profiles.find(id);
+      if (Option.isNone(profile)) return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", message: `No client profile is named ${id} on this device.` });
+      return { autostart, effective: profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const } };
     }),
   "settings set": ({ autostart }) =>
     Effect.gen(function* () {

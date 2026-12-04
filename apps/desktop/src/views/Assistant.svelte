@@ -14,7 +14,7 @@
   let profile = $state<ClientProfile | undefined>(undefined);
   let failure = $state<string | undefined>(undefined);
   let pending = $state(false);
-  const now = new Date();
+  let now = $state(new Date());
 
   const read = Effect.scoped(
     Effect.flatMap(engine, (client) =>
@@ -37,7 +37,27 @@
         }),
       ),
     );
-    return () => void Effect.runFork(Fiber.interrupt(watching));
+    const refresh = () =>
+      void Effect.runFork(
+        Effect.match(read, {
+          onFailure: (error) => {
+            failure = catalog[error._tag].summary;
+          },
+          onSuccess: (answer) => {
+            profile = answer;
+            failure = undefined;
+          },
+        }),
+      );
+    const tick = setInterval(() => {
+      now = new Date();
+    }, 60_000);
+    window.addEventListener("focus", refresh);
+    return () => {
+      clearInterval(tick);
+      window.removeEventListener("focus", refresh);
+      void Effect.runFork(Fiber.interrupt(watching));
+    };
   });
 
   const change = async (desktopControl: boolean) => {

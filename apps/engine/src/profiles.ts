@@ -3,7 +3,7 @@ import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { Context, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 
 export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
@@ -24,6 +24,10 @@ const encodeStored = Schema.encodeEffect(Stored);
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", message: `No client profile is named ${id} on this device.` });
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
+
+const closed: readonly Profile[] = [{ id: defaultProfile, desktopControl: false }];
+
+export const Principal = Context.Reference<Option.Option<string>>("ownmcp/engine/Principal", { defaultValue: () => Option.none() });
 
 const make = (held: SubscriptionRef.SubscriptionRef<readonly Profile[]>, save: (profiles: readonly Profile[]) => Effect.Effect<void, unknown>): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), (profiles) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
@@ -46,8 +50,7 @@ const make = (held: SubscriptionRef.SubscriptionRef<readonly Profile[]>, save: (
         Stream.changesWith((before, after) => before.desktopControl === after.desktopControl),
       ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
-    used: (id, label) =>
-      Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, label, usedAt })))),
+    used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, label, usedAt })))),
   };
 };
 
@@ -55,11 +58,17 @@ export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
   defaultValue: () => make(Effect.runSync(SubscriptionRef.make(initial)), () => Effect.void),
 });
 
+class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean }> {}
+
+const absent = (cause: unknown) => cause instanceof Error && "code" in cause && cause.code === "ENOENT";
+
 const loaded = (file: string) =>
-  Effect.tryPromise(() => fs.readFile(file, "utf8")).pipe(
-    Effect.flatMap(decodeStored),
+  Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: absent(cause) }) }).pipe(
+    Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new StoreUnread({ absent: false }))),
     Effect.map(({ profiles }) => (profiles.some((profile) => profile.id === defaultProfile) ? profiles : [...initial, ...profiles])),
-    Effect.orElseSucceed(() => initial),
+    Effect.catchTag("StoreUnread", (unread) =>
+      unread.absent ? Effect.succeed(initial) : Effect.as(Effect.logWarning(`The client profiles in ${file} cannot be read, so desktop control starts off for every profile.`), closed),
+    ),
   );
 
 const saved = (file: string) => (profiles: readonly Profile[]) =>

@@ -56,7 +56,7 @@ const Listed = Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema
 const isListed = Schema.is(Listed);
 
 const known = (profile: string) =>
-  Effect.flatMap(Effect.orElseSucceed(callEngine(actions)("client list", {}), () => undefined), (listed) =>
+  Effect.flatMap(Effect.orElseSucceed(Effect.timeout(callEngine(actions)("client list", {}), "10 seconds"), () => undefined), (listed) =>
     isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void,
   );
 
