@@ -185,11 +185,28 @@ describe("the approval rule of a single maintainer", () => {
       "/branches/main/protection": { status: 200, body: { ...protection, required_pull_request_reviews: { required_approving_review_count: 1, require_code_owner_reviews: true } } },
       ...pullRequestRule({ ...open, required_reviewers: [{ minimum_approvals: 1, file_patterns: [".github/workflows/**"], reviewer: { id: 3, type: "Team" } }] }),
     });
-    expect(approvalViolations(strict)).toEqual(["mainProtection requires 1 approvals instead of 0.", "mainProtection does not have code-owner review off.", "mainRules has a pull request rule with 1 path-scoped reviewer requirements."]);
+    expect(approvalViolations(strict)).toEqual([
+      "mainProtection requires 1 approvals instead of 0.",
+      "mainProtection does not have code-owner review off.",
+      'mainRules has a pull request rule with path-scoped reviewers: [{"file_patterns":[".github/workflows/**"],"minimum_approvals":1,"reviewer":{"id":3,"type":"Team"}}].',
+    ]);
   });
 
   test("names a ruleset whose pull request rule requires code owners, and settings it cannot read", async () => {
     const read = await inventory({ "/rulesets/7?includes_parents=true": { status: 200, body: { ...tagRuleset, rules: [{ type: "pull_request", parameters: { ...open, require_code_owner_review: true } }] } }, "/rules/branches/main": { status: 403, body: null } });
-    expect(approvalViolations(read)).toEqual(["mainRules is not readable, so its approval rules are unknown.", "rulesets has a pull request rule with code-owner review."]);
+    expect(approvalViolations(read)).toEqual(["mainRules is not readable, so its approval rules are unknown.", "rulesets has a pull request rule without code-owner review off."]);
+  });
+
+  test("names a ruleset whose details it could not read and rule answers of the wrong shape, in the file and live alike", async () => {
+    const unread = await inventory({ "/rulesets/7?includes_parents=true": { status: 404, body: { message: "Not Found" } }, "/rules/branches/main": { status: 200, body: { unexpected: "response" } } });
+    expect(drift(unread, unread)).toEqual([]);
+    expect(approvalViolations(unread)).toEqual(["mainRules is not a list.", 'rulesets holds a ruleset without readable rules: {"state":"unavailable","status":404}.']);
+    const shapes = await inventory({ "/rulesets?includes_parents=true&per_page=100&page=1": { status: 200, body: { unexpected: "response" } }, ...pullRequestRule({ ...open, required_reviewers: "everyone" }) });
+    expect(approvalViolations(shapes)).toEqual(['mainRules has a pull request rule with path-scoped reviewers: "everyone".', "rulesets is not a list."]);
+    expect(approvalViolations(await inventory({ "/rules/branches/main": { status: 200, body: [{ type: "pull_request" }, { name: "untyped" }, { type: "pull_request", parameters: { required_approving_review_count: 0 } }] } }))).toEqual([
+      "mainRules holds a rule without a type.",
+      "mainRules has a pull request rule without code-owner review off.",
+      "mainRules has a pull request rule without parameters.",
+    ]);
   });
 });

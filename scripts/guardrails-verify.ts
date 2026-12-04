@@ -120,11 +120,32 @@ export const drift = (expected: Inventory, actual: Inventory): string[] =>
     .filter((name) => canonical(expected[name]) !== canonical(actual[name]))
     .map((name) => `${name}: expected ${canonical(expected[name]) ?? "nothing"}, read ${canonical(actual[name]) ?? "nothing"}`);
 
-const pullRequestRules = (value: Json): Json[] => {
-  if (Array.isArray(value)) return value.flatMap(pullRequestRules);
-  if (!isObject(value)) return [];
-  if (value.type === "pull_request") return [value.parameters ?? null];
-  return pullRequestRules(value.rules ?? null);
+type RuleList = { readonly rules: readonly Json[]; readonly unread: readonly string[] };
+
+const ruleLists = (name: "mainRules" | "rulesets", reading: Reading | undefined): RuleList => {
+  if (reading?.state !== "value") return { rules: [], unread: [`${name} is not readable, so its approval rules are unknown.`] };
+  if (!Array.isArray(reading.value)) return { rules: [], unread: [`${name} is not a list.`] };
+  if (name === "mainRules") return { rules: reading.value, unread: [] };
+  return reading.value.reduce<RuleList>(
+    (found, ruleset) =>
+      isObject(ruleset) && Array.isArray(ruleset.rules) && !("state" in ruleset)
+        ? { rules: [...found.rules, ...ruleset.rules], unread: found.unread }
+        : { rules: found.rules, unread: [...found.unread, `rulesets holds a ruleset without readable rules: ${JSON.stringify(ruleset)}.`] },
+    { rules: [], unread: [] },
+  );
+};
+
+const pullRequestViolations = (name: string, rule: Json): string[] => {
+  if (!isObject(rule) || typeof rule.type !== "string") return [`${name} holds a rule without a type.`];
+  if (rule.type !== "pull_request") return [];
+  const parameters = rule.parameters ?? null;
+  if (!isObject(parameters)) return [`${name} has a pull request rule without parameters.`];
+  const reviewers = parameters.required_reviewers ?? [];
+  return [
+    ...(parameters.required_approving_review_count === 0 ? [] : [`${name} has a pull request rule with ${JSON.stringify(parameters.required_approving_review_count ?? null)} required approvals.`]),
+    ...(parameters.require_code_owner_review === false ? [] : [`${name} has a pull request rule without code-owner review off.`]),
+    ...(Array.isArray(reviewers) && reviewers.length === 0 ? [] : [`${name} has a pull request rule with path-scoped reviewers: ${JSON.stringify(reviewers)}.`]),
+  ];
 };
 
 export const approvalViolations = (settings: Inventory): string[] => {
@@ -137,17 +158,8 @@ export const approvalViolations = (settings: Inventory): string[] => {
       ]
     : ["mainProtection has no readable pull request review settings."];
   const rules = (["mainRules", "rulesets"] as const).flatMap((name) => {
-    const reading = settings[name];
-    if (reading?.state !== "value") return [`${name} is not readable, so its approval rules are unknown.`];
-    return pullRequestRules(reading.value).flatMap((parameters) => {
-      if (!isObject(parameters)) return [`${name} has a pull request rule without parameters.`];
-      const reviewers = Array.isArray(parameters.required_reviewers) ? parameters.required_reviewers : [];
-      return [
-        ...(parameters.required_approving_review_count === 0 ? [] : [`${name} has a pull request rule with ${JSON.stringify(parameters.required_approving_review_count ?? null)} required approvals.`]),
-        ...(parameters.require_code_owner_review === true ? [`${name} has a pull request rule with code-owner review.`] : []),
-        ...(reviewers.length === 0 ? [] : [`${name} has a pull request rule with ${reviewers.length} path-scoped reviewer requirements.`]),
-      ];
-    });
+    const { rules: listed, unread } = ruleLists(name, settings[name]);
+    return [...unread, ...listed.flatMap((rule) => pullRequestViolations(name, rule))];
   });
   return [...branch, ...rules];
 };
