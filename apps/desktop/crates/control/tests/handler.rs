@@ -1,9 +1,10 @@
-use ownmcp_control::generated::{AutostartSetCause, AutostartSetResult, AutostartShowCause, AutostartShowResult};
+use ownmcp_control::generated::{AutostartSetCause, AutostartSetParams, AutostartSetResult, AutostartShowCause, AutostartShowParams, AutostartShowResult};
 use ownmcp_control::{Autostart, answer};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use std::cell::{Cell, RefCell};
+use std::io::Write;
 
 #[derive(Default)]
 struct Entry {
@@ -233,28 +234,65 @@ fn a_write_applies_once_and_returns_the_setting_that_holds() {
     assert_eq!(*entry.writes.borrow(), vec![true]);
 }
 
-fn differs<T: DeserializeOwned>(root: &str, values: &[Value], draft_7: bool) -> Vec<String> {
-    values
-        .iter()
-        .filter(|value| serde_json::from_value::<T>((*value).clone()).is_ok() != draft_7)
-        .map(|value| format!("{root} {value}: Draft 7 {}", if draft_7 { "admits" } else { "refuses" }))
+fn differs<'a, T: DeserializeOwned>(root: &str, cases: impl IntoIterator<Item = (&'a Value, bool)>) -> Vec<String> {
+    cases
+        .into_iter()
+        .filter(|(value, draft_7)| serde_json::from_value::<T>((*value).clone()).is_ok() != *draft_7)
+        .map(|(value, draft_7)| format!("{root} {value}: Draft 7 {}", if draft_7 { "admits" } else { "refuses" }))
         .collect()
+}
+
+fn inputs<'a>(cases: &'a [Admission], method: &'a str) -> impl Iterator<Item = (&'a Value, bool)> {
+    cases.iter().filter(move |case| case.method == method).map(|case| (&case.params, case.admitted))
+}
+
+fn results<'a>(cases: &'a [Emitted], method: &'a str) -> impl Iterator<Item = (&'a Value, bool)> {
+    cases
+        .iter()
+        .filter(move |case| case.method == method)
+        .filter_map(|case| case.result.as_ref())
+        .map(|value| (value, true))
+}
+
+fn causes<'a>(cases: &'a [Emitted], method: &'a str) -> impl Iterator<Item = (&'a Value, bool)> {
+    cases
+        .iter()
+        .filter(move |case| case.method == method)
+        .filter_map(|case| case.cause.as_ref())
+        .map(|value| (value, true))
+}
+
+fn each(values: &[Value], draft_7: bool) -> impl Iterator<Item = (&Value, bool)> {
+    values.iter().map(move |value| (value, draft_7))
 }
 
 #[test]
 fn the_generated_module_reports_where_its_raw_decode_differs_from_the_draft_7_roots() {
-    let Cases { malformed, accepted, .. } = cases();
+    let Cases {
+        admission,
+        replies,
+        malformed,
+        accepted,
+    } = cases();
+    let (show, set) = ("autostart.show", "autostart.set");
     let differences = [
-        differs::<AutostartShowResult>("AutostartShowResult", &malformed.result, false),
-        differs::<AutostartSetResult>("AutostartSetResult", &malformed.result, false),
-        differs::<AutostartShowCause>("AutostartShowCause", &malformed.cause, false),
-        differs::<AutostartSetCause>("AutostartSetCause", &malformed.cause, false),
-        differs::<AutostartShowCause>("AutostartShowCause", &accepted.cause, true),
-        differs::<AutostartSetCause>("AutostartSetCause", &accepted.cause, true),
+        differs::<AutostartShowParams>("AutostartShowParams", inputs(&admission, show)),
+        differs::<AutostartSetParams>("AutostartSetParams", inputs(&admission, set)),
+        differs::<AutostartShowResult>("AutostartShowResult", results(&replies, show).chain(each(&malformed.result, false))),
+        differs::<AutostartSetResult>("AutostartSetResult", results(&replies, set).chain(each(&malformed.result, false))),
+        differs::<AutostartShowCause>(
+            "AutostartShowCause",
+            causes(&replies, show).chain(each(&malformed.cause, false)).chain(each(&accepted.cause, true)),
+        ),
+        differs::<AutostartSetCause>(
+            "AutostartSetCause",
+            causes(&replies, set).chain(each(&malformed.cause, false)).chain(each(&accepted.cause, true)),
+        ),
     ]
     .concat();
+    let mut diagnostic = std::io::stderr().lock();
     for difference in &differences {
-        eprintln!("diagnostic: {difference}");
+        writeln!(diagnostic, "diagnostic: {difference}").expect("stderr takes the diagnostic");
     }
-    eprintln!("diagnostic: {} raw decode differences", differences.len());
+    writeln!(diagnostic, "diagnostic: {} raw decode differences", differences.len()).expect("stderr takes the diagnostic");
 }

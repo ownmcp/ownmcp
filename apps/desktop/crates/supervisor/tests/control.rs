@@ -64,7 +64,8 @@ fn environment(home: &Path) -> Vec<(String, PathBuf)> {
 
 fn desktop(name: &str, refusal: Option<&str>) -> Desktop {
     let one = ONE_ENGINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let home = std::env::temp_dir().join(format!("ownmcp-control-{name}-{}", std::process::id()));
+    let root = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
+    let home = root.join(format!("ownmcp-control-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&home).expect("a home directory");
     let entry = Arc::new(Entry {
         enabled: Mutex::new(false),

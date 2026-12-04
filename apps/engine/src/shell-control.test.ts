@@ -155,7 +155,10 @@ describe("the Start at login setting of a supervised engine", () => {
   test("answers a write whose reply the shell's exit lost with OutcomeUnknown", async () => {
     const shell = await desktopShell({ enabled: false, onSet: "exit" });
     const lost = await within(Effect.runPromise(Effect.flip(shell.client["settings set"]({ autostart: true }))));
-    expect({ lost, exit: await within(shell.exited), received: shell.received, applied: shell.setting() }).toEqual({ lost: { _tag: "OutcomeUnknown" }, exit: 0, received: ["autostart.set"], applied: true });
+    const exit = await within(shell.exited);
+    const next = await desktopShell({ enabled: shell.setting(), onSet: "apply" });
+    const read = await within(Effect.runPromise(next.client["settings show"]({})));
+    expect({ lost, exit, read, received: [...shell.received, ...next.received] }).toEqual({ lost: { _tag: "OutcomeUnknown" }, exit: 0, read: { autostart: true }, received: ["autostart.set", "autostart.show"] });
   });
 
   test("answers a write that the system took and the shell could not read back with OutcomeUnknown, and the next read asks the system", async () => {

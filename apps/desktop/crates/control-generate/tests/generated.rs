@@ -1,6 +1,7 @@
 use ownmcp_control_generate::{DOCUMENT, FIXTURE, generate};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use std::io::Write;
 
 #[rustfmt::skip]
 #[path = "fixture/sample.rs"]
@@ -55,21 +56,34 @@ fn decodes<T: DeserializeOwned>(value: Value) -> bool {
     serde_json::from_value::<T>(value).is_ok()
 }
 
-#[test]
-fn a_required_nullable_member_takes_null_and_refuses_omission() {
-    let decoded: sample::SampleNullableParams = serde_json::from_value(json!({ "value": null })).expect("null decodes");
-    assert_eq!(decoded.value, None);
-    assert!(!decodes::<sample::SampleNullableParams>(json!({})));
+fn admits<T: DeserializeOwned>(root: &str, input: Value) -> bool {
+    let document: Value = serde_json::from_str(FIXTURE).expect("the fixture document is JSON");
+    let properties = &document["definitions"][root]["properties"];
+    let nullable = |name: &str| properties[name]["anyOf"].as_array().is_some_and(|options| options.contains(&json!({ "type": "null" })));
+    let stray_null = input.as_object().is_some_and(|members| members.iter().any(|(name, member)| member.is_null() && !nullable(name)));
+    !stray_null && decodes::<T>(input)
 }
 
 #[test]
-fn an_optional_member_takes_omission_and_a_string() {
-    let omitted: sample::SampleOptionalParams = serde_json::from_value(json!({})).expect("omission decodes");
+fn sample_nullable_admits_a_null_value_and_refuses_omission() {
+    let decoded: sample::SampleNullableParams = serde_json::from_value(json!({ "value": null })).expect("null decodes");
+    assert_eq!(decoded.value, None);
+    assert_eq!(
+        [json!({ "value": null }), json!({ "value": "a" }), json!({})].map(|input| admits::<sample::SampleNullableParams>("SampleNullableParams", input)),
+        [true, true, false]
+    );
+}
+
+#[test]
+fn sample_optional_admits_an_omitted_value_and_refuses_explicit_null() {
     let given: sample::SampleOptionalParams = serde_json::from_value(json!({ "value": "a" })).expect("a string decodes");
-    assert_eq!((omitted.value, given.value.as_deref()), (None, Some("a")));
-    assert!(!decodes::<sample::SampleOptionalParams>(json!({ "value": 1 })));
+    assert_eq!(given.value.as_deref(), Some("a"));
+    assert_eq!(
+        [json!({}), json!({ "value": "a" }), json!({ "value": null }), json!({ "value": 1 })].map(|input| admits::<sample::SampleOptionalParams>("SampleOptionalParams", input)),
+        [true, true, false, false]
+    );
     if decodes::<sample::SampleOptionalParams>(json!({ "value": null })) {
-        eprintln!("diagnostic: the generated SampleOptionalParams takes an explicit null that its Draft 7 root refuses");
+        writeln!(std::io::stderr(), "diagnostic: the generated SampleOptionalParams takes an explicit null that its Draft 7 root refuses").expect("stderr takes the diagnostic");
     }
 }
 
