@@ -112,7 +112,7 @@ jobs:
               listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p')
               expected=('ownmcp.exe' 'ownmcp-engine.exe') ;;
             Linux)
-              listing=$(dpkg-deb -c deb/*.deb | awk '{ print $NF }' | sed 's|^\./||')
+              listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
               expected=('usr/bin/ownmcp' 'usr/bin/ownmcp-engine') ;;
           esac
           grep -i 'ownmcp' <<< "$listing" || true
