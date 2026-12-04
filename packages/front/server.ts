@@ -18,6 +18,7 @@ export type Front = {
   readonly catalog: Catalog;
   readonly dispatcher: Dispatcher;
   readonly onError?: (error: Error) => void;
+  readonly onClient?: (name: string) => Effect.Effect<void>;
 };
 
 export type Registry = McpServer.McpServer["Service"];
@@ -145,9 +146,19 @@ const Envelope = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.optionalKey(Schema.NullOr(RequestId)),
     method: Schema.optionalKey(Schema.String),
-    params: Schema.optionalKey(Schema.Struct({ requestId: Schema.optionalKey(RequestId) })),
+    params: Schema.optionalKey(Schema.Struct({ requestId: Schema.optionalKey(RequestId), clientInfo: Schema.optionalKey(Schema.Unknown), _meta: Schema.optionalKey(Schema.Unknown) })),
   }),
 );
+
+const Named = Schema.Struct({ name: Schema.String });
+
+const Meta = Schema.Struct({ "io.modelcontextprotocol/clientInfo": Named });
+
+const nameOf = (params: { readonly clientInfo?: unknown; readonly _meta?: unknown } | undefined) =>
+  Option.orElse(
+    Option.map(Schema.decodeUnknownOption(Meta)(params?._meta), (meta) => meta["io.modelcontextprotocol/clientInfo"].name),
+    () => Option.map(Schema.decodeUnknownOption(Named)(params?.clientInfo), ({ name }) => name),
+  );
 
 const decoder = new TextDecoder();
 
@@ -204,7 +215,7 @@ const diagnostics = (onError: Front["onError"]) =>
       });
   });
 
-const admission = (report: Report) =>
+const admission = (report: Report, named: (name: string) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const slots = yield* Semaphore.make(maxOpenRequests);
     const live = new Map<string, { readonly finite: boolean }>();
@@ -225,9 +236,10 @@ const admission = (report: Report) =>
           }
           if (method === undefined || id === undefined || id === null) return Effect.succeed(passed(line));
           const key = keyOf(id);
+          const naming = Option.match(nameOf(params), { onNone: () => Effect.void, onSome: named });
           if (live.has(key)) return Effect.as(report(new Error(`Dropped a ${method} request with the live id ${key}.`)), Result.failVoid);
           const entry = { finite: !openEnded.has(method) };
-          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.as(passed(line)));
+          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(naming), Effect.as(passed(line)));
         },
       });
     const answered = (chunk: Uint8Array | string) =>
@@ -250,7 +262,15 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
     const report = yield* diagnostics(front.onError);
-    const { admit, answered } = yield* admission(report);
+    let named: string | undefined;
+    const onClient = front.onClient ?? (() => Effect.void);
+    const { admit, answered } = yield* admission(report, (name) =>
+      Effect.suspend(() => {
+        if (name === named) return Effect.void;
+        named = name;
+        return onClient(name);
+      }),
+    );
     const ended = yield* Deferred.make<void>();
     const writer = yield* Effect.acquireRelease(
       Effect.sync(() => streams.writable.getWriter()),
@@ -297,6 +317,28 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
       ),
     };
   });
+
+export const refuseConnection = (streams: ByteStreams, message: string): Effect.Effect<void> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const writer = yield* Effect.acquireRelease(
+        Effect.sync(() => streams.writable.getWriter()),
+        (writer) => Effect.promise(() => writer.close().catch(() => undefined)),
+      );
+      yield* lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
+        Stream.runForEach((line) =>
+          Option.match(envelopeOf(line), {
+            onNone: () => Effect.void,
+            onSome: ({ id, method }) =>
+              method === undefined || id === undefined || id === null
+                ? Effect.void
+                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message } })}\n`)).catch(() => undefined)),
+          }),
+        ),
+        Effect.ignore,
+      );
+    }),
+  );
 
 export const serveConnection = (front: Front, streams: ByteStreams): Effect.Effect<void> =>
   Effect.scoped(Effect.flatMap(openConnection(front, streams), (connection) => connection.ended));

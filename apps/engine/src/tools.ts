@@ -6,6 +6,7 @@ import { Effect, Schema } from "effect";
 
 export type EngineTool = {
   readonly definition: ToolDefinition;
+  readonly desktopControl?: true;
   readonly run: (input: Schema.Json) => Effect.Effect<Schema.Json, ToolResultError>;
 };
 
@@ -30,17 +31,28 @@ export type Toolbox = {
   readonly catalog: Catalog;
   readonly dispatcher: Dispatcher;
   readonly add: (tool: EngineTool) => Effect.Effect<void>;
+  readonly desktopControl: (name: string) => boolean;
 };
 
 export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[]; readonly resources: readonly Resource[] }) {
   const catalog = yield* makeCatalog({ tools: contents.tools.map((tool) => tool.definition), resources: contents.resources });
   const handlers = new Map(contents.tools.map((tool) => [tool.definition.name, tool.run]));
+  const controlled = new Set(contents.tools.filter((tool) => tool.desktopControl).map((tool) => tool.definition.name));
   const toolbox: Toolbox = {
     catalog,
     dispatcher: {
       dispatch: ({ tool, input }) => handlers.get(tool)?.(input) ?? Effect.die(new Error(`The engine holds no handler for the tool ${tool}.`)),
     },
-    add: (tool) => Effect.andThen(Effect.sync(() => handlers.set(tool.definition.name, tool.run)), catalog.add(tool.definition)),
+    add: (tool) =>
+      Effect.andThen(
+        Effect.sync(() => {
+          handlers.set(tool.definition.name, tool.run);
+          if (tool.desktopControl) controlled.add(tool.definition.name);
+          else controlled.delete(tool.definition.name);
+        }),
+        catalog.add(tool.definition),
+      ),
+    desktopControl: (name) => controlled.has(name),
   };
   return toolbox;
 });

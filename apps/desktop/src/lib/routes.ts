@@ -1,4 +1,4 @@
-export const sections = { activity: "Activity", settings: "Settings" } as const;
+export const sections = { assistants: "Assistants", activity: "Activity", settings: "Settings" } as const;
 
 export type Section = keyof typeof sections;
 
@@ -6,6 +6,7 @@ export type Inputs = ReadonlyArray<readonly [string, string]>;
 
 export type Destination =
   | { readonly view: "section"; readonly section: Section }
+  | { readonly view: "assistant"; readonly id: string }
   | { readonly view: "integration"; readonly id: string }
   | { readonly view: "tool"; readonly integration: string; readonly name: string; readonly inputs: Inputs };
 
@@ -14,6 +15,7 @@ const isSection = (value: string): value is Section => Object.hasOwn(sections, v
 const routes: ReadonlyArray<{ readonly pattern: RegExp; readonly destination: (parts: readonly string[], query: URLSearchParams) => Destination | undefined }> = [
   { pattern: /^\/$/, destination: () => ({ view: "section", section: "activity" }) },
   { pattern: /^\/([^/]+)$/, destination: ([section = ""]) => (isSection(section) ? { view: "section", section } : undefined) },
+  { pattern: /^\/assistant\/([^/]+)$/, destination: ([id = ""]) => ({ view: "assistant", id }) },
   { pattern: /^\/integration\/([^/]+)$/, destination: ([id = ""]) => ({ view: "integration", id }) },
   { pattern: /^\/tool\/([^/]+)\/([^/]+)$/, destination: ([integration = "", name = ""], query) => ({ view: "tool", integration, name, inputs: [...query.entries()] }) },
 ];
@@ -43,6 +45,8 @@ export const pathOf = (destination: Destination) => {
   switch (destination.view) {
     case "section":
       return sectionPath(destination.section);
+    case "assistant":
+      return `/assistant/${encodeURIComponent(destination.id)}`;
     case "integration":
       return `/integration/${encodeURIComponent(destination.id)}`;
     case "tool": {

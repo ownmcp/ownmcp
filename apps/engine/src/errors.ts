@@ -48,6 +48,13 @@ export class EngineNotAnswering extends Schema.TaggedError<EngineNotAnswering>()
   override readonly [Runtime.errorReported] = false;
 }
 
+export class ClientProfileUnknown extends Schema.TaggedError<ClientProfileUnknown>()("ClientProfileUnknown", { profile: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 8;
+  override get message() {
+    return `ClientProfileUnknown: No client profile is named ${this.profile} on this device.`;
+  }
+}
+
 export class UsageError extends Schema.TaggedError<UsageError>()("UsageError", {}) {
   override readonly [Runtime.errorExitCode] = 2;
   override readonly [Runtime.errorReported] = false;
@@ -57,4 +64,4 @@ export class EndpointAbsent extends Schema.TaggedError<EndpointAbsent>()("Endpoi
 
 export class PipeBusy extends Schema.TaggedError<PipeBusy>()("PipeBusy", { endpoint: Schema.String, reason: Schema.String }) {}
 
-export type EngineError = DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
+export type EngineError = ClientProfileUnknown | DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;

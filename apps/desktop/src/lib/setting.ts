@@ -3,15 +3,15 @@ import { Effect, Stream } from "effect";
 
 export type Answer = { readonly autostart: boolean; readonly version: string };
 
-export type Reading = { readonly answer: Answer } | { readonly failure: string };
+export type Reading<A = Answer> = { readonly answer: A } | { readonly failure: string };
 
-export const readings = (phases: Stream.Stream<string>, read: Effect.Effect<Answer, CatalogError>): Stream.Stream<Reading> =>
+export const readings = <A = Answer>(phases: Stream.Stream<string>, read: Effect.Effect<A, CatalogError>): Stream.Stream<Reading<A>> =>
   phases.pipe(
     Stream.filter((phase) => phase === "running"),
     Stream.mapEffect(() =>
       Effect.match(read, {
-        onFailure: (error): Reading => ({ failure: catalog[error._tag].summary }),
-        onSuccess: (answer): Reading => ({ answer }),
+        onFailure: (error): Reading<A> => ({ failure: catalog[error._tag].summary }),
+        onSuccess: (answer): Reading<A> => ({ answer }),
       }),
     ),
   );
