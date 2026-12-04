@@ -59,8 +59,14 @@ fn decodes<T: DeserializeOwned>(value: Value) -> bool {
 fn admits<T: DeserializeOwned>(root: &str, input: Value) -> bool {
     let document: Value = serde_json::from_str(FIXTURE).expect("the fixture document is JSON");
     let properties = &document["definitions"][root]["properties"];
-    let nullable = |name: &str| properties[name]["anyOf"].as_array().is_some_and(|options| options.contains(&json!({ "type": "null" })));
-    let stray_null = input.as_object().is_some_and(|members| members.iter().any(|(name, member)| member.is_null() && !nullable(name)));
+    let nullable = |name: &str| {
+        properties[name]["anyOf"]
+            .as_array()
+            .is_some_and(|options| options.contains(&json!({ "type": "null" })))
+    };
+    let stray_null = input
+        .as_object()
+        .is_some_and(|members| members.iter().any(|(name, member)| member.is_null() && !nullable(name)));
     !stray_null && decodes::<T>(input)
 }
 
@@ -79,11 +85,16 @@ fn sample_optional_admits_an_omitted_value_and_refuses_explicit_null() {
     let given: sample::SampleOptionalParams = serde_json::from_value(json!({ "value": "a" })).expect("a string decodes");
     assert_eq!(given.value.as_deref(), Some("a"));
     assert_eq!(
-        [json!({}), json!({ "value": "a" }), json!({ "value": null }), json!({ "value": 1 })].map(|input| admits::<sample::SampleOptionalParams>("SampleOptionalParams", input)),
+        [json!({}), json!({ "value": "a" }), json!({ "value": null }), json!({ "value": 1 })]
+            .map(|input| admits::<sample::SampleOptionalParams>("SampleOptionalParams", input)),
         [true, true, false, false]
     );
     if decodes::<sample::SampleOptionalParams>(json!({ "value": null })) {
-        writeln!(std::io::stderr(), "diagnostic: the generated SampleOptionalParams takes an explicit null that its Draft 7 root refuses").expect("stderr takes the diagnostic");
+        writeln!(
+            std::io::stderr(),
+            "diagnostic: the generated SampleOptionalParams takes an explicit null that its Draft 7 root refuses"
+        )
+        .expect("stderr takes the diagnostic");
     }
 }
 
