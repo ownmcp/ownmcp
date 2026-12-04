@@ -93,25 +93,9 @@ pub enum AutostartShowCauseItemError {
     SettingRefused(::std::string::String),
 }
 ///`AutostartShowParams`
-#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
-#[serde(transparent)]
-pub struct AutostartShowParams(pub ());
-impl ::std::ops::Deref for AutostartShowParams {
-    type Target = ();
-    fn deref(&self) -> &() {
-        &self.0
-    }
-}
-impl ::std::convert::From<AutostartShowParams> for () {
-    fn from(value: AutostartShowParams) -> Self {
-        value.0
-    }
-}
-impl ::std::convert::From<()> for AutostartShowParams {
-    fn from(value: ()) -> Self {
-        Self(value)
-    }
-}
+#[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct AutostartShowParams {}
 ///`AutostartShowResult`
 #[derive(::serde::Deserialize, ::serde::Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]

@@ -1,0 +1,56 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "definitions": {
+    "Shared": { "type": "boolean" },
+    "SampleOptionalParams": {
+      "type": "object",
+      "properties": { "value": { "type": "string" } },
+      "additionalProperties": false
+    },
+    "SampleNullableParams": {
+      "type": "object",
+      "properties": { "value": { "anyOf": [{ "type": "string" }, { "type": "null" }] } },
+      "required": ["value"],
+      "additionalProperties": false
+    },
+    "SamplePairParams": {
+      "type": "object",
+      "properties": {
+        "pair": { "type": "array", "items": [{ "type": "boolean" }, { "type": "string" }], "minItems": 2, "maxItems": 2, "additionalItems": false }
+      },
+      "required": ["pair"],
+      "additionalProperties": false
+    },
+    "SampleSharedParams": {
+      "type": "object",
+      "properties": { "first": { "$ref": "#/definitions/Shared" }, "second": { "$ref": "#/definitions/Shared" } },
+      "required": ["first", "second"],
+      "additionalProperties": false
+    },
+    "SampleSharedCause": {
+      "type": "array",
+      "items": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "_tag": { "type": "string", "enum": ["Fail"] },
+              "error": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": { "_tag": { "type": "string", "enum": ["SettingRefused"] }, "reason": { "type": "string" } },
+                    "required": ["_tag", "reason"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": ["_tag", "error"],
+            "additionalProperties": false
+          }
+        ]
+      }
+    }
+  }
+}

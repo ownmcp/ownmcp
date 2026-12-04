@@ -1,6 +1,22 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "definitions": {
+    "AutostartShowParams": {
+      "type": "object",
+      "additionalProperties": false
+    },
+    "AutostartShowResult": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
     "AutostartShowCause": {
       "type": "array",
       "items": {
@@ -89,6 +105,30 @@
           }
         ]
       }
+    },
+    "AutostartSetParams": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
+    },
+    "AutostartSetResult": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "additionalProperties": false
     },
     "AutostartSetCause": {
       "type": "array",

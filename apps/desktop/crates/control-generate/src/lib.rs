@@ -1,54 +1,89 @@
 use schemars::schema::Schema;
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde::de::{Deserializer, MapAccess, Visitor};
+use serde_json::Value;
 use std::collections::BTreeMap;
 use std::error::Error;
+use std::fmt;
 use typify::{TypeSpace, TypeSpaceSettings};
 
-pub const DOCUMENT: &str = include_str!("../../../../../packages/actions/control.openrpc.json");
-pub const CAUSES: &str = include_str!("../../../../../packages/actions/control.causes.json");
+pub const DOCUMENT: &str = include_str!("../../../../../packages/actions/control.schema.json");
 pub const MODULE: &str = "crates/control/src/generated.rs";
+pub const FIXTURE: &str = include_str!("../tests/fixture/sample.schema.json");
+pub const FIXTURE_MODULE: &str = "crates/control-generate/tests/fixture/sample.rs";
 
-fn type_name(method: &str) -> String {
-    method
-        .split('.')
-        .map(|word| {
-            let mut letters = word.chars();
-            letters
-                .next()
-                .map(|first| first.to_ascii_uppercase().to_string() + letters.as_str())
-                .unwrap_or_default()
-        })
-        .collect()
-}
+struct Definitions(Vec<(String, Value)>);
 
-fn text<'a>(value: &'a Value, field: &str) -> Result<&'a str, Box<dyn Error>> {
-    value[field].as_str().ok_or_else(|| format!("the field {field} is no string").into())
-}
-
-pub fn generate(document: &str, causes: &str) -> Result<String, Box<dyn Error>> {
-    let document: Value = serde_json::from_str(document)?;
-    let causes: Value = serde_json::from_str(causes)?;
-    let mut roots: BTreeMap<String, Schema> = serde_json::from_value(causes["definitions"].clone())?;
-    if document["components"]["schemas"].as_object().is_some_and(|schemas| !schemas.is_empty()) {
-        return Err("the document holds shared schemas, which the generator does not read".into());
-    }
-    let methods = document["methods"].as_array().ok_or("the document holds no methods")?;
-    let none = json!({ "type": "null" });
-    for method in methods {
-        let name = type_name(text(method, "name")?);
-        let params = match method.get("x-effect-params-schema") {
-            Some(schema) => schema,
-            None if method["params"] == json!([]) => &none,
-            None => return Err(format!("{name} has parameters without their full schema").into()),
-        };
-        for (suffix, schema) in [("Params", params), ("Result", &method["result"]["schema"])] {
-            let key = format!("{name}{suffix}");
-            if roots.insert(key.clone(), serde_json::from_value(schema.clone())?).is_some() {
-                return Err(format!("the definition {key} exists twice").into());
+impl<'de> Deserialize<'de> for Definitions {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Entries;
+        impl<'de> Visitor<'de> for Entries {
+            type Value = Definitions;
+            fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+                formatter.write_str("a map of named schemas")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Definitions, A::Error> {
+                let mut entries = Vec::new();
+                while let Some(entry) = map.next_entry()? {
+                    entries.push(entry);
+                }
+                Ok(Definitions(entries))
             }
         }
+        deserializer.deserialize_map(Entries)
     }
+}
+
+#[derive(Deserialize)]
+struct Document {
+    definitions: Definitions,
+}
+
+fn is_type_name(name: &str) -> bool {
+    name != "Self"
+        && name.starts_with(|first: char| first.is_ascii_uppercase())
+        && !name.ends_with(|last: char| last.is_ascii_uppercase())
+        && name.chars().all(|character| character.is_ascii_alphabetic())
+        && !name.as_bytes().windows(2).any(|pair| pair.iter().all(u8::is_ascii_uppercase))
+}
+
+fn references<'a>(value: &'a Value, found: &mut Vec<&'a str>) {
+    match value {
+        Value::Array(items) => items.iter().for_each(|item| references(item, found)),
+        Value::Object(members) => members.iter().for_each(|(key, member)| match (key.as_str(), member) {
+            ("$ref", Value::String(target)) => found.push(target),
+            _ => references(member, found),
+        }),
+        _ => {}
+    }
+}
+
+pub fn generate(document: &str) -> Result<String, Box<dyn Error>> {
+    let Document {
+        definitions: Definitions(entries),
+    } = serde_json::from_str(document)?;
+    let mut roots: BTreeMap<String, Value> = BTreeMap::new();
+    for (name, schema) in &entries {
+        if roots.insert(name.clone(), schema.clone()).is_some() {
+            return Err(format!("the definition {name} exists twice").into());
+        }
+        if !is_type_name(name) {
+            return Err(format!("the definition name {name} is not capitalized words other than Self").into());
+        }
+    }
+    let mut targets = Vec::new();
+    entries.iter().for_each(|(_, schema)| references(schema, &mut targets));
+    if let Some(target) = targets
+        .into_iter()
+        .find(|target| target.strip_prefix("#/definitions/").is_none_or(|name| !roots.contains_key(name)))
+    {
+        return Err(format!("the reference {target} has no target").into());
+    }
+    let schemas = roots
+        .into_iter()
+        .map(|(name, schema)| Ok((name, serde_json::from_value::<Schema>(schema)?)))
+        .collect::<Result<BTreeMap<String, Schema>, serde_json::Error>>()?;
     let mut types = TypeSpace::new(&TypeSpaceSettings::default());
-    types.add_ref_types(roots)?;
+    types.add_ref_types(schemas)?;
     Ok(prettyplease::unparse(&syn::parse2(types.to_stream()?)?))
 }
