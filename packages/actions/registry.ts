@@ -4,6 +4,12 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
 
+export type Declared = Rpc.AnyWithProps & {
+  readonly payloadSchema: Schema.Codec<unknown, unknown>;
+  readonly successSchema: Schema.Codec<unknown, unknown>;
+  readonly errorSchema: Schema.Codec<CatalogError, unknown>;
+};
+
 export const ActionEffect = Context.Reference<EffectClass>("ownmcp/actions/ActionEffect", { defaultValue: () => "write" });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });

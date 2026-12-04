@@ -1,10 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { Effect, Fiber, Queue, Schema, type Scope, Stream } from "effect";
+import { Effect, Fiber, Option, Queue, Schema, type Scope, Stream } from "effect";
 import { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
-import { connect, type Methods } from "./client.ts";
-import { type ActionNameForm, type ActionOptions, action, actions, collisionsOf } from "./registry.ts";
+import { connect, connectCaller, type Methods } from "./client.ts";
+import { type ActionNameForm, type ActionOptions, action, actions, collisionsOf, group } from "./registry.ts";
 
 type Holds<T extends true> = T;
 type Refused<Name extends string> = [ActionNameForm<Name>] extends [never] ? true : false;
@@ -31,7 +31,7 @@ const encoder = new TextEncoder();
 const success = (value: unknown) => ({ _tag: "Success", value });
 const failure = (error: unknown) => ({ _tag: "Failure", cause: [{ _tag: "Fail", error }] });
 
-const standInWith = (methods: Methods) =>
+const standInOf = <C>(open: (socket: Socket.Socket) => Effect.Effect<C, never, Scope.Scope>) =>
   Effect.gen(function* () {
     const up = new TransformStream<Uint8Array, Uint8Array>();
     const down = new TransformStream<Uint8Array, Uint8Array>();
@@ -56,14 +56,17 @@ const standInWith = (methods: Methods) =>
     const line = (text: string) => Effect.promise(() => writer.write(encoder.encode(text)));
     const socket = yield* Socket.fromTransformStream(Effect.succeed({ readable: down.readable, writable: up.writable }));
     return {
-      client: yield* connect(socket, methods),
+      client: yield* open(socket),
       sent,
       arrived: Queue.take(arrivals),
       answer: (request: Sent, exit: object) => line(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`),
       line,
       cut: Effect.promise(() => writer.close()),
+      ended: Effect.promise(() => writer.closed.then(() => "closed by the engine", () => "ended by the client")),
     };
   });
+
+const standInWith = (methods: Methods) => standInOf((socket) => connect(socket, methods));
 
 const standIn = standInWith(new Map());
 
@@ -210,5 +213,37 @@ describe("the record of a call's method", () => {
       }),
     );
     expect(seen).toEqual({ pending: 2, ended: [{ _tag: "OutcomeUnknown" }, { _tag: "OutcomeUnknown" }], records: 0 });
+  });
+});
+
+const probes = group(action("probe run", { description: "Runs a probe.", effect: "write", payload: Schema.Struct({ n: Schema.Number }), success: Schema.Struct({ n: Schema.Number }), error: CatalogError }));
+
+describe("a caller of a declaration group other than the product", () => {
+  test("ends both calls in flight in OutcomeUnknown when one reply is outside the schema of its own group, closes that connection and sends no later call on it, one made at once by a failed caller included", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const engine = yield* standInOf((socket) => connectCaller(probes)(socket));
+        const first = yield* Effect.forkChild(
+          Effect.flip(engine.client("probe run", { n: 1 })).pipe(Effect.flatMap((failure) => Effect.map(Effect.flip(engine.client("probe run", { n: 3 })).pipe(Effect.timeoutOption("5 seconds")), (chained) => [failure, chained]))),
+        );
+        const arrived = yield* engine.arrived;
+        const second = yield* Effect.forkChild(Effect.flip(engine.client("probe run", { n: 2 })));
+        yield* engine.arrived;
+        yield* engine.answer(arrived, success({ n: "one" }));
+        const ended = [yield* Fiber.join(first), yield* Fiber.join(second)];
+        const connection = yield* engine.ended.pipe(Effect.timeoutOption("5 seconds"));
+        const later = yield* Effect.flip(engine.client("probe run", { n: 4 })).pipe(Effect.timeoutOption("5 seconds"));
+        return { ended, connection, later, sent: engine.sent.map(({ action, input }) => [action, input]) };
+      }),
+    );
+    expect(seen).toEqual({
+      ended: [[{ _tag: "OutcomeUnknown" }, Option.some({ _tag: "OutcomeUnknown" })], { _tag: "OutcomeUnknown" }],
+      connection: Option.some("ended by the client"),
+      later: Option.some({ _tag: "OutcomeUnknown" }),
+      sent: [
+        ["probe run", { n: 1 }],
+        ["probe run", { n: 2 }],
+      ],
+    });
   });
 });

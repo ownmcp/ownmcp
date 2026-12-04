@@ -3,7 +3,7 @@ import { type Front, openConnection } from "@ownmcp/front/server";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, SubscriptionRef } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { serveRpc } from "./rpc.ts";
+import { RpcSurface } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
@@ -43,7 +43,7 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
 
       const serveRpcUntilStop = (duplex: Duplex) =>
         Effect.gen(function* () {
-          const rpc = yield* Effect.forkDetach(serveRpc(duplex));
+          const rpc = yield* Effect.forkDetach((yield* RpcSurface)(duplex));
           yield* Effect.ensuring(
             Effect.raceFirst(Fiber.await(rpc), Effect.andThen(Deferred.await(stopping), Fiber.interrupt(rpc))),
             Effect.andThen(Effect.forkDetach(Fiber.interrupt(rpc)), Effect.sync(duplex.destroy)),

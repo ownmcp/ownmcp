@@ -1,8 +1,8 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Effect, Exit, Layer, Option, Result, Schedule, Schema, Scope } from "effect";
-import { Rpc, RpcClient, RpcClientError, type RpcMessage, RpcSerialization } from "effect/rpc";
+import { Rpc, RpcClient, RpcClientError, RpcGroup, type RpcMessage, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
-import { type ActionName, type Actions, actions, type Input, type Output } from "./registry.ts";
+import { type ActionName, actions, type Declared, type Input, type Output } from "./registry.ts";
 
 export type Client = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
 
@@ -14,9 +14,15 @@ export type Methods = Map<string, string>;
 
 class Call extends Context.Service<Call, Scope.Scope>()("ownmcp/actions/Call") {}
 
-const outcomeLost = (methods: Methods) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
+const onWire = (rpc: Declared) => Rpc.make(rpc._tag, { payload: rpc.payloadSchema, success: rpc.successSchema, error: rpc.errorSchema }).annotateMerge(rpc.annotations);
+
+type Wire = ReturnType<typeof onWire>;
+
+const wireOf = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => RpcGroup.make(...[...group.requests.values()].map(onWire));
+
+const outcomeLost = (group: RpcGroup.RpcGroup<Wire>, methods: Methods, close: Effect.Effect<void>) => (protocol: RpcClient.Protocol["Service"]): RpcClient.Protocol["Service"] => {
   const fits = (message: RpcMessage.ResponseExitEncoded) => {
-    const rpc = actions.requests.get(methods.get(String(message.requestId)) ?? "");
+    const rpc = group.requests.get(methods.get(String(message.requestId)) ?? "");
     return rpc === undefined || Exit.isSuccess(Schema.decodeUnknownExit(protocol.codecFor(Rpc.exitSchema(rpc)), Context.get(rpc.annotations, Rpc.ParseOptions))(message.exit));
   };
   const remember = (request: RpcMessage.RequestEncoded) =>
@@ -27,15 +33,29 @@ const outcomeLost = (methods: Methods) => (protocol: RpcClient.Protocol["Service
         onSome: (call) => Effect.uninterruptible(Effect.andThen(Effect.sync(() => methods.set(String(request.id), request.tag)), Scope.addFinalizer(call, Effect.sync(() => methods.delete(String(request.id)))))),
       }),
     );
+  let lost = false;
+  const lose = Effect.andThen(
+    Effect.sync(() => {
+      lost = true;
+    }),
+    close,
+  );
   return {
     ...protocol,
-    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? deliver({ _tag: "ClientProtocolError", error: outsideSchema }) : deliver(message))),
-    send: (clientId, request, transferables) => (request._tag === "Request" ? Effect.andThen(remember(request), protocol.send(clientId, request, transferables)) : protocol.send(clientId, request, transferables)),
+    run: (clientId, deliver) => protocol.run(clientId, (message) => (message._tag === "Exit" && !fits(message) ? Effect.andThen(lose, deliver({ _tag: "ClientProtocolError", error: outsideSchema })) : deliver(message))),
+    send: (clientId, request, transferables) =>
+      request._tag === "Request" ? Effect.suspend(() => (lost ? Effect.fail(outsideSchema) : Effect.andThen(remember(request), protocol.send(clientId, request, transferables)))) : protocol.send(clientId, request, transferables),
   };
 };
 
-const layerProtocol = (methods: Methods) =>
-  Layer.effect(RpcClient.Protocol)(Effect.map(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) }), outcomeLost(methods))).pipe(Layer.provide(RpcSerialization.layerNdjson));
+const layerProtocol = (group: RpcGroup.RpcGroup<Wire>, methods: Methods) =>
+  Layer.effect(RpcClient.Protocol)(
+    Effect.gen(function* () {
+      const writer = yield* (yield* Socket.Socket).writer;
+      const protocol = yield* RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) });
+      return outcomeLost(group, methods, Effect.ignore(writer.write(new Socket.CloseEvent())))(protocol);
+    }),
+  ).pipe(Layer.provide(RpcSerialization.layerNdjson));
 
 const strict = { onExcessProperty: "error" } as const;
 
@@ -45,9 +65,10 @@ const unknownOutcome = (call: Effect.Effect<unknown, CatalogError | RpcClientErr
     Effect.catchDefect(() => Effect.fail(lost)),
   );
 
-const makeMethods = Effect.gen(function* () {
-  const client = yield* RpcClient.make(actions, { flatten: true });
-  const method = (rpc: Actions) => {
+const makeMethods = (group: RpcGroup.RpcGroup<Wire>) =>
+  Effect.gen(function* () {
+  const client = yield* RpcClient.make(group, { flatten: true });
+  const method = (rpc: Wire) => {
     const check = Schema.decodeUnknownResult(Schema.toType(rpc.payloadSchema), strict);
     return (input: unknown): Effect.Effect<unknown, CatalogError> =>
       Result.match(check(input), {
@@ -55,23 +76,24 @@ const makeMethods = Effect.gen(function* () {
         onSuccess: (payload) => unknownOutcome(client(rpc._tag, payload)),
       });
   };
-  return new Map<string, (input: unknown) => Effect.Effect<unknown, CatalogError>>([...actions.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));
+  return new Map<string, (input: unknown) => Effect.Effect<unknown, CatalogError>>([...group.requests.values()].map((rpc) => [rpc._tag, method(rpc)]));
 });
 
-const makeClient = Effect.map(makeMethods, (methods) => Object.fromEntries(methods) as Client);
+const makeClient = Effect.map(makeMethods(wireOf(actions)), (methods) => Object.fromEntries(methods) as Client);
 
 export type Caller = (name: string, input: unknown) => Effect.Effect<unknown, CatalogError>;
 
-const makeCaller = Effect.map(
-  makeMethods,
+const makeCaller = (group: RpcGroup.RpcGroup<Wire>) =>
+  Effect.map(
+  makeMethods(group),
   (methods): Caller =>
     (name, input) =>
       methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", message: `No action is named ${name}.` }),
 );
 
-const built = <A>(make: Effect.Effect<A, never, RpcClient.Protocol | Scope.Scope>) => (socket: Socket.Socket, methods: Methods) =>
-  Effect.flatMap(Layer.build(Layer.provide(layerProtocol(methods), Layer.succeed(Socket.Socket)(socket))), (context) => Effect.provide(make, context));
+const built = <A>(group: RpcGroup.RpcGroup<Wire>, make: Effect.Effect<A, never, RpcClient.Protocol | Scope.Scope>) => (socket: Socket.Socket, methods: Methods) =>
+  Effect.flatMap(Layer.build(Layer.provide(layerProtocol(group, methods), Layer.succeed(Socket.Socket)(socket))), (context) => Effect.provide(make, context));
 
-export const connect = (socket: Socket.Socket, methods: Methods = new Map()) => built(makeClient)(socket, methods);
+export const connect = (socket: Socket.Socket, methods: Methods = new Map()) => built(wireOf(actions), makeClient)(socket, methods);
 
-export const connectCaller = (socket: Socket.Socket, methods: Methods = new Map()) => built(makeCaller)(socket, methods);
+export const connectCaller = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => (socket: Socket.Socket, methods: Methods = new Map()) => built(wireOf(group), makeCaller(wireOf(group)))(socket, methods);
