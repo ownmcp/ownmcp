@@ -147,6 +147,7 @@
               "workflow_path": {
                 "exclude": [],
                 "include": [
+                  ".github/workflows/changelog.yml",
                   ".github/workflows/labels.yml",
                   ".github/workflows/metadata.yml",
                   ".github/workflows/rendered-media.yml"
@@ -155,7 +156,7 @@
             },
             "enforcement": "active",
             "id": 23363,
-            "name": "Allow pull_request_target for metadata",
+            "name": "Allow pull_request_target for metadata and changelog",
             "rules": [
               {
                 "parameters": {
