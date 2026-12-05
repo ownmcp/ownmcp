@@ -322,19 +322,22 @@ const treeOf = async (get: Get, repo: string, sha: string): Promise<Tree> => {
   );
 };
 
-const snapshotOf = async (get: Get, repo: string, tree: Tree, known: Snapshot, knownTree: Tree): Promise<Snapshot> => {
+const snapshotOf = async (get: Get, repo: string, tree: Tree, texts: Map<string, string>): Promise<Snapshot> => {
   const snapshot = new Map<string, Blob>();
   for (const [file, { mode, sha }] of tree) {
     if (!isRelevant(file)) continue;
-    const same = knownTree.get(file);
-    const reused = same?.mode === mode && same.sha === sha ? known.get(file) : undefined;
-    if (reused) snapshot.set(file, reused);
-    else if (mode !== "100644" && mode !== "100755") snapshot.set(file, { mode, text: "" });
-    else {
+    if (mode !== "100644" && mode !== "100755") {
+      snapshot.set(file, { mode, text: "" });
+      continue;
+    }
+    let text = texts.get(sha);
+    if (text === undefined) {
       const content = field((await get(`repos/${repo}/git/blobs/${sha}`)).body, "content");
       if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
-      snapshot.set(file, { mode, text: Buffer.from(content, "base64").toString("utf8") });
+      text = Buffer.from(content, "base64").toString("utf8");
+      texts.set(sha, text);
     }
+    snapshot.set(file, { mode, text });
   }
   return snapshot;
 };
@@ -374,8 +377,9 @@ export const loadPull = async ({ get, repo, number, head, wait = Bun.sleep }: { 
   const files = treeChanges(before, after);
   const changed = files.filter(({ path: file, status }) => status !== "D" && isRelevant(file)).length;
   if (changed > maxRelevantChanges) throw new ChangelogError(`This pull request changes ${changed} fragments, manifests or changelogs, and the limit is ${maxRelevantChanges}.`);
-  const base = await snapshotOf(get, repo, before, new Map(), new Map());
-  return { number, title, files, base, after: await snapshotOf(get, repo, after, base, before), main, merge };
+  const texts = new Map<string, string>();
+  const base = await snapshotOf(get, repo, before, texts);
+  return { number, title, files, base, after: await snapshotOf(get, repo, after, texts), main, merge };
 };
 
 const checkCommand = async () => {

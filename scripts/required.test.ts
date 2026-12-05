@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Get } from "./github.ts";
-import { expectedJobs, headOf, type Job, report, verdict } from "./required.ts";
+import { expectedJobs, headOf, type Job, maxPosts, report, verdict } from "./required.ts";
 
 const passing: readonly Job[] = expectedJobs.map((name) => ({ name, conclusion: "success" }));
 
@@ -30,10 +30,14 @@ type Run = { readonly id: number; readonly status: string; readonly path?: strin
 const runOf = ({ id, status, path = ".github/workflows/ci.yml", head_sha = head }: Run) => ({ id, name: "ci", path, head_sha, status, conclusion: status === "completed" ? "success" : null, event: "pull_request", run_attempt: 1, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}` });
 const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: index + 1, run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
 
-const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}) => {
+const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}, later: readonly (readonly Run[])[] = []) => {
   const posted: unknown[] = [];
+  let reads = 0;
   const get: Get = async (url) => {
-    if (url === runsUrl) return { body: { total_count: runs.length, workflow_runs: runs.map(runOf) }, next: undefined };
+    if (url === runsUrl) {
+      const current = [runs, ...later][Math.min(reads++, later.length)] ?? runs;
+      return { body: { total_count: current.length, workflow_runs: current.map(runOf) }, next: undefined };
+    }
     const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
     const list = jobs[id];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
@@ -103,6 +107,19 @@ describe("the status required on the head commit", () => {
     const [{ body }] = posted as [{ body: { state: string; description: string } }];
     expect(body.state).toBe("failure");
     expect(body.description).toHaveLength(140);
+  });
+
+  test("posts again when ci changes while it posts", async () => {
+    const { posted, run } = github([{ id: 1, status: "in_progress" }], { 1: passing }, [[{ id: 1, status: "completed" }]]);
+    await run();
+    expect(posted).toEqual([status("pending", ".github/workflows/ci.yml run 1 is in_progress.", 1), status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 1)]);
+  });
+
+  test("stops after a bounded number of posts while ci keeps changing", async () => {
+    const flips = Array.from({ length: maxPosts }, (_, index) => [{ id: 1, status: index % 2 ? "queued" : "in_progress" }]);
+    const { posted, run } = github([{ id: 1, status: "queued" }], {}, flips);
+    await expect(run()).rejects.toThrow(`after each of ${maxPosts} posts`);
+    expect(posted).toHaveLength(maxPosts);
   });
 
   test("reads the head commit of the workflow run event", () => {

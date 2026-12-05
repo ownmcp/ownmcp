@@ -404,6 +404,15 @@ describe("the test merge from GitHub", () => {
     expect((await load()).files).toEqual([]);
   });
 
+  test("fails a fragment on main that the pull request makes executable", async () => {
+    const { load } = github({
+      pulls: [{ ...openPull, title: "chore(changelog): Touch a fragment" }],
+      "repos/ownmcp/ownmcp/git/trees/main?recursive=1": treeOf([{ path: "changelog.d/desktop/79.fix.md", sha: "f79" }]),
+      "repos/ownmcp/ownmcp/git/trees/merge?recursive=1": treeOf([{ path: "changelog.d/desktop/79.fix.md", sha: "f79", mode: "100755" }]),
+    });
+    expect(evaluate(await load()).errors).toEqual(["changelog.d/desktop/79.fix.md: make the fragment a regular file."]);
+  });
+
   test("waits while GitHub computes the test merge", async () => {
     const { load, waits } = github({ pulls: [{ ...openPull, mergeable: null, merge_commit_sha: null }, openPull] });
     expect((await load()).merge).toBe("merge");
