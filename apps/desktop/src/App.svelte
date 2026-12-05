@@ -93,7 +93,7 @@
       {#if mac}
         <Sidebar.WindowControls />
       {/if}
-      <Sidebar.Trigger />
+      <Sidebar.Trigger data-tauri-drag-region />
       <Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
       <span class="min-w-0 truncate pl-2 text-sm" data-tauri-drag-region={mac ? "" : undefined}>{title}</span>
     </header>
