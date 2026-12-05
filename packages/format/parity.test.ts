@@ -37,6 +37,23 @@ const cases: ReadonlyArray<Case> = [
     rejected: [{ count: largest + 1 }, { count: -largest - 1 }, { count: 1.5 }, {}, { count: 0, label: "abc" }, { count: 0, inner: { x: "y", extra: 1 } }, { count: 0, inner: null }],
   },
   {
+    name: "call root open through true and through an empty schema, with escaped definition names",
+    role: "call",
+    schema: {
+      type: "object",
+      properties: {
+        explicit: { type: "object", properties: { a: { type: "string" } }, additionalProperties: true },
+        empty: { type: "object", additionalProperties: {} },
+        slash: { $ref: "#/$defs/a~1b" },
+        tilde: { $ref: "#/$defs/t~0x" },
+      },
+      additionalProperties: true,
+      $defs: { "a/b": { type: "integer", maximum: 3 }, "t~x": { type: ["string", "null"] } },
+    },
+    accepted: [{ explicit: { a: "x", extra: [1, { b: null }] }, empty: { any: true }, slash: 3, tilde: null, more: 1 }],
+    rejected: [{ explicit: { a: 1 } }, { slash: 4 }, { tilde: 1 }],
+  },
+  {
     name: "output root integer with one bound",
     role: "output",
     schema: { type: "integer", minimum: 0 },
@@ -80,8 +97,10 @@ describe("author schema parity at the call, output and value roots", () => {
     });
   });
 
-  test("extras survive in an open object after decoding", () => {
-    const imported = Result.getOrThrow(importAuthorSchema("case.extras", "call", { type: "object", properties: { a: { type: "string" } } }));
-    expect(Result.getOrThrow(Schema.decodeUnknownResult(imported.codec)({ a: "x", extra: { nested: [1, null] } }, { onExcessProperty: "error" }))).toEqual({ a: "x", extra: { nested: [1, null] } });
-  });
+  for (const [spelling, open] of [["omitted", {}], ["true", { additionalProperties: true }], ["an empty schema", { additionalProperties: {} }]] as const) {
+    test(`extras survive decoding in an object that is open through ${spelling}`, () => {
+      const imported = Result.getOrThrow(importAuthorSchema("case.extras", "call", { type: "object", properties: { a: { type: "string" } }, ...open }));
+      expect(Result.getOrThrow(Schema.decodeUnknownResult(imported.codec)({ a: "x", extra: { nested: [1, null] } }, { onExcessProperty: "error" }))).toEqual({ a: "x", extra: { nested: [1, null] } });
+    });
+  }
 });

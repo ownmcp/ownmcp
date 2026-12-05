@@ -90,6 +90,15 @@ export const checkProfile = (declaration: string, role: Role, document: Json): R
   const definitions = isObject(document) && isObject(own(document, "$defs")) ? (own(document, "$defs") as JsonObject) : {};
   const edges = new Map<string, Array<{ readonly target: string; readonly path: Path }>>();
 
+  const checkAnnotations = (schema: JsonObject, path: Path) => {
+    for (const name of ["title", "description"]) {
+      const value = own(schema, name);
+      if (value !== undefined && typeof value !== "string") refuse([...path, name], name, "this annotation is a string");
+    }
+    const examples = own(schema, "examples");
+    if (examples !== undefined && !Array.isArray(examples)) refuse([...path, "examples"], "examples", "examples is an array");
+  };
+
   const visit = (schema: Json, path: Path, owner: string, root: boolean): void => {
     const field = String(path.at(-1) ?? "");
     if (!isObject(schema)) return void refuse(path, field, "a schema here is an object");
@@ -110,9 +119,9 @@ export const checkProfile = (declaration: string, role: Role, document: Json): R
       else if (!Object.hasOwn(definitions, target)) refuse([...path, "$ref"], "$ref", `the definition ${target} does not exist`);
       else edges.set(owner, [...(edges.get(owner) ?? []), { target, path: [...path, "$ref"] }]);
       for (const name of Object.keys(schema)) {
-        if (name !== "$ref" && !annotations.has(name) && !(root && (name === "$schema" || name === "$defs"))) refuse([...path, name], name, "a reference carries annotations only");
+        if (name !== "$ref" && !annotations.has(name)) refuse([...path, name], name, "a reference carries annotations only");
       }
-      return;
+      return void checkAnnotations(schema, path);
     }
     const type = own(schema, "type");
     const shape = shapeOf(type);
@@ -122,12 +131,7 @@ export const checkProfile = (declaration: string, role: Role, document: Json): R
       if (name.startsWith("$") || general.has(name) || annotations.has(name) || keywordsOf[shape.base].has(name)) continue;
       refuse([...path, name], name, `the profile refuses this keyword for the type ${shape.base}`);
     }
-    for (const name of ["title", "description"]) {
-      const value = own(schema, name);
-      if (value !== undefined && typeof value !== "string") refuse([...path, name], name, "this annotation is a string");
-    }
-    const examples = own(schema, "examples");
-    if (examples !== undefined && !Array.isArray(examples)) refuse([...path, "examples"], "examples", "examples is an array");
+    checkAnnotations(schema, path);
     for (const [low, high] of [["minItems", "maxItems"], ["minLength", "maxLength"]] as const) {
       for (const name of [low, high]) {
         const value = own(schema, name);

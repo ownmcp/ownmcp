@@ -71,6 +71,13 @@ describe("checkProfile", () => {
     expect(refusalsOf({ type: "object", properties: { a: { $ref: "#/$defs/A%25B" } }, $defs: { "A%25B": { type: "string" }, "A%B": { type: "string" } } })).toEqual([{ field: "$ref", pointer: "/properties/a/$ref" }]);
   });
 
+  test("checks annotation shapes beside a reference", () => {
+    expect(refusalsOf({ type: "object", properties: { x: { $ref: "#/$defs/A", title: 17, examples: "not an array" }, y: { $ref: "#/$defs/A", title: "ok", examples: [1] } }, $defs: { A: { type: "string" } } })).toEqual([
+      { field: "title", pointer: "/properties/x/title" },
+      { field: "examples", pointer: "/properties/x/examples" },
+    ]);
+  });
+
   test("requires an object at the call root and one type per position", () => {
     expect(refusalsOf({ type: "string" }, "call")).toEqual([{ field: "type", pointer: "/type" }]);
     expect(refusalsOf({ type: ["object", "null"] })).toEqual([{ field: "type", pointer: "/type" }]);
@@ -108,6 +115,14 @@ describe("importAuthorSchema", () => {
     const { calls, importers } = counting();
     expect(Result.isSuccess(importAuthorSchema("tools.send.input", "call", document, { importers }))).toBe(true);
     expect(calls).toEqual({ draft: 1, document: 1 });
+  });
+
+  test("measures the compact UTF-8 serialization, so multibyte text counts in bytes", () => {
+    const document = { type: "object", properties: { text: { type: "string", description: "\u00e9".repeat(31_990) } } };
+    expect(JSON.stringify(document).length).toBeLessThan(documentSizeLimit);
+    const { calls, importers } = counting();
+    expect(Result.isFailure(importAuthorSchema("tools.send.input", "call", document, { importers }))).toBe(true);
+    expect(calls).toEqual({ draft: 0, document: 0 });
   });
 
   test("a schema one byte above the limit fails with zero importer calls", () => {

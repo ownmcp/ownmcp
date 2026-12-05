@@ -3,7 +3,7 @@ import { Result } from "effect";
 
 export type Json = null | boolean | number | string | ReadonlyArray<Json> | { readonly [name: string]: Json };
 
-export type SourceIssueKind = "encoding" | "syntax" | "depth" | "duplicateName" | "unpairedSurrogate" | "noncharacter" | "unsafeInteger" | "numberRange";
+export type SourceIssueKind = "encoding" | "syntax" | "depth" | "duplicateName" | "unpairedSurrogate" | "noncharacter" | "unsafeInteger" | "inexactNumber" | "numberRange";
 
 export interface Place {
   readonly offset: number;
@@ -39,6 +39,19 @@ const invalidUtf8At = (bytes: Uint8Array): number | undefined => {
 };
 
 const numberGrammar = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+const numberParts = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
+const largestSafe = BigInt(Number.MAX_SAFE_INTEGER);
+
+const exactInteger = (literal: string): bigint | undefined => {
+  const [, sign = "", whole = "", fraction = "", exponent = "0"] = numberParts.exec(literal) ?? [];
+  const digits = (whole + fraction).replace(/^0+/, "");
+  if (digits === "") return 0n;
+  const scale = Number(exponent) - fraction.length;
+  const trailing = digits.length - digits.replace(/0+$/, "").length;
+  if (scale + trailing < 0 || scale > 400) return undefined;
+  const magnitude = scale >= 0 ? BigInt(digits) * 10n ** BigInt(scale) : BigInt(digits) / 10n ** BigInt(-scale);
+  return sign === "-" ? -magnitude : magnitude;
+};
 
 class Stop {
   constructor(readonly issue: SourceIssue) {}
@@ -188,8 +201,10 @@ export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [So
     const literal = numberGrammar.exec(text.slice(index))?.[0];
     if (literal === undefined) throw stop("syntax", index, path);
     const value = Number(literal);
+    const exact = exactInteger(literal);
     if (!Number.isFinite(value)) note("numberRange", index, path);
-    else if (Number.isInteger(value) && !Number.isSafeInteger(value)) note("unsafeInteger", index, path);
+    else if (exact !== undefined && (exact > largestSafe || exact < -largestSafe)) note("unsafeInteger", index, path);
+    else if (exact === undefined && Number.isInteger(value)) note("inexactNumber", index, path);
     index += literal.length;
     return value;
   };

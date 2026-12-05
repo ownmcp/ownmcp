@@ -70,4 +70,12 @@ describe("checkSource", () => {
     expect(issues.length).toBe(maximumIssues);
     expect(issues.at(-1)?.pointer).toBe(`/${maximumIssues - 1}`);
   });
+
+  test("checks exact integers on the source token before conversion", () => {
+    expect(issuesOf(encode('[9007199254740991, 9007199254740991.1, 9007199254740993, 1e-324, 1.5, 2.50e1, -9.007199254740991e15]'))).toEqual([
+      { kind: "inexactNumber", offset: 19, line: 1, column: 20, pointer: "/1" },
+      { kind: "unsafeInteger", offset: 39, line: 1, column: 40, pointer: "/2" },
+      { kind: "inexactNumber", offset: 57, line: 1, column: 58, pointer: "/3" },
+    ]);
+  });
 });
