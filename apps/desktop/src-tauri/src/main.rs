@@ -144,8 +144,7 @@ fn phases_close(id: u32, phases: State<'_, Phases>) {
 
 #[tauri::command]
 async fn rpc_open(incoming: Channel<InvokeResponseBody>, supervisor: State<'_, Supervisor>, bridge: State<'_, Bridge>) -> Result<u32, String> {
-    let endpoint = supervisor.status().endpoint.ok_or("The engine is not ready.")?;
-    bridge.connect(&endpoint, incoming).await.map_err(|error| error.to_string())
+    bridge.open(incoming, supervisor.status().endpoint).await
 }
 
 #[tauri::command]
@@ -395,24 +394,31 @@ mod tests {
             .build(tauri::generate_context!(test = true))
             .expect("the app builds");
         let main = webview(&app, crate::WINDOW);
-        let request = InvokeRequest {
-            cmd: "rpc_open".into(),
-            callback: CallbackFn(0),
-            error: CallbackFn(1),
-            url: LOCAL.parse().expect("a URL"),
-            body: InvokeBody::Json(serde_json::json!({ "incoming": "__CHANNEL__:7" })),
-            headers: Default::default(),
-            invoke_key: INVOKE_KEY.into(),
-        };
-        assert!(get_ipc_response(&main, request).is_ok());
         let bridge = app.state::<crate::Bridge>();
-        bridge.retire();
-        let incoming = "__CHANNEL__:7"
-            .parse::<tauri::ipc::JavaScriptChannelId>()
-            .expect("a channel id")
-            .channel_on(main.as_ref().clone());
-        let opened = tauri::async_runtime::block_on(bridge.connect(&path.to_string_lossy(), incoming));
-        assert_eq!(opened.map_err(|error| error.kind()), Err(std::io::ErrorKind::ConnectionAborted));
+        let opened = |channel: &str, retired: bool| {
+            let request = InvokeRequest {
+                cmd: "rpc_open".into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: LOCAL.parse().expect("a URL"),
+                body: InvokeBody::Json(serde_json::json!({ "incoming": channel })),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.into(),
+            };
+            assert!(get_ipc_response(&main, request).is_ok());
+            if retired {
+                bridge.retire();
+            }
+            let incoming = channel
+                .parse::<tauri::ipc::JavaScriptChannelId>()
+                .expect("a channel id")
+                .channel_on(main.as_ref().clone());
+            tauri::async_runtime::block_on(bridge.open(incoming, Some(path.to_string_lossy().into_owned()))).map(|_| ())
+        };
+        assert_eq!(
+            [opened("__CHANNEL__:7", false), opened("__CHANNEL__:8", true)],
+            [Ok(()), Err("The view loaded another page.".to_owned())]
+        );
     }
 
     #[test]
