@@ -121,7 +121,7 @@ describe("carrier", () => {
         const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "writer.ts"), target, mode, phase], { stdout: "pipe", stderr: "inherit", env: process.env });
         expect(await new Response(child.stdout).text()).toBe("ready\n");
         expect(await child.exited).not.toBe(0);
-        expect(child.signalCode).toBe("SIGKILL");
+        expect(process.platform === "win32" ? child.exitCode : child.signalCode).toBe(process.platform === "win32" ? 1 : "SIGKILL");
         const db = carrier.openExisting(target, keyOf(1));
         expect(query(db, "PRAGMA integrity_check")).toEqual([{ integrity_check: "ok" }]);
         expect(query(db, "SELECT count(*) AS n FROM t WHERE v LIKE 'committed %'")).toEqual([{ n: 100 }]);
