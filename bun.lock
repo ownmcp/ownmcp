@@ -50,6 +50,7 @@
         "@ownmcp/core": "workspace:*",
         "@ownmcp/front": "workspace:*",
         "@ownmcp/protocol": "workspace:*",
+        "clockworktz": "1.0.2",
         "effect": "4.2.0",
       },
       "devDependencies": {
@@ -84,6 +85,7 @@
       "version": "0.0.0",
       "dependencies": {
         "@ownmcp/contracts": "workspace:*",
+        "clockworktz": "1.0.2",
         "effect": "4.2.0",
       },
     },
@@ -391,6 +393,8 @@
     "cacheable": ["cacheable@2.5.0", "", { "dependencies": { "@cacheable/memory": "^2.2.0", "@cacheable/utils": "^2.5.0", "hookified": "^1.15.0", "keyv": "^5.6.0", "qified": "^0.10.1" } }, "sha512-60cyAOytib/OzBw1JNSoSV/boK1AtHryDIjvVBk7XbN4ugfkM3+Sry7fEjNgPMGgOjuaZPAp8ruZ0Cxafwyq9g=="],
 
     "chokidar": ["chokidar@4.0.3", "", { "dependencies": { "readdirp": "^4.0.1" } }, "sha512-Qgzu8kfBvo+cA4962jnP1KkS6Dop5NS6g7R5LFYJr4b8Ub94PPQXUksCw9PvXoeXPRRddRNC5C1JQUR2SMGtnA=="],
+
+    "clockworktz": ["clockworktz@1.0.2", "", {}, "sha512-jF7nIPc9sYmRKwVnRxQHxUn7lHkYd0hB7/jxuch87MdcbT48Fv8xA1atAMRkDjsNaCoTdG/SWRBQne4IHUPB9A=="],
 
     "clsx": ["clsx@2.1.1", "", {}, "sha512-eYm0QWBtUrBWZWG0d386OGAw16Z995PiOVo2B7bjWSbHedGl5e0ZWaq65kOGgUSNesEIDkB9ISbTg/JK9dhCZA=="],
 

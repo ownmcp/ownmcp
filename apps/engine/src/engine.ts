@@ -8,6 +8,7 @@ import { layerActions } from "./actions.ts";
 import { callEngine } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { profilesFile } from "./endpoint.ts";
+import { probeTime } from "./probe-time.ts";
 import { doctor } from "./doctor.ts";
 import { UsageError } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
@@ -53,6 +54,10 @@ export const productCommands = actionCommands(actions, callEngine(actions));
 
 type Commands = typeof productCommands;
 
+const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime]));
+
+const probing = () => process.env["OWNMCP_PROBE"] === "1";
+
 const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
@@ -67,6 +72,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
       ),
       doctor,
       Command.make("cli").pipe(Command.withSubcommands(commands)),
+      ...(probing() ? [probe] : []),
     ]),
   );
 

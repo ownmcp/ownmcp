@@ -7,10 +7,13 @@
   "exports": {
     "./catalog": "./catalog.ts",
     "./dispatcher": "./dispatcher.ts",
+    "./retry-after": "./retry-after.ts",
+    "./time": "./time.ts",
     "./tool": "./tool.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
+    "clockworktz": "1.0.2",
     "effect": "4.2.0"
   }
 }

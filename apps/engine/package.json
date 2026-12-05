@@ -11,6 +11,7 @@
     "@ownmcp/core": "workspace:*",
     "@ownmcp/front": "workspace:*",
     "@ownmcp/protocol": "workspace:*",
+    "clockworktz": "1.0.2",
     "effect": "4.2.0"
   },
   "devDependencies": {
