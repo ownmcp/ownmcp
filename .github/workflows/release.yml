@@ -139,6 +139,7 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Install, remove and reinstall the package in the stage 1 cases
+        timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
 
   package_windows:

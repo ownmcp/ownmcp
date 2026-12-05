@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fail, onFinish, open, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
+import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 
 const identifier = "dev.ownmcp.desktop";
 const link = "ownmcp://integration/github";
@@ -47,9 +47,9 @@ const linux = async (bundle: string): Promise<Target> => {
     dataRoots: [path.join(process.env.XDG_DATA_HOME ?? path.join(home, ".local", "share"), identifier)],
     loginItem: async () => read(path.join(home, ".config", "autostart", "OwnMCP.desktop")),
     scheme: async () => {
-      const entry = files.find((file) => file.startsWith("/usr/share/applications/") && file.endsWith(".desktop")) ?? "";
+      const entries = files.filter((file) => file.endsWith(".desktop"));
       const handler = (await run(["xdg-mime", "query", "default", "x-scheme-handler/ownmcp"])).stdout.trim();
-      return `${read(entry)}\ndefault handler: ${handler}`;
+      return `${entries.map((entry) => `${entry}:\n${read(entry)}`).join("\n")}\ndefault handler: ${handler}`;
     },
     opener: (url) => ["xdg-open", url],
   };
@@ -64,17 +64,18 @@ const windows = async (bundle: string): Promise<Target> => {
   const setup = only(path.join(bundle, "nsis"), "-setup.exe");
   const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP");
   const shell = path.join(root, "ownmcp.exe");
+  const payload = [shell, path.join(root, "ownmcp-engine.exe"), path.join(root, "uninstall.exe")];
   const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   return {
     install: () => run([setup, "/S"], { timeoutMs: long }),
     remove: async () => {
       const ran = await run([path.join(root, "uninstall.exe"), "/S"], { timeoutMs: long });
-      await until(async () => !fs.existsSync(shell), 120_000, "The removal of ownmcp.exe").catch(() => undefined);
+      await until(async () => payload.every((file) => !fs.existsSync(file)), 120_000, "The removal of the payload").catch(() => undefined);
       return ran;
     },
     shell,
     engine: path.join(root, "ownmcp-engine.exe"),
-    payload: [shell, path.join(root, "ownmcp-engine.exe"), path.join(root, "uninstall.exe")],
+    payload,
     dataRoots: [path.join(process.env.APPDATA ?? "", identifier), path.join(process.env.LOCALAPPDATA ?? "", identifier)],
     loginItem: async () => `${await registry(`HKCU\\${run_}`, ["/v", "OwnMCP"])}${await registry(`HKLM\\${run_}`, ["/v", "OwnMCP"])}`,
     scheme: () => registry("HKCU\\Software\\Classes\\ownmcp\\shell\\open\\command", ["/ve"]),
@@ -154,13 +155,14 @@ const settled = <A>(promise: Promise<A>) => promise.then(
   (error: unknown) => (error instanceof Error ? error : new Error(String(error))),
 );
 
-const removal = async (label: string, target: Target, seeded: Seeded, during: Promise<Ran>) => {
+const removal = async (label: string, target: Target, seeded: Seeded, during: Promise<Ran>, afterRemoval?: readonly [string, () => Promise<Outcome>]) => {
   const removed = await settled(within(during, long, `The removal in the ${label} case`));
   await row(`${label}: the removal takes the payload within ${long / 1000} s`, async () => {
     if (removed instanceof Error) return fail(removed.message);
     const left = target.payload.filter((file) => fs.existsSync(file));
-    return verdict(removed.exitCode === 0 && left.length === 0, `${shown(removed)}, left ${JSON.stringify(left)}`);
+    return verdict(removed.exitCode === 0 && target.payload.length > 0 && left.length === 0, `${shown(removed)}, ${target.payload.length} payload files, left ${JSON.stringify(left)}`);
   });
+  if (afterRemoval !== undefined) await row(`${label}: ${afterRemoval[0]}`, afterRemoval[1]);
   await row(`${label}: the per-user value and the hand-made client entry keep their bytes after the removal`, async () => {
     const lost = changed(seeded);
     return verdict(lost.length === 0, `changed or missing ${JSON.stringify(lost)}`);
@@ -195,19 +197,22 @@ const deepLinkCase = async (target: Target) => {
   const seeded = seed(target);
   await row("deep link: a link opened through the system reaches the queue of the running shell", async () => {
     const before = shell.lines.filter((line) => line.startsWith("admitted ")).length;
-    const opened = await run(target.opener(link), { timeoutMs: 30_000 });
+    const opener = Bun.spawn([...target.opener(link)], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    const opened = await settled(within(opener.exited, 30_000, "The opener's exit"));
     const admitted = await until(async () => shell.lines.filter((line) => line.startsWith("admitted ")).length > before, 30_000, "The admission").then(
       () => true,
       () => false,
     );
-    return verdict(admitted, `opener ${shown(opened)}, shell stderr ${JSON.stringify(shell.lines.slice(-6))}`);
+    return verdict(admitted, `opener ${opened instanceof Error ? opened.message : `exit ${opened}`}, shell stderr ${JSON.stringify(shell.lines.slice(-6))}`);
   });
   await shell.stop();
-  await removal("deep link", target, seeded, target.remove());
-  await row("deep link: the scheme registration after the removal", async () => {
-    const scheme = await target.scheme();
-    return verdict(!scheme.includes(target.shell) && !(process.platform === "linux" && scheme.includes("x-scheme-handler/ownmcp")), JSON.stringify(scheme.trim()));
-  });
+  await removal("deep link", target, seeded, target.remove(), [
+    "the scheme registration is gone after the removal",
+    async () => {
+      const scheme = await target.scheme();
+      return verdict(!scheme.includes(target.shell) && !scheme.includes("x-scheme-handler/ownmcp") && !scheme.includes('"ownmcp"'), JSON.stringify(scheme.trim()));
+    },
+  ]);
 };
 
 const heldShimCase = async (target: Target) => {
