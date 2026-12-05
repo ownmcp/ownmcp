@@ -167,7 +167,11 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
     );
     let seen = first.seen.borrow();
     let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
-    assert_eq!(admitted, ["1", "2", "3", "4", "5", "6", "7", "8", "9"], "the queue admitted other numbers: {seen:?}");
+    assert_eq!(
+        admitted,
+        ["1", "2", "3", "4", "5", "6", "7", "8", "9"],
+        "the queue admitted other numbers: {seen:?}"
+    );
     let early: Vec<&String> = seen
         .iter()
         .enumerate()
