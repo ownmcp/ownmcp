@@ -213,6 +213,7 @@ describe("validateRecipe", () => {
     expect(reasonsAt("/\t/other.example/api/me")).toEqual(["/operations/session/path the route template resolves outside the declared origin"]);
     expect(reasonsAt("/\t/[")).toEqual(["/operations/session/path the route template does not resolve against the declared origin"]);
     expect(reasonsAt("/api/me/{id}")).toEqual(["/operations/session/path the placeholder {id} names no declared slot"]);
+    expect(pointersOf(edited([["operations", "readConversation", "path"], "/\t/{id}@127.0.0.1:8787/x"]))).toEqual(["/operations/readConversation/path"]);
   });
 
   test("accepts a slot in the first path segment, since a slot value stays one segment", () => {

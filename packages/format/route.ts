@@ -1,7 +1,7 @@
 import { Result, Schema } from "effect";
 
 export class RouteRefused extends Schema.TaggedError<RouteRefused>()("RouteRefused", {
-  reason: Schema.Literals(["emptySegment", "dotSegment", "malformedValue", "unparsable", "foreignOrigin"]),
+  reason: Schema.Literals(["emptySegment", "dotSegment", "malformedValue", "unparsable", "foreignOrigin", "reinterpreted"]),
 }) {}
 
 const placeholder = /\{([^{}]*)\}/gu;
@@ -21,7 +21,8 @@ export const routeOf = (origin: string, template: string, valueOf: (slot: string
     const path = segments.join("/");
     if (!URL.canParse(path, origin)) return Result.fail(new RouteRefused({ reason: "unparsable" }));
     const url = new URL(path, origin);
-    return url.origin === origin ? Result.succeed(url) : Result.fail(new RouteRefused({ reason: "foreignOrigin" }));
+    if (url.origin !== origin) return Result.fail(new RouteRefused({ reason: "foreignOrigin" }));
+    return url.pathname === path ? Result.succeed(url) : Result.fail(new RouteRefused({ reason: "reinterpreted" }));
   });
 
 export const hostileSlotValues = ["/evil.example", "//evil.example", "https://evil.example", "..", "%2F", ""] as const;

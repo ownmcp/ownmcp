@@ -29,6 +29,12 @@ describe("routeOf", () => {
     expect(routed("/api/{id}", "\uD800")).toBe("malformedValue");
   });
 
+  test("refuses a URL whose parsed path differs from the built path", () => {
+    expect(routed("/\t/{id}@site.example/x", "alice")).toBe("reinterpreted");
+    expect(routed("/api/%2e{id}/messages", ".")).toBe("reinterpreted");
+    expect(routed("/api/%2e{id}/messages", "x")).toBe("https://site.example/api/%2ex/messages");
+  });
+
   test("refuses a template that leaves the origin with no slot value involved", () => {
     expect(routed("/\t/evil.example/x", "unused")).toBe("foreignOrigin");
   });
