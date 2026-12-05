@@ -1,0 +1,141 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { Result, Schema } from "effect";
+import { RecipeDocument, validateRecipe } from "./document.ts";
+
+type Node = { [name: string]: unknown };
+
+const source = readFileSync(new URL("./fixture-recipe.json", import.meta.url));
+const encode = (text: string) => new TextEncoder().encode(text);
+
+const edited = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => {
+  const document = JSON.parse(source.toString()) as Node;
+  for (const [path, value] of edits) {
+    const parent = path.slice(0, -1).reduce((node, key) => node[key] as Node, document);
+    const last = path.at(-1) ?? "";
+    if (value === undefined) delete parent[last];
+    else parent[last] = value;
+  }
+  return encode(JSON.stringify(document));
+};
+
+const refusalsOf = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ declaration, field, pointer }) => ({ declaration, field, pointer })) });
+const pointersOf = (bytes: Uint8Array) => refusalsOf(bytes).map(({ pointer }) => pointer);
+
+describe("validateRecipe", () => {
+  test("accepts the fixture recipe, normalizes origins and hints at a core type", () => {
+    const recipe = Result.getOrThrow(validateRecipe(source));
+    expect(recipe.operations.get("findConversation")?.origin).toBe("http://127.0.0.1:8787");
+    expect(recipe.hints.map(({ declaration, pointer, core }) => ({ declaration, pointer, core }))).toEqual([{ declaration: "entities.message", pointer: "/entities/message", core: "Message" }]);
+  });
+
+  test("keeps the hint away from an entity mapped to core@1", () => {
+    expect(Result.getOrThrow(validateRecipe(edited([["entities", "message", "core"], "Message"]))).hints).toEqual([]);
+  });
+
+  test("checks the source before decoding and names the place", () => {
+    const text = source.toString().replace('"name": "Fixture site",', '"name": "Fixture site", "name": "Again",');
+    expect(refusalsOf(encode(text))).toEqual([{ declaration: "recipe", field: "name", pointer: "/name" }]);
+    expect(Result.match(validateRecipe(encode(text)), { onSuccess: () => "", onFailure: ([first]) => first.reason })).toMatch(/^duplicateName at line 5, column \d+$/u);
+  });
+
+  test("refuses another format version and a task kind or paging kind outside the closed sets", () => {
+    expect(pointersOf(edited([["version"], 2]))).toEqual(["/version"]);
+    const reasonsOf = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => ({ pointer, reason })) });
+    const [task] = reasonsOf(edited([["tools", "whoami", "task"], { kind: "fanOut", operation: "session" }]));
+    expect(task?.pointer).toBe("/tools/whoami/task");
+    for (const kind of ["single", "lookupThenRead", "listPaged", "listThenDetail", "tokenThenWrite"]) expect(task?.reason).toContain(`"${kind}"`);
+    const [paging] = reasonsOf(edited([["operations", "listConversations", "paging"], { kind: "linkHeader", next: "#/next" }]));
+    expect(paging?.pointer).toBe("/operations/listConversations/paging");
+    for (const kind of ["cursor", "offsetCount", "pageNumber", "nextLink"]) expect(paging?.reason).toContain(`"${kind}"`);
+  });
+
+  test("refuses reserved events, an undeclared member and a transform outside the fixed list", () => {
+    const refusals = Result.match(validateRecipe(edited([["events"], {}], [["operations", "session", "retries"], 2], [["auth", "derived", "csrf", "transform"], "trim"])), {
+      onSuccess: () => [],
+      onFailure: (failure) => failure.map(({ pointer, reason }) => ({ pointer, reason })),
+    });
+    expect(refusals.map(({ pointer }) => pointer).toSorted()).toEqual(["/auth/derived/csrf/transform", "/events", "/operations/session/retries"]);
+    expect(refusals.find(({ pointer }) => pointer === "/events")?.reason).toBe("events is reserved in format version 1");
+  });
+
+  test("accepts a brandColor of six hex digits in either case and refuses every other spelling", () => {
+    for (const colour of ["#aB12cD", "#000000", "#FFFFFF"]) expect(pointersOf(edited([["brandColor"], colour]))).toEqual([]);
+    for (const colour of [undefined, "#abc", "#aabbccdd", "#gg0000", "aB12cD", "red", "rgb(0, 0, 0)"]) {
+      expect({ colour, pointers: pointersOf(edited([["brandColor"], colour])) }).toEqual({ colour, pointers: ["/brandColor"] });
+    }
+  });
+
+  test("refuses a cookie-derived slot outside a header", () => {
+    const bytes = edited(
+      [["operations", "sendMessage", "request", "headers"], undefined],
+      [["operations", "sendMessage", "request", "body", "value"], { text: "{text}", token: "{token}", csrf: "{csrf}" }],
+    );
+    expect(refusalsOf(bytes)).toEqual([{ declaration: "operations.sendMessage.request", field: "csrf", pointer: "/operations/sendMessage/request/body/value/csrf" }]);
+    expect(pointersOf(edited([["operations", "sendMessage", "path"], "/api/conversations/{csrf}/messages"]))).toEqual(["/operations/sendMessage/path", "/operations/sendMessage/request/slots/conversation"]);
+  });
+
+  test("refuses the reserved write controls as declared input names", () => {
+    const input = { type: "object", properties: { conversation: { type: "string" }, text: { type: "string" }, intentId: { type: "string" }, repeatOf: { type: "string" } }, required: ["conversation", "text"] };
+    expect(refusalsOf(edited([["operations", "sendMessage", "input"], input]))).toEqual([
+      { declaration: "operations.sendMessage.input", field: "intentId", pointer: "/operations/sendMessage/input/properties/intentId" },
+      { declaration: "operations.sendMessage.input", field: "repeatOf", pointer: "/operations/sendMessage/input/properties/repeatOf" },
+    ]);
+  });
+
+  test("refuses references between operations, tools, entities, roles and limits that do not resolve", () => {
+    expect(
+      pointersOf(
+        edited(
+          [["tools", "whoami", "task", "operation"], "missing"],
+          [["operations", "session", "class"], "bulk"],
+          [["operations", "session", "route"], "web"],
+          [["operations", "readConversation", "output", "entity"], "thread"],
+          [["operations", "sendMessage", "request", "slots", "text"], { from: "input", field: "body" }],
+          [["operations", "sendMessage", "request", "slots", "csrf"], { from: "auth", value: "xsrf" }],
+          [["views", "post"], { html: "" }],
+        ),
+      ),
+    ).toEqual([
+      "/operations/session/class",
+      "/operations/session/route",
+      "/operations/readConversation/output/entity",
+      "/operations/sendMessage/request/slots/text/field",
+      "/operations/sendMessage/request/slots/csrf/value",
+      "/tools/whoami/task/operation",
+      "/views/post",
+    ]);
+  });
+
+  test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
+    expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([{ declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" }]);
+    expect(pointersOf(edited([["operations", "readConversation", "request", "slots", "id", "field"], "title"]))).toEqual(["/tools/read_conversation/task/read"]);
+    expect(pointersOf(edited([["tools", "read_conversation", "task"], { kind: "lookupThenRead", lookup: "readConversation", read: "findConversation" }]))).toEqual(["/tools/read_conversation/task/lookup"]);
+    expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", token: "sendMessage", write: "composeToken" }]))).toEqual(["/tools/send_message/task/token", "/tools/send_message/task/token", "/tools/send_message/task/write"]);
+    expect(pointersOf(edited([["tools", "list_conversations", "task", "list"], "session"]))).toEqual(["/tools/list_conversations/task/list"]);
+  });
+
+  test("checks limit keys and windows", () => {
+    expect(pointersOf(edited([["limits", "classes", "message", "window"], "utcMonth"]))).toEqual(["/limits/classes/message/window"]);
+    expect(pointersOf(edited([["limits", "classes", "message", "recommended"], 60], [["operations", "sendMessage", "weight"], 51]))).toEqual(["/operations/sendMessage/weight", "/limits/classes/message/recommended"]);
+  });
+
+  test("passes each embedded schema through the author profile with its role and an absolute pointer", () => {
+    const pattern = { type: "object", properties: { id: { type: "string", pattern: "^x" } }, required: ["id"] };
+    expect(refusalsOf(edited([["operations", "session", "output", "schema"], pattern], [["operations", "session", "input"], { type: "string" }]))).toEqual([
+      { declaration: "operations.session.input", field: "type", pointer: "/operations/session/input/type" },
+      { declaration: "operations.session.output.schema", field: "pattern", pointer: "/operations/session/output/schema/properties/id/pattern" },
+    ]);
+  });
+
+  test("refuses a selector without the leading # and a projection outside the output schema", () => {
+    expect(pointersOf(edited([["operations", "findConversation", "projection"], { id: "/match/id", extra: "#/x" }]))).toEqual(["/operations/findConversation/projection/id", "/operations/findConversation/projection/extra"]);
+    expect(pointersOf(edited([["operations", "findConversation", "projection"], {}]))).toEqual(["/operations/findConversation/projection"]);
+    expect(pointersOf(edited([["operations", "listConversations", "paging", "next"], "#/%"]))).toEqual(["/operations/listConversations/paging/next"]);
+  });
+
+  test("projects to a JSON Schema document through the encoded side", () => {
+    const projected = Schema.toJsonSchemaDocument(Schema.toEncoded(RecipeDocument));
+    expect(JSON.stringify(projected)).toContain(JSON.stringify("^#[0-9A-Fa-f]{6}$"));
+  });
+});
