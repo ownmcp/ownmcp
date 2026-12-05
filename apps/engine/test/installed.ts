@@ -20,6 +20,7 @@ type Target = {
   readonly loginItem: () => Promise<string>;
   readonly scheme: () => Promise<string>;
   readonly opener: (url: string) => readonly string[];
+  readonly launcher?: (urls: readonly string[]) => readonly string[];
 };
 
 const only = (directory: string, suffix: string) => {
@@ -52,6 +53,7 @@ const linux = async (bundle: string): Promise<Target> => {
       return `${entries.map(read).join("\n")}\n${handlers}`;
     },
     opener: (url) => ["gio", "open", url],
+    launcher: (urls) => ["gio", "launch", ...files.filter((file) => file.endsWith(".desktop")), ...urls],
   };
 };
 
@@ -208,6 +210,19 @@ const deepLinkCase = async (target: Target) => {
     );
     return verdict(admitted, `opener ${opened instanceof Error ? opened.message : `exit ${opened}`}, shell stderr ${JSON.stringify(shell.lines.slice(-6))}`);
   });
+  const { launcher } = target;
+  if (launcher !== undefined) {
+    await row("deep link: two links in one launch through the desktop entry each reach the queue of the running shell", async () => {
+      const before = shell.lines.filter((line) => line.startsWith("admitted ")).length;
+      const launched = Bun.spawn([...launcher([link, "ownmcp://integration/linear"])], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+      const exited = await settled(within(launched.exited, 30_000, "The launcher's exit"));
+      const admitted = await until(async () => shell.lines.filter((line) => line.startsWith("admitted ")).length >= before + 2, 30_000, "Both admissions").then(
+        () => true,
+        () => false,
+      );
+      return verdict(admitted, `launcher ${exited instanceof Error ? exited.message : `exit ${exited}`}, shell stderr ${JSON.stringify(shell.lines.slice(-6))}`);
+    });
+  }
   await shell.stop();
   await removal("deep link", target, seeded, target.remove(), [
     "the scheme registration is gone after the removal",
