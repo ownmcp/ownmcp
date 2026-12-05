@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(feature = "webview-probe", not(debug_assertions)))]
+compile_error!("The WebView probe exists only in debug test builds.");
+
 #[macro_use]
 mod commands;
 mod activity;
@@ -7,6 +10,8 @@ mod bridge;
 mod links;
 #[cfg(windows)]
 mod pipe;
+#[cfg(feature = "webview-probe")]
+mod probe;
 
 use activity::Activity;
 use bridge::Bridge;
@@ -17,10 +22,11 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -138,8 +144,7 @@ fn phases_close(id: u32, phases: State<'_, Phases>) {
 
 #[tauri::command]
 async fn rpc_open(incoming: Channel<InvokeResponseBody>, supervisor: State<'_, Supervisor>, bridge: State<'_, Bridge>) -> Result<u32, String> {
-    let endpoint = supervisor.status().endpoint.ok_or("The engine is not ready.")?;
-    bridge.open(&endpoint, incoming).await.map_err(|error| error.to_string())
+    bridge.open(incoming, supervisor.status().endpoint).await
 }
 
 #[tauri::command]
@@ -223,14 +228,71 @@ fn bundled(url: &tauri::Url) -> bool {
     url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty() && url.password().is_none()
 }
 
+fn navigable(url: &tauri::Url) -> bool {
+    #[cfg(feature = "webview-probe")]
+    if probe::fixture(url) {
+        return true;
+    }
+    bundled(url)
+}
+
+fn release(webview: &Webview) {
+    let phases = webview.state::<Phases>().listeners().drain().count();
+    let connections = webview.state::<Bridge>().retire();
+    let links = webview.state::<Links>().release();
+    reported(phases, connections, links);
+}
+
 macro_rules! handler {
     ($($command:ident),*) => {
         tauri::generate_handler![$($command),*]
     };
 }
 
+fn opening(command: &str, payload: &InvokeBody) -> Option<u32> {
+    let InvokeBody::Json(payload) = payload else {
+        return None;
+    };
+    (command == "rpc_open")
+        .then(|| payload.get("incoming")?.as_str()?.strip_prefix("__CHANNEL__:")?.parse().ok())
+        .flatten()
+}
+
+fn admitting<R: tauri::Runtime>(handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if let Some(channel) = opening(invoke.message.command(), invoke.message.payload())
+            && !invoke.message.webview_ref().state::<Bridge>().admit(channel)
+        {
+            invoke.resolver.reject("The connection is already opening.");
+            return true;
+        }
+        handler(invoke)
+    }
+}
+
+#[cfg(feature = "webview-probe")]
+fn probed(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    probe::counted(handler)
+}
+
+#[cfg(not(feature = "webview-probe"))]
+fn probed(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
+    handler
+}
+
+#[cfg(feature = "webview-probe")]
+fn reported(phases: usize, connections: usize, links: bool) {
+    eprintln!("released phases {phases} connections {connections} links {}", u8::from(links));
+}
+
+#[cfg(not(feature = "webview-probe"))]
+fn reported(_: usize, _: usize, _: bool) {}
+
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "webview-probe")]
+    let builder = builder.plugin(probe::plugin());
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             receive(app, args.into_iter().skip(1));
         }))
@@ -238,7 +300,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
-                .on_navigation(|_, url| bundled(url))
+                .on_navigation(|_, url| navigable(url))
                 .build(),
         )
         .manage(Links::starting_with(std::env::args().skip(1)))
@@ -246,7 +308,12 @@ fn main() {
         .manage(Phases::default())
         .manage(Bridge::default())
         .manage(Activity::default())
-        .invoke_handler(with_commands!(handler))
+        .invoke_handler(probed(admitting(with_commands!(handler))))
+        .on_page_load(|webview, payload| {
+            if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
+                release(webview);
+            }
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -313,6 +380,51 @@ mod tests {
             invoke_key: INVOKE_KEY.into(),
         };
         get_ipc_response(webview, request).is_ok()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_rpc_open_admission_before_a_page_load_leaves_no_connection() {
+        let path = std::env::temp_dir().join(format!("ownmcp-admission-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let _listener = std::os::unix::net::UnixListener::bind(&path).expect("a listener");
+        let app = mock_builder()
+            .manage(crate::Bridge::default())
+            .invoke_handler(crate::admitting(|invoke| {
+                invoke.resolver.resolve(());
+                true
+            }))
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        let main = webview(&app, crate::WINDOW);
+        let bridge = app.state::<crate::Bridge>();
+        let admitted = |channel: &str| {
+            let request = InvokeRequest {
+                cmd: "rpc_open".into(),
+                callback: CallbackFn(0),
+                error: CallbackFn(1),
+                url: LOCAL.parse().expect("a URL"),
+                body: InvokeBody::Json(serde_json::json!({ "incoming": channel })),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.into(),
+            };
+            get_ipc_response(&main, request).is_ok()
+        };
+        let opened = |channel: &str| {
+            let incoming = channel
+                .parse::<tauri::ipc::JavaScriptChannelId>()
+                .expect("a channel id")
+                .channel_on(main.as_ref().clone());
+            tauri::async_runtime::block_on(bridge.open(incoming, Some(path.to_string_lossy().into_owned()))).map(|_| ())
+        };
+        let reloaded = Err("The view loaded another page.".to_owned());
+        assert_eq!((admitted("__CHANNEL__:7"), opened("__CHANNEL__:7")), (true, Ok(())));
+        let old = admitted("__CHANNEL__:8");
+        bridge.retire();
+        assert_eq!((old, opened("__CHANNEL__:8")), (true, reloaded.clone()));
+        let old = admitted("__CHANNEL__:9");
+        bridge.retire();
+        assert_eq!((old, admitted("__CHANNEL__:9"), opened("__CHANNEL__:9")), (true, false, reloaded));
     }
 
     #[test]

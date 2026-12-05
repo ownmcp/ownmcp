@@ -49,6 +49,10 @@ impl Links {
         queue.listener = Some(listener);
     }
 
+    pub fn release(&self) -> bool {
+        self.queue().listener.take().is_some()
+    }
+
     pub fn applied(&self, number: u64) {
         let mut queue = self.queue();
         if number > queue.given {
