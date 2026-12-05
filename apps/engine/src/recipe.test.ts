@@ -117,6 +117,35 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: seen.exitCode, stdout: seen.stdout, file: seen.stderr.startsWith("cases.json: ") }).toEqual({ exitCode: 1, stdout: "", file: true });
   });
 
+  test("diff names a major for an optional input made required, with its path and witness", async () => {
+    const released = await recipeDirectory();
+    const candidate = await recipeDirectory((files) => {
+      const document = JSON.parse(files.get("recipe.json") ?? "{}") as { operations: { session: Node } };
+      document.operations.session.input = { type: "object", properties: { verbose: { type: "boolean" } }, required: ["verbose"] };
+      files.set("recipe.json", JSON.stringify(document));
+    });
+    const machine = await engine(["diff", released, candidate, "--json"]);
+    const output = JSON.parse(machine.stdout) as { level: string; changes: Array<{ level: string; direction: string; path: string; witness?: unknown }> };
+    expect({ exitCode: machine.exitCode, level: output.level, changes: output.changes.map(({ level, direction, path, witness }) => ({ level, direction, path, witness })) }).toEqual({
+      exitCode: 0,
+      level: "major",
+      changes: [
+        { level: "major", direction: "input", path: "/tools/whoami/input/required", witness: {} },
+        { level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null } },
+      ],
+    });
+    const plain = await engine(["diff", released, candidate]);
+    expect({ exitCode: plain.exitCode, lines: plain.stdout.trim().split("\n").map((line) => line.split(":")[0]?.trim()) }).toEqual({ exitCode: 0, lines: ["major", "major input /tools/whoami/input/required", "major input /tools/whoami/input/properties/verbose"] });
+  });
+
+  test("diff reports no change for the same directory and refuses an invalid candidate with exit code 1", async () => {
+    const released = await recipeDirectory();
+    const same = await engine(["diff", released, released, "--json"]);
+    expect({ exitCode: same.exitCode, output: JSON.parse(same.stdout) }).toEqual({ exitCode: 0, output: { level: "none", changes: [] } });
+    const broken = await engine(["diff", released, await recipeDirectory((files) => files.delete("icon.svg"))]);
+    expect({ exitCode: broken.exitCode, stdout: broken.stdout, file: broken.stderr.startsWith("icon.svg: ") }).toEqual({ exitCode: 1, stdout: "", file: true });
+  });
+
   test("leaves exit code 2 for a command without its directory", async () => {
     expect((await engine(["validate"])).exitCode).toBe(2);
   });

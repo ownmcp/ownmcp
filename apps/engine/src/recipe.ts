@@ -1,3 +1,4 @@
+import { type Change, diffRecipes } from "@ownmcp/format/diff";
 import { casesFile, checkDirectory, type FileRefusal } from "@ownmcp/format/directory";
 import { type CaseFailure, type CaseVerdict, runCases } from "@ownmcp/format/replay";
 import { Console, Effect } from "effect";
@@ -66,4 +67,18 @@ const test = Command.make("test", { directory, json }, ({ directory, json }) =>
   }),
 ).pipe(Command.withDescription("Runs the replay cases of a recipe directory offline against their recorded exchanges."));
 
-export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test]), Command.withDescription("Checks and tests a recipe directory."));
+const changeLine = ({ level, direction, path, reason, witness }: Change) => `${level} ${direction} ${path === "" ? "/" : path}: ${reason}${witness === undefined ? "" : `; witness ${JSON.stringify(witness)}`}`;
+
+const released = Argument.String("released").pipe(Argument.withDescription("The released recipe directory."));
+const candidate = Argument.String("candidate").pipe(Argument.withDescription("The candidate recipe directory."));
+
+const diff = Command.make("diff", { released, candidate, json }, ({ released, candidate, json }) =>
+  Effect.gen(function* () {
+    const before = yield* checked(released, false, json);
+    const after = yield* checked(candidate, false, json);
+    const { level, changes } = diffRecipes(before.recipe, after.recipe);
+    yield* json ? Console.log(JSON.stringify({ level, changes })) : Console.log([`${level}: ${changes.length} changes`, ...changes.map((change) => `  ${changeLine(change)}`)].join("\n"));
+  }),
+).pipe(Command.withDescription("Compares a candidate recipe directory with the released one and names the release level it requires."));
+
+export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test, diff]), Command.withDescription("Checks, tests and compares recipe directories."));
