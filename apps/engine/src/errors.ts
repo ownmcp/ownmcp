@@ -65,3 +65,13 @@ export class EndpointAbsent extends Schema.TaggedError<EndpointAbsent>()("Endpoi
 export class PipeBusy extends Schema.TaggedError<PipeBusy>()("PipeBusy", { endpoint: Schema.String, reason: Schema.String }) {}
 
 export type EngineError = ClientProfileUnknown | DesktopAppNotRunning | EngineAlreadyRunning | EndpointUnsafe | EndpointForeign | EndpointUnavailable | OutputUnread;
+
+export class RecipeRefused extends Schema.TaggedError<RecipeRefused>()("RecipeRefused", { refusals: Schema.Number }) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}
+
+export class CasesFailed extends Schema.TaggedError<CasesFailed>()("CasesFailed", { failed: Schema.Number }) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}

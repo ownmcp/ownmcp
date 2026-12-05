@@ -1,0 +1,68 @@
+import { casesFile, checkDirectory, type FileRefusal } from "@ownmcp/format/directory";
+import { type CaseFailure, type CaseVerdict, runCases } from "@ownmcp/format/replay";
+import { Console, Effect } from "effect";
+import { Argument, Command, Flag } from "effect/cli";
+import { CasesFailed, RecipeRefused } from "./errors.ts";
+
+const directory = Argument.String("directory").pipe(Argument.withDescription("The recipe directory."));
+const json = Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the result as one line of JSON."));
+
+const refusalLine = ({ file, pointer, reason }: FileRefusal) => `${file}${pointer === "" ? "" : ` ${pointer}`}: ${reason}`;
+
+const failureLine = (failure: CaseFailure) => {
+  switch (failure.kind) {
+    case "mismatch":
+      return `request ${failure.occurrence} does not match: expected ${failure.expected}, observed ${failure.observed}`;
+    case "extraAttempt":
+      return `request ${failure.occurrence} has no recorded exchange: observed ${failure.observed}`;
+    case "unusedExchange":
+      return `exchange ${failure.occurrence} was never requested: expected ${failure.expected}`;
+    case "outcome":
+      return `expected ${failure.expected}, observed ${failure.observed}`;
+    case "unsupported":
+      return failure.reason;
+  }
+};
+
+const nameOf = ({ tool, id }: CaseVerdict) => `${tool}/${id}`;
+
+const checked = (path: string, needsCases: boolean, asJson: boolean) =>
+  Effect.gen(function* () {
+    const result = yield* checkDirectory(path);
+    const missingCases: ReadonlyArray<FileRefusal> =
+      needsCases && result.recipe !== undefined && result.cases === undefined && result.refusals.length === 0
+        ? [{ file: casesFile, declaration: "", field: "", pointer: "", reason: "recipe test reads the replay cases from this file" }]
+        : [];
+    const refusals = [...result.refusals, ...missingCases];
+    if (result.recipe === undefined || refusals.length > 0) {
+      yield* asJson ? Console.log(JSON.stringify({ error: { _tag: "RecipeRefused", refusals } })) : Effect.forEach(refusals, (refusal) => Console.error(refusalLine(refusal)), { discard: true });
+      return yield* new RecipeRefused({ refusals: refusals.length });
+    }
+    return { recipe: result.recipe, cases: result.cases?.cases ?? [] };
+  });
+
+const validate = Command.make("validate", { directory, json }, ({ directory, json }) =>
+  Effect.gen(function* () {
+    const { recipe, cases } = yield* checked(directory, false, json);
+    const tools = Object.keys(recipe.document.tools).length;
+    yield* Console.log(json ? JSON.stringify({ recipe: recipe.document.id, tools, cases: cases.length }) : `${recipe.document.id}: ${tools} tools and ${cases.length} replay cases are valid.`);
+  }),
+).pipe(Command.withDescription("Checks a recipe directory: its files, recipe.json, icon.svg and cases.json."));
+
+const test = Command.make("test", { directory, json }, ({ directory, json }) =>
+  Effect.gen(function* () {
+    const { recipe, cases } = yield* checked(directory, true, json);
+    const verdicts = yield* runCases(recipe, cases);
+    const failed = verdicts.filter(({ passed }) => !passed);
+    if (json) {
+      const report = { passed: verdicts.length - failed.length, failed: failed.length, cases: verdicts };
+      yield* Console.log(JSON.stringify(failed.length === 0 ? report : { error: { _tag: "CasesFailed", ...report } }));
+    } else {
+      yield* Effect.forEach(verdicts, (verdict) => (verdict.passed ? Console.log(`pass ${nameOf(verdict)}`) : Console.error([`fail ${nameOf(verdict)}`, ...verdict.failures.map((failure) => `  ${failureLine(failure)}`)].join("\n"))), { discard: true });
+      yield* Console.log(`${verdicts.length - failed.length} passed, ${failed.length} failed`);
+    }
+    if (failed.length > 0) return yield* new CasesFailed({ failed: failed.length });
+  }),
+).pipe(Command.withDescription("Runs the replay cases of a recipe directory offline against their recorded exchanges."));
+
+export const recipe = Command.make("recipe").pipe(Command.withSubcommands([validate, test]), Command.withDescription("Checks and tests a recipe directory."));
