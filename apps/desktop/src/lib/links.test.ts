@@ -1,27 +1,27 @@
 import { describe, expect, test } from "bun:test";
-import { followLinks, type Link, type Listen } from "./links.ts";
+import { type Delivery, followLinks, type Listen } from "./links.ts";
 
 const shell = () => {
-  let send: (links: readonly Link[]) => void = () => undefined;
+  let send: (delivery: Delivery) => void = () => undefined;
   let reply: () => void = () => undefined;
-  const listen: Listen = (onLinks) => {
-    send = onLinks;
+  const listen: Listen = (onDelivery) => {
+    send = onDelivery;
     return new Promise<void>((resolve) => (reply = resolve));
   };
-  return { listen, send: (links: readonly Link[]) => send(links), reply: () => reply() };
+  return { listen, send: (delivery: Delivery) => send(delivery), reply: () => reply() };
 };
 
-const follow = (listen: Listen) => {
+const follow = (listen: Listen, committed: () => Promise<unknown> = () => Promise.resolve()) => {
   const seen: string[] = [];
-  const following = followLinks(
-    listen,
-    (url, replace) => seen.push(`${replace ? "replace" : "push"} ${url}`),
-    (number) => {
-      seen.push(`applied ${number}`);
+  const following = followLinks(listen, {
+    open: (url, replace) => seen.push(`${replace ? "replace" : "push"} ${url}`),
+    committed: () => committed().then(() => seen.push("committed")),
+    applied: (subscription, number) => {
+      seen.push(`applied ${subscription}:${number}`);
       return Promise.resolve();
     },
-    () => seen.push("report"),
-  );
+    report: () => seen.push("report"),
+  });
   return { seen, following };
 };
 
@@ -31,50 +31,79 @@ describe("links from the shell", () => {
   test("a newer link that arrives while the reply of the links call is held back is the route that stays", async () => {
     const desktop = shell();
     const { seen, following } = follow(desktop.listen);
-    desktop.send([[1, "ownmcp://integration/github"]]);
+    desktop.send([1, [[1, "ownmcp://integration/github"]]]);
     await settled();
-    desktop.send([[2, "ownmcp://integration/linear"]]);
+    desktop.send([1, [[2, "ownmcp://integration/linear"]]]);
     desktop.reply();
     await following;
     await settled();
     expect(seen).toEqual([
       "replace ownmcp://integration/github",
-      "applied 1",
+      "committed",
+      "applied 1:1",
       "report",
       "push ownmcp://integration/linear",
-      "applied 2",
+      "committed",
+      "applied 1:2",
       "report",
     ]);
   });
 
-  test("only the first of the earlier links replaces the starting route, and the highest number is reported", async () => {
+  test("only the first of the earlier links replaces the starting route, and the highest number is acknowledged for its subscription", async () => {
     const desktop = shell();
     const { seen } = follow(desktop.listen);
     desktop.send([
-      [1, "ownmcp://integration/github"],
-      [2, "ownmcp://integration/linear"],
+      3,
+      [
+        [1, "ownmcp://integration/github"],
+        [2, "ownmcp://integration/linear"],
+      ],
     ]);
     await settled();
-    expect(seen).toEqual(["replace ownmcp://integration/github", "push ownmcp://integration/linear", "applied 2", "report"]);
+    expect(seen).toEqual(["replace ownmcp://integration/github", "push ownmcp://integration/linear", "committed", "applied 3:2", "report"]);
+  });
+
+  test("the acknowledgement waits until the view committed the destination", async () => {
+    const desktop = shell();
+    let commit: () => void = () => undefined;
+    const { seen } = follow(desktop.listen, () => new Promise<void>((resolve) => (commit = resolve)));
+    desktop.send([1, [[1, "ownmcp://integration/github"]]]);
+    await settled();
+    expect(seen).toEqual(["replace ownmcp://integration/github"]);
+    commit();
+    await settled();
+    expect(seen).toEqual(["replace ownmcp://integration/github", "committed", "applied 1:1", "report"]);
   });
 
   test("a link whose number was applied already is not opened twice", async () => {
     const desktop = shell();
     const { seen } = follow(desktop.listen);
-    desktop.send([[1, "ownmcp://integration/github"]]);
+    desktop.send([1, [[1, "ownmcp://integration/github"]]]);
     await settled();
     desktop.send([
-      [1, "ownmcp://integration/github"],
-      [2, "ownmcp://integration/linear"],
+      1,
+      [
+        [1, "ownmcp://integration/github"],
+        [2, "ownmcp://integration/linear"],
+      ],
     ]);
     await settled();
-    expect(seen).toEqual(["replace ownmcp://integration/github", "applied 1", "report", "push ownmcp://integration/linear", "applied 2", "report"]);
+    expect(seen).toEqual([
+      "replace ownmcp://integration/github",
+      "committed",
+      "applied 1:1",
+      "report",
+      "push ownmcp://integration/linear",
+      "committed",
+      "applied 1:2",
+      "report",
+    ]);
   });
 
   test("a start without links reports the starting view once", async () => {
     const desktop = shell();
     const { seen, following } = follow(desktop.listen);
-    desktop.send([]);
+    desktop.send([1, []]);
     desktop.reply();
     await following;
     expect(seen).toEqual(["report"]);

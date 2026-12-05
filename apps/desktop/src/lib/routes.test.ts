@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { destinationOf, linkPath, pathOf } from "./routes.ts";
+import { destinationOf, linkPath, noInstalledTools, pathOf } from "./routes.ts";
 
 describe("the route map", () => {
   test("opens Activity at the root and at a path that names no destination", () => {
@@ -29,12 +29,18 @@ describe("the route map", () => {
 });
 
 describe("an ownmcp link", () => {
-  test("opens an integration or a tool with its inputs filled in", () => {
-    expect(linkPath("ownmcp://integration/mail")).toBe("/integration/mail");
-    expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example&body=hello")).toBe("/tool/mail/send?to=a%40b.example&body=hello");
+  test("opens an integration, and a tool of the device catalog with its inputs filled in", () => {
+    const installed = (integration: string, name: string) => integration === "mail" && name === "send";
+    expect(linkPath("ownmcp://integration/mail", noInstalledTools)).toBe("/integration/mail");
+    expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example&body=hello", installed)).toBe("/tool/mail/send?to=a%40b.example&body=hello");
+    expect(linkPath("ownmcp://tool/mail/delete?id=1", installed)).toBeUndefined();
+  });
+
+  test("opens no tool while the device catalog holds none", () => {
+    expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example", noInstalledTools)).toBeUndefined();
   });
 
   test("opens nothing for another scheme, a section or an unknown destination", () => {
-    for (const link of ["https://tool/mail/send", "ownmcp://settings", "ownmcp://call/mail/send", "ownmcp://tool/mail", "not a link"]) expect(linkPath(link)).toBeUndefined();
+    for (const link of ["https://tool/mail/send", "ownmcp://settings", "ownmcp://call/mail/send", "ownmcp://tool/mail", "ownmcp:///", "ownmcp:///example/integration/mail", "ownmcp:////example/integration/mail", "not a link"]) expect(linkPath(link, () => true)).toBeUndefined();
   });
 });

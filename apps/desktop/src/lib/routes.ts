@@ -28,15 +28,18 @@ const decoded = (part: string) => {
   }
 };
 
+const activity: Destination = { view: "section", section: "activity" };
+
 export const destinationOf = (location: string): Destination => {
-  const url = new URL(location, "http://ownmcp.invalid");
+  const url = URL.parse(location, "http://ownmcp.invalid");
+  if (url === null) return activity;
   for (const { pattern, destination } of routes) {
     const parts = pattern.exec(url.pathname)?.slice(1).map(decoded);
     if (parts === undefined || parts.some((part) => part === undefined || part === "")) continue;
     const found = destination(parts.filter((part) => part !== undefined), url.searchParams);
     if (found !== undefined) return found;
   }
-  return { view: "section", section: "activity" };
+  return activity;
 };
 
 export const sectionPath = (section: Section) => `/${section}`;
@@ -56,9 +59,15 @@ export const pathOf = (destination: Destination) => {
   }
 };
 
-export const linkPath = (link: string) => {
+export type InstalledTools = (integration: string, name: string) => boolean;
+
+export const noInstalledTools: InstalledTools = () => false;
+
+export const linkPath = (link: string, installed: InstalledTools) => {
   const url = URL.parse(link);
-  if (url === null || url.protocol !== "ownmcp:") return undefined;
+  if (url === null || url.protocol !== "ownmcp:" || url.host === "") return undefined;
   const destination = destinationOf(`/${url.host}${url.pathname}${url.search}`);
-  return destination.view === "section" ? undefined : pathOf(destination);
+  if (destination.view === "section") return undefined;
+  if (destination.view === "tool" && !installed(destination.integration, destination.name)) return undefined;
+  return pathOf(destination);
 };

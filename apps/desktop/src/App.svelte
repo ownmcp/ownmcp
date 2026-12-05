@@ -6,7 +6,7 @@
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { currentLocation, go } from "$lib/history.svelte.ts";
   import { followLinks } from "$lib/links.ts";
-  import { destinationOf, linkPath, sectionPath, sections, type Section } from "$lib/routes.ts";
+  import { destinationOf, linkPath, noInstalledTools, sectionPath, sections, type Section } from "$lib/routes.ts";
   import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
   import Activity from "./views/Activity.svelte";
   import Assistant from "./views/Assistant.svelte";
@@ -22,7 +22,7 @@
   let destination = $derived(destinationOf(location));
 
   const open = (link: string, replace: boolean) => {
-    const path = linkPath(link);
+    const path = linkPath(link, noInstalledTools);
     if (path !== undefined) go(path, { replace });
   };
 
@@ -32,10 +32,10 @@
     if (path !== location) go(path);
   };
 
-  const report = () => tick().then(() => shown(document.querySelector("main h1")?.textContent ?? ""));
+  const report = () => tick().then(() => shown(document.querySelector<HTMLElement>("[data-location]")?.dataset.location ?? ""));
 
   onMount(() => {
-    void followLinks(listenForLinks, open, linksApplied, report);
+    void followLinks(listenForLinks, { open, committed: tick, applied: linksApplied, report });
   });
 </script>
 

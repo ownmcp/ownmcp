@@ -33,7 +33,7 @@ impl Shell {
             match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                 Ok(line) => {
                     self.seen.borrow_mut().push(line.clone());
-                    if line == "started" || line.starts_with("link ") || line.starts_with("shown ") {
+                    if line == "started" || line.starts_with("retired ") || line.starts_with("shown ") {
                         return line;
                     }
                 }
@@ -43,13 +43,13 @@ impl Shell {
         }
     }
 
-    fn until_shown(&self, heading: Option<&str>) -> Vec<String> {
+    fn until_shown(&self, destination: Option<&str>) -> Vec<String> {
         let mut lines = Vec::new();
         loop {
             let line = self.next();
             let shown = line
                 .strip_prefix("shown ")
-                .is_some_and(|rest| heading.is_none_or(|heading| rest.starts_with(heading)));
+                .is_some_and(|rest| destination.is_none_or(|destination| rest.starts_with(destination)));
             lines.push(line);
             if shown {
                 return lines;
@@ -123,8 +123,8 @@ fn second(args: &[&str]) -> ExitStatus {
     }
 }
 
-fn links(lines: &[String]) -> Vec<&str> {
-    lines.iter().filter_map(|line| line.strip_prefix("link ")).collect()
+fn retired(lines: &[String]) -> Vec<&str> {
+    lines.iter().filter_map(|line| line.strip_prefix("retired ")).collect()
 }
 
 #[test]
@@ -132,30 +132,39 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
     let first = start(&["ownmcp://integration/github"]);
     assert_eq!(first.next_within(COLD_START), "started");
     assert!(second(&["ownmcp://integration/linear"]).success());
+    assert_eq!(first.until_shown(None), ["retired 1", "retired 2", "shown /integration/linear"]);
+    assert!(second(&["ownmcp://tool/github/search?tag=a&tag=b"]).success());
     assert_eq!(
         first.until_shown(None),
-        ["link ownmcp://integration/github", "link ownmcp://integration/linear", "shown linear"]
+        ["retired 3", "shown /integration/linear"],
+        "a tool outside the device catalog changed the view"
     );
-    assert!(second(&["ownmcp://tool/github/search?tag=a&tag=b"]).success());
-    assert_eq!(first.until_shown(None), ["link ownmcp://tool/github/search?tag=a&tag=b", "shown search"]);
     assert!(second(&["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]).success());
+    assert_eq!(retired(&first.until_shown(Some("/integration/notion"))), ["4", "5"]);
+    assert!(second(&["ownmcp://integration/a%0Ashown%20forged"]).success());
     assert_eq!(
-        links(&first.until_shown(Some("notion"))),
-        ["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]
+        first.until_shown(None),
+        ["retired 6", "shown /integration/a%0Ashown%20forged"],
+        "a decoded line break in a link split the log line"
     );
     let seen = first.seen.borrow();
     let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
-    assert_eq!(admitted, ["1", "2", "3", "4", "5"], "the queue admitted other numbers: {seen:?}");
+    assert_eq!(admitted, ["1", "2", "3", "4", "5", "6"], "the queue admitted other numbers: {seen:?}");
     let early: Vec<&String> = seen
         .iter()
         .enumerate()
         .filter(|(index, line)| {
-            line.starts_with("link ") && {
+            line.starts_with("retired ") && {
                 let before = &seen[..*index];
-                before.iter().filter(|line| line.starts_with("admitted ")).count() <= before.iter().filter(|line| line.starts_with("link ")).count()
+                before.iter().filter(|line| line.starts_with("admitted ")).count() <= before.iter().filter(|line| line.starts_with("retired ")).count()
             }
         })
         .map(|(_, line)| line)
         .collect();
-    assert!(early.is_empty(), "links reached the view before the queue admitted them: {early:?} in {seen:?}");
+    assert!(early.is_empty(), "links were retired before the queue admitted them: {early:?} in {seen:?}");
+    let exposed: Vec<&String> = seen
+        .iter()
+        .filter(|line| ["ownmcp://", "tag=", "query="].iter().any(|part| line.contains(part)))
+        .collect();
+    assert!(exposed.is_empty(), "the log holds a link or an input value: {exposed:?}");
 }

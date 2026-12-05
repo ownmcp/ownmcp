@@ -15,7 +15,7 @@ mod probe;
 
 use activity::Activity;
 use bridge::Bridge;
-use links::{Link, Links};
+use links::{Delivery, Links};
 use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
@@ -109,22 +109,22 @@ fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
 }
 
 #[tauri::command]
-fn links(listener: Channel<Vec<Link>>, queue: State<'_, Links>) {
+fn links(listener: Channel<Delivery>, queue: State<'_, Links>) {
     queue.listen(listener);
 }
 
 #[tauri::command]
-fn links_applied(number: u64, queue: State<'_, Links>) {
-    queue.applied(number);
+fn links_applied(subscription: u64, number: u64, queue: State<'_, Links>) {
+    queue.applied(subscription, number);
 }
 
 #[tauri::command]
-fn shown(heading: String, app: AppHandle) {
+fn shown(destination: String, app: AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let first = !app.state::<Shown>().0.swap(true, Ordering::SeqCst);
         let early = if first && window.is_visible().unwrap_or(true) { " while visible" } else { "" };
         show(&app);
-        eprintln!("shown {heading}{early}");
+        eprintln!("shown {destination}{early}");
     }
 }
 
