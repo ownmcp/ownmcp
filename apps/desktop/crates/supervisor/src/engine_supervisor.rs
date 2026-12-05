@@ -500,7 +500,10 @@ impl Worker {
         delivered
     }
 
-    fn resume(&mut self, deferred: Deferred, stopped: bool, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
+    fn resume(&mut self, kept: Option<Tree>, stopped: bool, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
+        let Some(deferred) = self.cleanup(kept) else {
+            return Some(Parked::Quit);
+        };
         if let Some(reply) = deferred.pause
             && self.grant(reply)
         {
@@ -573,8 +576,7 @@ impl Worker {
             End::Requested => {
                 self.crashes.clear();
                 self.close(Phase::Restarting, failed, retiring, |status| status.crashes = 0);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, false, |_| None)
+                self.resume(kept, false, |_| None)
             }
             End::Pause(reply) if within_budget => {
                 self.close(Phase::Paused, false, None, |_| {});
@@ -583,16 +585,14 @@ impl Worker {
             End::Pause(reply) => {
                 self.close(Phase::Restarting, failed, retiring, |_| {});
                 drop(reply);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, false, |_| None)
+                self.resume(kept, false, |_| None)
             }
             End::Exited | End::Hung => {
                 let park = self.crashes.record(Instant::now());
                 let crashes = self.crashes.count();
                 let phase = if park { Phase::Stopped } else { Phase::Restarting };
                 self.close(phase, failed, retiring, |status| status.crashes = crashes);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, park, |worker| {
+                self.resume(kept, park, |worker| {
                     let hold = if park {
                         Hold::Stopped
                     } else {
