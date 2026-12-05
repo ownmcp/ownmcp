@@ -1,7 +1,7 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::sync::mpsc::{Receiver, channel};
@@ -12,6 +12,7 @@ const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
 const START_WINDOW: Duration = Duration::from_secs(10);
 const BUS_NAME: &str = "dev.ownmcp.desktop.SingleInstance";
+const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/ownmcp-engine");
 static SESSION_BUS: Mutex<()> = Mutex::new(());
 
 struct Running(Child);
@@ -221,4 +222,167 @@ fn a_link_whose_bus_owner_never_answers_fails_within_the_start_window() {
         "the shell named no unanswered forward: {stderr}"
     );
     forwarded(&stderr);
+}
+
+fn engines(home: &Path) -> Vec<(u32, u32)> {
+    let data = format!("XDG_DATA_HOME={}", home.join("data").display());
+    let fields = |path: PathBuf| std::fs::read(path).map(|bytes| bytes.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect::<Vec<_>>());
+    std::fs::read_dir("/proc")
+        .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let supervised = fields(entry.path().join("cmdline")).ok()?.iter().any(|argument| argument == b"--supervised");
+            let ours = fields(entry.path().join("environ")).ok()?.iter().any(|variable| variable == data.as_bytes());
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            let parent = stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse::<u32>().ok()?;
+            (supervised && ours).then_some((pid, parent))
+        })
+        .collect()
+}
+
+fn answering(home: &Path) -> bool {
+    Command::new(ENGINE)
+        .arg("doctor")
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+fn owner_of(home: &Path, owner: &Child) -> Vec<(u32, u32)> {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let found = engines(home);
+        if answering(home) && found.len() == 1 && found[0].1 == owner.id() {
+            std::thread::sleep(Duration::from_secs(2));
+            return engines(home);
+        }
+        assert!(Instant::now() < deadline, "no single answering engine of shell {} within {WAIT:?}: {found:?}", owner.id());
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn started(lines: &Receiver<String>, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) if line == "started" => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+#[test]
+fn shells_started_together_leave_one_owner_with_one_answering_engine() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (round, bus) in [Some("disabled:"), None, Some("disabled:"), None, Some("disabled:"), None].into_iter().enumerate() {
+        let home = home(&format!("together-{round}"));
+        let launch = || {
+            let mut command = shell(&home);
+            if let Some(address) = bus {
+                command.env("DBUS_SESSION_BUS_ADDRESS", address);
+            }
+            command
+        };
+        let (mut first, mut second) = (launch(), launch());
+        let mut shells = [first.spawn(), second.spawn()]
+            .map(|child| child.unwrap_or_else(|error| panic!("a shell does not start: {error}")))
+            .map(|mut child| {
+                let lines = child.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+                (Running(child), lines)
+            });
+        let deadline = Instant::now() + COLD_START;
+        let ended = loop {
+            let ended = shells
+                .iter_mut()
+                .map(|(shell, _)| shell.0.try_wait().unwrap_or_else(|error| panic!("a shell cannot be awaited: {error}")))
+                .collect::<Vec<_>>();
+            if ended.iter().any(Option::is_some) {
+                break ended;
+            }
+            assert!(Instant::now() < deadline, "round {round}: neither shell ended within {COLD_START:?}");
+            std::thread::sleep(Duration::from_millis(100));
+        };
+        let (owner, lines) = match ended.as_slice() {
+            [None, Some(status)] | [Some(status), None] => {
+                let expected = if bus.is_some() { Some(3) } else { Some(0) };
+                assert_eq!(status.code(), expected, "round {round}: the later shell ended with {status:?}");
+                let at = usize::from(ended[0].is_some());
+                (&shells[at].0.0, &shells[at].1)
+            }
+            _ => panic!("round {round}: both shells ended: {ended:?}"),
+        };
+        assert!(started(lines, WAIT), "round {round}: the remaining shell wrote no started line");
+        let found = owner_of(&home, owner);
+        assert_eq!(found.len(), 1, "round {round}: engines {found:?}");
+    }
+}
+
+#[test]
+fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("successor");
+    let mut first = shell(&home).spawn().unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let lines_of_first = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let mut first = Running(first);
+    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
+    let before = owner_of(&home, &first.0);
+    first.0.kill().unwrap_or_else(|error| panic!("the first shell cannot be killed: {error}"));
+    first.0.wait().unwrap_or_else(|error| panic!("the first shell cannot be awaited: {error}"));
+
+    let mut successor = shell(&home).spawn().unwrap_or_else(|error| panic!("the next shell does not start: {error}"));
+    let lines_of_successor = successor.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let successor = Running(successor);
+    assert!(started(&lines_of_successor, COLD_START), "the next shell wrote no started line");
+    let after = owner_of(&home, &successor.0);
+
+    assert_eq!(after.len(), 1, "engines after the takeover {after:?}");
+    assert_ne!(after[0].0, before[0].0, "the engine of the killed shell still answers");
+}
+
+#[test]
+fn losing_the_owners_session_bus_starts_no_second_owner() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("bus-lost");
+    let mut daemon = tool("dbus-daemon", &["--session", "--nofork", "--print-address=1"])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap_or_else(|error| panic!("dbus-daemon does not start: {error}"));
+    let address = daemon
+        .stdout
+        .take()
+        .map(lines)
+        .unwrap_or_else(|| panic!("dbus-daemon has no stdout"))
+        .recv_timeout(WAIT)
+        .unwrap_or_else(|error| panic!("dbus-daemon printed no address: {error}"));
+    let daemon = Running(daemon);
+    let mut first = shell(&home)
+        .env("DBUS_SESSION_BUS_ADDRESS", &address)
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let lines_of_first = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let first = Running(first);
+    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
+    let before = owner_of(&home, &first.0);
+    drop(daemon);
+
+    for bus in [Some(address.as_str()), None] {
+        let mut launch = shell(&home);
+        if let Some(address) = bus {
+            launch.env("DBUS_SESSION_BUS_ADDRESS", address);
+        }
+        let (status, stderr) = leave(launch.spawn().unwrap_or_else(|error| panic!("the next shell does not start: {error}")));
+        assert_eq!(status.code(), Some(3), "the shell on bus {bus:?} ended with {status:?}: {stderr}");
+        assert!(!stderr.lines().any(|line| line == "started"), "the shell on bus {bus:?} started: {stderr}");
+    }
+
+    let after = owner_of(&home, &first.0);
+    assert_eq!(after, before, "the engines changed after the bus was lost");
 }
