@@ -83,7 +83,8 @@
       "effect": "read",
       "class": "read",
       "weight": 1,
-      "route": "api"
+      "route": "api",
+      "cache": { "maxAge": 0 }
     },
     "composeToken": {
       "origin": "http://127.0.0.1:8787",

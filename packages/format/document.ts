@@ -183,30 +183,59 @@ const requiredOf = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) && Array.isArray(schema["required"]) ? schema["required"].filter((name): name is string => typeof name === "string") : [];
 const own = <V>(record: { readonly [name: string]: V }, name: string): V | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
 const definitionsOf = (schema: Json): JsonObject => (isObject(schema) && isObject(schema["$defs"]) ? schema["$defs"] : {});
-const sorted = (value: Json): Json =>
-  Array.isArray(value) ? value.map(sorted) : isObject(value) ? Object.fromEntries(Object.keys(value).toSorted().map((name) => [name, sorted(value[name] ?? null)])) : value;
+const annotationNames = new Set(["title", "description", "examples", "default"]);
+const unordered = new Set(["required", "enum"]);
+const referenceTarget = (reference: string) => JsonPointer.unescapeToken(reference.slice("#/$defs/".length));
 
-const inlined = (schema: Json, definitions: JsonObject): Json => {
-  if (!isObject(schema)) return schema;
-  const reference = schema["$ref"];
-  if (typeof reference === "string") {
-    const target = inlined(own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? {}, definitions);
-    return { ...(isObject(target) ? target : {}), ...Object.fromEntries(Object.entries(schema).filter(([name]) => name !== "$ref")) };
-  }
-  return Object.fromEntries(
-    Object.entries(schema)
-      .filter(([name]) => name !== "$defs" && name !== "$schema")
-      .map(([name, value]): [string, Json] =>
-        name === "properties" && isObject(value)
-          ? [name, Object.fromEntries(Object.entries(value).map(([key, child]) => [key, inlined(child, definitions)]))]
-          : name === "items" || name === "additionalProperties"
-            ? [name, inlined(value, definitions)]
-            : [name, value],
-      ),
-  );
+const contracts = () => {
+  const interned = new Map<string, number>();
+  const definitionIds = new Map<JsonObject, Map<string, number>>();
+  const intern = (content: string) => {
+    const known = interned.get(content);
+    if (known !== undefined) return known;
+    interned.set(content, interned.size);
+    return interned.size - 1;
+  };
+  const idOf = (schema: Json, definitions: JsonObject): number => {
+    if (!isObject(schema)) return intern(JSON.stringify(schema));
+    const reference = schema["$ref"];
+    if (typeof reference === "string") {
+      const ids = definitionIds.get(definitions) ?? new Map<string, number>();
+      definitionIds.set(definitions, ids);
+      const name = referenceTarget(reference);
+      const known = ids.get(name);
+      if (known !== undefined) return known;
+      const id = idOf(canonical(own(definitions, name) ?? {}), definitions);
+      ids.set(name, id);
+      return id;
+    }
+    const members = Object.keys(schema)
+      .filter((name) => !annotationNames.has(name) && name !== "$defs" && name !== "$schema")
+      .toSorted()
+      .map((name): [string, Json] => {
+        const value = schema[name] ?? null;
+        if (name === "properties" && isObject(value)) return [name, Object.keys(value).toSorted().map((key) => [key, idOf(value[key] ?? null, definitions)])];
+        if (name === "items" || name === "additionalProperties") return [name, isObject(value) ? idOf(value, definitions) : value];
+        if (unordered.has(name) && Array.isArray(value)) return [name, value.map((item) => JSON.stringify(item)).toSorted()];
+        return [name, value];
+      });
+    return intern(JSON.stringify(members));
+  };
+  return (schema: Json, definitions: JsonObject) => idOf(canonical(schema), definitions);
 };
 
-const contractOf = (schema: Json, definitions: JsonObject) => JSON.stringify(sorted(canonical(inlined(schema, definitions))));
+const resolved = (schema: Json | undefined, definitions: JsonObject): Json | undefined => {
+  const seen = new Set<string>();
+  let current = schema;
+  while (isObject(current) && typeof current["$ref"] === "string") {
+    const name = referenceTarget(current["$ref"]);
+    if (seen.has(name)) return undefined;
+    seen.add(name);
+    current = own(definitions, name);
+  }
+  return current;
+};
+
 const slotValue = "slot";
 const placeholders = (template: string) => [...template.matchAll(/\{([^{}]*)\}/gu)].map(([, name = ""]) => name);
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
@@ -250,7 +279,9 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     return Result.getOrUndefined(selector);
   };
 
-  const entityKeys = new Map<string, string>();
+  const contractOf = contracts();
+  const addressing = new Map<string, ReadonlySet<string>>();
+  const entityKeys = new Map<string, number>();
   for (const [name, entity] of Object.entries(entities)) {
     const at = (...rest: Path): Path => ["entities", name, ...rest];
     const imported = authorSchema(at("schema"), "value", entity.schema);
@@ -269,7 +300,11 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const origin = normalizeOrigin(operation.origin);
     if (origin === undefined) refuse(at("origin"), "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
     if (!/^\/(?!\/)/u.test(operation.path) || /[\\?#]/u.test(operation.path)) refuse(at("path"), "the route template starts with exactly one / and holds no backslash, ? or #");
-    else if (origin !== undefined && new URL(operation.path.replaceAll(/\{[^{}]*\}/gu, slotValue), origin).origin !== origin) refuse(at("path"), "the route template resolves outside the declared origin");
+    else if (origin !== undefined) {
+      const concrete = operation.path.replaceAll(/\{[^{}]*\}/gu, slotValue);
+      if (!URL.canParse(concrete, origin)) refuse(at("path"), "the route template does not resolve against the declared origin");
+      else if (new URL(concrete, origin).origin !== origin) refuse(at("path"), "the route template resolves outside the declared origin");
+    }
     const input = authorSchema(at("input"), "call", operation.input);
     const output = authorSchema(at("output", "schema"), "output", operation.output.schema);
     const inputFields = propertiesOf(operation.input);
@@ -278,9 +313,12 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const slots = operation.request?.slots ?? {};
     const paged = new Set(pagingSlots(operation.paging));
     const placed = new Set<string>();
-    const place = (path: Path, template: string, header: boolean) => {
+    const addressed = new Set<string>();
+    addressing.set(id, addressed);
+    const place = (path: Path, template: string, header: boolean, address = false) => {
       for (const name of placeholders(template)) {
         placed.add(name);
+        if (address) addressed.add(name);
         const slot = own(slots, name);
         if (slot === undefined && !paged.has(name)) refuse(path, `the placeholder {${name}} names no declared slot`);
         if (slot?.from === "auth" && !header) refuse(path, `the slot ${name} carries a cookie value and stands in a header alone`);
@@ -291,8 +329,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       else if (Array.isArray(value)) value.forEach((item, index) => placeJson([...path, index], item));
       else if (isObject(value)) for (const [name, item] of Object.entries(value)) placeJson([...path, name], item);
     };
-    place(at("path"), operation.path, false);
-    for (const [name, template] of Object.entries(operation.request?.query ?? {})) place(at("request", "query", name), template, false);
+    place(at("path"), operation.path, false, true);
+    for (const [name, template] of Object.entries(operation.request?.query ?? {})) place(at("request", "query", name), template, false, true);
     for (const [name, template] of Object.entries(operation.request?.headers ?? {})) place(at("request", "headers", name), template, true);
     const body = operation.request?.body;
     if (body?.kind === "json") placeJson(at("request", "body", "value"), body.value);
@@ -331,7 +369,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (entity !== undefined && entityKey !== undefined && output !== undefined) {
       const schema = operation.output.schema;
       const definitions = definitionsOf(schema);
-      const record = inlined(isObject(schema) && schema["type"] === "array" ? (schema["items"] ?? {}) : schema, definitions);
+      const record = resolved(isObject(schema) && schema["type"] === "array" ? schema["items"] : schema, definitions);
       const key = own(entities, entity)?.key ?? "";
       const declared = own(propertiesOf(record), key);
       if (declared === undefined || !requiredOf(record).includes(key) || contractOf(declared, definitions) !== entityKey) {
@@ -357,7 +395,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   for (const [tool, { task }] of Object.entries(document.tools)) {
     const roles = rolesOf(task);
-    const inputs = new Map<string, string>();
+    const inputs = new Map<string, Array<{ readonly at: Path; readonly schema: Json; readonly definitions: JsonObject }>>();
     roles.forEach(([role, id], position) => {
       const at: Path = ["tools", tool, "task", role];
       const operation = own(document.operations, id);
@@ -377,16 +415,30 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         else if (!Object.hasOwn(outputFieldsOf(sourceOperation, slot.role, task), slot.field)) refuse(at, `the slot ${name} of ${id} reads ${slot.field}, which the role ${slot.role} does not return`);
       }
       if (!compiled.has(id)) return;
-      for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) {
-        const spelled = contractOf(fieldSchema, definitionsOf(operation.input));
-        if (inputs.has(field) && inputs.get(field) !== spelled) refuse(at, `the input field ${field} differs from the field of an earlier role`);
-        inputs.set(field, spelled);
-      }
+      for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) inputs.set(field, [...(inputs.get(field) ?? []), { at, schema: fieldSchema, definitions: definitionsOf(operation.input) }]);
     });
+    for (const [field, [first, ...later]] of inputs) {
+      if (first === undefined || later.length === 0) continue;
+      const contract = contractOf(first.schema, first.definitions);
+      for (const other of later) if (contractOf(other.schema, other.definitions) !== contract) refuse(other.at, `the input field ${field} differs from the field of an earlier role`);
+    }
     if (task.kind === "tokenThenWrite") {
+      const at: Path = ["tools", tool, "task", "live"];
       const live = own(document.operations, task.live);
-      const touched = (own(document.operations, task.write)?.invalidates ?? []).map(({ entity }) => entity);
-      if (live !== undefined && (live.output.entity === undefined || !touched.includes(live.output.entity))) refuse(["tools", tool, "task", "live"], "the live read returns an entity that the write invalidates");
+      const write = own(document.operations, task.write);
+      const target = (write?.invalidates ?? []).find(({ entity }) => entity === live?.output.entity);
+      if (live !== undefined && write !== undefined && target === undefined) refuse(at, "the live read returns an entity that the write invalidates");
+      if (live !== undefined && write !== undefined && target !== undefined) {
+        const addressed = addressing.get(task.live) ?? new Set<string>();
+        const bound = Object.entries(live.request?.slots ?? {}).some(([name, slot]) => slot.from === "input" && slot.field === target.key && addressed.has(name));
+        const liveField = own(propertiesOf(live.input), target.key);
+        const writeField = own(propertiesOf(write.input), target.key);
+        const comparable = liveField !== undefined && writeField !== undefined && compiled.has(task.live) && compiled.has(task.write);
+        if (!bound || liveField === undefined || (comparable && contractOf(liveField, definitionsOf(live.input)) !== contractOf(writeField, definitionsOf(write.input)))) {
+          refuse(at, `the live read takes the input ${target.key} that the write invalidates by, with the same schema, in a path or query slot`);
+        }
+        if ((live.cache?.maxAge ?? own(entities, target.entity)?.maxAge ?? 0) !== 0) refuse(at, "the live read declares cache maxAge 0, so the mirror never answers it");
+      }
     }
   }
 

@@ -6,20 +6,55 @@ export const logoFile = "icon.svg";
 export const logoSizeLimit = 8192;
 export const svgNamespace = "http://www.w3.org/2000/svg";
 
-export type LogoIssueKind = "size" | "encoding" | "syntax" | "root" | "viewBox" | "script" | "raster" | "externalReference" | "element" | "style" | "colour";
+export type LogoIssueKind = "size" | "encoding" | "syntax" | "root" | "viewBox" | "script" | "raster" | "externalReference" | "element" | "attribute" | "style" | "colour";
 
 export interface LogoIssue {
   readonly kind: LogoIssueKind;
   readonly detail: string;
 }
 
-const permitted = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "title", "desc", "defs", "symbol", "use"]);
+const permitted = new Set(["svg", "g", "path", "circle", "ellipse", "rect", "line", "polyline", "polygon", "title", "desc"]);
 const rasters = new Set(["image", "feImage"]);
-const paints = new Set(["fill", "stroke", "color", "stop-color", "flood-color", "lighting-color"]);
-const rootPaints = new Set(["fill", "stroke"]);
+const shapeAttributes = new Set([
+  "id",
+  "role",
+  "d",
+  "x",
+  "y",
+  "width",
+  "height",
+  "cx",
+  "cy",
+  "r",
+  "rx",
+  "ry",
+  "points",
+  "x1",
+  "y1",
+  "x2",
+  "y2",
+  "transform",
+  "fill-rule",
+  "clip-rule",
+  "stroke-width",
+  "stroke-linecap",
+  "stroke-linejoin",
+  "stroke-miterlimit",
+]);
+const rootAttributes = new Set(["xmlns", "viewBox", "fill", "stroke"]);
 const defaultFill = "black";
+const xmlName = /^[A-Za-z_:][A-Za-z0-9._:-]*$/u;
+const textReference = /&(?!(?:amp|lt|gt|quot|apos);)/u;
+const viewBoxNumber = String.raw`([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)`;
+const viewBoxSeparator = String.raw`(?:\s+|\s*,\s*)`;
+const viewBoxSyntax = new RegExp(String.raw`^\s*${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}\s*$`, "u");
 const markup = /<(?:!--[\s\S]*?--|\?xml\s[^?]*\?|\/([A-Za-z][\w.:-]*)\s*|([A-Za-z][\w.:-]*)((?:\s+[^\s=/>"']+\s*=\s*(?:"[^"<]*"|'[^'<]*'))*)\s*(\/?))>/y;
 const attribute = /([^\s=/>"']+)\s*=\s*(?:"([^"<]*)"|'([^'<]*)')/g;
+
+const isViewBox = (value: string) => {
+  const numbers = viewBoxSyntax.exec(value)?.slice(1).map(Number);
+  return numbers !== undefined && numbers.join(" ") === "0 0 24 24";
+};
 
 export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
   const issues: LogoIssue[] = [];
@@ -35,7 +70,7 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
     const target = value.trim();
     if (/^javascript:/iu.test(target)) issue("script", `${name} runs script`);
     else if (/^data:/iu.test(target)) issue("raster", `${name} embeds data`);
-    else if (!target.startsWith("#")) issue("externalReference", `${name} refers to ${target}`);
+    else issue("externalReference", `${name} refers to ${target}; the one-colour form holds no reference`);
   };
   const stack: string[] = [];
   let rootSeen = false;
@@ -44,6 +79,7 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
     const open = text.indexOf("<", index);
     const between = text.slice(index, open === -1 ? text.length : open);
     if (between.trim() !== "" && stack.length === 0) issue("syntax", "text stands outside the root element");
+    if (textReference.test(between)) issue("syntax", "text holds & outside the five predefined entity references");
     if (open === -1) break;
     markup.lastIndex = open;
     const match = markup.exec(text);
@@ -71,23 +107,24 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
     for (const [, attributeName = "", double, single] of attributes.matchAll(attribute)) {
       const value = double ?? single ?? "";
       const lower = attributeName.toLowerCase();
+      if (!xmlName.test(attributeName)) issue("syntax", `${attributeName} is no XML attribute name`);
       if (values.has(attributeName)) issue("syntax", `the attribute ${attributeName} appears twice`);
       values.set(attributeName, value);
       if (value.includes("&")) issue("syntax", `${attributeName} holds a character reference`);
       if (value.includes("\\")) issue("syntax", `${attributeName} holds a backslash escape`);
       if (lower.startsWith("on")) issue("script", `${attributeName} is an event handler`);
-      if (lower === "style") issue("style", "the one-colour form sets no style attribute; it sets fill and stroke on the root svg alone");
-      if (lower === "href" || lower.endsWith(":href")) reference(attributeName, value);
-      for (const [, target = ""] of value.matchAll(/url\(\s*['"]?([^'")]*)/giu)) reference(`${attributeName} url()`, target);
-      if (paints.has(lower) && value.trim() !== "none" && !(root && rootPaints.has(lower))) {
-        issue("colour", `${attributeName} on ${name} is none; only fill and stroke of the root svg set the one colour`);
+      else if (lower === "style") issue("style", "the one-colour form sets no style attribute; it sets fill and stroke on the root svg alone");
+      else if (lower === "href" || lower.endsWith(":href")) reference(attributeName, value);
+      else if (!(shapeAttributes.has(attributeName) || attributeName.startsWith("aria-") || (root && rootAttributes.has(attributeName)))) {
+        issue("attribute", `${attributeName} on ${name} is outside the one-colour form; it allows geometry, transform, fill and stroke rules, id, role and aria-* on every element, and xmlns, viewBox, fill and stroke on the root`);
       }
+      if (/url\(/iu.test(value)) issue("externalReference", `${attributeName} holds url(); the one-colour form holds no reference`);
     }
     if (root && name === "svg") {
       if (values.get("xmlns") !== svgNamespace) issue("root", `the root declares xmlns="${svgNamespace}"`);
       const viewBox = values.get("viewBox");
       if (viewBox === undefined) issue("viewBox", "the root declares no viewBox");
-      else if (viewBox.trim().split(/[\s,]+/u).join(" ") !== "0 0 24 24") issue("viewBox", `the viewBox is ${viewBox}`);
+      else if (!isViewBox(viewBox)) issue("viewBox", `the viewBox ${viewBox} is not four numbers 0 0 24 24 separated by whitespace or one comma`);
       const colours = new Set([(values.get("fill") ?? defaultFill).trim(), (values.get("stroke") ?? "none").trim()].filter((colour) => colour !== "none"));
       if (colours.size > 1) issue("colour", `the root fill and stroke are none or one equal value; an absent fill is ${defaultFill}`);
     }

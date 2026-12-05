@@ -126,6 +126,61 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["tools", "send_message", "task", "live"], undefined]))).toEqual(["/tools/send_message/task/live"]);
   });
 
+  test("binds the live read to the conversation the write invalidates through the same input in a path or query slot", () => {
+    const live = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited(...edits.map(([path, value]) => [["operations", "liveConversation", ...path], value] as const)));
+    expect(live([["path"], "/api/conversations/other"], [["request"], undefined])).toEqual(["/tools/send_message/task/live"]);
+    expect(
+      live(
+        [["input"], { type: "object", properties: { otherConversation: { type: "string" } }, required: ["otherConversation"] }],
+        [["path"], "/api/conversations/{other}"],
+        [["request"], { slots: { other: { from: "input", field: "otherConversation" } } }],
+      ),
+    ).toEqual(["/tools/send_message/task/live"]);
+    expect(live([["path"], "/api/conversations/current"], [["request", "headers"], { "x-conversation": "{conversation}" }])).toEqual(["/tools/send_message/task/live"]);
+    expect(live([["input", "properties", "conversation"], { type: "string", minLength: 1 }])).toEqual(["/tools/send_message/task/write", "/tools/send_message/task/live"]);
+    expect(live([["path"], "/api/conversation"], [["request", "query"], { id: "{conversation}" }])).toEqual([]);
+  });
+
+  test("requires the live read to bypass the mirror", () => {
+    const reasons = (cache: unknown) =>
+      Result.match(validateRecipe(edited([["operations", "liveConversation", "cache"], cache])), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    expect(reasons({ maxAge: 60 })).toEqual(["/tools/send_message/task/live the live read declares cache maxAge 0, so the mirror never answers it"]);
+    expect(reasons(undefined)).toEqual(["/tools/send_message/task/live the live read declares cache maxAge 0, so the mirror never answers it"]);
+  });
+
+  test("compares keys and shared inputs without annotations and with required and enum as sets", () => {
+    expect(pointersOf(edited([["entities", "conversation", "schema", "properties", "id"], { type: "string", description: "Stable conversation ID" }]))).toEqual([]);
+    const shared = (schema: unknown, required: ReadonlyArray<string>) => ({ type: "object", properties: { with: schema, mode: { type: "string" } }, required });
+    expect(
+      pointersOf(
+        edited(
+          [["operations", "findConversation", "input"], shared({ type: "string", enum: ["a", "b"], title: "Who", examples: ["a"] }, ["with", "mode"])],
+          [["operations", "readConversation", "input"], shared({ enum: ["b", "a"], type: "string", default: "a" }, ["mode", "with"])],
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  test("validates a deeply shared reference DAG without expanding it", () => {
+    const $defs = Object.fromEntries([
+      ["D0", { type: "string" }],
+      ...Array.from({ length: 25 }, (_, index) => [`D${index + 1}`, { type: "object", properties: { left: { $ref: `#/$defs/D${index}` }, right: { $ref: `#/$defs/D${index}` } } }]),
+    ]);
+    const output = { type: "object", properties: { id: { type: "string" }, payload: { $ref: "#/$defs/D25" } }, required: ["id"], $defs };
+    const input = { type: "object", properties: { with: { type: "string" }, payload: { $ref: "#/$defs/D25" } }, required: ["with"], $defs };
+    const started = performance.now();
+    expect(
+      pointersOf(
+        edited(
+          [["operations", "readConversation", "output", "schema"], output],
+          [["operations", "findConversation", "input"], input],
+          [["operations", "readConversation", "input"], { ...input, required: [] }],
+        ),
+      ),
+    ).toEqual([]);
+    expect(performance.now() - started).toBeLessThan(5000);
+  });
+
   test("requires an output that names an entity to declare the entity key with its schema", () => {
     const output = (schema: unknown) => edited([["operations", "readConversation", "output", "schema"], schema]);
     expect(pointersOf(output({ type: "object", properties: { title: { type: "string" } }, required: ["title"] }))).toEqual(["/operations/readConversation/output/schema"]);
@@ -156,6 +211,7 @@ describe("validateRecipe", () => {
       expect({ path, reasons: reasonsAt(path) }).toEqual({ path, reasons: ["/operations/session/path the route template starts with exactly one / and holds no backslash, ? or #"] });
     }
     expect(reasonsAt("/\t/other.example/api/me")).toEqual(["/operations/session/path the route template resolves outside the declared origin"]);
+    expect(reasonsAt("/\t/[")).toEqual(["/operations/session/path the route template does not resolve against the declared origin"]);
     expect(reasonsAt("/api/me/{id}")).toEqual(["/operations/session/path the placeholder {id} names no declared slot"]);
   });
 
