@@ -142,6 +142,7 @@ struct Header {
     content: Option<Rect>,
     sidebar: Option<Rect>,
     expanded: Option<String>,
+    mode: Option<String>,
     controls: Vec<Control>,
 }
 
@@ -449,8 +450,8 @@ impl Shell {
                     "a posted single left click at window point {target:?} on the content of the key window {window:?} reached the page as {fresh:?} within {DELIVERY:?}, window after {after:?}"
                 );
                 assert!(
-                    fresh.is_empty() && after.at_rest(frame),
-                    "the page or the window saw the posted click, but not as one focused single left click on the content: {evidence}"
+                    fresh.is_empty() && after.poised(frame),
+                    "the page saw the posted click, but not as one focused single left click on the content, or the window left its key, design state: {evidence}"
                 );
                 return Err(evidence);
             }
@@ -489,8 +490,8 @@ fn hides(seen: &[String]) -> usize {
     seen.iter().filter(|line| line.as_str() == "window hidden").count()
 }
 
-fn expanded(header: &Header) -> Option<&str> {
-    header.expanded.as_deref()
+fn shows(header: &Header, mode: &str, expanded: &str) -> bool {
+    header.mode.as_deref() == Some(mode) && header.expanded.as_deref() == Some(expanded)
 }
 
 #[test]
@@ -498,15 +499,15 @@ fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
     let frame = shell.fit.wide();
-    shell.settled(frame, "the docked open sidebar", |header| expanded(header) == Some("true"));
+    shell.settled(frame, "the docked open sidebar", |header| shows(header, "docked", "true"));
     expect_design(&mut shell, "with the sidebar open");
     shell.send("click sidebar");
-    shell.until_header("the closed sidebar", |header| expanded(header) == Some("false"));
+    shell.until_header("the closed sidebar", |header| shows(header, "docked", "false"));
     expect_design(&mut shell, "with the sidebar closed");
     let narrow = shell.narrow();
-    shell.settled(narrow, "the closed sidebar at the narrow width", |header| expanded(header) == Some("false"));
+    shell.settled(narrow, "the closed sidebar at the narrow width", |header| shows(header, "floating", "false"));
     shell.send("click sidebar");
-    let floating = shell.until_header("the floating sidebar", |header| expanded(header) == Some("true"));
+    let floating = shell.until_header("the floating sidebar", |header| shows(header, "floating", "true"));
     assert_eq!(
         floating.sidebar.map(|sidebar| (sidebar.x, sidebar.y)),
         Some((8.0, 8.0)),
@@ -543,7 +544,7 @@ fn at_720_px_closed_every_header_control_clears_the_three_buttons() {
     let (window, header) = shell.observe(
         "the closed sidebar at 720 px with the buttons at their design place",
         |window| window.at_rest(narrow) && window.buttons == DESIGN,
-        |header| expanded(header) == Some("false"),
+        |header| shows(header, "floating", "false"),
     );
     let union = Rect::union(&window.buttons);
     assert_eq!(
@@ -627,24 +628,24 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
     shell.send("focus");
     shell.regate(frame);
 
-    let (_, header) = shell.poised(frame, "the docked open sidebar before a drag", |header| expanded(header) == Some("true"));
+    let (_, header) = shell.poised(frame, "the docked open sidebar before a drag", |header| shows(header, "docked", "true"));
     let sidebar = header.sidebar.unwrap_or_else(|| panic!("no sidebar: {header:?}"));
     moved(&mut shell, frame, (sidebar.x + sidebar.width / 2.0, 20.0), "a drag on the sidebar's top bar");
     let (_, header) = shell.poised(frame, "the docked open sidebar before a drag on the header", |header| {
-        expanded(header) == Some("true")
+        shows(header, "docked", "true")
     });
     let bar = header.header.unwrap_or_else(|| panic!("no header: {header:?}"));
     moved(&mut shell, frame, (bar.x + bar.width - 12.0, bar.y + 24.0), "a drag on the header's empty area");
 
     let narrow = shell.narrow();
-    let (before, closed) = shell.poised(narrow, "the closed sidebar at 720 px", |header| expanded(header) == Some("false"));
+    let (before, closed) = shell.poised(narrow, "the closed sidebar at 720 px", |header| shows(header, "floating", "false"));
     let opener = closed
         .controls
         .iter()
         .find(|control| control.opener)
         .unwrap_or_else(|| panic!("no opener: {closed:?}"));
     click(before.point(opener.rect().centre()));
-    shell.until_header("the sidebar opened by a click on the opener", |header| expanded(header) == Some("true"));
+    shell.until_header("the sidebar opened by a click on the opener", |header| shows(header, "floating", "true"));
     let after = shell.state();
     assert_eq!((after.x, after.y), (before.x, before.y), "the click on the opener moved the window");
 }

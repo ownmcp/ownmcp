@@ -102,6 +102,7 @@
         content: rect(document.querySelector("[data-location]")),
         sidebar: rect(document.querySelector('[data-slot="sidebar-inner"]')),
         expanded: document.querySelector('[data-sidebar="trigger"]')?.getAttribute("aria-expanded") ?? null,
+        mode: document.querySelector('[data-slot="sidebar"]')?.getAttribute("data-mode") ?? null,
         controls: rendered.map((element) => ({ opener: element.dataset.sidebar === "trigger", ...rect(element) })),
       };
     },
