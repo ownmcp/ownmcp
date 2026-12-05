@@ -739,8 +739,9 @@ fn a_restart_for_a_running_or_paused_engine_is_refused() {
     let record = seen.clone();
     let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.clone()));
     let patient = Timing {
-        ready_within: Duration::from_secs(30),
-        hang_after: Duration::from_secs(30),
+        ready_within: WITHIN,
+        ping_every: Duration::from_secs(1),
+        hang_after: WITHIN,
         stop_within: Duration::from_secs(10),
         ..UNPARKED
     };
