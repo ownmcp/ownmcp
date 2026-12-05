@@ -112,10 +112,9 @@ impl activity::Surface for WebviewWindow {
 fn present(app: &AppHandle, visible: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        if let Some(window) = handle.get_webview_window(WINDOW)
-            && let Some(seen) = activity::turn_on_main_thread(&window, visible)
-        {
-            eprintln!("visible {seen}");
+        if let Some(window) = handle.get_webview_window(WINDOW) {
+            activity::turn_on_main_thread(&window, visible);
+            eprintln!("window {}", if visible { "visible" } else { "hidden" });
         }
     });
 }

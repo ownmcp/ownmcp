@@ -507,7 +507,10 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     let lines_of_first = first.0.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
     let mut seen = Vec::new();
     let shown = |seen: &[String]| seen.iter().any(|line| line.starts_with("shown /"));
-    assert!(gather(&lines_of_first, &mut seen, COLD_START, shown), "the background shell reported no view: {seen:?}");
+    assert!(
+        gather(&lines_of_first, &mut seen, COLD_START, shown),
+        "the background shell reported no view: {seen:?}"
+    );
 
     let (status, stderr) = leave(
         shell(&home)
@@ -516,11 +519,20 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
             .unwrap_or_else(|error| panic!("the second shell does not start: {error}")),
     );
     assert!(status.success(), "the second background launch ended with {status:?}: {stderr}");
-    let opened = |seen: &[String]| seen.iter().any(|line| line == "visible true");
-    assert!(!gather(&lines_of_first, &mut seen, Duration::from_secs(3), opened), "a background start showed the window: {seen:?}");
-    assert!(seen.iter().any(|line| line == "visible false"), "the background shell never hid its window: {seen:?}");
+    let opened = |seen: &[String]| seen.iter().any(|line| line == "window visible");
+    assert!(
+        !gather(&lines_of_first, &mut seen, Duration::from_secs(3), opened),
+        "a background start showed the window: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|line| line == "window hidden"),
+        "the background shell never hid its window: {seen:?}"
+    );
 
     let (status, stderr) = leave(shell(&home).spawn().unwrap_or_else(|error| panic!("the third shell does not start: {error}")));
     assert!(status.success(), "the plain launch ended with {status:?}: {stderr}");
-    assert!(gather(&lines_of_first, &mut seen, WAIT, opened), "a plain launch did not show the window: {seen:?}");
+    assert!(
+        gather(&lines_of_first, &mut seen, WAIT, opened),
+        "a plain launch did not show the window: {seen:?}"
+    );
 }
