@@ -1,6 +1,7 @@
-export const SIDEBAR_COOKIE_NAME = "sidebar_state";
-export const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 7;
-export const SIDEBAR_WIDTH = "16rem";
-export const SIDEBAR_WIDTH_MOBILE = "18rem";
-export const SIDEBAR_WIDTH_ICON = "3rem";
+export const SIDEBAR_WIDTH = 288;
+export const SIDEBAR_WIDTH_MIN = 208;
+export const SIDEBAR_WIDTH_MAX = 384;
+export const SIDEBAR_OPEN_MS = 380;
+export const SIDEBAR_CLOSE_MS = 320;
+export const SIDEBAR_EASE = "cubic-bezier(0.32, 0.72, 0, 1)";
 export const SIDEBAR_KEYBOARD_SHORTCUT = "b";

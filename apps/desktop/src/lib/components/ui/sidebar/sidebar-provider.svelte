@@ -1,37 +1,50 @@
 <script lang="ts">
+	import { untrack } from "svelte";
 	import * as Tooltip from "$lib/components/ui/tooltip/index.js";
 	import { cn, type WithElementRef } from "$lib/utils.js";
-	import {
-		SIDEBAR_COOKIE_MAX_AGE,
-		SIDEBAR_COOKIE_NAME,
-		SIDEBAR_WIDTH,
-		SIDEBAR_WIDTH_ICON,
-	} from "./constants.js";
+	import { SIDEBAR_CLOSE_MS, SIDEBAR_EASE, SIDEBAR_OPEN_MS } from "./constants.js";
 	import { setSidebar } from "./context.svelte.js";
 	import type { HTMLAttributes } from "svelte/elements";
 
 	let {
 		ref = $bindable(null),
-		open = $bindable(true),
-		onOpenChange = () => {},
 		class: className,
 		style,
 		children,
 		...restProps
-	}: WithElementRef<HTMLAttributes<HTMLDivElement>> & {
-		open?: boolean;
-		onOpenChange?: (open: boolean) => void;
-	} = $props();
+	}: WithElementRef<HTMLAttributes<HTMLDivElement>> = $props();
 
-	const sidebar = setSidebar({
-		open: () => open,
-		setOpen: (value: boolean) => {
-			open = value;
-			onOpenChange(value);
+	const id = $props.id();
+	const sidebar = setSidebar(id);
 
-			// This sets the cookie to keep the sidebar state.
-			document.cookie = `${SIDEBAR_COOKIE_NAME}=${open}; path=/; max-age=${SIDEBAR_COOKIE_MAX_AGE}`;
-		},
+	const duration = $derived(sidebar.resizing ? 0 : sidebar.visible ? SIDEBAR_OPEN_MS : SIDEBAR_CLOSE_MS);
+
+	const focusable = "a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
+
+	let returning = false;
+	let floated = false;
+
+	$effect(() => {
+		if (!sidebar.isMobile) untrack(() => sidebar.setOpenMobile(false));
+	});
+
+	$effect.pre(() => {
+		if (sidebar.visible) {
+			floated = sidebar.floating;
+			return;
+		}
+		returning = floated || (document.getElementById(sidebar.id)?.contains(document.activeElement) ?? false);
+		floated = false;
+	});
+
+	$effect(() => {
+		if (sidebar.visible) {
+			if (sidebar.floating) document.getElementById(sidebar.id)?.querySelector<HTMLElement>(focusable)?.focus();
+			return;
+		}
+		if (!returning) return;
+		returning = false;
+		untrack(() => sidebar.opener)?.focus();
 	});
 </script>
 
@@ -40,9 +53,11 @@
 <Tooltip.Provider delayDuration={0}>
 	<div
 		data-slot="sidebar-wrapper"
-		style="--sidebar-width: {SIDEBAR_WIDTH}; --sidebar-width-icon: {SIDEBAR_WIDTH_ICON}; {style}"
+		data-state={sidebar.state}
+		style="--sidebar-width: {sidebar.width}px; --sidebar-duration: {duration}ms; --sidebar-ease: {SIDEBAR_EASE}; {style}"
 		class={cn(
-			"group/sidebar-wrapper flex min-h-svh w-full has-data-[variant=inset]:bg-sidebar",
+			"group/sidebar-wrapper relative flex h-svh w-full overflow-hidden bg-sidebar motion-reduce:[--sidebar-duration:0ms]!",
+			sidebar.resizing && "cursor-col-resize select-none",
 			className
 		)}
 		bind:this={ref}

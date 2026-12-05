@@ -151,6 +151,12 @@ jobs:
         run: bun run --cwd apps/desktop build
       - name: Test the interface
         run: bun run test apps/desktop
+      - name: Test the sidebar in WebKit and Chromium
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop
+        run: |
+          bunx playwright install --with-deps webkit chromium
+          bun run e2e
       - name: Check the format
         if: runner.os == 'Linux'
         working-directory: apps/desktop
