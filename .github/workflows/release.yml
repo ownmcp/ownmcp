@@ -119,6 +119,13 @@ jobs:
           for entry in "${expected[@]}"; do
             grep -qxF "$entry" <<< "$listing" || { echo "::error::The package lacks $entry."; exit 1; }
           done
+      - name: Check that the desktop entry passes the link to the shell
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/target/release/bundle
+        run: |
+          entry=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -xO --wildcards '*usr/share/applications/*.desktop')
+          echo "$entry"
+          grep -qE '^Exec=.* %U$' <<< "$entry" || { echo "::error::The Exec line of the desktop entry passes no URL."; exit 1; }
       - name: Record the size and digest of each package
         working-directory: apps/desktop/target/release/bundle
         run: |
