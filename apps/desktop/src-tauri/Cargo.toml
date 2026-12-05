@@ -21,6 +21,9 @@ tauri-plugin-deep-link.workspace = true
 tauri-plugin-single-instance.workspace = true
 tokio = { workspace = true, features = ["io-util", "net"] }
 
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
 objc2-foundation = { workspace = true, features = ["std", "NSProcessInfo", "NSString"] }

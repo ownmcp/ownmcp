@@ -247,7 +247,7 @@ fn own(app: &AppHandle) -> std::io::Result<()> {
         }
         Err(Claim::Held) => {
             eprintln!("OwnerHeld: OwnMCP already runs for this user.");
-            std::process::exit(3)
+            leave(3)
         }
         Err(Claim::Failed(error)) => Err(error),
     }
@@ -365,13 +365,22 @@ fn reported(phases: usize, connections: usize, links: bool) {
 #[cfg(not(feature = "webview-probe"))]
 fn reported(_: usize, _: usize, _: bool) {}
 
+fn leave(code: i32) -> ! {
+    #[cfg(unix)]
+    unsafe {
+        libc::_exit(code)
+    }
+    #[cfg(not(unix))]
+    std::process::exit(code)
+}
+
 fn bound(answered: Receiver<()>) {
     if answered.recv_timeout(FORWARD_DEADLINE) == Err(RecvTimeoutError::Timeout) {
         let _ = writeln!(
             std::io::stderr(),
             "ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived."
         );
-        std::process::exit(4)
+        leave(4)
     }
 }
 
@@ -392,7 +401,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if let Err(error) = own(app) {
                 eprintln!("the desktop app cannot start: {error}");
-                std::process::exit(1)
+                leave(1)
             }
             if !args.iter().any(|argument| argument == BACKGROUND) {
                 receive(app, args.into_iter().skip(1));
@@ -453,7 +462,7 @@ fn main() {
         Ok(app) => app,
         Err(tauri::Error::PluginInitialization(plugin, message)) if plugin == "single-instance" => {
             eprintln!("ForwardFailed: {message}");
-            std::process::exit(4)
+            leave(4)
         }
         Err(error) => panic!("the desktop app cannot start: {error}"),
     };
