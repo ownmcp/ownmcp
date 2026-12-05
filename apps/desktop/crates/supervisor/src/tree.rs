@@ -37,9 +37,11 @@ fn settle(
     deadline: Instant,
     stopped: std::io::Result<()>,
     reaped: impl FnMut() -> std::io::Result<bool>,
+    exited: impl FnOnce(),
     emptied: impl FnMut() -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
     until(clock, deadline, reaped, "the engine outlived its end")?;
+    exited();
     stopped?;
     until(clock, deadline, emptied, "a process of the engine's tree outlived its end")
 }
@@ -79,7 +81,7 @@ impl Tree {
         until(&Wall, deadline, || Ok(self.exited()), "the engine outlived its stop").is_ok()
     }
 
-    pub fn retire(&mut self, deadline: Instant) -> std::io::Result<()> {
+    pub fn retire(&mut self, deadline: Instant, exited: impl FnOnce()) -> std::io::Result<()> {
         if !self.open {
             return Ok(());
         }
@@ -92,6 +94,7 @@ impl Tree {
             deadline,
             stopped,
             || child.try_wait().map(|status| status.is_some()),
+            exited,
             || group.empty(leader),
         )?;
         self.open = false;
@@ -101,7 +104,7 @@ impl Tree {
 
 impl Drop for Tree {
     fn drop(&mut self) {
-        let _ = self.retire(Instant::now() + ABANDONED_WITHIN);
+        let _ = self.retire(Instant::now() + ABANDONED_WITHIN, || {});
     }
 }
 
@@ -340,14 +343,14 @@ mod tests {
     #[test]
     fn an_empty_tree_whose_leader_is_never_reaped_fails_the_end_at_the_deadline() {
         let clock = Ticks::new();
-        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), never(), clock.after(Duration::ZERO));
+        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), never(), || {}, clock.after(Duration::ZERO));
         assert_eq!((kind(ended), clock.passed()), (Some(ErrorKind::TimedOut), WITHIN));
     }
 
     #[test]
     fn the_reap_and_the_empty_tree_share_one_deadline() {
         let clock = Ticks::new();
-        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), clock.after(Duration::from_secs(3)), never());
+        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), clock.after(Duration::from_secs(3)), || {}, never());
         assert_eq!((kind(ended), clock.passed()), (Some(ErrorKind::TimedOut), WITHIN));
     }
 
@@ -356,10 +359,17 @@ mod tests {
         let clock = Ticks::new();
         let asked = Cell::new(0);
         let stopped = Err(Error::from(ErrorKind::PermissionDenied));
-        let ended = settle(&clock, clock.now() + WITHIN, stopped, clock.after(Duration::from_secs(1)), || {
-            asked.set(asked.get() + 1);
-            Ok(true)
-        });
+        let ended = settle(
+            &clock,
+            clock.now() + WITHIN,
+            stopped,
+            clock.after(Duration::from_secs(1)),
+            || {},
+            || {
+                asked.set(asked.get() + 1);
+                Ok(true)
+            },
+        );
         assert_eq!(
             (kind(ended), asked.get(), clock.passed()),
             (Some(ErrorKind::PermissionDenied), 0, Duration::from_secs(1))
@@ -374,6 +384,7 @@ mod tests {
             clock.now() + WITHIN,
             Ok(()),
             clock.after(Duration::from_secs(1)),
+            || {},
             clock.after(Duration::from_secs(2)),
         );
         assert_eq!((kind(ended), clock.passed()), (None, Duration::from_secs(2)));
