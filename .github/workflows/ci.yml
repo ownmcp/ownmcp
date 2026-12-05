@@ -210,6 +210,11 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol --test runtime
+      - name: Check the command grants in the system WebView
+        working-directory: apps/desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants
       - *save-bun
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

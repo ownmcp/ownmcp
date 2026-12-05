@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(all(feature = "webview-probe", not(debug_assertions)))]
+compile_error!("The WebView probe exists only in debug test builds.");
+
 #[macro_use]
 mod commands;
 mod activity;
@@ -7,6 +10,8 @@ mod bridge;
 mod links;
 #[cfg(windows)]
 mod pipe;
+#[cfg(feature = "webview-probe")]
+mod probe;
 
 use activity::Activity;
 use bridge::Bridge;
@@ -20,7 +25,8 @@ use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
-use tauri::{AppHandle, Manager, RunEvent, State, WindowEvent, Wry};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 
@@ -223,14 +229,48 @@ fn bundled(url: &tauri::Url) -> bool {
     url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty() && url.password().is_none()
 }
 
+fn navigable(url: &tauri::Url) -> bool {
+    #[cfg(feature = "webview-probe")]
+    if probe::fixture(url) {
+        return true;
+    }
+    bundled(url)
+}
+
+fn release(webview: &Webview) -> (usize, usize) {
+    let phases = webview.state::<Phases>().listeners().drain().count();
+    (phases, webview.state::<Bridge>().close_all())
+}
+
 macro_rules! handler {
     ($($command:ident),*) => {
         tauri::generate_handler![$($command),*]
     };
 }
 
+#[cfg(feature = "webview-probe")]
+fn probed(handler: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
+    probe::counted(handler)
+}
+
+#[cfg(not(feature = "webview-probe"))]
+fn probed(handler: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
+    handler
+}
+
+#[cfg(feature = "webview-probe")]
+fn reported(phases: usize, connections: usize) {
+    eprintln!("released phases {phases} connections {connections}");
+}
+
+#[cfg(not(feature = "webview-probe"))]
+fn reported(_: usize, _: usize) {}
+
 fn main() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(feature = "webview-probe")]
+    let builder = builder.plugin(probe::plugin());
+    let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             receive(app, args.into_iter().skip(1));
         }))
@@ -238,7 +278,7 @@ fn main() {
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
-                .on_navigation(|_, url| bundled(url))
+                .on_navigation(|_, url| navigable(url))
                 .build(),
         )
         .manage(Links::starting_with(std::env::args().skip(1)))
@@ -246,7 +286,13 @@ fn main() {
         .manage(Phases::default())
         .manage(Bridge::default())
         .manage(Activity::default())
-        .invoke_handler(with_commands!(handler))
+        .invoke_handler(probed(with_commands!(handler)))
+        .on_page_load(|webview, payload| {
+            if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
+                let (phases, connections) = release(webview);
+                reported(phases, connections);
+            }
+        })
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);

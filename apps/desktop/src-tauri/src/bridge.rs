@@ -73,6 +73,13 @@ impl Bridge {
             .is_some_and(|outgoing| outgoing.send(bytes).is_ok())
     }
 
+    pub fn close_all(&self) -> usize {
+        let mut open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let count = open.len();
+        open.clear();
+        count
+    }
+
     pub fn close(&self, id: u32) {
         self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
     }
