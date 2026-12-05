@@ -124,6 +124,7 @@ export function launchWindows(
   options: { oneEnd?: boolean; suspended?: boolean; assignment?: "invalid" | "incompatible" } = {},
 ) {
   const owned = new Set<bigint>();
+  const fixtures: Array<() => void> = [];
   function own(value: bigint) {
     owned.add(value);
     return value;
@@ -133,6 +134,7 @@ export function launchWindows(
   }
   const job = own(makeJob());
   const parentJob = view(4);
+  let nestedControl: Record<string, unknown> | undefined;
   let rejection: string | undefined;
   try {
     check(kernel.IsProcessInJob(currentProcess, null, ptr(parentJob)), "IsProcessInJob parent");
@@ -148,10 +150,21 @@ export function launchWindows(
     let jobs = [job];
     if (options.assignment === "invalid") jobs = [0n];
     if (options.assignment === "incompatible") {
-      const outer = own(makeJob());
-      const ui = Uint32Array.of(1);
-      check(kernel.SetInformationJobObject(outer, 4, ptr(ui), 4), "SetInformationJobObject UI restrictions");
-      jobs = [outer, job];
+      const left = launchWindows(executable, args, { suspended: true });
+      if (left.kind !== "process") throw new Error(left.rejection);
+      fixtures.push(left.dispose);
+      const right = launchWindows(executable, args, { suspended: true });
+      if (right.kind !== "process") throw new Error(right.rejection);
+      fixtures.push(right.dispose);
+      const leftInRight = left.belongsTo(right.job);
+      const rightInLeft = right.belongsTo(left.job);
+      nestedControl = {
+        left: left.counts(), right: right.counts(),
+        leftInRight, rightInLeft,
+        fixturePids: [left.pid, right.pid],
+      };
+      if (leftInRight || rightInLeft) throw new Error("Fixture jobs already share a nested branch");
+      jobs = [left.job, right.job];
     }
     const jobList = BigUint64Array.from(jobs);
     const size = view(8);
@@ -178,14 +191,22 @@ export function launchWindows(
     if (rejection) {
       const accounting = jobCounts(job);
       for (const value of owned) release(value);
-      return { kind: "rejected" as const, rejection, accounting, parentInJob: parentJob.getUint32(0, true) === 1 };
+      return { kind: "rejected" as const, rejection, accounting, nestedControl, parentInJob: parentJob.getUint32(0, true) === 1 };
     }
     const process = own(handle(info));
     const thread = own(handle(info, 8));
     const pid = info.getUint32(16, true);
-    const assigned = view(4);
-    check(kernel.IsProcessInJob(process, job, ptr(assigned)), "IsProcessInJob child");
-    const membershipAtCreation = assigned.getUint32(0, true) === 1;
+    const belongsTo = (target: bigint) => {
+      const assigned = view(4);
+      check(kernel.IsProcessInJob(process, target, ptr(assigned)), "IsProcessInJob child");
+      return assigned.getUint32(0, true) === 1;
+    };
+    const membershipAtCreation = belongsTo(job);
+    if (nestedControl) {
+      nestedControl.newProcessMemberships = jobs.map(belongsTo);
+      check(kernel.TerminateJobObject(jobs[0], 204), "Terminate accepted control");
+      throw new Error(`CreateProcessW accepted incompatible sibling jobs ${JSON.stringify(nestedControl)}`);
+    }
     const accountingAtCreation = jobCounts(job);
     const inherited = {
       job: inspectInherited(process, job),
@@ -206,6 +227,8 @@ export function launchWindows(
     return {
       kind: "process" as const,
       pid,
+      job,
+      belongsTo,
       membershipAtCreation,
       accountingAtCreation,
       parentInJob: parentJob.getUint32(0, true) === 1,
@@ -253,6 +276,8 @@ export function launchWindows(
   } catch (error) {
     for (const value of owned) release(value);
     throw error;
+  } finally {
+    for (const dispose of fixtures) dispose();
   }
 }
 
