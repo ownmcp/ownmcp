@@ -474,5 +474,9 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
         assert_eq!(status.code(), Some(3), "the shell on bus {bus:?} ended with {status:?}: {stderr}");
         assert!(!stderr.lines().any(|line| line == "started"), "the shell on bus {bus:?} started: {stderr}");
     }
-    assert_eq!(owner_of(&home, &next.0, &others, Overlap::Retiring), after, "the engine changed after more launches");
+    assert_eq!(
+        owner_of(&home, &next.0, &others, Overlap::Retiring),
+        after,
+        "the engine changed after more launches"
+    );
 }
