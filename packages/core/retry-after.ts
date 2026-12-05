@@ -32,26 +32,19 @@ const instantOf = ({ year, month: name, day: text, hour, minute, second }: Field
   return date.getTime();
 };
 
-const civilTime = ({ year, month: name, day: text, hour, minute, second }: Fields) => {
-  const date = new Date(0);
-  date.setUTCFullYear(year, months.indexOf(name), Number(text));
-  date.setUTCHours(Number(hour), Number(minute), Number(second), 0);
-  return date.getTime();
-};
-
-const shiftYears = (at: number, years: number) => {
-  const date = new Date(at);
-  date.setUTCFullYear(date.getUTCFullYear() + years);
-  return date.getTime();
-};
+const civilKey = (year: number, monthIndex: number, day: number, hours: number, minutes: number, seconds: number, millis = 0) =>
+  (((((year * 12 + monthIndex) * 32 + day) * 24 + hours) * 60 + minutes) * 61 + seconds) * 1000 + millis;
 
 const receiptRelative = (fields: Omit<Fields, "year">, twoDigits: number, receipt: number) => {
-  const receiptYear = new Date(receipt).getUTCFullYear();
+  const at = new Date(receipt);
+  const receiptYear = at.getUTCFullYear();
+  const receiptKey = (years: number) =>
+    civilKey(receiptYear + years, at.getUTCMonth(), at.getUTCDate(), at.getUTCHours(), at.getUTCMinutes(), at.getUTCSeconds(), at.getUTCMilliseconds());
+  const [earliest, latest] = [receiptKey(-50), receiptKey(50)];
   const nearest = receiptYear - (receiptYear % 100) + twoDigits;
-  const [earliest, latest] = [shiftYears(receipt, -50), shiftYears(receipt, 50)];
   const year = [nearest - 100, nearest, nearest + 100].find((candidate) => {
-    const at = civilTime({ ...fields, year: candidate });
-    return earliest < at && at <= latest;
+    const key = civilKey(candidate, months.indexOf(fields.month), Number(fields.day), Number(fields.hour), Number(fields.minute), Number(fields.second));
+    return earliest < key && key <= latest;
   });
   return year === undefined ? undefined : instantOf({ ...fields, year });
 };

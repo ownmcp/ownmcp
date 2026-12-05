@@ -22,6 +22,9 @@ describe("retryAfter", () => {
     expect(waitOf("Monday, 01-Jan-05 00:00:00 GMT", "2099-01-01T00:00:00Z")).toBe(Date.UTC(2105, 0, 1) - Date.UTC(2099, 0, 1));
     expect(waitOf("Tuesday, 29-Feb-00 00:00:00 GMT", "1999-01-01T00:00:00Z")).toBe(Date.UTC(2000, 1, 29) - Date.UTC(1999, 0, 1));
     expect(waitOf("Thursday, 29-Feb-00 00:00:00 GMT", "1940-01-01T00:00:00Z")).toBe("RetryAfterInvalid");
+    expect(waitOf("Tuesday, 29-Feb-00 12:00:00 GMT", "1950-03-01T00:00:00Z")).toBe(Date.UTC(2000, 1, 29, 12) - Date.UTC(1950, 2, 1));
+    expect(waitOf("Wednesday, 01-Mar-00 00:00:00 GMT", "1950-03-01T00:00:00Z")).toBe(Date.UTC(2000, 2, 1) - Date.UTC(1950, 2, 1));
+    expect(waitOf("Wednesday, 01-Mar-00 00:00:01 GMT", "1950-03-01T00:00:00Z")).toBe(0);
   });
 
   test("waits zero for a date in the past", () => {
