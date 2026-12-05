@@ -14,6 +14,7 @@ export interface Gap {
   readonly reason: string;
   readonly witness?: Json;
   readonly inconclusive?: true;
+  readonly omission?: true;
 }
 
 const bases = ["null", "boolean", "integer", "number", "string", "array", "object"] as const;
@@ -35,12 +36,23 @@ const namesAt = (schema: JsonObject, name: string): ReadonlyArray<string> => {
 };
 const extraOf = (schema: JsonObject): Json => own(schema, "additionalProperties") ?? true;
 const itemsOf = (schema: JsonObject): Json => own(schema, "items") ?? true;
+const annotations = new Set(["title", "description", "examples", "default"]);
+const open = (schema: Json): Json => (isObject(schema) && Object.keys(schema).every((name) => annotations.has(name)) ? true : schema);
+
+export const witnessBudget = 4096;
+
+const targetOf = (reference: string, definitions: JsonObject): Json => own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? false;
 
 const resolve = (schema: Json, definitions: JsonObject): Json => {
   const reference = isObject(schema) ? own(schema, "$ref") : undefined;
-  if (typeof reference !== "string") return schema;
-  const name = JsonPointer.unescapeToken(reference.slice("#/$defs/".length));
-  return resolve(own(definitions, name) ?? false, definitions);
+  return typeof reference === "string" ? resolve(targetOf(reference, definitions), definitions) : schema;
+};
+
+export const defaultOf = (schema: Json, definitions: JsonObject): Json | undefined => {
+  if (!isObject(schema)) return undefined;
+  const here = own(schema, "default");
+  const reference = own(schema, "$ref");
+  return here !== undefined ? here : typeof reference === "string" ? defaultOf(targetOf(reference, definitions), definitions) : undefined;
 };
 
 const typesOf = (schema: JsonObject): ReadonlySet<Base> => {
@@ -73,7 +85,10 @@ export const admits = (schema: Json, definitions: JsonObject, value: Json): bool
 
 const clamp = (value: number, low: number | undefined, high: number | undefined) => Math.min(Math.max(value, low ?? -Infinity), high ?? Infinity);
 
-const valueOfBase = (schema: JsonObject, definitions: JsonObject, base: Base): Json | undefined => {
+const repeated = <A extends Json>(count: number, item: A): ReadonlyArray<A> | undefined => (count >= 0 && count <= witnessBudget ? Array.from({ length: count }, () => item) : undefined);
+const letters = (length: number, letter = "a") => (length >= 0 && length <= witnessBudget ? letter.repeat(length) : undefined);
+
+const valueOfBase = (schema: JsonObject, definitions: JsonObject, base: Base, budget: number): Json | undefined => {
   switch (base) {
     case "null":
       return null;
@@ -83,18 +98,23 @@ const valueOfBase = (schema: JsonObject, definitions: JsonObject, base: Base): J
       return clamp(0, Math.ceil(numberAt(schema, "minimum") ?? -Infinity), Math.floor(numberAt(schema, "maximum") ?? Infinity));
     case "number":
       return clamp(0, numberAt(schema, "minimum"), numberAt(schema, "maximum"));
-    case "string":
-      return "a".repeat(numberAt(schema, "minLength") ?? 0);
+    case "string": {
+      const length = numberAt(schema, "minLength") ?? 0;
+      return length <= budget ? letters(length) : undefined;
+    }
     case "array": {
       const count = numberAt(schema, "minItems") ?? 0;
-      const item = count === 0 ? null : sample(itemsOf(schema), definitions);
-      return item === undefined ? undefined : Array.from({ length: count }, () => item);
+      if (count > budget) return undefined;
+      const item = count === 0 ? null : sample(itemsOf(schema), definitions, Math.floor(budget / count));
+      return item === undefined ? undefined : repeated(count, item);
     }
     case "object": {
       const properties = recordAt(schema, "properties");
       const required = namesAt(schema, "required");
+      if (required.length > budget) return undefined;
+      const share = Math.floor(budget / Math.max(1, required.length));
       const entries = required.flatMap((name) => {
-        const value = sample(own(properties, name) ?? extraOf(schema), definitions);
+        const value = sample(own(properties, name) ?? extraOf(schema), definitions, share);
         return value === undefined ? [] : [[name, value] as const];
       });
       return entries.length === required.length ? Object.fromEntries(entries) : undefined;
@@ -102,15 +122,25 @@ const valueOfBase = (schema: JsonObject, definitions: JsonObject, base: Base): J
   }
 };
 
-export const sample = (schema: Json, definitions: JsonObject): Json | undefined => {
+export const sample = (schema: Json, definitions: JsonObject, budget = witnessBudget): Json | undefined => {
   const resolved = resolve(schema, definitions);
   if (resolved === true) return null;
   if (!isObject(resolved)) return undefined;
   const choices = own(resolved, "enum");
   const constant = own(resolved, "const");
-  const candidates = [...(constant === undefined ? [] : [constant]), ...(Array.isArray(choices) ? choices : []), ...[...typesOf(resolved)].map((base) => valueOfBase(resolved, definitions, base))];
-  return candidates.find((candidate): candidate is Json => candidate !== undefined && admits(resolved, definitions, candidate));
+  const listed = [...(constant === undefined ? [] : [constant]), ...(Array.isArray(choices) ? choices : [])].find((candidate) => admits(resolved, definitions, candidate));
+  if (listed !== undefined) return listed;
+  for (const base of typesOf(resolved)) {
+    const value = valueOfBase(resolved, definitions, base, budget);
+    if (value !== undefined && admits(resolved, definitions, value)) return value;
+  }
+  return undefined;
 };
+
+const fractional = (value: number) => Number.isFinite(value) && !Number.isInteger(value);
+
+const fractionalIn = (low: number, high: number) =>
+  [low, high, low + 0.5, high - 0.5, (low + high) / 2, 0.5].find((value) => fractional(value) && value >= low && value <= high);
 
 const finiteValues = (schema: JsonObject, definitions: JsonObject): ReadonlyArray<Json> | undefined => {
   const constant = own(schema, "const");
@@ -133,9 +163,9 @@ const candidatesOf = (schema: JsonObject, definitions: JsonObject, base: Base): 
   if (base === "string") {
     const low = numberAt(schema, "minLength") ?? 0;
     const lengths = Array.from({ length: 4 }, (_, index) => low + index);
-    return { values: lengths.flatMap((length) => ["a", "b", "z", "0"].map((letter) => letter.repeat(length))), exhaustive: numberAt(schema, "maxLength") === 0 };
+    return { values: lengths.flatMap((length) => ["a", "b", "z", "0"].flatMap((letter) => letters(length, letter) ?? [])), exhaustive: numberAt(schema, "maxLength") === 0 };
   }
-  const value = valueOfBase(schema, definitions, base);
+  const value = valueOfBase(schema, definitions, base, witnessBudget);
   return { values: value === undefined ? [] : [value], exhaustive: false };
 };
 
@@ -160,7 +190,8 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
     return computed;
   };
 
-  const compute = (left: Json, right: Json): ReadonlyArray<Gap> => {
+  const compute = (given: Json, other: Json): ReadonlyArray<Gap> => {
+    const [left, right] = [open(given), open(other)];
     if (left === false || right === true) return [];
     if (left === true) {
       const witness = probes.find((value) => !inSup(right, value));
@@ -186,20 +217,32 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
 
   const rangeGaps = (left: JsonObject, right: JsonObject, low: string, high: string, build: (measure: number) => Json | undefined, label: string): ReadonlyArray<Gap> => {
     const [leftLow, leftHigh, rightLow, rightHigh] = [numberAt(left, low), numberAt(left, high), numberAt(right, low), numberAt(right, high)];
-    const below = rightLow !== undefined && (leftLow ?? -Infinity) < rightLow ? build(leftLow ?? rightLow - 1) : undefined;
-    const above = rightHigh !== undefined && (leftHigh ?? Infinity) > rightHigh ? build(rightHigh + 1) : undefined;
+    const witnessOf = (measures: ReadonlyArray<number | undefined>) =>
+      measures.flatMap((measure) => {
+        const built = measure === undefined ? undefined : build(measure);
+        return built !== undefined && inSub(left, built) ? [built] : [];
+      })[0];
+    const gap = (path: string, reason: string, witness: Json | undefined): Gap => ({ path: [path], reason, ...(witness === undefined ? {} : { witness }) });
     return [
-      ...(rightLow !== undefined && (leftLow ?? -Infinity) < rightLow ? [{ path: [low], reason: `${label} falls below ${rightLow}`, ...(below !== undefined && inSub(left, below) ? { witness: below } : {}) }] : []),
-      ...(rightHigh !== undefined && (leftHigh ?? Infinity) > rightHigh ? [{ path: [high], reason: `${label} exceeds ${rightHigh}`, ...(above !== undefined && inSub(left, above) ? { witness: above } : {}) }] : []),
+      ...(rightLow !== undefined && (leftLow ?? -Infinity) < rightLow ? [gap(low, `${label} falls below ${rightLow}`, witnessOf([rightLow - 1, leftLow]))] : []),
+      ...(rightHigh !== undefined && (leftHigh ?? Infinity) > rightHigh ? [gap(high, `${label} exceeds ${rightHigh}`, witnessOf([rightHigh + 1, leftHigh]))] : []),
     ];
+  };
+
+  const fractionGaps = (left: JsonObject, right: JsonObject): ReadonlyArray<Gap> => {
+    const [low, high] = [numberAt(left, "minimum") ?? -Infinity, numberAt(left, "maximum") ?? Infinity];
+    const witness = fractionalIn(low, high);
+    if (witness !== undefined && inSub(left, witness)) return [{ path: ["type"], reason: `the other side refuses the fractional number ${witness}`, witness }];
+    if (low === high && Number.isSafeInteger(low)) return rangeGaps(left, right, "minimum", "maximum", (value) => value, "a number");
+    return [{ path: ["type"], reason: "the other side admits integers alone, and no fractional number of this range was proved", inconclusive: true }];
   };
 
   const baseGaps = (left: JsonObject, right: JsonObject, base: Base): ReadonlyArray<Gap> => {
     const types = typesOf(right);
     const accepts = types.has(base) || (base === "integer" && types.has("number"));
+    if (base === "number" && !types.has("number") && types.has("integer")) return fractionGaps(left, right);
     if (!accepts) {
-      const witness = base === "number" && types.has("integer") ? candidatesOf(left, sub.definitions, "number").values.find((value) => typeof value === "number" && !Number.isInteger(value) && inSub(left, value)) : valueOfBase(left, sub.definitions, base);
-      if (base === "number" && types.has("integer") && witness === undefined) return rangeGaps(left, right, "minimum", "maximum", (value) => value, "a number");
+      const witness = valueOfBase(left, sub.definitions, base, witnessBudget);
       return [{ path: ["type"], reason: `the other side refuses every ${base}`, ...(witness !== undefined && inSub(left, witness) ? { witness } : {}) }];
     }
     switch (base) {
@@ -210,7 +253,7 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
       case "number":
         return rangeGaps(left, right, "minimum", "maximum", (value) => value, `a ${base}`);
       case "string":
-        return rangeGaps(left, right, "minLength", "maxLength", (length) => (length >= 0 ? "a".repeat(length) : undefined), "a string length");
+        return rangeGaps(left, right, "minLength", "maxLength", (length) => letters(length), "a string length");
       case "array":
         return arrayGaps(left, right);
       case "object":
@@ -220,11 +263,11 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
 
   const arrayGaps = (left: JsonObject, right: JsonObject): ReadonlyArray<Gap> => {
     const filler = sample(itemsOf(left), sub.definitions);
-    const sized = (length: number) => (length < 0 || filler === undefined ? undefined : Array.from({ length }, () => filler));
+    const sized = (length: number) => (filler === undefined ? undefined : repeated(length, filler));
     const lengths = rangeGaps(left, right, "minItems", "maxItems", sized, "an array length");
     if (numberAt(left, "maxItems") === 0) return lengths;
     const count = Math.max(1, numberAt(left, "minItems") ?? 0);
-    return [...lengths, ...nested(compare(itemsOf(left), itemsOf(right)), ["items"], (witness) => Array.from({ length: count }, () => witness), left)];
+    return [...lengths, ...nested(compare(itemsOf(left), itemsOf(right)), ["items"], (witness) => repeated(count, witness), left)];
   };
 
   const objectGaps = (left: JsonObject, right: JsonObject): ReadonlyArray<Gap> => {
@@ -248,18 +291,21 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
       const gaps = nested(compare(leftSchema, own(rightProperties, name) ?? extraOf(right)), ["properties", name], withValue(name), left);
       const rightSchema = own(rightProperties, name);
       if (!checkDefaults || rightSchema === undefined) return gaps;
-      const [leftResolved, rightResolved] = [resolve(leftSchema, sub.definitions), resolve(rightSchema, sup.definitions)];
-      const [leftDefault, rightDefault] = [isObject(leftResolved) ? own(leftResolved, "default") : undefined, isObject(rightResolved) ? own(rightResolved, "default") : undefined];
+      const [leftDefault, rightDefault] = [defaultOf(leftSchema, sub.definitions), defaultOf(rightSchema, sup.definitions)];
       const changed = (leftDefault === undefined) !== (rightDefault === undefined) || (leftDefault !== undefined && rightDefault !== undefined && !sameJson(leftDefault, rightDefault));
       if (!changed) return gaps;
       const witness = without(name);
-      return [...gaps, { path: ["properties", name, "default"], reason: `the meaning of an omitted ${name} changes with its default`, ...(!leftRequired.includes(name) && inSub(left, witness) ? { witness } : {}) }];
+      return [...gaps, { path: ["properties", name, "default"], reason: `the meaning of an omitted ${name} changes with its default`, omission: true as const, ...(!leftRequired.includes(name) && inSub(left, witness) ? { witness } : {}) }];
     });
     const leftExtra = extraOf(left);
-    const added = leftExtra === false ? [] : Object.keys(rightProperties).filter((name) => !Object.hasOwn(leftProperties, name)).flatMap((name) => nested(compare(leftExtra, rightProperties[name] ?? true), ["properties", name], withValue(name), left));
-    const fresh = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`)].find((name) => !Object.hasOwn(leftProperties, name) && !Object.hasOwn(rightProperties, name)) ?? "extra-member";
-    const extras = leftExtra === false ? [] : nested(compare(leftExtra, extraOf(right)), ["additionalProperties"], withValue(fresh), left);
-    return [...required, ...declared, ...added, ...extras];
+    const fresh = Object.keys(rightProperties).filter((name) => !Object.hasOwn(leftProperties, name));
+    const added = leftExtra === false ? [] : fresh.flatMap((name) => nested(compare(leftExtra, rightProperties[name] ?? true), ["properties", name], withValue(name), left));
+    const defaulted = checkDefaults
+      ? fresh.filter((name) => defaultOf(rightProperties[name] ?? true, sup.definitions) !== undefined).map((name): Gap => ({ path: ["properties", name, "default"], reason: `an omitted ${name} now means its default`, omission: true, ...(inSub(left, baseObject) ? { witness: baseObject } : {}) }))
+      : [];
+    const spare = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`)].find((name) => !Object.hasOwn(leftProperties, name) && !Object.hasOwn(rightProperties, name)) ?? "extra-member";
+    const extras = leftExtra === false ? [] : nested(compare(leftExtra, extraOf(right)), ["additionalProperties"], withValue(spare), left);
+    return [...required, ...declared, ...added, ...defaulted, ...extras];
   };
 
   return compare(sub.schema, sup.schema);
