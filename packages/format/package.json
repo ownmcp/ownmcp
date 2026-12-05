@@ -1,0 +1,18 @@
+{
+  "name": "@ownmcp/format",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "exports": {
+    "./profile": "./profile.ts",
+    "./source": "./source.ts"
+  },
+  "dependencies": {
+    "@ownmcp/contracts": "workspace:*",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@hyperjump/json-schema": "1.18.1"
+  }
+}
