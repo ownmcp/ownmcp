@@ -69,10 +69,11 @@ fn fixture() -> (String, Receiver<String>) {
     (format!("http://{address}/"), outcomes)
 }
 
-fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>) {
+fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>, PathBuf) {
     let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
     let home = base.join(format!("ownmcp-grants-{}", std::process::id()));
-    std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
     let mut child = Command::new(SHELL)
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("data"))
@@ -92,7 +93,7 @@ fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>) {
             written.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(line);
         }
     });
-    (Shell(child), lines)
+    (Shell(child), lines, home)
 }
 
 fn outcome<'a>(lines: &'a [String], name: &str) -> &'a str {
@@ -117,10 +118,32 @@ fn released(line: &str) -> Option<[usize; 3]> {
     Some([counts.next()??, counts.next()??, counts.next()??])
 }
 
+#[cfg(target_os = "linux")]
+fn private_data(home: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let data = home.join("data/dev.ownmcp.desktop");
+    let mode = std::fs::metadata(&data).map(|metadata| metadata.permissions().mode() & 0o777).ok();
+    assert_eq!(mode, Some(0o700), "the app data directory {} has another mode", data.display());
+}
+
+#[cfg(not(target_os = "linux"))]
+fn private_data(_: &std::path::Path) {}
+
 #[test]
 fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reaches_none() {
     let (remote, outcomes) = fixture();
-    let (_shell, lines) = start(&remote);
+    let (_shell, lines, home) = start(&remote);
+    let deadline = std::time::Instant::now() + COLD_START;
+    while !lines
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .iter()
+        .any(|line| line == "started")
+    {
+        assert!(std::time::Instant::now() < deadline, "the shell wrote no started line within {COLD_START:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    private_data(&home);
     let reported = outcomes.recv_timeout(COLD_START);
     std::thread::sleep(Duration::from_secs(2));
     let lines = lines.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
