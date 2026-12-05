@@ -33,7 +33,7 @@ const RequestBody = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 
 const Request = Schema.Struct({
-  query: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  query: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, value: Schema.String }))),
   headers: Schema.optionalKey(Schema.Record(HeaderName, Schema.String)),
   body: Schema.optionalKey(RequestBody),
   slots: Schema.optionalKey(Schema.Record(Name, Slot)),
@@ -333,7 +333,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       else if (isObject(value)) for (const [name, item] of Object.entries(value)) placeJson([...path, name], item);
     };
     place(at("path"), operation.path, false, true);
-    for (const [name, template] of Object.entries(operation.request?.query ?? {})) place(at("request", "query", name), template, false, true);
+    (operation.request?.query ?? []).forEach(({ value }, index) => place(at("request", "query", index, "value"), value, false, true));
     for (const [name, template] of Object.entries(operation.request?.headers ?? {})) place(at("request", "headers", name), template, true);
     const body = operation.request?.body;
     if (body?.kind === "json") placeJson(at("request", "body", "value"), body.value);

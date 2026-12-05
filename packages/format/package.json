@@ -6,9 +6,14 @@
   "type": "module",
   "exports": {
     "./brand": "./brand.ts",
+    "./cases": "./cases.ts",
+    "./directory": "./directory.ts",
     "./document": "./document.ts",
     "./profile": "./profile.ts",
+    "./replay": "./replay.ts",
+    "./request": "./request.ts",
     "./route": "./route.ts",
+    "./schema": "./schema.ts",
     "./selector": "./selector.ts",
     "./source": "./source.ts",
     "./summary": "./summary.ts"

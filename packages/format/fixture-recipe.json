@@ -50,7 +50,7 @@
       "method": "GET",
       "path": "/api/conversations",
       "input": { "type": "object", "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 50 } } },
-      "request": { "query": { "limit": "{limit}", "cursor": "{cursor}" }, "slots": { "limit": { "from": "input", "field": "limit" } } },
+      "request": { "query": [{ "name": "limit", "value": "{limit}" }, { "name": "cursor", "value": "{cursor}" }], "slots": { "limit": { "from": "input", "field": "limit" } } },
       "paging": { "kind": "cursor", "next": "#/next", "slot": "cursor" },
       "projection": "#/items",
       "output": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } } },
