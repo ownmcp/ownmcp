@@ -3,6 +3,7 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 
@@ -295,15 +296,17 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     }
   }
 
+  const probeOrigin = normalizeOrigin(own(document.operations, document.auth.probe)?.origin ?? "");
   for (const [id, operation] of Object.entries(document.operations)) {
     const at = (...rest: Path): Path => ["operations", id, ...rest];
     const origin = normalizeOrigin(operation.origin);
     if (origin === undefined) refuse(at("origin"), "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
     if (!/^\/(?!\/)/u.test(operation.path) || /[\\?#]/u.test(operation.path)) refuse(at("path"), "the route template starts with exactly one / and holds no backslash, ? or #");
     else if (origin !== undefined) {
-      const concrete = operation.path.replaceAll(/\{[^{}]*\}/gu, slotValue);
-      if (!URL.canParse(concrete, origin)) refuse(at("path"), "the route template does not resolve against the declared origin");
-      else if (new URL(concrete, origin).origin !== origin) refuse(at("path"), "the route template resolves outside the declared origin");
+      const [neutral, ...hostile] = [slotValue, ...hostileSlotValues].map((value) => routeOf(origin, operation.path, () => value));
+      const foreign = [neutral, ...hostile].some((route) => route !== undefined && Result.isFailure(route) && route.failure.reason === "foreignOrigin");
+      if (foreign) refuse(at("path"), "the route template resolves outside the declared origin");
+      else if (neutral === undefined || Result.isFailure(neutral)) refuse(at("path"), "the route template does not resolve against the declared origin");
     }
     const input = authorSchema(at("input"), "call", operation.input);
     const output = authorSchema(at("output", "schema"), "output", operation.output.schema);
@@ -339,6 +342,9 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (!placed.has(name)) refuse(at("request", "slots", name), `the slot ${name} stands in no template`);
       if (slot.from === "input" && !Object.hasOwn(inputFields, slot.field)) refuse(at("request", "slots", name, "field"), `the input declares no field ${slot.field}`);
       if (slot.from === "auth" && !Object.hasOwn(derived, slot.value)) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
+      if (slot.from === "auth" && origin !== undefined && probeOrigin !== undefined && origin !== probeOrigin) {
+        refuse(at("request", "slots", name), `the slot ${name} carries a cookie value and goes only to ${probeOrigin}, the origin of the auth probe`);
+      }
     }
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
