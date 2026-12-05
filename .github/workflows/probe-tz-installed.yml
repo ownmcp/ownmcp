@@ -1,0 +1,191 @@
+name: P2.1 installed time-zone reader
+
+on:
+  push:
+    branches: [probe/tz-installed]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUN_PIN: 1.4.5
+  CARGO_TERM_COLOR: never
+  CARGO_INCREMENTAL: "0"
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  reference:
+    name: IANA reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify IANA releases and build tagged TZif references
+        run: bash scripts/probes/tz-installed/reference.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: iana-tzif-reference
+          path: scripts/probes/tz-installed/dist/reference/
+          if-no-files-found: error
+
+  package_macos:
+    name: package macos-latest
+    needs: reference
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      BUNDLES: app dmg
+      TRIPLE: aarch64-apple-darwin
+    steps: &package
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the checked-out candidate
+        env:
+          EVENT: ${{ github.event_name }}
+          EXPECTED: ${{ github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          actual=$(git rev-parse HEAD)
+          if [ "$actual" != "$EXPECTED" ]; then
+            echo "::error::The checkout is $actual, and the $EVENT event names $EXPECTED."
+            exit 1
+          fi
+          if [ "$EVENT" = pull_request ]; then
+            parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
+            if [ "$parents" != "$BASE $HEAD" ]; then
+              echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
+              exit 1
+            fi
+          fi
+      - name: Require the lockfile and an exact Bun pin
+        run: |
+          test -f bun.lock || { echo "::error file=bun.lock::bun.lock is missing."; exit 1; }
+          pin=$(jq -r '.packageManager // ""' package.json)
+          if [ "$pin" != "bun@$BUN_PIN" ]; then
+            echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
+            exit 1
+          fi
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: Compare the installed Bun with the pin
+        run: |
+          installed=$(bun --version)
+          if [ "$installed" != "$BUN_PIN" ]; then
+            echo "::error::Bun $installed is installed, and package.json pins $BUN_PIN."
+            exit 1
+          fi
+      - name: Install the system libraries of the WebView
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/desktop
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the engine
+        run: bun run build:engine
+      - name: Place the engine as the shell's sidecar
+        run: |
+          triple=$(cd apps/desktop && rustc -vV | sed -n 's/^host: //p')
+          if [ "$triple" != "$TRIPLE" ]; then
+            echo "::error::The Rust host is $triple, and this job builds for $TRIPLE."
+            exit 1
+          fi
+          suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "apps/engine/dist/ownmcp-engine$suffix" "apps/desktop/src-tauri/binaries/ownmcp-engine-$triple$suffix"
+      - name: Turn the macOS app icon into icon.icns
+        working-directory: apps/desktop
+        run: |
+          bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
+          cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
+      - name: Bundle the shell and the engine without a signature
+        working-directory: apps/desktop
+        run: |
+          read -ra bundles <<< "$BUNDLES"
+          bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" -- --locked
+      - name: Check that each package holds the shell and the engine side by side
+        working-directory: apps/desktop/target/release/bundle
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              mount=$(mktemp -d)
+              hdiutil attach -readonly -nobrowse -mountpoint "$mount" dmg/*.dmg > /dev/null
+              listing=$(cd "$mount" && find . -type f)
+              hdiutil detach "$mount" > /dev/null
+              expected=('./OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-engine') ;;
+            Windows)
+              listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p')
+              expected=('ownmcp.exe' 'ownmcp-engine.exe') ;;
+            Linux)
+              listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
+              expected=('usr/bin/ownmcp' 'usr/bin/ownmcp-engine') ;;
+          esac
+          grep -i 'ownmcp' <<< "$listing" || true
+          for entry in "${expected[@]}"; do
+            grep -qxF "$entry" <<< "$listing" || { echo "::error::The package lacks $entry."; exit 1; }
+          done
+      - name: Check that the desktop entry passes the link to the shell
+        if: runner.os == 'Linux'
+        working-directory: apps/desktop/target/release/bundle
+        run: |
+          entry=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -xO --wildcards '*usr/share/applications/*.desktop')
+          echo "$entry"
+          grep -qE '^Exec=.* %U$' <<< "$entry" || { echo "::error::The Exec line of the desktop entry passes no URL."; exit 1; }
+      - name: Record the size and digest of each package
+        working-directory: apps/desktop/target/release/bundle
+        run: |
+          digest() { if command -v sha256sum > /dev/null; then sha256sum "$1"; else shasum -a 256 "$1"; fi | cut -d ' ' -f 1; }
+          {
+            echo "| Commit | Target | Package | Bytes | SHA-256 |"
+            echo "| --- | --- | --- | --- | --- |"
+            for file in dmg/*.dmg nsis/*-setup.exe deb/*.deb; do
+              [ -f "$file" ] || continue
+              echo "| $(git rev-parse HEAD) | $TRIPLE | $file | $(wc -c < "$file" | tr -d ' ') | $(digest "$file") |"
+            done
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: iana-tzif-reference
+          path: ${{ runner.temp }}/reference
+      - name: Install the unsigned package and run P2.1 in the installed engine
+        timeout-minutes: 20
+        run: bash scripts/probes/tz-installed/run.sh apps/desktop/target/release/bundle "$RUNNER_TEMP/reference" "$RUNNER_TEMP/p2.1-installed-$RUNNER_OS.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: p2.1-installed-${{ runner.os }}
+          path: ${{ runner.temp }}/p2.1-installed-${{ runner.os }}.log
+          if-no-files-found: error
+
+  package_windows:
+    name: package windows-latest
+    needs: reference
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      BUNDLES: nsis
+      TRIPLE: x86_64-pc-windows-msvc
+    steps: *package
+
+  package_linux:
+    name: package ubuntu-latest
+    needs: reference
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      BUNDLES: deb
+      TRIPLE: x86_64-unknown-linux-gnu
+    steps: *package
