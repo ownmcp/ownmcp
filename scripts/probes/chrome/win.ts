@@ -24,6 +24,7 @@ const kernel = dlopen("kernel32.dll", {
   ResumeThread: { args: [T.ptr], returns: T.u32 },
   SetHandleInformation: { args: [T.ptr, T.u32, T.u32], returns: T.i32 },
   SetInformationJobObject: { args: [T.ptr, T.u32, T.ptr, T.u32], returns: T.i32 },
+  Sleep: { args: [T.u32], returns: T.void },
   TerminateJobObject: { args: [T.ptr, T.u32], returns: T.i32 },
   TerminateProcess: { args: [T.ptr, T.u32], returns: T.i32 },
   UpdateProcThreadAttribute: {
@@ -126,6 +127,8 @@ type WindowsLaunch = {
   rejection: string;
   accounting: JobCounts;
   nestedControl?: Record<string, unknown>;
+  fd3Closed: boolean;
+  fd4Closed: boolean;
   parentInJob: boolean;
 } | {
   kind: "process";
@@ -166,6 +169,7 @@ export function launchWindows(
   const job = own(makeJob());
   const parentJob = view(4);
   let nestedControl: Record<string, unknown> | undefined;
+  const fixturePids = new Set<number>();
   let rejection: string | undefined;
   try {
     check(kernel.IsProcessInJob(currentProcess, null, ptr(parentJob)), "IsProcessInJob parent");
@@ -189,10 +193,12 @@ export function launchWindows(
       fixtures.push(right.dispose);
       const leftInRight = left.belongsTo(right.job);
       const rightInLeft = right.belongsTo(left.job);
+      fixturePids.add(left.pid);
+      fixturePids.add(right.pid);
       nestedControl = {
         left: left.counts(), right: right.counts(),
         leftInRight, rightInLeft,
-        fixturePids: [left.pid, right.pid],
+        fixturePids: [...fixturePids],
       };
       if (leftInRight || rightInLeft) throw new Error("Fixture jobs already share a nested branch");
       jobs = [left.job, right.job];
@@ -221,9 +227,36 @@ export function launchWindows(
     }
     if (rejection) {
       const accounting = jobCounts(job);
-      if (nestedControl) nestedControl.after = jobs.map(jobCounts);
+      if (nestedControl) {
+        const started = performance.now();
+        nestedControl.after = jobs.map(jobCounts);
+        const unexpectedPids = [...new Set(jobs.flatMap(jobPids))].filter((pid) => !fixturePids.has(pid));
+        nestedControl.unexpectedPids = unexpectedPids;
+        const rollbackDeadline = started + 500;
+        while (unexpectedPids.some(processAliveWindows) && performance.now() < rollbackDeadline) kernel.Sleep(5);
+        nestedControl.unexpectedStillAliveBeforeCleanup = unexpectedPids.filter(processAliveWindows);
+        nestedControl.rollbackWaitMs = Math.round(performance.now() - started);
+
+        for (const fixtureJob of jobs) check(kernel.TerminateJobObject(fixtureJob, 204), "Terminate negative-control job");
+        const cleanup = performance.now();
+        while (jobs.some((fixtureJob) => jobCounts(fixtureJob).active > 0) && performance.now() - cleanup < 5000) kernel.Sleep(5);
+        const afterCleanup = jobs.map(jobCounts);
+        nestedControl.afterCleanup = afterCleanup;
+        nestedControl.zeroMs = Math.round(performance.now() - cleanup);
+        if (afterCleanup.some(({ active }) => active > 0) || unexpectedPids.some(processAliveWindows)) {
+          throw new Error(`Rejected launch left a live process ${JSON.stringify(nestedControl)}`);
+        }
+      }
       for (const value of owned) release(value);
-      return { kind: "rejected" as const, rejection, accounting, nestedControl, parentInJob: parentJob.getUint32(0, true) === 1 };
+      return {
+        kind: "rejected" as const,
+        rejection,
+        accounting,
+        nestedControl,
+        fd3Closed: !owned.has(writeRequest),
+        fd4Closed: !owned.has(readReply),
+        parentInJob: parentJob.getUint32(0, true) === 1,
+      };
     }
     const process = own(handle(info));
     const thread = own(handle(info, 8));
