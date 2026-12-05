@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import net from "node:net";
-import os from "node:os";
 import path from "node:path";
 import { engineEndpoint, run } from "../test/harness.ts";
 import { version } from "./version.ts";
@@ -64,7 +63,7 @@ const support = (engine: string, engineVersion: string | null) =>
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("reports answering only for a valid reply, and not answering within its bound for an end of input, silence, a corrupt reply, a wrong correlation and an invalid release", async () => {
-    const home = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-route-"));
+    const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-route-"));
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = { PATH: process.env.PATH ?? "", HOME: home };
     const socket = await engineEndpoint(env);
