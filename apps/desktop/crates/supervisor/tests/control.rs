@@ -7,14 +7,13 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 const TIMING: Timing = Timing {
+    ready_within: Duration::from_secs(30),
     ping_every: Duration::from_secs(1),
     hang_after: Duration::from_secs(10),
     restart_delay: Duration::from_millis(50),
     burst_limit: 5,
     burst_window: Duration::from_secs(30),
-    stop_grace: Duration::from_secs(2),
-    stop_acknowledged_within: Duration::from_secs(5),
-    end_within: Duration::from_secs(5),
+    stop_within: Duration::from_secs(5),
 };
 
 struct Entry {

@@ -26,6 +26,16 @@ fn serve(state: &Path, pong: bool) {
     }
 }
 
+fn flood() -> ! {
+    loop {
+        for _ in 0..100 {
+            say("{");
+        }
+        say("pong");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn sleeper(state: &Path) {
     if let Ok(exe) = std::env::current_exe()
         && let Ok(child) = Command::new(exe).arg("sleeper").arg(state).stdin(Stdio::null()).stdout(Stdio::null()).spawn()
@@ -84,6 +94,27 @@ fn close_stdout() {
     }
 }
 
+#[cfg(unix)]
+fn close_stdin() {
+    if let Ok(null) = std::fs::File::open("/dev/null") {
+        let _ = rustix::stdio::dup2_stdin(&null);
+    }
+}
+
+#[cfg(windows)]
+fn close_stdin() {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_INPUT_HANDLE};
+    unsafe { CloseHandle(GetStdHandle(STD_INPUT_HANDLE)) };
+}
+
+fn pong_forever() -> ! {
+    loop {
+        say("pong");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 #[cfg(windows)]
 fn close_stdout() {
     use windows_sys::Win32::Foundation::CloseHandle;
@@ -118,9 +149,16 @@ fn main() {
         }
     }
     record(&state);
-    say(&format!("ready {}", state.join("engine.sock").display()));
+    if mode != "unready" {
+        say(&format!("ready {}", state.join("engine.sock").display()));
+    }
     match mode.as_str() {
         "crash" => std::process::exit(3),
+        "flood" => flood(),
+        "closed" => {
+            close_stdin();
+            pong_forever();
+        }
         "silent" => serve(&state, false),
         #[cfg(unix)]
         "wanderer" => {

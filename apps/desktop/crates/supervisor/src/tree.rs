@@ -3,6 +3,8 @@ use std::time::{Duration, Instant};
 
 const POLL: Duration = Duration::from_millis(20);
 
+const ABANDONED_WITHIN: Duration = Duration::from_secs(5);
+
 trait Clock {
     fn now(&self) -> Instant;
     fn pause(&self);
@@ -32,13 +34,14 @@ fn until(clock: &impl Clock, deadline: Instant, mut done: impl FnMut() -> std::i
 
 fn settle(
     clock: &impl Clock,
-    within: Duration,
+    deadline: Instant,
     stopped: std::io::Result<()>,
     reaped: impl FnMut() -> std::io::Result<bool>,
+    exited: impl FnOnce(),
     emptied: impl FnMut() -> std::io::Result<bool>,
 ) -> std::io::Result<()> {
-    let deadline = clock.now() + within;
     until(clock, deadline, reaped, "the engine outlived its end")?;
+    exited();
     stopped?;
     until(clock, deadline, emptied, "a process of the engine's tree outlived its end")
 }
@@ -46,20 +49,14 @@ fn settle(
 pub struct Tree {
     child: Child,
     group: Group,
-    within: Duration,
     open: bool,
 }
 
 impl Tree {
-    pub fn spawn(command: &mut Command, within: Duration) -> std::io::Result<Tree> {
+    pub fn spawn(command: &mut Command) -> std::io::Result<Tree> {
         let group = Group::new()?;
         let child = Group::prepare(command).spawn()?;
-        let tree = Tree {
-            child,
-            group,
-            within,
-            open: true,
-        };
+        let tree = Tree { child, group, open: true };
         tree.group.adopt(&tree.child)?;
         Ok(tree)
     }
@@ -80,31 +77,34 @@ impl Tree {
         self.group.exited(&mut self.child)
     }
 
-    pub fn end(mut self) -> std::io::Result<()> {
-        self.close()
+    pub fn exited_by(&mut self, deadline: Instant) -> bool {
+        until(&Wall, deadline, || Ok(self.exited()), "the engine outlived its stop").is_ok()
     }
 
-    fn close(&mut self) -> std::io::Result<()> {
-        if !std::mem::take(&mut self.open) {
+    pub fn retire(&mut self, deadline: Instant, exited: impl FnOnce()) -> std::io::Result<()> {
+        if !self.open {
             return Ok(());
         }
         let leader = self.child.id();
         let stopped = self.group.signal(leader);
         let _ = self.child.kill();
-        let Tree { child, group, within, .. } = self;
+        let Tree { child, group, .. } = self;
         settle(
             &Wall,
-            *within,
+            deadline,
             stopped,
             || child.try_wait().map(|status| status.is_some()),
+            exited,
             || group.empty(leader),
-        )
+        )?;
+        self.open = false;
+        Ok(())
     }
 }
 
 impl Drop for Tree {
     fn drop(&mut self) {
-        let _ = self.close();
+        let _ = self.retire(Instant::now() + ABANDONED_WITHIN, || {});
     }
 }
 
@@ -343,14 +343,14 @@ mod tests {
     #[test]
     fn an_empty_tree_whose_leader_is_never_reaped_fails_the_end_at_the_deadline() {
         let clock = Ticks::new();
-        let ended = settle(&clock, WITHIN, Ok(()), never(), clock.after(Duration::ZERO));
+        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), never(), || {}, clock.after(Duration::ZERO));
         assert_eq!((kind(ended), clock.passed()), (Some(ErrorKind::TimedOut), WITHIN));
     }
 
     #[test]
     fn the_reap_and_the_empty_tree_share_one_deadline() {
         let clock = Ticks::new();
-        let ended = settle(&clock, WITHIN, Ok(()), clock.after(Duration::from_secs(3)), never());
+        let ended = settle(&clock, clock.now() + WITHIN, Ok(()), clock.after(Duration::from_secs(3)), || {}, never());
         assert_eq!((kind(ended), clock.passed()), (Some(ErrorKind::TimedOut), WITHIN));
     }
 
@@ -359,10 +359,17 @@ mod tests {
         let clock = Ticks::new();
         let asked = Cell::new(0);
         let stopped = Err(Error::from(ErrorKind::PermissionDenied));
-        let ended = settle(&clock, WITHIN, stopped, clock.after(Duration::from_secs(1)), || {
-            asked.set(asked.get() + 1);
-            Ok(true)
-        });
+        let ended = settle(
+            &clock,
+            clock.now() + WITHIN,
+            stopped,
+            clock.after(Duration::from_secs(1)),
+            || {},
+            || {
+                asked.set(asked.get() + 1);
+                Ok(true)
+            },
+        );
         assert_eq!(
             (kind(ended), asked.get(), clock.passed()),
             (Some(ErrorKind::PermissionDenied), 0, Duration::from_secs(1))
@@ -372,7 +379,14 @@ mod tests {
     #[test]
     fn a_reaped_leader_and_an_empty_tree_end_as_soon_as_both_hold() {
         let clock = Ticks::new();
-        let ended = settle(&clock, WITHIN, Ok(()), clock.after(Duration::from_secs(1)), clock.after(Duration::from_secs(2)));
+        let ended = settle(
+            &clock,
+            clock.now() + WITHIN,
+            Ok(()),
+            clock.after(Duration::from_secs(1)),
+            || {},
+            clock.after(Duration::from_secs(2)),
+        );
         assert_eq!((kind(ended), clock.passed()), (None, Duration::from_secs(2)));
     }
 }
