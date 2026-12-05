@@ -65,10 +65,15 @@
           "checks": [
             {
               "app_id": 15368,
+              "context": "attribution"
+            },
+            {
+              "app_id": 15368,
               "context": "required"
             }
           ],
           "contexts": [
+            "attribution",
             "required"
           ],
           "strict": false
