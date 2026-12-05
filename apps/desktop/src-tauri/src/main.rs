@@ -19,9 +19,12 @@ use links::{Delivery, Links};
 use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -32,6 +35,7 @@ use tauri_plugin_deep_link::DeepLinkExt;
 
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
+const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 
 struct LoginItem(AppHandle);
 
@@ -339,11 +343,30 @@ fn reported(phases: usize, connections: usize, links: bool) {
 #[cfg(not(feature = "webview-probe"))]
 fn reported(_: usize, _: usize, _: bool) {}
 
+fn bound(answered: Receiver<()>) {
+    if answered.recv_timeout(FORWARD_DEADLINE) == Err(RecvTimeoutError::Timeout) {
+        let _ = writeln!(
+            std::io::stderr(),
+            "ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived."
+        );
+        std::process::exit(4)
+    }
+}
+
 fn main() {
+    let (answered, answer) = channel();
     let builder = tauri::Builder::default();
     #[cfg(feature = "webview-probe")]
     let builder = builder.plugin(probe::plugin());
     let app = builder
+        .plugin(
+            tauri::plugin::Builder::<Wry, ()>::new("forward-deadline")
+                .setup(move |_, _| {
+                    std::thread::spawn(move || bound(answer));
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if let Err(error) = own(app) {
                 eprintln!("the desktop app cannot start: {error}");
@@ -351,7 +374,14 @@ fn main() {
             }
             receive(app, args.into_iter().skip(1));
         }))
-        .plugin(tauri::plugin::Builder::<Wry, ()>::new("owner").setup(|app, _| Ok(own(app)?)).build())
+        .plugin(
+            tauri::plugin::Builder::<Wry, ()>::new("owner")
+                .setup(move |app, _| {
+                    drop(answered);
+                    Ok(own(app)?)
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(

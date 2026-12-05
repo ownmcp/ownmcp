@@ -10,6 +10,7 @@ use std::time::{Duration, Instant};
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
+const START_WINDOW: Duration = Duration::from_secs(10);
 const BUS_NAME: &str = "dev.ownmcp.desktop.SingleInstance";
 static SESSION_BUS: Mutex<()> = Mutex::new(());
 
@@ -133,10 +134,7 @@ fn a_second_shell_that_misses_the_session_bus_leaves_without_starting_an_engine(
     drop(first);
 }
 
-#[test]
-fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
-    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let home = home("forward");
+fn black_hole() -> (Running, Receiver<String>, Running) {
     let hole = Running(
         tool("dbus-test-tool", &["black-hole", "--session", &format!("--name={BUS_NAME}")])
             .stdout(Stdio::null())
@@ -148,7 +146,7 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
         .spawn()
         .unwrap_or_else(|error| panic!("dbus-monitor does not start: {error}"));
     let seen = monitor.stdout.take().map(lines).unwrap_or_else(|| panic!("dbus-monitor has no stdout"));
-    let _monitor = Running(monitor);
+    let monitor = Running(monitor);
     let deadline = Instant::now() + WAIT;
     while !owned() {
         assert!(Instant::now() < deadline, "dbus-test-tool did not own {BUS_NAME} within {WAIT:?}");
@@ -164,6 +162,22 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
         .status();
         std::thread::sleep(Duration::from_millis(200));
     }
+    (hole, seen, monitor)
+}
+
+fn forwarded(stderr: &str) {
+    assert!(!stderr.lines().any(|line| line == "started"), "the shell started: {stderr}");
+    assert!(
+        !stderr.lines().any(|line| line.starts_with("admitted ")),
+        "the shell admitted a link it does not own: {stderr}"
+    );
+}
+
+#[test]
+fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("forward");
+    let (hole, seen, _monitor) = black_hole();
 
     let second = shell(&home)
         .arg("ownmcp://integration/notion")
@@ -180,9 +194,31 @@ fn a_link_whose_bus_owner_leaves_without_an_answer_names_the_failed_forward() {
             .any(|line| line.starts_with("ForwardFailed: failed to forward arguments to the running instance")),
         "the shell named no failed forward: {stderr}"
     );
-    assert!(!stderr.lines().any(|line| line == "started"), "the shell started: {stderr}");
+    forwarded(&stderr);
+}
+
+#[test]
+fn a_link_whose_bus_owner_never_answers_fails_within_the_start_window() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("silent");
+    let (_hole, seen, _monitor) = black_hole();
+
+    let second = shell(&home)
+        .arg("ownmcp://integration/notion")
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    wait_for(&seen, COLD_START, |line| line.contains("member=ExecuteCallback"), "the forwarded link");
+    let asked = Instant::now();
+    let (status, stderr) = leave(second);
+    let waited = asked.elapsed();
+
+    assert_eq!(status.code(), Some(4), "the shell ended with {status:?} after {waited:?}: {stderr}");
+    assert!(waited < START_WINDOW, "the shell waited {waited:?} for an answer");
     assert!(
-        !stderr.lines().any(|line| line.starts_with("admitted ")),
-        "the shell admitted a link it does not own: {stderr}"
+        stderr
+            .lines()
+            .any(|line| line == "ForwardFailed: the running instance did not answer within 5s, the link may not have arrived."),
+        "the shell named no unanswered forward: {stderr}"
     );
+    forwarded(&stderr);
 }
