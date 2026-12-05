@@ -204,6 +204,49 @@ fn private(directory: &std::path::Path) -> std::io::Result<()> {
     builder.create(directory)
 }
 
+#[derive(Default)]
+struct Owner(Mutex<Option<std::fs::File>>);
+
+fn own(app: &AppHandle) -> std::io::Result<()> {
+    let owner = app.state::<Owner>();
+    let mut held = owner.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.is_some() {
+        return Ok(());
+    }
+    match claim(&app.path().app_data_dir().map_err(std::io::Error::other)?) {
+        Ok(lock) => {
+            app.state::<Links>().receive(std::env::args().skip(1));
+            *held = Some(lock);
+            Ok(())
+        }
+        Err(Claim::Held) => {
+            eprintln!("OwnerHeld: OwnMCP already runs for this user.");
+            std::process::exit(3)
+        }
+        Err(Claim::Failed(error)) => Err(error),
+    }
+}
+
+#[derive(Debug)]
+enum Claim {
+    Held,
+    Failed(std::io::Error),
+}
+
+fn claim(directory: &std::path::Path) -> Result<std::fs::File, Claim> {
+    private(directory).map_err(Claim::Failed)?;
+    let mut options = std::fs::OpenOptions::new();
+    options.create(true).truncate(false).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let file = options.open(directory.join("owner.lock")).map_err(Claim::Failed)?;
+    match file.try_lock() {
+        Ok(()) => Ok(file),
+        Err(std::fs::TryLockError::WouldBlock) => Err(Claim::Held),
+        Err(std::fs::TryLockError::Error(error)) => Err(Claim::Failed(error)),
+    }
+}
+
 fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
     let log = app
         .path()
@@ -302,16 +345,13 @@ fn main() {
     let builder = builder.plugin(probe::plugin());
     let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            if let Err(error) = own(app) {
+                eprintln!("the desktop app cannot start: {error}");
+                std::process::exit(1)
+            }
             receive(app, args.into_iter().skip(1));
         }))
-        .plugin(
-            tauri::plugin::Builder::<Wry, ()>::new("private-data")
-                .setup(|app, _| {
-                    let _ = app.path().app_data_dir().map(|directory| private(&directory));
-                    Ok(())
-                })
-                .build(),
-        )
+        .plugin(tauri::plugin::Builder::<Wry, ()>::new("owner").setup(|app, _| Ok(own(app)?)).build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(
@@ -319,7 +359,8 @@ fn main() {
                 .on_navigation(|_, url| navigable(url))
                 .build(),
         )
-        .manage(Links::starting_with(std::env::args().skip(1)))
+        .manage(Owner::default())
+        .manage(Links::default())
         .manage(Shown::default())
         .manage(Phases::default())
         .manage(Bridge::default())
@@ -354,8 +395,15 @@ fn main() {
                 window.app_handle().state::<Activity>().hold(true);
             }
         })
-        .build(tauri::generate_context!())
-        .unwrap_or_else(|error| panic!("the desktop app cannot start: {error}"));
+        .build(tauri::generate_context!());
+    let app = match app {
+        Ok(app) => app,
+        Err(tauri::Error::PluginInitialization(plugin, message)) if plugin == "single-instance" => {
+            eprintln!("ForwardFailed: {message}");
+            std::process::exit(4)
+        }
+        Err(error) => panic!("the desktop app cannot start: {error}"),
+    };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
         RunEvent::Exit => app.state::<Supervisor>().shutdown(),
@@ -458,6 +506,19 @@ mod tests {
             .collect();
         let _ = std::fs::remove_dir_all(&base);
         assert_eq!(modes, [0o700, 0o700, 0o700]);
+    }
+
+    #[test]
+    fn a_second_claim_is_held_until_the_owner_lets_go() {
+        let directory = std::env::temp_dir().join(format!("ownmcp-owner-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let owner = crate::claim(&directory).expect("the first claim");
+        let second = crate::claim(&directory).map(|_| ());
+        drop(owner);
+        let third = crate::claim(&directory).map(|_| ());
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(matches!(second, Err(crate::Claim::Held)), "the second claim was {second:?}");
+        assert!(third.is_ok(), "the claim after the owner was {third:?}");
     }
 
     #[test]

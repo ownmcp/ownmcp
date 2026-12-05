@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -11,6 +12,7 @@ const WAIT: Duration = Duration::from_secs(90);
 struct Shell {
     child: Child,
     lines: Receiver<String>,
+    seen: RefCell<Vec<String>>,
 }
 
 impl Drop for Shell {
@@ -29,8 +31,12 @@ impl Shell {
         let deadline = Instant::now() + wait;
         loop {
             match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(line) if line == "started" || line.starts_with("link ") || line.starts_with("shown ") => return line,
-                Ok(_) => {}
+                Ok(line) => {
+                    self.seen.borrow_mut().push(line.clone());
+                    if line == "started" || line.starts_with("link ") || line.starts_with("shown ") {
+                        return line;
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => panic!("the shell wrote no line within {wait:?}"),
                 Err(RecvTimeoutError::Disconnected) => panic!("the shell ended before its next line"),
             }
@@ -88,7 +94,11 @@ fn start(args: &[&str]) -> Shell {
             }
         }
     });
-    Shell { child, lines }
+    Shell {
+        child,
+        lines,
+        seen: RefCell::new(Vec::new()),
+    }
 }
 
 fn second(args: &[&str]) -> ExitStatus {
@@ -133,4 +143,19 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
         links(&first.until_shown(Some("notion"))),
         ["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]
     );
+    let seen = first.seen.borrow();
+    let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
+    assert_eq!(admitted, ["1", "2", "3", "4", "5"], "the queue admitted other numbers: {seen:?}");
+    let early: Vec<&String> = seen
+        .iter()
+        .enumerate()
+        .filter(|(index, line)| {
+            line.starts_with("link ") && {
+                let before = &seen[..*index];
+                before.iter().filter(|line| line.starts_with("admitted ")).count() <= before.iter().filter(|line| line.starts_with("link ")).count()
+            }
+        })
+        .map(|(_, line)| line)
+        .collect();
+    assert!(early.is_empty(), "links reached the view before the queue admitted them: {early:?} in {seen:?}");
 }
