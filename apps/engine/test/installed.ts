@@ -2,8 +2,6 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Runtime } from "effect";
-import { EndpointUnavailable } from "../src/errors.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 
 const identifier = "dev.ownmcp.desktop";
@@ -220,8 +218,6 @@ const deepLinkCase = async (target: Target) => {
   ]);
 };
 
-const endpointUnavailable = Runtime.getErrorExitCode(new EndpointUnavailable({ endpoint: "", reason: "" }));
-
 const hold = async (engine: string) => {
   const shim = Bun.spawn([engine, "stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   tracked(shim.pid);
@@ -231,18 +227,19 @@ const hold = async (engine: string) => {
   return { shim, reply };
 };
 
-const outsideCopy = (engine: string) => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-outside-"));
-  const copy = path.join(directory, path.basename(engine));
-  fs.copyFileSync(engine, copy);
-  return copy;
+const sameNamedOutside = (engine: string) => {
+  const copy = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-outside-")), path.basename(engine));
+  fs.copyFileSync(process.execPath, copy);
+  const waiting = Bun.spawn([copy, "-e", "setTimeout(() => {}, 600_000)"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(waiting.pid);
+  return waiting;
 };
 
 const heldShimCase = async (target: Target) => {
   const shell = await launch(target);
   const seeded = seed(target);
   const { shim, reply } = await hold(target.engine);
-  const outside = process.platform === "win32" ? await hold(outsideCopy(target.engine)) : undefined;
+  const outside = process.platform === "win32" ? sameNamedOutside(target.engine) : undefined;
   await row("held shim: the installed stdio command answers a client that keeps it open", async () => {
     if (reply instanceof Error) return fail(reply.message);
     const text = new TextDecoder().decode(reply.value);
@@ -252,11 +249,11 @@ const heldShimCase = async (target: Target) => {
   if (outside !== undefined) {
     await row("held shim: the removal stops no same-named engine outside the install directory", async () =>
       verdict(
-        !(outside.reply instanceof Error) && (outside.shim.exitCode === null || outside.shim.exitCode === endpointUnavailable),
-        `outside copy exit ${outside.shim.exitCode}, installed shim exit ${shim.exitCode}`,
+        outside.exitCode === null,
+        `outside process exit ${outside.exitCode}, installed shim exit ${shim.exitCode}`,
       ),
     );
-    void outside.shim.stdin.end();
+    outside.kill();
   }
   void shim.stdin.end();
   await shell.stop();
