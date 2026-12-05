@@ -1,4 +1,4 @@
-import { toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
+import { invalidInput, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
@@ -92,7 +92,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
       handle: (args: unknown) =>
         decode(args).pipe(
           Effect.flatMap(encode),
-          Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: issue.message }] })),
+          Effect.mapError(invalidInput),
           Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
           Effect.flatMap(fitted),
           Effect.match({ onSuccess: succeeded, onFailure: failed }),

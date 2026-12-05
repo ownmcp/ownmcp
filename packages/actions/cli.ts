@@ -1,4 +1,4 @@
-import { catalog, CatalogError, type Detail } from "@ownmcp/contracts/errors";
+import { catalog, CatalogError, type Detail, invalidInput, pointerOf } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
@@ -40,11 +40,13 @@ const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> =
 const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
   new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }, ...input.map((text): Detail => ({ origin: "caller", text }))] } });
 
+const invalidField = (name: string, diagnostic: string) => new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }], paths: [pointerOf([name])] } });
+
 const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
   if (scalar === "string") return Effect.succeed(text);
-  if (scalar === "boolean") return text === "true" || text === "false" ? Effect.succeed(text === "true") : Effect.fail(invalid(`--${name} takes true or false.`));
+  if (scalar === "boolean") return text === "true" || text === "false" ? Effect.succeed(text === "true") : Effect.fail(invalidField(name, `--${name} takes true or false.`));
   const number = Number(text);
-  return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalid(`--${name} takes a number.`));
+  return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalidField(name, `--${name} takes a number.`));
 };
 
 const parsed = (text: string, refusal: ActionFailed) => Effect.try({ try: (): unknown => JSON.parse(text), catch: () => refusal });
@@ -91,7 +93,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       const value = Option.isSome(input)
         ? yield* inputFrom(input.value)
         : Object.fromEntries(yield* Effect.forEach(flagged, ([field, scalar, text]) => Effect.map(valueOf(field, scalar, text), (decoded) => [field, decoded] as const)));
-      const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => invalid(issue.message)));
+      const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInput(issue) })));
       const result = yield* call(rpc._tag, decoded).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
       const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
       yield* Console.log(shown(encoded, json));

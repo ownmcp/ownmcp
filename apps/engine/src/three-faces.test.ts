@@ -99,7 +99,7 @@ const rpc = async (target: Endpoint, name: string, input: unknown) => {
 
 const refusedOver = async (target: Endpoint, name: string, input: unknown) => {
   const { result, requests } = await rpc(target, name, input);
-  return { failure: "failure" in result ? result.failure._tag : undefined, requests };
+  return { failure: "failure" in result ? result.failure._tag : undefined, paths: "failure" in result && "paths" in result.failure ? result.failure.paths : undefined, requests };
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
@@ -291,7 +291,8 @@ describe("one declared read and write on every face", () => {
   test("an input outside the schema, a write through the read tool included, returns InputInvalid, sends no RPC request and reaches no handler", async () => {
     const { env, target, handled } = await engine();
     const client = await mcp(env);
-    const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
+    const invalid = (paths: readonly string[]) => ({ class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths } });
+    const cliInvalid = (paths: readonly string[]) => ({ exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", code: "input_invalid", paths }) } });
     const calls = [
       ["rpc, a date outside the schema", await refusedOver(target, "notes add", { text: "a", at: "tomorrow" }), handled()],
       ["rpc, an extra key", await refusedOver(target, "notes add", { text: "a", at: DateTime.makeUnsafe(at), extra: 1 }), handled()],
@@ -303,14 +304,14 @@ describe("one declared read and write on every face", () => {
       ["mcp, a write through the read", failed(await within(client.callTool({ name: "ownmcp_notes_count", arguments: { text: "a", at } }))), handled()],
     ];
     expect(calls).toEqual([
-      ["rpc, a date outside the schema", { failure: "InputInvalid", requests: [] }, []],
-      ["rpc, an extra key", { failure: "InputInvalid", requests: [] }, []],
-      ["rpc, a write through the read", { failure: "InputInvalid", requests: [] }, []],
-      ["cli, a date outside the schema", { exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", code: "input_invalid" }) } }, []],
-      ["cli, a nested extra", { exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", code: "input_invalid" }) } }, []],
-      ["mcp, a date outside the schema", { isError: true, error: invalid }, []],
-      ["mcp, a nested extra", { isError: true, error: invalid }, []],
-      ["mcp, a write through the read", { isError: true, error: invalid }, []],
+      ["rpc, a date outside the schema", { failure: "InputInvalid", paths: ["/at"], requests: [] }, []],
+      ["rpc, an extra key", { failure: "InputInvalid", paths: ["/extra"], requests: [] }, []],
+      ["rpc, a write through the read", { failure: "InputInvalid", paths: ["/text"], requests: [] }, []],
+      ["cli, a date outside the schema", cliInvalid(["/at"]), []],
+      ["cli, a nested extra", cliInvalid(["/details/extra"]), []],
+      ["mcp, a date outside the schema", { isError: true, error: invalid(["/at"]) }, []],
+      ["mcp, a nested extra", { isError: true, error: invalid(["/details/extra"]) }, []],
+      ["mcp, a write through the read", { isError: true, error: invalid(["/text"]) }, []],
     ]);
   });
 
