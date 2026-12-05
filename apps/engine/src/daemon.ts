@@ -1,8 +1,10 @@
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
-import { type Front, openConnection } from "@ownmcp/front/server";
+import { defaultProfile } from "@ownmcp/contracts/profile";
+import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, SubscriptionRef } from "effect";
+import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, Stream, SubscriptionRef } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { Principal, Profiles } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
@@ -26,7 +28,8 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);
-      const { catalog, dispatcher } = yield* toolbox;
+      const { catalog, dispatcher, desktopControl } = yield* toolbox;
+      const profiles = yield* Profiles;
       const sessions = yield* SessionTransport;
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
@@ -34,11 +37,31 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
       const front: Front = { identity: { name: "ownmcp", version }, catalog, dispatcher, onError: report };
       const stopping = yield* Deferred.make<void>();
 
-      const serveMcp = (duplex: Duplex) =>
+      const visibleTo = (profile: string) =>
+        Stream.zipLatest(catalog.tools, profiles.changes(profile)).pipe(
+          Stream.map(([tools, { desktopControl: on }]) => (on ? tools : new Map([...tools].filter(([name]) => !desktopControl(name))))),
+        );
+
+      const allowed = (profile: string) => (name: string) =>
+        desktopControl(name) ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl)) : Effect.succeed(true);
+
+      const frontOf = (profile: string): Front => ({
+        ...front,
+        catalog: { ...catalog, tools: visibleTo(profile) },
+        dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, Option.some(profile)) },
+        onClient: (name) => profiles.used(profile, name),
+        visible: allowed(profile),
+      });
+
+      const serveMcp = (duplex: Duplex, selected: string | undefined) =>
         Effect.gen(function* () {
           const session = yield* sessions.open(duplex);
           yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
-          yield* Effect.scoped(Effect.onInterrupt(Effect.flatMap(openConnection(front, session.streams), (connection) => connection.ended), () => session.forceEnd));
+          const profile = selected ?? defaultProfile;
+          const served = Option.isSome(yield* profiles.find(profile))
+            ? Effect.flatMap(openConnection(frontOf(profile), session.streams), (connection) => connection.ended)
+            : refuseConnection(session.streams, `No client profile is named ${profile} on this device.`);
+          yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
         });
 
       const serveRpcUntilStop = (duplex: Duplex) =>
@@ -56,8 +79,8 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
             if (yield* Deferred.isDone(stopping)) return duplex.destroy();
             const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
             if (Option.isNone(routed)) return duplex.destroy();
-            const { route, readable } = routed.value;
-            if (route === "mcp") return yield* serveMcp({ ...duplex, readable });
+            const { route, profile, readable } = routed.value;
+            if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, profile);
             yield* serveRpcUntilStop({ ...duplex, readable });
           }),
         );

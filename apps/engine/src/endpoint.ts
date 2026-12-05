@@ -32,3 +32,22 @@ export const endpointOn: { readonly [S in System]: Effect.Effect<Endpoint> } = {
 };
 
 export const endpoint = endpointOn[system];
+
+const localAppData = Config.option(Config.String("LOCALAPPDATA")).pipe(
+  Config.map((configured) =>
+    Option.getOrElse(
+      Option.filter(configured, (directory) => path.isAbsolute(directory)),
+      () => path.join(os.homedir(), "AppData", "Local"),
+    ),
+  ),
+);
+
+const profilesIn = (directory: string) => path.join(directory, "profiles.json");
+
+export const profilesFileOn: { readonly [S in System]: Effect.Effect<string> } = {
+  darwin: Effect.map(endpointOn.darwin, (where) => profilesIn(path.dirname(where.path))),
+  linux: Effect.map(endpointOn.linux, (where) => profilesIn(path.dirname(where.path))),
+  win32: Effect.map(Effect.orDie(localAppData), (home) => profilesIn(path.join(home, identifier))),
+};
+
+export const profilesFile = profilesFileOn[system];

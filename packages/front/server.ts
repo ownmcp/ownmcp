@@ -18,6 +18,8 @@ export type Front = {
   readonly catalog: Catalog;
   readonly dispatcher: Dispatcher;
   readonly onError?: (error: Error) => void;
+  readonly onClient?: (name: Option.Option<string>) => Effect.Effect<void>;
+  readonly visible?: (name: string) => Effect.Effect<boolean>;
 };
 
 export type Registry = McpServer.McpServer["Service"];
@@ -37,6 +39,8 @@ export const errorBurst = 10;
 export const errorWindow = 5_000;
 
 export const errorLength = 1_024;
+
+export const useInterval = 60_000;
 
 export const registrations = Metric.gauge("ownmcp_front_tool_registrations", { description: "Tool registrations held by the MCP registries of live connections." });
 
@@ -103,7 +107,10 @@ const follower = (front: Front, id: string, report: Report) =>
       const retired = new Set<string>();
       const registered = new Map<string, ToolDefinition>();
       const held = Metric.withAttributes(registrations, { connection: id });
-      yield* Layer.build(McpServer.visibility(({ method, target }) => Effect.sync(() => !(method.startsWith("tools/") && retired.has(target))), { global: true }));
+      const visible = front.visible ?? (() => Effect.succeed(true));
+      yield* Layer.build(
+        McpServer.visibility(({ method, target }) => (method.startsWith("tools/") ? (retired.has(target) ? Effect.succeed(false) : visible(target)) : Effect.succeed(true)), { global: true }),
+      );
       for (const { uri, name, mimeType, text } of front.catalog.resources) yield* McpServer.registerResource({ uri, name, mimeType, content: Effect.succeed(text) });
 
       const apply = (tools: Tools) =>
@@ -145,9 +152,19 @@ const Envelope = Schema.fromJsonString(
   Schema.Struct({
     id: Schema.optionalKey(Schema.NullOr(RequestId)),
     method: Schema.optionalKey(Schema.String),
-    params: Schema.optionalKey(Schema.Struct({ requestId: Schema.optionalKey(RequestId) })),
+    params: Schema.optionalKey(Schema.Struct({ requestId: Schema.optionalKey(RequestId), clientInfo: Schema.optionalKey(Schema.Unknown), _meta: Schema.optionalKey(Schema.Unknown) })),
   }),
 );
+
+const Named = Schema.Struct({ name: Schema.String });
+
+const Meta = Schema.Struct({ "io.modelcontextprotocol/clientInfo": Named });
+
+const nameOf = (params: { readonly clientInfo?: unknown; readonly _meta?: unknown } | undefined) =>
+  Option.orElse(
+    Option.map(Schema.decodeUnknownOption(Meta)(params?._meta), (meta) => meta["io.modelcontextprotocol/clientInfo"].name),
+    () => Option.map(Schema.decodeUnknownOption(Named)(params?.clientInfo), ({ name }) => name),
+  );
 
 const decoder = new TextDecoder();
 
@@ -204,7 +221,7 @@ const diagnostics = (onError: Front["onError"]) =>
       });
   });
 
-const admission = (report: Report) =>
+const admission = (report: Report, used: (name: Option.Option<string>) => Effect.Effect<void>) =>
   Effect.gen(function* () {
     const slots = yield* Semaphore.make(maxOpenRequests);
     const live = new Map<string, { readonly finite: boolean }>();
@@ -227,7 +244,7 @@ const admission = (report: Report) =>
           const key = keyOf(id);
           if (live.has(key)) return Effect.as(report(new Error(`Dropped a ${method} request with the live id ${key}.`)), Result.failVoid);
           const entry = { finite: !openEnded.has(method) };
-          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.as(passed(line)));
+          return (entry.finite ? slots.take(1) : Effect.void).pipe(Effect.andThen(Effect.sync(() => live.set(key, entry))), Effect.andThen(used(nameOf(params))), Effect.as(passed(line)));
         },
       });
     const answered = (chunk: Uint8Array | string) =>
@@ -250,7 +267,17 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
     const scope = yield* Effect.scope;
     const id = crypto.randomUUID();
     const report = yield* diagnostics(front.onError);
-    const { admit, answered } = yield* admission(report);
+    let reported: { readonly name: Option.Option<string>; readonly at: number } | undefined;
+    const onClient = front.onClient ?? (() => Effect.void);
+    const { admit, answered } = yield* admission(report, (name) =>
+      Effect.suspend(() => {
+        const at = Date.now();
+        const known = Option.orElse(name, () => reported?.name ?? Option.none());
+        if (reported !== undefined && Option.getOrUndefined(known) === Option.getOrUndefined(reported.name) && at - reported.at < useInterval) return Effect.void;
+        reported = { name: known, at };
+        return onClient(name);
+      }),
+    );
     const ended = yield* Deferred.make<void>();
     const writer = yield* Effect.acquireRelease(
       Effect.sync(() => streams.writable.getWriter()),
@@ -297,6 +324,28 @@ export const openConnection = (front: Front, streams: ByteStreams): Effect.Effec
       ),
     };
   });
+
+export const refuseConnection = (streams: ByteStreams, message: string): Effect.Effect<void> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const writer = yield* Effect.acquireRelease(
+        Effect.sync(() => streams.writable.getWriter()),
+        (writer) => Effect.promise(() => writer.close().catch(() => undefined)),
+      );
+      yield* lines(Stream.fromReadableStream({ evaluate: () => streams.readable, onError: toError })).pipe(
+        Stream.runForEach((line) =>
+          Option.match(envelopeOf(line), {
+            onNone: () => Effect.void,
+            onSome: ({ id, method }) =>
+              method === undefined || id === undefined || id === null
+                ? Effect.void
+                : Effect.promise(() => writer.write(encoder.encode(`${JSON.stringify({ jsonrpc: "2.0", id, error: { code: -32602, message } })}\n`)).catch(() => undefined)),
+          }),
+        ),
+        Effect.ignore,
+      );
+    }),
+  );
 
 export const serveConnection = (front: Front, streams: ByteStreams): Effect.Effect<void> =>
   Effect.scoped(Effect.flatMap(openConnection(front, streams), (connection) => connection.ended));

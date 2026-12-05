@@ -1,8 +1,10 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
+import { defaultProfile } from "@ownmcp/contracts/profile";
+import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
@@ -25,15 +27,35 @@ type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect
 const handlers: Handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
   "status show": showStatus,
-  "settings show": () =>
+  "settings show": ({ effectiveFor }) =>
     Effect.gen(function* () {
       const shell = yield* ShellControl;
-      return { autostart: yield* shell.autostart };
+      const autostart = yield* shell.autostart;
+      if (effectiveFor === undefined) return { autostart };
+      const principal = yield* Principal;
+      if (Option.isSome(principal) && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.value) {
+        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }] });
+      }
+      const id = Option.getOrElse(principal, () => effectiveFor.profile ?? defaultProfile);
+      const profiles = yield* Profiles;
+      const profile = yield* profiles.find(id);
+      if (Option.isNone(profile)) return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
+      return { autostart, effective: profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const } };
     }),
   "settings set": ({ autostart }) =>
     Effect.gen(function* () {
       const shell = yield* ShellControl;
       return { autostart: yield* shell.setAutostart(autostart) };
+    }),
+  "client list": () =>
+    Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      return { profiles: yield* profiles.all };
+    }),
+  "client group": ({ id, desktopControl }) =>
+    Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      return yield* profiles.setGroup(id, desktopControl);
     }),
 };
 
@@ -53,14 +75,16 @@ type Codec = Schema.Codec<unknown, JsonObject>;
 export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError>) => {
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema };
   const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
-  return effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
+  const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
+  return { ...tool, desktopControl: true } as const;
 };
 
-const tools: { readonly [A in ActionName]: EngineTool } = {
+const tools: { readonly [A in Exclude<ActionName, "client group">]: EngineTool } = {
   schema: toolOf(schema, handlers.schema),
   "status show": toolOf(statusShow, handlers["status show"]),
   "settings show": toolOf(settingsShow, handlers["settings show"]),
   "settings set": toolOf(settingsSet, handlers["settings set"]),
+  "client list": toolOf(clientList, handlers["client list"]),
 };
 
 export const actionTools = Object.values(tools);

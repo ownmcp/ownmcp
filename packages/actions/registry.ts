@@ -1,4 +1,5 @@
 import { CatalogError } from "@ownmcp/contracts/errors";
+import { ProfileId } from "@ownmcp/contracts/profile";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
@@ -111,11 +112,41 @@ export const schema = action("schema", {
 
 export const statusShow = action("status show", { description: "Returns the version of the engine.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({ version: Schema.String }), error: CatalogError });
 
-export const settingsShow = action("settings show", { description: "Returns the settings of the desktop app.", effect: "read", payload: Schema.Struct({}), success: Settings, error: CatalogError });
+const EffectiveFor = Schema.Union([Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) })]);
+
+const Effective = Schema.Union([Schema.Struct({ state: Schema.Literal("available") }), Schema.Struct({ state: Schema.Literal("blocked"), source: Schema.Literal("group_off") })]);
+
+export const settingsShow = action("settings show", {
+  description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",
+  effect: "read",
+  payload: Schema.Struct({ effectiveFor: Schema.optionalKey(EffectiveFor) }),
+  success: Schema.Struct({ autostart: Schema.Boolean, effective: Schema.optionalKey(Effective) }),
+  error: CatalogError,
+});
 
 export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", payload: Settings, success: Settings, error: CatalogError });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet);
+export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean });
+
+export type ClientProfile = typeof ClientProfile.Type;
+
+export const clientList = action("client list", {
+  description: "Lists the client profiles of this device, each with its label, its last use and its desktop-control switch.",
+  effect: "read",
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ profiles: Schema.Array(ClientProfile) }),
+  error: CatalogError,
+});
+
+export const clientGroup = action("client group", {
+  description: "Turns the desktop-control tools on or off for one client profile and returns the profile.",
+  effect: "write",
+  payload: Schema.Struct({ id: ProfileId, desktopControl: Schema.Boolean }),
+  success: ClientProfile,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

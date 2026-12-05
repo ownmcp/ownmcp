@@ -15,7 +15,7 @@ const chunked = (chunks: readonly Uint8Array[]) =>
 const routed = async (chunks: readonly Uint8Array[]) => {
   const outcome = await Effect.runPromise(Effect.result(readPreface(chunked(chunks))));
   if (Result.isFailure(outcome)) return { refused: outcome.failure.reason };
-  return { route: outcome.success.route, rest: await new Response(outcome.success.readable).text() };
+  return { route: outcome.success.route, profile: outcome.success.profile, rest: await new Response(outcome.success.readable).text() };
 };
 
 const frame = encoder.encode('{"jsonrpc":"2.0","id":1,"method":"server/discover"}\n');
@@ -23,22 +23,32 @@ const frame = encoder.encode('{"jsonrpc":"2.0","id":1,"method":"server/discover"
 describe("the route preface", () => {
   test("names the route of a preface split across two reads and keeps the next read for the route", async () => {
     const bytes = preface("mcp");
-    expect(await routed([bytes.subarray(0, 4), bytes.subarray(4), frame])).toEqual({ route: "mcp", rest: new TextDecoder().decode(frame) });
+    expect(await routed([bytes.subarray(0, 4), bytes.subarray(4), frame])).toEqual({ route: "mcp", profile: undefined, rest: new TextDecoder().decode(frame) });
   });
 
   test("keeps the bytes that arrive in the same read as the preface's last byte for the route", async () => {
-    expect(await routed([new Uint8Array([...preface("rpc"), ...frame])])).toEqual({ route: "rpc", rest: new TextDecoder().decode(frame) });
+    expect(await routed([new Uint8Array([...preface("rpc"), ...frame])])).toEqual({ route: "rpc", profile: undefined, rest: new TextDecoder().decode(frame) });
+  });
+
+  test("binds the profile of an MCP preface of the longest admitted length", async () => {
+    const profile = `w${"0".repeat(30)}k`;
+    expect(await routed([preface("mcp", profile), frame])).toEqual({ route: "mcp", profile, rest: new TextDecoder().decode(frame) });
   });
 
   test.each([
     ["a line that names no route", [encoder.encode("ownmcp http\n")], "the preface names no route"],
-    ["an MCP frame with no preface", [frame], "the preface is longer than 16 bytes"],
+    ["an MCP frame with no preface", [frame], "the preface is longer than 44 bytes"],
     ["a connection that ends inside its preface", [preface("rpc").subarray(0, 5)], "the connection ended before its preface ended"],
-    ["a run of bytes without a line feed", [new Uint8Array(maxPrefaceBytes).fill(0x61), encoder.encode("\n")], "the preface is longer than 16 bytes"],
+    ["a run of bytes without a line feed", [new Uint8Array(maxPrefaceBytes).fill(0x61), encoder.encode("\n")], "the preface is longer than 44 bytes"],
     ["a preface that ends with CRLF", [new Uint8Array([0x6f, 0x77, 0x6e, 0x6d, 0x63, 0x70, 0x20, 0x6d, 0x63, 0x70, 0x0d, 0x0a])], "the preface names no route"],
     ["an empty line", [new Uint8Array([0x0a])], "the preface names no route"],
     ["bytes that are not UTF-8", [new Uint8Array([0x6f, 0x77, 0x6e, 0x6d, 0x63, 0x70, 0x20, 0xff, 0xfe, 0x0a])], "the preface names no route"],
-    ["a line of 17 bytes", [new Uint8Array([0x6f, 0x77, 0x6e, 0x6d, 0x63, 0x70, 0x20, 0x72, 0x70, 0x63, 0x20, 0x31, 0x32, 0x33, 0x34, 0x35, 0x0a])], "the preface is longer than 16 bytes"],
+    ["a line of 45 bytes", [encoder.encode(`ownmcp mcp ${"a".repeat(33)}\n`)], "the preface is longer than 44 bytes"],
+    ["a profile on the RPC route", [encoder.encode("ownmcp rpc default\n")], "the preface names no route"],
+    ["a profile outside the grammar", [encoder.encode("ownmcp mcp Claude\n")], "the preface names no route"],
+    ["a profile that ends in a hyphen", [encoder.encode("ownmcp mcp work-\n")], "the preface names no route"],
+    ["an empty profile", [encoder.encode("ownmcp mcp \n")], "the preface names no route"],
+    ["a second profile", [encoder.encode("ownmcp mcp work home\n")], "the preface names no route"],
   ])("refuses %s", async (_, chunks, reason) => {
     expect(await routed(chunks)).toEqual({ refused: reason });
   });

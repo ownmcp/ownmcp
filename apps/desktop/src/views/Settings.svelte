@@ -11,6 +11,7 @@
   let version = $state<string | undefined>(undefined);
   let failure = $state<string | undefined>(undefined);
   let pending = $state(false);
+  const waits = navigator.userAgent.includes("Mac") ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
 
   const summary = (error: CatalogError) => catalog[error._tag].summary;
 
@@ -62,13 +63,23 @@
 </script>
 
 <h1 class="text-2xl font-semibold">Settings</h1>
-<div class="flex max-w-md items-center justify-between gap-4">
-  <Label for="autostart">Start at login</Label>
-  <Switch id="autostart" checked={autostart ?? false} disabled={autostart === undefined || pending} onCheckedChange={change} />
-</div>
-{#if version !== undefined}
-  <p class="text-muted-foreground text-sm">Engine {version}</p>
-{/if}
+<section class="flex flex-col gap-2">
+  <h2 class="text-muted-foreground text-xs leading-4 font-medium">This device</h2>
+  <div class="bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border">
+    <div class="flex h-14 items-center gap-3 px-4">
+      <div class="flex min-w-0 grow flex-col">
+        <Label for="autostart" class="truncate text-sm leading-5 font-medium">Open at login</Label>
+        <p class="text-muted-foreground truncate text-xs leading-4">{waits}</p>
+      </div>
+      <Switch id="autostart" checked={autostart ?? false} disabled={autostart === undefined || pending} onCheckedChange={change} />
+    </div>
+    {#if version !== undefined}
+      <div class="flex h-14 items-center gap-3 px-4">
+        <p class="truncate text-sm leading-5 font-medium">OwnMCP {version}</p>
+      </div>
+    {/if}
+  </div>
+</section>
 {#if failure !== undefined}
   <p role="alert" class="text-destructive text-sm">{failure}</p>
 {/if}

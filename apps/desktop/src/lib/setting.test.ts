@@ -18,7 +18,7 @@ const seen = (phases: readonly string[], results: readonly (Answer | CatalogErro
   return Effect.runPromise(Stream.runCollect(readings(Stream.fromIterable(phases), engine.read))).then((collected) => ({ readings: [...collected], reads: engine.calls() }));
 };
 
-describe("the Start at login setting in Settings", () => {
+describe("the Open at login setting in Settings", () => {
   test("waits while the engine starts and reads the setting once it is ready", async () => {
     expect(await seen(["starting", "running"], [{ autostart: false, version: "0.1.0" }])).toEqual({ readings: [{ answer: { autostart: false, version: "0.1.0" } }], reads: 1 });
   });

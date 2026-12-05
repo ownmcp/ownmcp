@@ -54,6 +54,8 @@ const engine = Effect.gen(function* () {
         Effect.andThen(Deferred.await(release)),
         Effect.andThen(Ref.setAndGet(settings, input)),
       ),
+    "client list": () => Effect.succeed({ profiles: [] }),
+    "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

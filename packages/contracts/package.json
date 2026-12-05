@@ -6,7 +6,8 @@
   "type": "module",
   "exports": {
     "./errors": "./errors.ts",
-    "./voluntary-count": "./voluntary-count.ts"
+    "./voluntary-count": "./voluntary-count.ts",
+    "./profile": "./profile.ts"
   },
   "dependencies": {
     "effect": "4.1.5"

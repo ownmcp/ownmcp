@@ -282,6 +282,17 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     expect(fixture.calls).toEqual([]);
   });
 
+  test("ends a call of a tool its visibility refuses in the protocol error with zero dispatches while the catalog still holds it", async () => {
+    const catalog = await Effect.runPromise(makeCatalog({ tools: fixtureTools, resources: fixtureResources }));
+    const { dispatcher, calls } = fixtureDispatcher();
+    let open = true;
+    const connected = await peerOf({ identity, catalog, dispatcher, visible: (name) => Effect.sync(() => open || name !== "read") });
+    const listed = names(await connected.listTools());
+    open = false;
+    await expect(connected.callTool("read", {})).rejects.toMatchObject({ code: -32602 });
+    expect({ listed, calls }).toEqual({ listed: ["read", "view", "write"], calls: [] });
+  });
+
   test("lists and calls a tool the host adds at run time and tells the client", async () => {
     const fixture = await host();
     const connected = await fixture.open();

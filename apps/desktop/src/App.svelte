@@ -2,17 +2,20 @@
   import { onMount, tick } from "svelte";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import ActivityIcon from "@lucide/svelte/icons/activity";
+  import PlugIcon from "@lucide/svelte/icons/plug";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { currentLocation, go } from "$lib/history.svelte.ts";
   import { followLinks } from "$lib/links.ts";
   import { destinationOf, linkPath, sectionPath, sections, type Section } from "$lib/routes.ts";
   import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
   import Activity from "./views/Activity.svelte";
+  import Assistant from "./views/Assistant.svelte";
+  import Assistants from "./views/Assistants.svelte";
   import Integration from "./views/Integration.svelte";
   import Settings from "./views/Settings.svelte";
   import Tool from "./views/Tool.svelte";
 
-  const icons = { activity: ActivityIcon, settings: SettingsIcon } satisfies Record<Section, unknown>;
+  const icons = { assistants: PlugIcon, activity: ActivityIcon, settings: SettingsIcon } satisfies Record<Section, unknown>;
   const entries = Object.entries(sections) as [Section, string][];
 
   let location = $derived(currentLocation());
@@ -50,7 +53,7 @@
               {#each entries as [section, label] (section)}
                 {@const Icon = icons[section]}
                 {@const path = sectionPath(section)}
-                {@const active = destination.view === "section" && destination.section === section}
+                {@const active = (destination.view === "section" && destination.section === section) || (destination.view === "assistant" && section === "assistants")}
                 <Sidebar.MenuItem>
                   <Sidebar.MenuButton isActive={active}>
                     {#snippet child({ props })}
@@ -73,6 +76,10 @@
       {#key location}
         {#if destination.view === "section" && destination.section === "activity"}
           <Activity />
+        {:else if destination.view === "section" && destination.section === "assistants"}
+          <Assistants />
+        {:else if destination.view === "assistant"}
+          <Assistant id={destination.id} />
         {:else if destination.view === "section"}
           <Settings />
         {:else if destination.view === "integration"}

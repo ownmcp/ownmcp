@@ -8,6 +8,8 @@ describe("the route map", () => {
 
   test("derives each destination and its parameters from the location", () => {
     expect(destinationOf("/settings")).toEqual({ view: "section", section: "settings" });
+    expect(destinationOf("/assistants")).toEqual({ view: "section", section: "assistants" });
+    expect(destinationOf("/assistant/default")).toEqual({ view: "assistant", id: "default" });
     expect(destinationOf("/integration/mail%20box")).toEqual({ view: "integration", id: "mail box" });
     expect(destinationOf("/tool/mail/send%20draft?to=a%40b.example&subject=Hi%20there")).toEqual({
       view: "tool",
