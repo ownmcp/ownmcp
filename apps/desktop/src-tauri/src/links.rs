@@ -6,7 +6,31 @@ pub const URI_BYTES: usize = 8192;
 pub const QUEUED_LINKS: usize = 64;
 pub const QUEUED_BYTES: usize = 65536;
 
-pub type Link = (u64, String);
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Place {
+    Default,
+    Settings,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
+pub enum Entry {
+    Link(String),
+    Place { place: Place },
+}
+
+impl Entry {
+    fn bytes(&self) -> usize {
+        match self {
+            Entry::Link(url) => url.len(),
+            Entry::Place { place: Place::Default } => "default".len(),
+            Entry::Place { place: Place::Settings } => "settings".len(),
+        }
+    }
+}
+
+pub type Link = (u64, Entry);
 
 pub type Delivery = (u64, Vec<Link>);
 
@@ -28,11 +52,11 @@ struct Listener {
 }
 
 impl Queue {
-    fn refusal(&self, url: &str) -> Option<&'static str> {
-        let queued: usize = self.kept.iter().map(|(_, kept)| kept.len()).sum();
-        if url.len() > URI_BYTES {
+    fn refusal(&self, entry: &Entry) -> Option<&'static str> {
+        let queued: usize = self.kept.iter().map(|(_, kept)| kept.bytes()).sum();
+        if entry.bytes() > URI_BYTES {
             Some("oversized")
-        } else if self.kept.len() >= QUEUED_LINKS || queued + url.len() > QUEUED_BYTES {
+        } else if self.kept.len() >= QUEUED_LINKS || queued + entry.bytes() > QUEUED_BYTES {
             Some("full")
         } else {
             None
@@ -60,16 +84,24 @@ impl Links {
     }
 
     pub fn receive(&self, urls: impl IntoIterator<Item = String>) -> bool {
+        self.admit(urls.into_iter().filter(|url| url.starts_with(SCHEME)).map(Entry::Link))
+    }
+
+    pub fn place(&self, place: Place) -> bool {
+        self.admit([Entry::Place { place }])
+    }
+
+    fn admit(&self, entries: impl IntoIterator<Item = Entry>) -> bool {
         let mut queue = self.queue();
         let mut admitted = false;
-        for url in urls.into_iter().filter(|url| url.starts_with(SCHEME)) {
+        for entry in entries {
             queue.given += 1;
             let number = queue.given;
-            match queue.refusal(&url) {
+            match queue.refusal(&entry) {
                 Some(reason) => eprintln!("refused {number} {reason}"),
                 None => {
                     eprintln!("admitted {number}");
-                    queue.kept.push((number, url));
+                    queue.kept.push((number, entry));
                     admitted = true;
                 }
             }
@@ -114,7 +146,7 @@ impl Links {
 
 #[cfg(test)]
 mod tests {
-    use super::{Delivery, Links, QUEUED_BYTES, QUEUED_LINKS, SCHEME, URI_BYTES};
+    use super::{Delivery, Links, Place, QUEUED_BYTES, QUEUED_LINKS, SCHEME, URI_BYTES};
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use tauri::ipc::{Channel, InvokeResponseBody};
@@ -322,5 +354,49 @@ mod tests {
         }
         links.applied(1, 1);
         assert!(links.receive([GITHUB.into()]));
+    }
+
+    #[test]
+    fn a_place_shares_the_numbers_and_the_order_of_the_links() {
+        let links = Links::starting_with([GITHUB.into()]);
+        assert!(links.place(Place::Settings));
+        links.receive([LINEAR.into()]);
+        assert_eq!(
+            first_message(&links),
+            format!(r#"[1,[[1,"{GITHUB}"],[2,{{"place":"settings"}}],[3,"{LINEAR}"]]]"#)
+        );
+    }
+
+    #[test]
+    fn a_place_sent_without_an_acknowledgement_reaches_the_next_listener_once() {
+        let links = Links::default();
+        links.listen(recording().0);
+        links.place(Place::Default);
+        links.receive([GITHUB.into()]);
+        links.release();
+        let (listener, messages) = recording();
+        links.listen(listener);
+        links.applied(2, 2);
+        links.receive([LINEAR.into()]);
+        assert_eq!(
+            seen(&messages),
+            [format!(r#"[2,[[1,{{"place":"default"}}],[2,"{GITHUB}"]]]"#), format!(r#"[2,[[3,"{LINEAR}"]]]"#)]
+        );
+    }
+
+    #[test]
+    fn an_argument_that_reads_like_a_place_arrives_as_a_link_or_not_at_all() {
+        let links = Links::default();
+        links.receive([r#"{"place":"settings"}"#.into(), "ownmcp://place/settings".into()]);
+        assert_eq!(first_message(&links), r#"[1,[[1,"ownmcp://place/settings"]]]"#);
+    }
+
+    #[test]
+    fn a_full_queue_refuses_a_place() {
+        let links = Links::default();
+        for _ in 0..QUEUED_LINKS {
+            links.receive([GITHUB.into()]);
+        }
+        assert!(!links.place(Place::Settings));
     }
 }

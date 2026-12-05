@@ -14,7 +14,11 @@ ownmcp-control = { path = "crates/control" }
 ownmcp-supervisor = { path = "crates/supervisor" }
 libc = "=0.2.191"
 objc2 = "=0.6.5"
+objc2-app-kit = { version = "=0.3.2", default-features = false }
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
+objc2-core-graphics = { version = "=0.3.2", default-features = false }
 objc2-foundation = { version = "=0.3.2", default-features = false }
+objc2-quartz-core = { version = "=0.3.2", default-features = false }
 prettyplease = "=0.2.37"
 rustix = { version = "=1.1.6", default-features = false }
 schemars = "=0.8.22"

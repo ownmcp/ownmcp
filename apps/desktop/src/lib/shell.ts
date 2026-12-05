@@ -10,12 +10,18 @@ export const linksApplied = (subscription: number, number: number) => invoke<nul
 
 export const shown = (destination: string) => invoke("shown", { destination });
 
-export const enginePhases = Stream.callback<string>((queue) =>
+export type EngineState = { readonly phase: string; readonly since: number; readonly episode: number; readonly version: string };
+
+export const engineStates = Stream.callback<EngineState>((queue) =>
   Effect.acquireRelease(
-    Effect.promise(() => invoke<number>("phases", { listener: new Channel<string>((phase) => Queue.offerUnsafe(queue, phase)) })),
+    Effect.promise(() => invoke<number>("phases", { listener: new Channel<EngineState>((state) => Queue.offerUnsafe(queue, state)) })),
     (id) => Effect.promise(() => invoke("phases_close", { id }).catch(() => undefined)),
   ),
 );
+
+export const enginePhases = Stream.map(engineStates, (state) => state.phase);
+
+export const restartEngine = (episode: number) => invoke<null>("restart", { episode });
 
 const opened = (cause: unknown) => new Socket.SocketError({ reason: new Socket.SocketOpenError({ kind: "Unknown", cause }) });
 

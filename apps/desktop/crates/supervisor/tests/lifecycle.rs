@@ -1,5 +1,5 @@
 use ownmcp_control::Autostart;
-use ownmcp_supervisor::{Engine, Phase, Status, StopNotAcknowledged, Supervisor, Timing, Tree};
+use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, StopNotAcknowledged, Supervisor, Timing, Tree};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 #[cfg(unix)]
@@ -619,4 +619,73 @@ fn a_tree_dropped_without_its_end_leaves_no_fixture_process() {
     let grandchild = recorded(&state.0, "grandchild");
     drop(tree);
     assert_eq!((alive(engine), alive(grandchild)), (false, false), "engine {engine}, its child {grandchild}");
+}
+
+#[test]
+fn a_restart_for_a_stopped_engine_is_admitted_once_per_stop() {
+    let state = scratch("episode");
+    let supervisor = supervise("crash", &state.0, &[]);
+    let stopped = supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped)
+        .expect("the burst parks the engine");
+    assert_eq!(stopped.stops, 1);
+    let requests = [supervisor.clone(), supervisor.clone()].map(|supervisor| std::thread::spawn(move || supervisor.restart_stopped(1)));
+    let mut answers = requests.map(|request| request.join().expect("the request returns"));
+    answers.sort_by_key(Result::is_err);
+    assert_eq!(answers, [Ok(()), Err(RestartRefused::NotStopped)]);
+    let again = supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.stops == 2)
+        .expect("the second burst parks the engine");
+    assert_eq!(again.spawns, 2 * TIMING.burst_limit);
+    assert_eq!(supervisor.restart_stopped(1), Err(RestartRefused::NotStopped));
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(supervisor.status().spawns, 2 * TIMING.burst_limit);
+    assert_eq!(supervisor.restart_stopped(2), Ok(()));
+    assert!(supervisor.wait_until(WITHIN, |status| status.spawns > 2 * TIMING.burst_limit).is_some());
+    supervisor.shutdown();
+}
+
+#[test]
+fn an_admitted_restart_whose_engine_cannot_start_publishes_starting_and_a_new_stop() {
+    let phases = Arc::new(Mutex::new(Vec::new()));
+    let record = phases.clone();
+    let engine = Engine {
+        program: PathBuf::from("/nonexistent/ownmcp-engine"),
+        args: Vec::new(),
+        envs: Vec::new(),
+        log: None,
+    };
+    let listener = Arc::new(move |status: &Status| {
+        record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .push((status.phase, status.stops))
+    });
+    let supervisor = Supervisor::start(engine, TIMING, Arc::new(Off), listener).expect("the supervisor starts");
+    supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.stops == 1)
+        .expect("the failed spawn stops the engine");
+    assert_eq!(supervisor.restart_stopped(1), Ok(()));
+    supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.stops == 2)
+        .expect("the second failed spawn is a new stop");
+    let seen = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let starting = seen.iter().position(|&(phase, stops)| phase == Phase::Starting && stops == 1);
+    assert!(starting.is_some(), "no Starting between the stops: {seen:?}");
+    assert_eq!(supervisor.restart_stopped(1), Err(RestartRefused::NotStopped));
+    assert_eq!(supervisor.shutdown(), Retirement::Retired(None));
+}
+
+#[test]
+fn a_restart_for_a_running_or_paused_engine_is_refused() {
+    let state = scratch("refused");
+    let supervisor = supervise("normal", &state.0, &[]);
+    running(&supervisor);
+    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+    let paused = supervisor.pause().expect("the engine acknowledges the stop");
+    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+    assert_eq!(supervisor.status().spawns, 1);
+    drop(paused);
+    let pid = running(&supervisor).engine;
+    assert_eq!(supervisor.shutdown(), Retirement::Retired(pid));
 }

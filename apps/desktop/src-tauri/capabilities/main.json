@@ -8,6 +8,7 @@
     "allow-shown",
     "allow-phases",
     "allow-phases-close",
+    "allow-restart",
     "allow-rpc-open",
     "allow-rpc-send",
     "allow-rpc-close"

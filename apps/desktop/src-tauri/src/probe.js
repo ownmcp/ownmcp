@@ -9,7 +9,7 @@
     Promise.race([
       call.then(
         (value) => `ok ${JSON.stringify(value)}`,
-        (error) => `refused ${String(error).split("\n")[0]}`,
+        (error) => `refused ${typeof error === "string" ? error.split("\n")[0] : JSON.stringify(error)}`,
       ),
       new Promise((resolve) => setTimeout(() => resolve("timeout"), 5000)),
     ]);
@@ -20,6 +20,7 @@
     ["shown", () => invoke("shown", { destination: "probe call" })],
     ["phases", () => invoke("phases", { listener: channel() })],
     ["phases_close", () => invoke("phases_close", { id: phase })],
+    ["restart", () => invoke("restart", { episode: 0 })],
     ["rpc_open", () => invoke("rpc_open", { incoming: channel() })],
     ["rpc_send", () => invoke("rpc_send", new Uint8Array([10]), { headers: { "ownmcp-connection": String(connection) } })],
     ["rpc_close", () => invoke("rpc_close", { id: connection })],
@@ -27,7 +28,7 @@
 
   const running = () =>
     new Promise((resolve) => {
-      const listener = internals().transformCallback((raw) => (raw?.message ?? raw) === "running" && resolve());
+      const listener = internals().transformCallback((raw) => (raw?.message ?? raw)?.phase === "running" && resolve());
       void invoke("phases", { listener: `__CHANNEL__:${listener}` });
     });
 
@@ -79,6 +80,7 @@
 
   window.addEventListener("load", () =>
     setTimeout(() => {
+      if (mode === "driver") return;
       if (!bundled) {
         if (remote !== "" && location.origin === new URL(remote).origin) void fromRemote();
         return;

@@ -2628,6 +2628,7 @@ dependencies = [
  "bitflags",
  "objc2",
  "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
 ]
 
@@ -2759,9 +2760,14 @@ version = "0.1.0"
 dependencies = [
  "libc",
  "objc2",
+ "objc2-app-kit",
+ "objc2-core-foundation",
+ "objc2-core-graphics",
  "objc2-foundation",
+ "objc2-quartz-core",
  "ownmcp-control",
  "ownmcp-supervisor",
+ "png",
  "serde",
  "serde_json",
  "tauri",
@@ -2771,6 +2777,7 @@ dependencies = [
  "tauri-plugin-single-instance",
  "tokio",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

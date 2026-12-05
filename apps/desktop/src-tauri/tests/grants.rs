@@ -8,7 +8,18 @@ use std::time::Duration;
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 8] = ["links", "links_applied", "shown", "phases", "phases_close", "rpc_open", "rpc_send", "rpc_close"];
+const COMMANDS: [&str; 9] = [
+    "links",
+    "links_applied",
+    "shown",
+    "phases",
+    "phases_close",
+    "restart",
+    "rpc_open",
+    "rpc_send",
+    "rpc_close",
+];
+const REFUSED: [(&str, &str); 1] = [("restart", r#"refused {"refused":"not_stopped"}"#)];
 const OUTSIDERS: [&str; 2] = ["quit", "plugin:window|show"];
 const BUNDLED: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
@@ -139,7 +150,7 @@ fn private_data(home: &std::path::Path) {
 fn private_data(_: &std::path::Path) {}
 
 #[test]
-fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reaches_none() {
+fn the_main_view_reaches_exactly_its_nine_commands_and_a_remote_document_reaches_none() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
     let (_shell, lines, home) = start(&remote, "commands");
@@ -160,7 +171,10 @@ fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reache
     let reported = reported.unwrap_or_else(|_| panic!("the remote document reported nothing within {COLD_START:?}: {lines:#?}"));
 
     for name in COMMANDS {
-        assert!(outcome(&lines, name).starts_with("ok "), "the main view got no result from {name}: {lines:#?}");
+        match REFUSED.iter().find(|(refused, _)| *refused == name) {
+            Some((_, expected)) => assert_eq!(outcome(&lines, name), *expected, "the main view got another answer from {name}: {lines:#?}"),
+            None => assert!(outcome(&lines, name).starts_with("ok "), "the main view got no result from {name}: {lines:#?}"),
+        }
         assert!(lines.contains(&format!("entered {name}")), "the handler never received {name}: {lines:#?}");
     }
     for name in OUTSIDERS {
