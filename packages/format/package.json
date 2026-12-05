@@ -5,8 +5,12 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./brand": "./brand.ts",
+    "./document": "./document.ts",
     "./profile": "./profile.ts",
-    "./source": "./source.ts"
+    "./selector": "./selector.ts",
+    "./source": "./source.ts",
+    "./summary": "./summary.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",

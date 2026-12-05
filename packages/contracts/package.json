@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./core": "./core.ts",
     "./errors": "./errors.ts",
     "./voluntary-count": "./voluntary-count.ts",
     "./profile": "./profile.ts"

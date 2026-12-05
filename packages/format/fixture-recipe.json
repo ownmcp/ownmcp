@@ -1,0 +1,158 @@
+{
+  "format": "ownmcp.recipe",
+  "version": 1,
+  "id": "fixture-site",
+  "name": "Fixture site",
+  "logo": "icon.svg",
+  "brandColor": "#aB12cD",
+  "operations": {
+    "session": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/me",
+      "input": { "type": "object" },
+      "projection": { "id": "#/id" },
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "findConversation": {
+      "origin": "HTTP://127.0.0.1:8787",
+      "method": "POST",
+      "path": "/api/conversations/search",
+      "input": { "type": "object", "properties": { "with": { "type": "string" } }, "required": ["with"] },
+      "request": { "body": { "kind": "json", "value": { "with": "{with}" } }, "slots": { "with": { "from": "input", "field": "with" } } },
+      "projection": { "id": "#/match/id" },
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "readConversation": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{id}",
+      "input": { "type": "object" },
+      "request": { "slots": { "id": { "from": "role", "role": "lookup", "field": "id" } } },
+      "projection": "#/conversation",
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } }, "required": ["id"] }, "entity": "conversation" },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api",
+      "cache": { "maxAge": 60 }
+    },
+    "listConversations": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations",
+      "input": { "type": "object", "properties": { "limit": { "type": "integer", "minimum": 1, "maximum": 50 } } },
+      "request": { "query": { "limit": "{limit}", "cursor": "{cursor}" }, "slots": { "limit": { "from": "input", "field": "limit" } } },
+      "paging": { "kind": "cursor", "next": "#/next", "slot": "cursor" },
+      "projection": "#/items",
+      "output": { "schema": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } } },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "conversationDetail": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{id}",
+      "input": { "type": "object" },
+      "request": { "slots": { "id": { "from": "role", "role": "list", "field": "id" } } },
+      "projection": "#/conversation",
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } }, "required": ["id"] }, "entity": "conversation" },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "liveConversation": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}",
+      "input": { "type": "object", "properties": { "conversation": { "type": "string" } }, "required": ["conversation"] },
+      "request": { "slots": { "conversation": { "from": "input", "field": "conversation" } } },
+      "projection": "#/conversation",
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } }, "required": ["id"] }, "entity": "conversation" },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api",
+      "cache": { "maxAge": 0 }
+    },
+    "composeToken": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/compose",
+      "input": { "type": "object" },
+      "projection": { "token": "#/token" },
+      "output": { "schema": { "type": "object", "properties": { "token": { "type": "string" } }, "required": ["token"] } },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "sendMessage": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "POST",
+      "path": "/api/conversations/{conversation}/messages",
+      "input": { "type": "object", "properties": { "conversation": { "type": "string" }, "text": { "type": "string", "minLength": 1 } }, "required": ["conversation", "text"] },
+      "request": {
+        "headers": { "x-csrf": "{csrf}" },
+        "body": { "kind": "json", "value": { "text": "{text}", "token": "{token}" } },
+        "slots": {
+          "conversation": { "from": "input", "field": "conversation" },
+          "text": { "from": "input", "field": "text" },
+          "csrf": { "from": "auth", "value": "csrf" },
+          "token": { "from": "role", "role": "token", "field": "token" }
+        }
+      },
+      "projection": { "id": "#/id" },
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
+      "effect": "write",
+      "class": "message",
+      "weight": 2,
+      "route": "api",
+      "invalidates": [{ "entity": "conversation", "key": "conversation" }]
+    }
+  },
+  "tools": {
+    "whoami": { "description": "Returns the signed-in account of the fixture site.", "task": { "kind": "single", "operation": "session" } },
+    "read_conversation": { "description": "Finds a conversation by participant and reads it.", "task": { "kind": "lookupThenRead", "lookup": "findConversation", "read": "readConversation" } },
+    "list_conversations": { "description": "Lists one page of conversations.", "task": { "kind": "listPaged", "list": "listConversations" } },
+    "list_conversation_details": { "description": "Lists conversations with their details.", "task": { "kind": "listThenDetail", "list": "listConversations", "detail": "conversationDetail", "cap": 2 } },
+    "send_message": { "description": "Sends a message to a conversation.", "task": { "kind": "tokenThenWrite", "live": "liveConversation", "token": "composeToken", "write": "sendMessage" } }
+  },
+  "entities": {
+    "conversation": {
+      "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } }, "required": ["id"] },
+      "key": "id",
+      "class": "cache",
+      "maxAge": 300
+    },
+    "message": {
+      "schema": { "type": "object", "properties": { "id": { "type": "string" }, "sentAt": { "type": "string" }, "text": { "type": "string" } }, "required": ["id"] },
+      "key": "id",
+      "class": "log",
+      "maxAge": 0
+    }
+  },
+  "auth": {
+    "kind": "browserSession",
+    "probe": "session",
+    "derived": { "csrf": { "cookie": "csrf", "transform": "unquote" } },
+    "errors": [{ "status": 401, "error": "SignedOut" }]
+  },
+  "limits": {
+    "classes": { "read": { "window": "utcDay", "recommended": 500, "maximum": 1000 }, "message": { "window": "utcWeek", "recommended": 20, "maximum": 50 } },
+    "routes": { "api": { "perMinute": 30 } },
+    "accountPerDay": 2000
+  },
+  "views": { "conversation": { "html": "<p data-bind=\"title\"></p>", "bindings": { "title": "#/title" } } }
+}
