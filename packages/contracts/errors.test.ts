@@ -132,21 +132,24 @@ describe("the mapping to tool results", () => {
 });
 
 describe("the advice of a refusal by grant, scope, pause or limit", () => {
-  const namesAnotherPath = /`|\bownmcp\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b(?:tools?|commands?|faces?|cli)\b|\b(?:another|other|different|second) account\b|\b[a-z]+ (?:show|set|list|group|add|remove|grant|revoke)\b/iu;
+  const askTheUser = "Ask the user to act at the device, then call again.";
+  const waitUntil = (source: string) => `Wait until 2026-11-27T09:30:00.000Z, then call again. ${source}`;
 
-  test.each<ToolResultError>([
-    { _tag: "GrantDenied" },
-    { _tag: "CapabilityNotGranted" },
-    { _tag: "RecordingOff" },
-    { _tag: "AccountPaused" },
-    { _tag: "IntegrationDisabled" },
-    { _tag: "RateLimited", until, untilOrigin: "provider" },
-    { _tag: "Cooldown", until, untilOrigin: "integration" },
-    { _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } },
-    { _tag: "OutsideSchedule" },
-  ])("names a step for the user and no tool, command, face or account for %o", (error) => {
-    const advice = lines(error).find((line) => line.startsWith("Engine advice: ")) ?? "";
-    expect({ advice: advice !== "", other: advice.match(namesAnotherPath)?.[0] }).toEqual({ advice: true, other: undefined });
+  test.each<[ToolResultError, string]>([
+    [{ _tag: "GrantDenied" }, askTheUser],
+    [{ _tag: "CapabilityNotGranted" }, "Correct the input, then call again."],
+    [{ _tag: "OriginDenied" }, "The integration needs a repair. Do not call it again until it is updated."],
+    [{ _tag: "RecordingOff" }, askTheUser],
+    [{ _tag: "AccountPaused" }, askTheUser],
+    [{ _tag: "IntegrationDisabled" }, askTheUser],
+    [{ _tag: "OutsideSchedule" }, askTheUser],
+    [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, waitUntil("The engine computed this time.")],
+    [{ _tag: "RateLimited", until, untilOrigin: "provider" }, waitUntil("The provider reported this time.")],
+    [{ _tag: "RateLimited", until, untilOrigin: "caller" }, waitUntil("The call input set this time.")],
+    [{ _tag: "Cooldown", until, untilOrigin: "integration" }, waitUntil("The integration supplied this time.")],
+    [{ _tag: "Cooldown", until, untilOrigin: "unknown" }, waitUntil("The source of this time is unknown.")],
+  ])("gives %o only the approved step and names no other path", (error, advice) => {
+    expect(lines(error).filter((line) => line.startsWith("Engine advice: "))).toEqual([`Engine advice: ${advice}`]);
   });
 });
 
