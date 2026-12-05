@@ -323,7 +323,9 @@ export const changesOf = (entries: readonly unknown[]): readonly Change[] =>
     ];
   });
 
-const snapshotOf = async (get: Get, repo: string, sha: string): Promise<Snapshot> => {
+export const maxRelevantChanges = 50;
+
+const snapshotOf = async (get: Get, repo: string, sha: string, wanted: (file: string) => boolean): Promise<Snapshot> => {
   const { body } = await get(`repos/${repo}/git/trees/${sha}?recursive=1`);
   const tree = field(body, "tree");
   if (field(body, "truncated") !== false || !Array.isArray(tree)) throw new ChangelogError(`GitHub returned no complete tree for ${sha}.`);
@@ -331,17 +333,19 @@ const snapshotOf = async (get: Get, repo: string, sha: string): Promise<Snapshot
     const file = field(item, "path");
     const mode = field(item, "mode");
     const blob = field(item, "sha");
-    return typeof file === "string" && typeof mode === "string" && typeof blob === "string" && field(item, "type") !== "tree" && isRelevant(file) ? [{ file, mode, blob }] : [];
+    return typeof file === "string" && typeof mode === "string" && typeof blob === "string" && field(item, "type") !== "tree" && isRelevant(file) && wanted(file) ? [{ file, mode, blob }] : [];
   });
-  const blobs = await Promise.all(
-    entries.map(async ({ file, mode, blob }): Promise<readonly [string, Blob]> => {
-      if (mode !== "100644" && mode !== "100755") return [file, { mode, text: "" }];
-      const content = field((await get(`repos/${repo}/git/blobs/${blob}`)).body, "content");
-      if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
-      return [file, { mode, text: Buffer.from(content, "base64").toString("utf8") }];
-    }),
-  );
-  return new Map(blobs);
+  const snapshot = new Map<string, Blob>();
+  for (const { file, mode, blob } of entries) {
+    if (mode !== "100644" && mode !== "100755") {
+      snapshot.set(file, { mode, text: "" });
+      continue;
+    }
+    const content = field((await get(`repos/${repo}/git/blobs/${blob}`)).body, "content");
+    if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
+    snapshot.set(file, { mode, text: Buffer.from(content, "base64").toString("utf8") });
+  }
+  return snapshot;
 };
 
 export const loadPull = async ({ get, repo, number, baseSha }: { readonly get: Get; readonly repo: string; readonly number: number; readonly baseSha: string }): Promise<Pull> => {
@@ -352,8 +356,12 @@ export const loadPull = async ({ get, repo, number, baseSha }: { readonly get: G
   if (typeof title !== "string" || typeof headSha !== "string" || typeof count !== "number") throw new ChangelogError(`GitHub returned no title, head and file count for pull request ${number}.`);
   const entries = await pages(get, `repos/${repo}/pulls/${number}/files?per_page=100`);
   if (entries.length !== count) throw new ChangelogError(`GitHub listed ${entries.length} of the ${count} changed files. Split the pull request or rerun the check.`);
-  const [base, head] = await Promise.all([snapshotOf(get, repo, baseSha), snapshotOf(get, repo, headSha)]);
-  return { number, title, files: changesOf(entries), base, head };
+  const files = changesOf(entries);
+  const changed = new Set(files.filter(({ path: file, status }) => status !== "D" && isRelevant(file)).map(({ path: file }) => file));
+  if (changed.size > maxRelevantChanges) throw new ChangelogError(`This pull request changes ${changed.size} fragments, manifests or changelogs, and the limit is ${maxRelevantChanges}.`);
+  const base = await snapshotOf(get, repo, baseSha, () => true);
+  const head = await snapshotOf(get, repo, headSha, (file) => changed.has(file));
+  return { number, title, files, base, head };
 };
 
 const checkCommand = async () => {

@@ -371,6 +371,17 @@ describe("the pull request data from GitHub", () => {
     await expect(load(github({ "https://api.github.com/repositories/1/pulls/80/files?per_page=100&page=2": [] }))).rejects.toThrow("listed 2 of the 3 changed files");
   });
 
+  test("reads from the head only the files that the pull request changes", async () => {
+    const { head } = await load(github());
+    expect([...head.keys()].toSorted()).toEqual(["changelog.d/desktop/79.feat.md", "changelog.d/desktop/80.fix.md"]);
+  });
+
+  test("refuses more changed fragments than the limit before it reads them", async () => {
+    const files = Array.from({ length: 51 }, (_, index) => ({ filename: `changelog.d/desktop/${index + 1}.fix.md`, status: "added", sha: "f", previous_filename: null }));
+    const get = github({ "repos/ownmcp/ownmcp/pulls/80": { title: "fix(engine): Keep the lock", head: { sha: "head" }, changed_files: 51 }, "repos/ownmcp/ownmcp/pulls/80/files?per_page=100": files });
+    await expect(load(async (url) => (url.includes("page=2") ? { body: [], next: undefined } : get(url)))).rejects.toThrow("changes 51 fragments, manifests or changelogs, and the limit is 50");
+  });
+
   test("fails the executable fragment it read", async () => {
     expect(evaluate(await load(github())).errors.join("\n")).toContain("changelog.d/desktop/80.fix.md: make the fragment a regular file.");
   });
