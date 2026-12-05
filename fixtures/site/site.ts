@@ -128,8 +128,16 @@ const write = (state: State, operation: WriteOperation, input: WriteInput) =>
     return { response: outcomeResponse(input.origin, outcome), applied: applies(outcome.reply) };
   });
 
+const signedInWith = <A>(state: State, cookies: Readonly<Record<string, string>>, use: (account: AccountId) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, A>) =>
+  Effect.flatMap(state.session(cookies[sessionCookie]), (session) => (Option.isNone(session) ? Effect.succeed(failure(401, "signed-out")) : use(session.value.account)));
+
 const signedIn = <A>(state: State, request: HttpServerRequest.HttpServerRequest, use: (account: AccountId) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, A>) =>
-  Effect.flatMap(state.session(request.cookies[sessionCookie]), (session) => (Option.isNone(session) ? Effect.succeed(failure(401, "signed-out")) : use(session.value.account)));
+  signedInWith(state, request.cookies, use);
+
+const identity = (account: AccountId) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account, name: accounts[account] } }));
+
+const receiptOf = (state: State, account: AccountId, id: string) =>
+  Effect.map(state.receipt(account, id), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value)));
 
 const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
   (request: HttpServerRequest.HttpServerRequest) => Effect.andThen(state.request(operation), handler(request));
@@ -159,7 +167,7 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/session",
-      counted(state, "session", (request) => signedIn(state, request, (account) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account, name: accounts[account] } })))),
+      counted(state, "session", (request) => signedIn(state, request, identity)),
     ),
     HttpRouter.route(
       "DELETE",
@@ -216,14 +224,7 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/api/receipts/:id",
-      counted(state, "receipt", (request) =>
-        signedIn(state, request, (account) =>
-          Effect.map(
-            Effect.flatMap(pathId, (id) => state.receipt(account, id)),
-            (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value)),
-          ),
-        ),
-      ),
+      counted(state, "receipt", (request) => signedIn(state, request, (account) => Effect.flatMap(pathId, (id) => receiptOf(state, account, id)))),
     ),
     HttpRouter.route(
       "GET",
@@ -263,13 +264,15 @@ const kept = (response: Response): TransportReply => ({ response, drop: false })
 
 const single = (value: string | readonly string[] | undefined) => (typeof value === "string" ? value : value?.[0]);
 
+const cookiesOf = (request: IncomingMessage) => Cookies.parseHeader(single(request.headers.cookie) ?? "");
+
 const transportWrite = (state: State, origin: string, request: IncomingMessage, conversationId: string, reused: boolean) =>
   Effect.gen(function* () {
     yield* state.request("transport");
     if (reused && (yield* state.takeMisdirection("transport"))) return kept(new Response(null, { status: 421 }));
     const written = yield* write(state, "transport", {
       origin,
-      cookies: Cookies.parseHeader(single(request.headers.cookie) ?? ""),
+      cookies: cookiesOf(request),
       csrf: single(request.headers[csrfHeader]),
       conversationId,
       body: yield* Effect.promise(() => text(request)),
@@ -284,9 +287,18 @@ const transportRoute = (state: State, request: IncomingMessage) =>
     const reused = yield* state.connection(request.socket);
     const path = new URL(request.url ?? "/", origin).pathname;
     const target = /^\/transport\/([^/]+)$/.exec(path)?.[1];
+    const receipt = /^\/api\/receipts\/([^/]+)$/.exec(path)?.[1];
     if (request.method === "GET" && path === "/transport") {
       yield* state.request("page");
       return kept(HttpServerResponse.toWeb(document("Transport", "<h1>Transport</h1>")));
+    }
+    if (request.method === "GET" && path === "/session") {
+      yield* state.request("session");
+      return kept(HttpServerResponse.toWeb(yield* signedInWith(state, cookiesOf(request), identity)));
+    }
+    if (request.method === "GET" && receipt !== undefined) {
+      yield* state.request("receipt");
+      return kept(HttpServerResponse.toWeb(yield* signedInWith(state, cookiesOf(request), (account) => receiptOf(state, account, decodeURIComponent(receipt)))));
     }
     if (request.method === "POST" && target !== undefined) return yield* transportWrite(state, origin, request, decodeURIComponent(target), reused);
     return kept(HttpServerResponse.toWeb(failure(404, "not-found")));
@@ -298,6 +310,7 @@ const deliver = async (reply: TransportReply, response: ServerResponse) => {
     return;
   }
   const body = Buffer.from(await reply.response.arrayBuffer());
+  if (response.destroyed) return;
   response.writeHead(reply.response.status, { ...Object.fromEntries(reply.response.headers), "content-length": String(body.length) });
   response.end(body);
 };
@@ -323,11 +336,11 @@ const serveTransport = (state: State) =>
     const run = yield* FiberSet.runtime(fibers)();
     const server = createServer((request, response) => {
       run(transportRoute(state, request)).addObserver((exit) => {
-        if (Exit.isSuccess(exit)) void deliver(exit.value, response);
+        if (Exit.isSuccess(exit)) void deliver(exit.value, response).catch(() => response.destroy());
         else response.destroy();
       });
     });
-    return yield* Effect.acquireRelease(listen(server), () => Effect.andThen(FiberSet.clear(fibers), close(server)));
+    return yield* Effect.acquireRelease(listen(server), () => Effect.andThen(close(server), FiberSet.clear(fibers)));
   });
 
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>

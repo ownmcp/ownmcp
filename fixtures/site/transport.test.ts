@@ -68,6 +68,25 @@ describe("fixture site transport", () => {
     expect(await fixture.run(fixture.site.count("transport"))).toEqual({ requests: 1, effects: 1, misdirected: 0 });
   });
 
+  test("answers the session and the receipt of an accepted write on the transport origin to the writing account alone", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const ben = await signIn(fixture.site.origin, "b");
+    await fixture.run(fixture.site.reply("transport", ["accepted"]));
+
+    const accepted = await (await connection()).send("POST", "/transport/a-1", { headers: { ...ada.headers, "content-type": "application/json" }, body: JSON.stringify({ text: "later" }) });
+    const location = "headers" in accepted ? (accepted.headers.get("location") ?? "") : "";
+
+    expect(accepted.status).toBe(202);
+    expect(new URL(location).origin).toBe(fixture.site.transportOrigin);
+    const own = await fetch(location, { headers: { cookie: ada.cookie } });
+    expect(own.status).toBe(200);
+    expect(await own.json()).toMatchObject({ account: "a", conversationId: "a-1" });
+    expect((await fetch(location)).status).toBe(401);
+    expect((await fetch(location, { headers: { cookie: ben.cookie } })).status).toBe(404);
+    expect(await (await fetch(`${fixture.site.transportOrigin}/session`, { headers: { cookie: ada.cookie } })).json()).toMatchObject({ account: { id: "a" } });
+    expect((await fetch(`${fixture.site.transportOrigin}/session`)).status).toBe(401);
+  });
+
   test("drops the reply after it applies the write", async () => {
     await fixture.run(fixture.site.dropReply);
 
