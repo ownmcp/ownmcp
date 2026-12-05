@@ -10,6 +10,6 @@
     "./profile": "./profile.ts"
   },
   "dependencies": {
-    "effect": "4.1.5"
+    "effect": "4.2.0"
   }
 }
