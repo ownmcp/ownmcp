@@ -435,9 +435,8 @@ fn a_restart_withdraws_the_endpoint_at_the_direct_exit_and_starts_the_next_engin
 }
 
 #[cfg(unix)]
-#[test]
-fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
-    let state = scratch("keeper-deferred");
+fn pause_while_retiring(name: &str, asked_after: Duration, ended_after: Duration) {
+    let state = scratch(name);
     let supervisor = supervise("keeper", &state.0, &[]);
     running(&supervisor);
     let keeper = Kept(recorded(&state.0, "keeper"));
@@ -445,6 +444,7 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     let asking = supervisor.clone();
     let second = std::thread::spawn(move || {
+        std::thread::sleep(asked_after);
         let asked = Instant::now();
         let answer = asking.pause().map(|paused| {
             let held = asking.status();
@@ -453,13 +453,25 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
         });
         (answer, asked.elapsed(), asking.status())
     });
-    std::thread::sleep(Duration::from_millis(300));
+    std::thread::sleep(ended_after);
     assert_eq!((supervisor.status().spawns, second.is_finished()), (1, false));
     drop(keeper);
     let (answer, waited, after) = second.join().expect("the second pause answers");
     assert_eq!(answer, Ok((Phase::Paused, None, 1)), "after {waited:?}: {after:?}");
     assert_eq!(running(&supervisor).spawns, 2);
     supervisor.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
+    pause_while_retiring("keeper-deferred", Duration::ZERO, Duration::from_millis(300));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pause_that_arrives_between_two_cleanup_attempts_is_answered_when_the_tree_ends() {
+    pause_while_retiring("keeper-late", Duration::from_millis(270), Duration::from_millis(490));
 }
 
 #[cfg(unix)]

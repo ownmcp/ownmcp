@@ -466,9 +466,9 @@ impl Worker {
         };
         let mut deferred = Deferred::default();
         loop {
-            if tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok() {
+            let retired = tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok();
+            if retired {
                 self.shared.update(|status| status.retiring = None);
-                return Some(deferred);
             }
             loop {
                 match self.rx.try_recv() {
@@ -483,6 +483,9 @@ impl Worker {
                     Err(TryRecvError::Empty) => break,
                     Err(TryRecvError::Disconnected) => return None,
                 }
+            }
+            if retired {
+                return Some(deferred);
             }
         }
     }
