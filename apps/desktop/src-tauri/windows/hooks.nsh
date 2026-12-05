@@ -17,7 +17,11 @@
     FileWrite $R9 `  } catch {}$\r$\n`
     FileWrite $R9 `}$\r$\n`
     FileClose $R9
-    nsExec::Exec `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-engines.ps1" "$INSTDIR\ownmcp-engine.exe"`
+    StrCpy $R8 "$SYSDIR\WindowsPowerShell\v1.0\powershell.exe"
+    ${If} ${RunningX64}
+      StrCpy $R8 "$WINDIR\Sysnative\WindowsPowerShell\v1.0\powershell.exe"
+    ${EndIf}
+    nsExec::Exec `"$R8" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PLUGINSDIR\stop-engines.ps1" "$INSTDIR\ownmcp-engine.exe"`
     Pop $R9
     Delete "$INSTDIR\ownmcp-engine.exe"
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
