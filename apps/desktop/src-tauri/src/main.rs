@@ -260,8 +260,11 @@ fn opening(command: &str, payload: &InvokeBody) -> Option<u32> {
 
 fn admitting<R: tauri::Runtime>(handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
     move |invoke| {
-        if let Some(channel) = opening(invoke.message.command(), invoke.message.payload()) {
-            invoke.message.webview_ref().state::<Bridge>().admit(channel);
+        if let Some(channel) = opening(invoke.message.command(), invoke.message.payload())
+            && !invoke.message.webview_ref().state::<Bridge>().admit(channel)
+        {
+            invoke.resolver.reject("The connection is already opening.");
+            return true;
         }
         handler(invoke)
     }
@@ -395,7 +398,7 @@ mod tests {
             .expect("the app builds");
         let main = webview(&app, crate::WINDOW);
         let bridge = app.state::<crate::Bridge>();
-        let opened = |channel: &str, retired: bool| {
+        let admitted = |channel: &str| {
             let request = InvokeRequest {
                 cmd: "rpc_open".into(),
                 callback: CallbackFn(0),
@@ -405,20 +408,23 @@ mod tests {
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.into(),
             };
-            assert!(get_ipc_response(&main, request).is_ok());
-            if retired {
-                bridge.retire();
-            }
+            get_ipc_response(&main, request).is_ok()
+        };
+        let opened = |channel: &str| {
             let incoming = channel
                 .parse::<tauri::ipc::JavaScriptChannelId>()
                 .expect("a channel id")
                 .channel_on(main.as_ref().clone());
             tauri::async_runtime::block_on(bridge.open(incoming, Some(path.to_string_lossy().into_owned()))).map(|_| ())
         };
-        assert_eq!(
-            [opened("__CHANNEL__:7", false), opened("__CHANNEL__:8", true)],
-            [Ok(()), Err("The view loaded another page.".to_owned())]
-        );
+        let reloaded = Err("The view loaded another page.".to_owned());
+        assert_eq!((admitted("__CHANNEL__:7"), opened("__CHANNEL__:7")), (true, Ok(())));
+        let old = admitted("__CHANNEL__:8");
+        bridge.retire();
+        assert_eq!((old, opened("__CHANNEL__:8")), (true, reloaded.clone()));
+        let old = admitted("__CHANNEL__:9");
+        bridge.retire();
+        assert_eq!((old, admitted("__CHANNEL__:9"), opened("__CHANNEL__:9")), (true, false, reloaded));
     }
 
     #[test]

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use tauri::ipc::{Channel, InvokeResponseBody};
@@ -63,10 +64,16 @@ impl Bridge {
         self.state.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    pub fn admit(&self, channel: u32) {
+    pub fn admit(&self, channel: u32) -> bool {
         let mut state = self.state();
         let page = state.page;
-        state.admitted.insert(channel, page);
+        match state.admitted.entry(channel) {
+            Entry::Vacant(entry) => {
+                entry.insert(page);
+                true
+            }
+            Entry::Occupied(_) => false,
+        }
     }
 
     pub async fn open(&self, incoming: Channel<InvokeResponseBody>, endpoint: Option<String>) -> Result<u32, String> {
@@ -169,6 +176,18 @@ mod admission {
         let opened = opened(&bridge, true, false, Some(endpoint)).unwrap_or_else(|error| panic!("the open failed: {error}"));
         assert!(bridge.send(opened, vec![1]));
         assert_eq!((bridge.retire(), bridge.admissions()), (1, 0));
+    }
+
+    #[test]
+    fn a_second_admission_of_a_pending_channel_keeps_the_first_page() {
+        let (endpoint, _listener) = engine("duplicate");
+        let bridge = Bridge::default();
+        let incoming = Channel::new(|_| Ok(()));
+        let first = bridge.admit(incoming.id());
+        bridge.retire();
+        let second = bridge.admit(incoming.id());
+        let opened = tauri::async_runtime::block_on(bridge.open(incoming, Some(endpoint)));
+        assert_eq!((first, second, opened), (true, false, Err(super::RELOADED.into())));
     }
 
     #[test]
