@@ -259,6 +259,18 @@ const heldShimCase = async (target: Target) => {
   await shell.stop();
 };
 
+const heldEngineCase = async (target: Target) => {
+  const seeded = seed(target);
+  const engine = Bun.spawn([target.engine, "daemon"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  tracked(engine.pid);
+  await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 15_000 })).exitCode === 0, 60_000, "The engine without the app");
+  const { shim } = await hold(target.engine);
+  await removal("held engine without the app", target, seeded, target.remove());
+  await row("held engine without the app: the removal ends the installed engine and its shim", async () =>
+    verdict(engine.exitCode !== null && shim.exitCode !== null, `engine exit ${engine.exitCode}, shim exit ${shim.exitCode}`),
+  );
+};
+
 await script(async () => {
   if (process.env.CI !== "true") throw new Error("The harness installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
   const factory = targets[process.platform];
@@ -272,4 +284,5 @@ await script(async () => {
   await loginItemCase(target);
   await deepLinkCase(target);
   await heldShimCase(target);
+  if (process.platform === "win32") await heldEngineCase(target);
 });
