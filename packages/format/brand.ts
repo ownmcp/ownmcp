@@ -45,6 +45,7 @@ const rootAttributes = new Set(["xmlns", "viewBox", "fill", "stroke"]);
 const defaultFill = "black";
 const xmlName = /^[A-Za-z_:][A-Za-z0-9._:-]*$/u;
 const textReference = /&(?!(?:amp|lt|gt|quot|apos);)/u;
+const forbiddenCharacter = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u;
 const viewBoxNumber = String.raw`([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)`;
 const viewBoxSeparator = String.raw`(?:\s+|\s*,\s*)`;
 const viewBoxSyntax = new RegExp(String.raw`^\s*${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}${viewBoxSeparator}${viewBoxNumber}\s*$`, "u");
@@ -66,6 +67,7 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
   } catch {
     return [...issues, { kind: "encoding", detail: "the file is not UTF-8" }];
   }
+  if (forbiddenCharacter.test(text)) issue("syntax", "the file holds a character outside XML character data");
   const reference = (name: string, value: string) => {
     const target = value.trim();
     if (/^javascript:/iu.test(target)) issue("script", `${name} runs script`);
@@ -93,7 +95,12 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
       if (stack.pop() !== closing) issue("syntax", `the closing tag ${closing} does not match`);
       continue;
     }
-    if (name === undefined) continue;
+    if (name === undefined) {
+      const token = match[0];
+      if (token.startsWith("<?xml") && open !== 0) issue("syntax", "the XML declaration stands at the start of the file alone");
+      if (token.startsWith("<!--") && (token.slice(4, -3).includes("--") || token.slice(4, -3).endsWith("-"))) issue("syntax", "a comment holds -- or ends with -");
+      continue;
+    }
     const root = stack.length === 0;
     if (root) {
       if (rootSeen || name !== "svg") issue("root", "the file holds one svg root element");

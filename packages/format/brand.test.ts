@@ -63,6 +63,15 @@ describe("checkLogo", () => {
     expect(kindsOf(`<svg ${namespace} viewBox="0 0 24 24"><path @="x"/></svg>`)).toEqual(["syntax", "attribute"]);
   });
 
+  test("refuses an XML declaration after the start, a malformed comment and a character outside XML character data", () => {
+    expect(kindsOf(`<svg ${namespace} viewBox="0 0 24 24"><?xml version="1.0"?><path d="M0 0h24v24H0z"/></svg>`)).toEqual(["syntax"]);
+    expect(kindsOf(` <?xml version="1.0"?><svg ${namespace} viewBox="0 0 24 24"/>`)).toEqual(["syntax"]);
+    expect(kindsOf(logo("<!--bad--comment-->"))).toEqual(["syntax"]);
+    expect(kindsOf(logo("<!--ends with--->"))).toEqual(["syntax"]);
+    expect(kindsOf(logo("<title>A\u0001B</title>"))).toEqual(["syntax"]);
+    expect(kindsOf(logo("<!-- a comment - with single hyphens -->"))).toEqual([]);
+  });
+
   test("refuses script, raster content and references", () => {
     expect(kindsOf(logo("<script>alert(1)</script>"))).toEqual(["script"]);
     expect(kindsOf(logo('<path onclick="x()" d="M0 0"/>'))).toEqual(["script"]);
