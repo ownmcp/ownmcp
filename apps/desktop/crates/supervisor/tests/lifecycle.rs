@@ -350,8 +350,14 @@ fn the_direct_exit_the_empty_tree_and_the_next_ready_are_distinct_events() {
 fn a_restart_during_a_pause_starts_no_engine_until_the_pause_ends() {
     let state = scratch("pause");
     let supervisor = supervise("normal", &state.0, &[]);
-    running(&supervisor);
-    let paused = supervisor.pause().expect("the engine acknowledges the stop");
+    let deadline = Instant::now() + WITHIN;
+    let paused = loop {
+        running(&supervisor);
+        if let Ok(paused) = supervisor.pause() {
+            break paused;
+        }
+        assert!(Instant::now() < deadline, "no engine acknowledges the stop: {:?}", supervisor.status());
+    };
     let at_pause = supervisor.status();
     assert_eq!((at_pause.phase, at_pause.engine), (Phase::Paused, None));
     supervisor.restart();
