@@ -45,6 +45,7 @@ const rootAttributes = new Set(["xmlns", "viewBox", "fill", "stroke"]);
 const defaultFill = "black";
 const xmlName = /^[A-Za-z_:][A-Za-z0-9._:-]*$/u;
 const textReference = /&(?!(?:amp|lt|gt|quot|apos);)/u;
+const declaration = /^<\?xml\s+version\s*=\s*(["'])1\.0\1(?:\s+encoding\s*=\s*(["'])[Uu][Tt][Ff]-8\2)?(?:\s+standalone\s*=\s*(["'])(?:yes|no)\3)?\s*\?>$/u;
 const forbiddenCharacter = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\uFFFE\uFFFF]/u;
 const viewBoxNumber = String.raw`([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)`;
 const viewBoxSeparator = String.raw`(?:\s+|\s*,\s*)`;
@@ -98,6 +99,7 @@ export const checkLogo = (bytes: Uint8Array): ReadonlyArray<LogoIssue> => {
     if (name === undefined) {
       const token = match[0];
       if (token.startsWith("<?xml") && open !== 0) issue("syntax", "the XML declaration stands at the start of the file alone");
+      else if (token.startsWith("<?xml") && !declaration.test(token)) issue("syntax", "the XML declaration names version 1.0 and at most the encoding UTF-8 and standalone yes or no");
       if (token.startsWith("<!--") && (token.slice(4, -3).includes("--") || token.slice(4, -3).endsWith("-"))) issue("syntax", "a comment holds -- or ends with -");
       continue;
     }
