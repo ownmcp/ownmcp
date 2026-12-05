@@ -14,6 +14,7 @@ import { UsageError } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { layerProfiles } from "./profiles.ts";
+import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
 import type { Toolbox } from "./tools.ts";
@@ -71,7 +72,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
         Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
       ),
       doctor,
-      Command.make("cli").pipe(Command.withSubcommands(commands)),
+      Command.make("cli").pipe(Command.withSubcommands([...commands, recipe])),
       ...(probing() ? [probe] : []),
     ]),
   );

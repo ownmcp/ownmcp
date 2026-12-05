@@ -48,6 +48,7 @@
         "@ownmcp/actions": "workspace:*",
         "@ownmcp/contracts": "workspace:*",
         "@ownmcp/core": "workspace:*",
+        "@ownmcp/format": "workspace:*",
         "@ownmcp/front": "workspace:*",
         "@ownmcp/protocol": "workspace:*",
         "clockworktz": "1.0.2",
