@@ -23,6 +23,7 @@ tokio = { workspace = true, features = ["io-util", "net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
+objc2-foundation = { workspace = true, features = ["std", "NSProcessInfo", "NSString"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }

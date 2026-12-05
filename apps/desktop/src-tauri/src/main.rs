@@ -13,7 +13,6 @@ mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
 
-use activity::Activity;
 use bridge::Bridge;
 use links::{Delivery, Links};
 use ownmcp_control::Autostart;
@@ -29,12 +28,13 @@ use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Manager, RunEvent, State, Webview, WindowEvent, Wry};
+use tauri::{AppHandle, Manager, RunEvent, State, Webview, WebviewWindow, WindowEvent, Wry};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_deep_link::DeepLinkExt;
 
 const ENGINE: &str = if cfg!(windows) { "ownmcp-engine.exe" } else { "ownmcp-engine" };
 const WINDOW: &str = "main";
+const BACKGROUND: &str = "--background";
 const FORWARD_DEADLINE: Duration = Duration::from_secs(5);
 
 struct LoginItem(AppHandle);
@@ -52,6 +52,8 @@ impl Autostart for LoginItem {
 
 #[derive(Default)]
 struct Shown(AtomicBool);
+
+struct Background(AtomicBool);
 
 #[derive(Default)]
 struct Phases {
@@ -97,18 +99,37 @@ fn phase_name(phase: Phase) -> &'static str {
     }
 }
 
-fn show(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(WINDOW) {
-        let _ = window.show();
-        let _ = window.set_focus();
-        app.state::<Activity>().hold(false);
+impl activity::Surface for WebviewWindow {
+    fn present(&self, visible: bool) {
+        let _ = if visible { self.show().and_then(|()| self.set_focus()) } else { self.hide() };
+    }
+
+    fn visible(&self) -> Option<bool> {
+        self.is_visible().ok()
     }
 }
 
+fn present(app: &AppHandle, visible: bool) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(WINDOW)
+            && let Some(seen) = activity::turn_on_main_thread(&window, visible)
+        {
+            eprintln!("visible {seen}");
+        }
+    });
+}
+
+fn show(app: &AppHandle) {
+    app.state::<Background>().0.store(false, Ordering::SeqCst);
+    present(app, true);
+}
+
 fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
+    app.state::<Background>().0.store(false, Ordering::SeqCst);
     let queued = app.state::<Links>().receive(urls);
     if !queued && app.state::<Shown>().0.load(Ordering::SeqCst) {
-        show(app);
+        present(app, true);
     }
 }
 
@@ -127,7 +148,9 @@ fn shown(destination: String, app: AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let first = !app.state::<Shown>().0.swap(true, Ordering::SeqCst);
         let early = if first && window.is_visible().unwrap_or(true) { " while visible" } else { "" };
-        show(&app);
+        if !app.state::<Background>().0.load(Ordering::SeqCst) {
+            present(&app, true);
+        }
         eprintln!("shown {destination}{early}");
     }
 }
@@ -372,7 +395,9 @@ fn main() {
                 eprintln!("the desktop app cannot start: {error}");
                 std::process::exit(1)
             }
-            receive(app, args.into_iter().skip(1));
+            if !args.iter().any(|argument| argument == BACKGROUND) {
+                receive(app, args.into_iter().skip(1));
+            }
         }))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("owner")
@@ -383,7 +408,7 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![BACKGROUND])))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
                 .on_navigation(|_, url| navigable(url))
@@ -394,7 +419,7 @@ fn main() {
         .manage(Shown::default())
         .manage(Phases::default())
         .manage(Bridge::default())
-        .manage(Activity::default())
+        .manage(Background(AtomicBool::new(std::env::args().any(|argument| argument == BACKGROUND))))
         .invoke_handler(probed(admitting(with_commands!(handler))))
         .on_page_load(|webview, payload| {
             if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
@@ -414,15 +439,14 @@ fn main() {
             {
                 app.state::<Links>().receive(urls.iter().map(ToString::to_string));
             }
-            app.state::<Activity>().hold(true);
+            present(app.handle(), false);
             eprintln!("started");
             Ok(())
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
-                window.app_handle().state::<Activity>().hold(true);
+                present(window.app_handle(), false);
             }
         })
         .build(tauri::generate_context!());
