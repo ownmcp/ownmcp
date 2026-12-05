@@ -1,0 +1,47 @@
+import { readFileSync } from "node:fs";
+
+export type Page = { readonly body: unknown; readonly next: string | undefined };
+export type Get = (url: string) => Promise<Page>;
+export type Post = (url: string, body: unknown) => Promise<unknown>;
+
+export class GitHubError extends Error {}
+
+export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
+export const field = (value: unknown, key: string): unknown => (isObject(value) ? value[key] : undefined);
+
+const nextLink = (header: string | null): string | undefined => /<([^>]+)>;\s*rel="next"/u.exec(header ?? "")?.[1];
+
+export const client = (token: string, root = "https://api.github.com"): { readonly get: Get; readonly post: Post } => {
+  const call = async (method: "GET" | "POST", url: string, body?: unknown): Promise<Page> => {
+    const target = url.startsWith("https://") ? url : `${root}/${url}`;
+    if (!target.startsWith(`${root}/`)) throw new GitHubError(`GitHub pointed outside ${root}: ${url}.`);
+    const response = await fetch(target, {
+      method,
+      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
+    return { body: await response.json(), next: nextLink(response.headers.get("link")) };
+  };
+  return { get: (url) => call("GET", url), post: async (url, body) => (await call("POST", url, body)).body };
+};
+
+export const pages = async (get: Get, url: string, items: (body: unknown) => unknown = (body) => body): Promise<readonly unknown[]> => {
+  const all: unknown[] = [];
+  for (let next: string | undefined = url; next !== undefined; ) {
+    const page: Page = await get(next);
+    const list = items(page.body);
+    if (!Array.isArray(list)) throw new GitHubError(`GitHub returned no list for ${next}.`);
+    all.push(...list);
+    next = page.next;
+  }
+  return all;
+};
+
+export const readEvent = (): unknown => {
+  const file = process.env.GITHUB_EVENT_PATH;
+  if (!file) throw new GitHubError("GITHUB_EVENT_PATH names no event.");
+  return JSON.parse(readFileSync(file, "utf8"));
+};
+
+export const workflowText = (text: string): string => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
