@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import { Clock, Duration, Effect, Exit, Fiber, Layer, type Scope } from "effect";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { TestClock } from "effect/testing";
 import { socketIn } from "./endpoint.ts";
 import { EndpointForeign, EndpointUnavailable, type EngineError, PipeBusy } from "./errors.ts";
-import { DesktopApp } from "./launch.ts";
+import { DesktopApp, desktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
 import { knownProfile, reach, start } from "./shim.ts";
 import { Transport } from "./transport.ts";
@@ -44,6 +45,24 @@ const started = (answer: Answer, run: Effect.Effect<unknown, EngineError, Transp
 const gaps = (times: readonly number[]) => [...new Set(times.slice(1).map((time, index) => time - (times[index] ?? 0)))];
 
 describe("the start of the stdio shim", () => {
+  test("starts the desktop app beside the engine with --background when no endpoint answers", async () => {
+    const spawned: { readonly command: string; readonly args: readonly unknown[] }[] = [];
+    const spawner = ChildProcessSpawner.make((command) =>
+      Effect.andThen(
+        Effect.sync(() => {
+          if (ChildProcess.isStandardCommand(command)) spawned.push({ command: command.command, args: command.args });
+        }),
+        Effect.die(new Error("The test starts no process.")),
+      ),
+    );
+    const services = Layer.mergeAll(
+      Layer.succeed(Transport)({ attempt: () => Effect.succeed("absent"), listen: () => Effect.die(new Error("The start opens no listener.")) }),
+      DesktopApp.layer.pipe(Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner)(spawner))),
+    );
+    await Effect.runPromise(Effect.exit(Effect.scoped(reach(Effect.succeed(target)))).pipe(Effect.provide(services)));
+    expect(spawned).toEqual([{ command: desktopApp(process.execPath), args: ["--background"] }]);
+  });
+
   test("connects to an endpoint that appears 9.9 s after its start, trying every 100 ms after it started the desktop app", async () => {
     const seen = await started((now) => Effect.succeed(now >= 9_900 ? duplex : "absent"));
     expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches, gaps: gaps(seen.attempts.slice(1)) }).toEqual({ outcome: "connected", at: 9_900, launches: 1, gaps: [100] });
