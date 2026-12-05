@@ -78,4 +78,11 @@ describe("checkSource", () => {
       { kind: "inexactNumber", offset: 57, line: 1, column: 58, pointer: "/3" },
     ]);
   });
+
+  test("classifies a long number with interior zeros without building it", () => {
+    const fraction = `0.1${"0".repeat(200_000)}1`;
+    const integral = `1${"0".repeat(200_000)}e-200000`;
+    expect(Result.getOrThrow(checkSource(encode(`[${fraction}, ${integral}]`)))).toEqual([0.1, 1]);
+    expect(issuesOf(encode(`[1${"0".repeat(20)}, 9007199254740992, 9007199254740991]`)).map(({ kind, pointer }) => [kind, pointer])).toEqual([["unsafeInteger", "/0"], ["unsafeInteger", "/1"]]);
+  });
 });

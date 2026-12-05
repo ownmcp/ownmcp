@@ -69,6 +69,8 @@ describe("checkProfile", () => {
   test("refuses a reference at the root and a percent-encoded reference", () => {
     expect(refusalsOf({ $ref: "#/$defs/Text", $defs: { Text: { type: "string" } } }, "call")).toEqual([{ field: "$ref", pointer: "/$ref" }]);
     expect(refusalsOf({ type: "object", properties: { a: { $ref: "#/$defs/A%25B" } }, $defs: { "A%25B": { type: "string" }, "A%B": { type: "string" } } })).toEqual([{ field: "$ref", pointer: "/properties/a/$ref" }]);
+    for (const name of ["a b", "a#b"]) expect(refusalsOf({ type: "object", properties: { x: { $ref: `#/$defs/${name}` } }, $defs: { [name]: { type: "string" } } })).toEqual([{ field: "$ref", pointer: "/properties/x/$ref" }]);
+    expect(refusalsOf({ type: "object", properties: { x: { $ref: "#/$defs/a~1b:c@d" } }, $defs: { "a/b:c@d": { type: "string" } } })).toEqual([]);
   });
 
   test("checks annotation shapes beside a reference", () => {

@@ -38,18 +38,21 @@ const invalidUtf8At = (bytes: Uint8Array): number | undefined => {
   return undefined;
 };
 
-const numberGrammar = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/;
+const numberGrammar = /-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?/y;
 const numberParts = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/;
 const largestSafe = BigInt(Number.MAX_SAFE_INTEGER);
 
-const exactInteger = (literal: string): bigint | undefined => {
+const exactInteger = (literal: string): bigint | "unsafe" | undefined => {
   const [, sign = "", whole = "", fraction = "", exponent = "0"] = numberParts.exec(literal) ?? [];
   const digits = (whole + fraction).replace(/^0+/, "");
   if (digits === "") return 0n;
+  let trailing = 0;
+  while (trailing < digits.length && digits[digits.length - 1 - trailing] === "0") trailing++;
   const scale = Number(exponent) - fraction.length;
-  const trailing = digits.length - digits.replace(/0+$/, "").length;
-  if (scale + trailing < 0 || scale > 400) return undefined;
-  const magnitude = scale >= 0 ? BigInt(digits) * 10n ** BigInt(scale) : BigInt(digits) / 10n ** BigInt(-scale);
+  if (scale + trailing < 0) return undefined;
+  if (digits.length + scale > 16) return "unsafe";
+  const significant = digits.slice(0, digits.length + Math.min(scale, 0));
+  const magnitude = BigInt(significant) * 10n ** BigInt(Math.max(scale, 0));
   return sign === "-" ? -magnitude : magnitude;
 };
 
@@ -198,12 +201,13 @@ export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [So
     if (text.startsWith("true", index)) return (index += 4), true;
     if (text.startsWith("false", index)) return (index += 5), false;
     if (text.startsWith("null", index)) return (index += 4), null;
-    const literal = numberGrammar.exec(text.slice(index))?.[0];
+    numberGrammar.lastIndex = index;
+    const literal = numberGrammar.exec(text)?.[0];
     if (literal === undefined) throw stop("syntax", index, path);
     const value = Number(literal);
-    const exact = exactInteger(literal);
+    const exact = Number.isFinite(value) ? exactInteger(literal) : undefined;
     if (!Number.isFinite(value)) note("numberRange", index, path);
-    else if (exact !== undefined && (exact > largestSafe || exact < -largestSafe)) note("unsafeInteger", index, path);
+    else if (exact === "unsafe" || (exact !== undefined && (exact > largestSafe || exact < -largestSafe))) note("unsafeInteger", index, path);
     else if (exact === undefined && Number.isInteger(value)) note("inexactNumber", index, path);
     index += literal.length;
     return value;
