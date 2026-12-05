@@ -735,25 +735,37 @@ fn a_stop_whose_tree_still_retires_counts_once_and_admits_a_restart_only_after_t
 #[test]
 fn a_restart_for_a_running_or_paused_engine_is_refused() {
     let state = scratch("refused");
-    let supervisor = supervise("normal", &state.0, &[]);
+    let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.clone()));
+    let supervisor = supervise_with("normal", &state.0, &[], UNPARKED, listener);
+    let since = |mark: usize| seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[mark..].to_vec();
+    let mut ready = running(&supervisor);
     let deadline = Instant::now() + WITHIN;
-    loop {
-        let ready = running(&supervisor);
-        assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-        match supervisor.wait_until(Duration::from_millis(500), |status| {
-            status.spawns != ready.spawns || status.crashes > ready.crashes
-        }) {
-            None => break,
-            Some(status) if status.crashes > ready.crashes => assert!(Instant::now() < deadline, "the engine kept failing: {status:?}"),
-            Some(status) => panic!("the refused restart started an engine: {status:?}"),
-        }
-    }
     let paused = loop {
-        running(&supervisor);
-        if let Ok(paused) = supervisor.pause() {
-            break paused;
+        let mark = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
+        assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+        let answer = supervisor.pause();
+        let after = since(mark);
+        if let Ok(paused) = answer {
+            let left = after.iter().position(|status| status.engine != ready.engine).unwrap_or(after.len());
+            if after.get(left).is_some_and(|status| status.retiring == ready.engine) && after.get(left + 1).is_some_and(|status| status.phase == Phase::Paused)
+            {
+                break paused;
+            }
+            let replaced = after
+                .iter()
+                .position(|status| status.spawns > ready.spawns || status.phase == Phase::Paused)
+                .unwrap_or(after.len());
+            let crashed = after.iter().position(|status| status.crashes > ready.crashes);
+            assert!(
+                crashed.is_some_and(|crashed| crashed < replaced),
+                "the refused restart ended the running engine: {after:?}"
+            );
+            drop(paused);
         }
         assert!(Instant::now() < deadline, "no engine acknowledges the stop: {:?}", supervisor.status());
+        ready = running(&supervisor);
     };
     let spawns = supervisor.status().spawns;
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
