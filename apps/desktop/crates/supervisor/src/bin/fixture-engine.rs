@@ -134,9 +134,10 @@ fn cut(state: &Path) {
     drop(stdout);
     let mut lines = std::io::stdin().lock().lines().map_while(Result::ok);
     if let Some(reply) = lines.find(|line| line.starts_with('{')) {
-        let _ = std::fs::write(state.join("reply"), reply);
+        let _ = std::fs::write(state.join(format!("reply-{}", std::process::id())), reply);
     }
     close_stdout();
+    let _ = std::fs::write(state.join(format!("closed-{}", std::process::id())), "");
     lines.for_each(drop);
 }
 
@@ -178,10 +179,7 @@ fn main() {
             pong_forever();
         }
         "silent" => serve(&state, false),
-        "cut" => {
-            cut(&state);
-            std::thread::sleep(Duration::from_secs(60));
-        }
+        "cut" => cut(&state),
         #[cfg(unix)]
         "wanderer" => {
             wander();

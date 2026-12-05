@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const WITHIN: Duration = Duration::from_secs(30);
 
@@ -56,24 +56,31 @@ fn an_unfinished_request_at_the_end_of_the_engine_output_reaches_no_handler_and_
         log: None,
     };
     let timing = Timing {
-        ready_within: Duration::from_secs(5),
-        ping_every: Duration::from_millis(50),
-        hang_after: Duration::from_secs(1),
-        restart_delay: Duration::from_millis(50),
-        burst_limit: 5,
-        burst_window: Duration::from_secs(30),
-        stop_within: Duration::from_secs(1),
+        ready_within: Duration::from_secs(30),
+        ping_every: Duration::from_secs(1),
+        hang_after: Duration::from_secs(60),
+        ..Timing::PRODUCT
     };
     let supervisor = Supervisor::start(engine, timing, entry.clone(), Arc::new(|_| {})).expect("the supervisor starts");
-    let replaced = supervisor.wait_until(WITHIN, |status| status.spawns >= 2);
+    let first = supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Running && status.engine.is_some())
+        .and_then(|status| status.engine)
+        .unwrap_or_else(|| panic!("the engine is not ready: {:?}", supervisor.status()));
+    let closed = state.0.join(format!("closed-{first}"));
+    let deadline = Instant::now() + WITHIN;
+    while !closed.exists() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    std::thread::sleep(Duration::from_secs(2));
+    let current = supervisor.status();
     supervisor.shutdown();
-    let reply: Option<Value> = std::fs::read_to_string(state.0.join("reply"))
+    let reply: Option<Value> = std::fs::read_to_string(state.0.join(format!("reply-{first}")))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
-    assert!(
-        replaced.is_some(),
-        "the engine with the closed output was not replaced: {:?}",
-        supervisor.status()
+    assert_eq!(
+        (closed.exists(), current.spawns, current.engine),
+        (true, 1, Some(first)),
+        "the first engine did not stay current after it closed its output"
     );
     assert_eq!(
         (reply, writes(&entry)),
