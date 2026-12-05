@@ -32,7 +32,7 @@
     if (path !== location) go(path);
   };
 
-  const report = () => tick().then(() => shown(document.querySelector("main")?.dataset.location ?? ""));
+  const report = () => tick().then(() => shown(document.querySelector<HTMLElement>("[data-location]")?.dataset.location ?? ""));
 
   onMount(() => {
     void followLinks(listenForLinks, { open, committed: tick, applied: linksApplied, report });
