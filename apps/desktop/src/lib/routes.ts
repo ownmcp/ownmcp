@@ -78,10 +78,16 @@ export type InstalledTools = (integration: string, name: string) => boolean;
 
 export const noInstalledTools: InstalledTools = () => false;
 
+const readsBack = (location: string) => {
+  const url = URL.parse(location, "http://ownmcp.invalid");
+  return url !== null && `${url.pathname}${url.search}` === location;
+};
+
 export const linkPath = (link: string, installed: InstalledTools) => {
   const url = URL.parse(link);
-  if (url === null || url.protocol !== "ownmcp:" || url.host === "" || link !== `ownmcp://${url.host}${url.pathname}${url.search}`) return undefined;
-  const destination = destinationOf(`/${url.host}${url.pathname}${url.search}`);
+  const location = url === null ? "" : `/${url.host}${url.pathname}${url.search}`;
+  if (url === null || url.protocol !== "ownmcp:" || url.host === "" || link !== `ownmcp:/${location}` || !readsBack(location)) return undefined;
+  const destination = destinationOf(location);
   if (destination.view === "section" || (destination.view !== "tool" && url.search !== "")) return undefined;
   if (destination.view === "tool" && !installed(destination.integration, destination.name)) return undefined;
   return pathOf(destination);

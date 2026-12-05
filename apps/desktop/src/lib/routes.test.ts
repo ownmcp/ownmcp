@@ -44,6 +44,8 @@ describe("an ownmcp link", () => {
     const installed = () => true;
     for (const link of [
       "ownmcp://integration/%GG/../github",
+      "ownmcp://integration/%GG\\..\\github",
+      "ownmcp://integration/%FF\\..\\github",
       "ownmcp://integration/x/./../github",
       "ownmcp://integration/github#%GG",
       "ownmcp://integration/git hub",
