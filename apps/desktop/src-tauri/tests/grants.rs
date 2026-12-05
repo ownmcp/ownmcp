@@ -73,10 +73,6 @@ fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>) {
     let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
     let home = base.join(format!("ownmcp-grants-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-    #[cfg(target_os = "linux")]
-    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
-        .create(home.join("data/dev.ownmcp.desktop"))
-        .unwrap_or_else(|error| panic!("the test cannot create the data directory: {error}"));
     let mut child = Command::new(SHELL)
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("data"))
