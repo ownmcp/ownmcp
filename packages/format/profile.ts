@@ -43,7 +43,7 @@ const keywordsOf: Record<JsonType, ReadonlySet<string>> = {
   null: new Set(),
 };
 const general = new Set(["type", "const", "enum"]);
-const referencePattern = /^#\/\$defs\/((?:[^~/]|~[01])+)$/;
+const referencePattern = /^#\/\$defs\/((?:[^~/%]|~[01])+)$/;
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const isPrimitive = (value: Json) => value === null || typeof value !== "object";
@@ -102,10 +102,11 @@ export const checkProfile = (declaration: string, role: Role, document: Json): R
     }
     if (root && own(schema, "$schema") !== undefined && own(schema, "$schema") !== dialect) refuse([...path, "$schema"], "$schema", `the dialect is ${dialect}`);
     const reference = own(schema, "$ref");
+    if (reference !== undefined && root) return void refuse([...path, "$ref"], "$ref", "the root declares its type instead of a reference");
     if (reference !== undefined) {
       const token = typeof reference === "string" ? referencePattern.exec(reference)?.[1] : undefined;
       const target = token === undefined ? undefined : unescape(token);
-      if (target === undefined) refuse([...path, "$ref"], "$ref", "a reference names one definition of this document as #/$defs/<name>");
+      if (target === undefined) refuse([...path, "$ref"], "$ref", "a reference names one definition of this document as #/$defs/<name> without percent-encoding");
       else if (!Object.hasOwn(definitions, target)) refuse([...path, "$ref"], "$ref", `the definition ${target} does not exist`);
       else edges.set(owner, [...(edges.get(owner) ?? []), { target, path: [...path, "$ref"] }]);
       for (const name of Object.keys(schema)) {

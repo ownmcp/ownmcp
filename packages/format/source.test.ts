@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
-import { checkSource } from "./source.ts";
+import { checkSource, maximumIssues } from "./source.ts";
 
 const encode = (text: string) => new TextEncoder().encode(text);
 const issuesOf = (bytes: Uint8Array) => Result.match(checkSource(bytes), { onSuccess: () => [], onFailure: (issues) => issues.map(({ kind, place }) => ({ kind, ...place })) });
@@ -63,5 +63,11 @@ describe("checkSource", () => {
 
   test("refuses nesting beyond the depth limit", () => {
     expect(issuesOf(encode("[".repeat(300) + "]".repeat(300))).map(({ kind }) => kind)).toEqual(["depth"]);
+  });
+
+  test("stops at the issue limit on a source full of noncharacters", () => {
+    const issues = issuesOf(encode(JSON.stringify(Array(10_000).fill("\ufdd0"))));
+    expect(issues.length).toBe(maximumIssues);
+    expect(issues.at(-1)?.pointer).toBe(`/${maximumIssues - 1}`);
   });
 });

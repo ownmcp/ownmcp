@@ -18,6 +18,7 @@ export interface SourceIssue {
 }
 
 export const maximumDepth = 256;
+export const maximumIssues = 64;
 
 const isNoncharacter = (code: number) => (code >= 0xfdd0 && code <= 0xfdef) || (code & 0xfffe) === 0xfffe;
 
@@ -43,6 +44,8 @@ class Stop {
   constructor(readonly issue: SourceIssue) {}
 }
 
+class Saturated {}
+
 export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [SourceIssue, ...SourceIssue[]]> => {
   const invalid = invalidUtf8At(bytes);
   const text = invalid === undefined ? new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) : "";
@@ -64,7 +67,10 @@ export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [So
   const issues: SourceIssue[] = [];
   let index = 0;
   const stop = (kind: SourceIssueKind, at: number, path: ReadonlyArray<string | number>) => new Stop({ kind, place: placeAt(at, path) });
-  const note = (kind: SourceIssueKind, at: number, path: ReadonlyArray<string | number>) => void issues.push({ kind, place: placeAt(at, path) });
+  const note = (kind: SourceIssueKind, at: number, path: ReadonlyArray<string | number>) => {
+    issues.push({ kind, place: placeAt(at, path) });
+    if (issues.length >= maximumIssues) throw new Saturated();
+  };
   const skipSpace = () => {
     while (index < text.length && (text[index] === " " || text[index] === "\t" || text[index] === "\n" || text[index] === "\r")) index++;
   };
@@ -197,6 +203,8 @@ export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [So
     return first === undefined ? Result.succeed(value) : Result.fail([first, ...rest]);
   } catch (error) {
     if (error instanceof Stop) return Result.fail([error.issue]);
+    const [first, ...rest] = issues;
+    if (error instanceof Saturated && first !== undefined) return Result.fail([first, ...rest]);
     throw error;
   }
 };
