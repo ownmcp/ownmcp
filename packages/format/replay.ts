@@ -122,7 +122,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         };
         const built = buildRequest(declaration, operation.origin, valueOf);
         if (missingCookies.length > 0) return yield* refused("UpstreamChanged");
-        if (Result.isFailure(built)) return yield* refused(built.failure._tag === "OriginLeft" ? "OriginDenied" : "InputInvalid");
+        if (Result.isFailure(built)) return yield* refused(built.failure._tag === "RouteRefused" && built.failure.reason === "foreignOrigin" ? "OriginDenied" : "InputInvalid");
         const reply = yield* send(built.success);
         if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
         const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);

@@ -28,6 +28,23 @@ const compiled = (edit: (document: Node) => void) => {
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
 };
 const observed = (verdict: CaseVerdict) => ({ attempts: verdict.attempts, outcome: verdict.outcome });
+const segmentedAt = (path: string) =>
+  compiled((document) => {
+    at(document, "operations").segmentRead = {
+      ...structuredClone(at(document, "operations", "session")),
+      path,
+      input: { type: "object", properties: { segment: { type: "string" } }, required: ["segment"] },
+      request: { slots: { segment: { from: "input", field: "segment" } } },
+    };
+    at(document, "tools").segment = { description: "Reads a segment.", task: { kind: "single", operation: "segmentRead" } };
+  });
+const segmentCase = (value: string, url: string): ReplayCase => ({
+  id: "segment",
+  tool: "segment",
+  input: { segment: value },
+  expect: { result: { id: "me" } },
+  exchanges: [{ request: { method: "GET", url }, reply: { status: 200, json: { id: "me" } } }],
+});
 
 let fetches = 0;
 const realFetch = globalThis.fetch;
@@ -191,26 +208,30 @@ describe("runCase", () => {
     expect(summary(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { extra: 1 }))))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
   });
 
-  test("refuses a resolved path that leaves the declared origin with OriginDenied before any claim", async () => {
-    const segmented = compiled((document) => {
-      at(document, "operations").segmentRead = {
-        ...structuredClone(at(document, "operations", "session")),
-        path: "/{segment}/example.org",
-        input: { type: "object", properties: { segment: { type: "string" } }, required: ["segment"] },
-        request: { slots: { segment: { from: "input", field: "segment" } } },
-      };
-      at(document, "tools").segment = { description: "Reads a segment.", task: { kind: "single", operation: "segmentRead" } };
-    });
-    const segment = (value: string, url: string): ReplayCase => ({
-      id: "segment",
-      tool: "segment",
-      input: { segment: value },
-      expect: { result: { id: "me" } },
-      exchanges: [{ request: { method: "GET", url }, reply: { status: 200, json: { id: "me" } } }],
-    });
-    const left = await run(segment("", "http://example.org/"), segmented);
-    expect({ ...summary(left), outcome: left.outcome }).toEqual({ passed: false, attempts: 0, claims: 0, failures: ["outcome", "unusedExchange"], outcome: { _tag: "error", error: "OriginDenied" } });
-    expect(summary(await run(segment("a", "http://127.0.0.1:8787/a/example.org"), segmented))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  test("refuses an empty leading path segment with InputInvalid before any claim", async () => {
+    const segmented = segmentedAt("/{segment}/example.org");
+    const left = await run(segmentCase("", "http://example.org/"), segmented);
+    expect({ ...summary(left), outcome: left.outcome }).toEqual({ passed: false, attempts: 0, claims: 0, failures: ["outcome", "unusedExchange"], outcome: { _tag: "error", error: "InputInvalid" } });
+    expect(summary(await run(segmentCase("a", "http://127.0.0.1:8787/a/example.org"), segmented))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
+  test("keeps a slot value with slashes inside its first path segment on the declared origin", async () => {
+    const verdict = await run(segmentCase("/evil.example/x", "http://127.0.0.1:8787/%2Fevil.example%2Fx"), segmentedAt("/{segment}"));
+    expect(summary(verdict)).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
+  test("refuses a dot segment from a slot value with InputInvalid before any claim", async () => {
+    const verdict = await run(segmentCase("..", "http://127.0.0.1:8787/"), segmentedAt("/{segment}"));
+    expect({ ...observed(verdict), claims: verdict.claims }).toEqual({ attempts: 0, claims: 0, outcome: { _tag: "error", error: "InputInvalid" } });
+  });
+
+  test("returns OriginDenied before any claim when a compiled path still resolves off the origin", async () => {
+    const segmented = segmentedAt("/{segment}");
+    const operation = segmented.operations.get("segmentRead");
+    if (operation === undefined) throw new Error("the test recipe lacks segmentRead");
+    const offOrigin = { ...segmented, operations: new Map([...segmented.operations, ["segmentRead", { ...operation, declaration: { ...operation.declaration, path: "//{segment}" } }]]) };
+    const verdict = await run(segmentCase("evil.example", "http://evil.example/"), offOrigin);
+    expect({ ...observed(verdict), claims: verdict.claims }).toEqual({ attempts: 0, claims: 0, outcome: { _tag: "error", error: "OriginDenied" } });
   });
 
   test("returns InputInvalid for a malformed continuation and runs the following case", async () => {

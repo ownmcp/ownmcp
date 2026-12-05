@@ -1,6 +1,7 @@
 import { Result } from "effect";
 import type { RecordedBody, RecordedRequest } from "./cases.ts";
 import type { Operation } from "./document.ts";
+import { type RouteRefused, routeOf } from "./route.ts";
 import type { Json } from "./source.ts";
 
 export interface ConcreteRequest {
@@ -10,7 +11,7 @@ export interface ConcreteRequest {
   readonly body: RecordedBody | undefined;
 }
 
-export type BuildFailure = { readonly _tag: "MissingSlot"; readonly slot: string } | { readonly _tag: "OriginLeft"; readonly url: string };
+export type BuildFailure = { readonly _tag: "MissingSlot"; readonly slot: string } | RouteRefused;
 
 const whole = /^\{([^{}]*)\}$/u;
 const embedded = /\{([^{}]*)\}/gu;
@@ -22,12 +23,12 @@ class Missing {
 const textOf = (value: Json) => (typeof value === "string" ? value : JSON.stringify(value));
 
 export const buildRequest = (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined): Result.Result<ConcreteRequest, BuildFailure> => {
-  const fill = (template: string, encode: (text: string) => string = (text) => text) =>
-    template.replaceAll(embedded, (_, slot: string) => {
-      const value = valueOf(slot);
-      if (value === undefined) throw new Missing(slot);
-      return encode(textOf(value));
-    });
+  const required = (slot: string) => {
+    const value = valueOf(slot);
+    if (value === undefined) throw new Missing(slot);
+    return textOf(value);
+  };
+  const fill = (template: string) => template.replaceAll(embedded, (_, slot: string) => required(slot));
   const optional = (template: string): string | undefined => {
     const slot = whole.exec(template)?.[1];
     if (slot === undefined) return fill(template);
@@ -49,8 +50,9 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
     return value;
   };
   try {
-    const url = new URL(fill(operation.path, encodeURIComponent), origin);
-    if (url.origin !== new URL(origin).origin) return Result.fail({ _tag: "OriginLeft", url: url.href });
+    const route = routeOf(origin, operation.path, required);
+    if (Result.isFailure(route)) return Result.fail(route.failure);
+    const url = route.success;
     for (const { name, value } of operation.request?.query ?? []) {
       const filled = optional(value);
       if (filled !== undefined) url.searchParams.append(name, filled);
