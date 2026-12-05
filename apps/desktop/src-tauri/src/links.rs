@@ -297,16 +297,20 @@ mod tests {
         assert!(!links.receive([GITHUB.into()]));
     }
 
+    fn queued(bytes: usize) -> Links {
+        let links = Links::default();
+        let full = bytes / URI_BYTES;
+        for _ in 0..full {
+            links.receive([link(URI_BYTES)]);
+        }
+        links.receive([link(bytes - full * URI_BYTES)]);
+        links
+    }
+
     #[test]
     fn the_queue_keeps_its_largest_count_of_bytes_and_refuses_the_next_byte() {
-        let links = Links::default();
-        let full = QUEUED_BYTES / URI_BYTES - 1;
-        for _ in 0..full {
-            assert!(links.receive([link(URI_BYTES)]));
-        }
-        assert!(links.receive([link(QUEUED_BYTES - full * URI_BYTES - SCHEME.len())]));
-        assert!(links.receive([SCHEME.to_string()]));
-        assert!(!links.receive([SCHEME.to_string()]));
+        assert!(queued(QUEUED_BYTES - SCHEME.len()).receive([SCHEME.to_string()]));
+        assert!(!queued(QUEUED_BYTES - SCHEME.len() + 1).receive([SCHEME.to_string()]));
     }
 
     #[test]
