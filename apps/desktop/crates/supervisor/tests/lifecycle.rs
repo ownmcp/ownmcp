@@ -736,9 +736,18 @@ fn a_stop_whose_tree_still_retires_counts_once_and_admits_a_restart_only_after_t
 fn a_restart_for_a_running_or_paused_engine_is_refused() {
     let state = scratch("refused");
     let supervisor = supervise("normal", &state.0, &[]);
-    running(&supervisor);
-    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
     let deadline = Instant::now() + WITHIN;
+    loop {
+        let ready = running(&supervisor);
+        assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+        match supervisor.wait_until(Duration::from_millis(500), |status| {
+            status.spawns != ready.spawns || status.crashes > ready.crashes
+        }) {
+            None => break,
+            Some(status) if status.crashes > ready.crashes => assert!(Instant::now() < deadline, "the engine kept failing: {status:?}"),
+            Some(status) => panic!("the refused restart started an engine: {status:?}"),
+        }
+    }
     let paused = loop {
         running(&supervisor);
         if let Ok(paused) = supervisor.pause() {
@@ -748,7 +757,8 @@ fn a_restart_for_a_running_or_paused_engine_is_refused() {
     };
     let spawns = supervisor.status().spawns;
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-    assert_eq!(supervisor.status().spawns, spawns);
+    let held = supervisor.status();
+    assert_eq!((held.phase, held.engine, held.spawns), (Phase::Paused, None, spawns));
     drop(paused);
     running(&supervisor);
     assert!(matches!(supervisor.shutdown(), Retirement::Retired(Some(_))));
