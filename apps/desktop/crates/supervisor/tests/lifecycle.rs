@@ -2,6 +2,8 @@ use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, StopNotAcknowledged, Supervisor, Timing, Tree};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(unix)]
+use std::sync::Barrier;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -444,7 +446,10 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
     recorded(&state.0, "member");
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     let asking = supervisor.clone();
+    let asks = Arc::new(Barrier::new(2));
+    let ask = asks.clone();
     let second = std::thread::spawn(move || {
+        ask.wait();
         let asked = Instant::now();
         let answer = asking.pause().map(|paused| {
             let held = asking.status();
@@ -453,6 +458,7 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
         });
         (answer, asked.elapsed(), asking.status())
     });
+    asks.wait();
     std::thread::sleep(Duration::from_millis(300));
     assert_eq!((supervisor.status().spawns, second.is_finished()), (1, false));
     drop(keeper);
@@ -460,6 +466,26 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
     assert_eq!(answer, Ok((Phase::Paused, None, 1)), "after {waited:?}: {after:?}");
     assert_eq!(running(&supervisor).spawns, 2);
     supervisor.shutdown();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shutdown_asked_while_the_tree_retires_starts_no_engine_after_the_tree_ends() {
+    let state = scratch("keeper-quit");
+    let supervisor = supervise("keeper", &state.0, &[]);
+    running(&supervisor);
+    let keeper = Kept(recorded(&state.0, "keeper"));
+    let member = recorded(&state.0, "member");
+    assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
+    supervisor.shutdown();
+    drop(keeper);
+    assert!(gone_within(member, WITHIN), "the member {member} still runs");
+    assert!(
+        supervisor.wait_until(Duration::from_millis(1500), |status| status.spawns == 2).is_none(),
+        "an engine started after the shutdown: {:?}",
+        supervisor.status()
+    );
+    assert_eq!(supervisor.status().phase, Phase::Ended);
 }
 
 #[cfg(unix)]

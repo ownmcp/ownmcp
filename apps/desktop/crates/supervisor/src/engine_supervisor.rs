@@ -125,33 +125,14 @@ impl Drop for Paused {
 
 impl Supervisor {
     pub fn start(engine: Engine, timing: Timing, handler: Handler, listener: Listener) -> std::io::Result<Supervisor> {
-        let (tx, rx) = mpsc::channel();
-        let shared = Arc::new(Shared {
-            status: Mutex::new(Status {
-                phase: Phase::Starting,
-                engine: None,
-                endpoint: None,
-                retiring: None,
-                spawns: 0,
-                crashes: 0,
-                refused_restarts: 0,
-                failed_stops: 0,
-            }),
-            changed: Condvar::new(),
-            listener,
-        });
-        let worker = Worker {
-            engine,
+        let worker = Worker::new(engine, timing, handler, listener);
+        let supervisor = Supervisor {
+            tx: worker.tx.clone(),
+            shared: worker.shared.clone(),
             timing,
-            crashes: Crashes::new(timing.burst_window, timing.burst_limit),
-            handler,
-            tx: tx.clone(),
-            rx,
-            shared: shared.clone(),
-            generation: 0,
         };
         thread::Builder::new().name("engine-supervisor".into()).spawn(move || worker.run())?;
-        Ok(Supervisor { tx, shared, timing })
+        Ok(supervisor)
     }
 
     pub fn status(&self) -> Status {
@@ -302,6 +283,34 @@ struct Worker {
 }
 
 impl Worker {
+    fn new(engine: Engine, timing: Timing, handler: Handler, listener: Listener) -> Worker {
+        let (tx, rx) = mpsc::channel();
+        let shared = Arc::new(Shared {
+            status: Mutex::new(Status {
+                phase: Phase::Starting,
+                engine: None,
+                endpoint: None,
+                retiring: None,
+                spawns: 0,
+                crashes: 0,
+                refused_restarts: 0,
+                failed_stops: 0,
+            }),
+            changed: Condvar::new(),
+            listener,
+        });
+        Worker {
+            engine,
+            timing,
+            crashes: Crashes::new(timing.burst_window, timing.burst_limit),
+            handler,
+            tx,
+            rx,
+            shared,
+            generation: 0,
+        }
+    }
+
     fn command(&self) -> std::io::Result<Command> {
         let mut command = Command::new(&self.engine.program);
         command.args(&self.engine.args).envs(self.engine.envs.iter().map(|(key, value)| (key, value)));
@@ -466,9 +475,9 @@ impl Worker {
         };
         let mut deferred = Deferred::default();
         loop {
-            if tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok() {
+            let retired = tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok();
+            if retired {
                 self.shared.update(|status| status.retiring = None);
-                return Some(deferred);
             }
             loop {
                 match self.rx.try_recv() {
@@ -484,6 +493,9 @@ impl Worker {
                     Err(TryRecvError::Disconnected) => return None,
                 }
             }
+            if retired {
+                return Some(deferred);
+            }
         }
     }
 
@@ -497,7 +509,10 @@ impl Worker {
         delivered
     }
 
-    fn resume(&mut self, deferred: Deferred, stopped: bool, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
+    fn resume(&mut self, kept: Option<Tree>, stopped: bool, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
+        let Some(deferred) = self.cleanup(kept) else {
+            return Some(Parked::Quit);
+        };
         if let Some(reply) = deferred.pause
             && self.grant(reply)
         {
@@ -570,8 +585,7 @@ impl Worker {
             End::Requested => {
                 self.crashes.clear();
                 self.close(Phase::Restarting, failed, retiring, |status| status.crashes = 0);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, false, |_| None)
+                self.resume(kept, false, |_| None)
             }
             End::Pause(reply) if within_budget => {
                 self.close(Phase::Paused, false, None, |_| {});
@@ -580,16 +594,14 @@ impl Worker {
             End::Pause(reply) => {
                 self.close(Phase::Restarting, failed, retiring, |_| {});
                 drop(reply);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, false, |_| None)
+                self.resume(kept, false, |_| None)
             }
             End::Exited | End::Hung => {
                 let park = self.crashes.record(Instant::now());
                 let crashes = self.crashes.count();
                 let phase = if park { Phase::Stopped } else { Phase::Restarting };
                 self.close(phase, failed, retiring, |status| status.crashes = crashes);
-                let deferred = self.cleanup(kept)?;
-                self.resume(deferred, park, |worker| {
+                self.resume(kept, park, |worker| {
                     let hold = if park {
                         Hold::Stopped
                     } else {
@@ -635,6 +647,41 @@ impl Worker {
 mod tests {
     use super::{Msg, deliver};
     use std::sync::mpsc::{self, TryRecvError};
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pause_queued_while_the_last_cleanup_attempt_ends_the_tree_is_kept_for_the_resume() {
+        use super::{Engine, Status, Timing, Worker};
+        use crate::tree::Tree;
+        use ownmcp_control::Autostart;
+        use std::process::Command;
+        use std::sync::Arc;
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let engine = Engine {
+            program: "true".into(),
+            args: Vec::new(),
+            envs: Vec::new(),
+            log: None,
+        };
+        let worker = Worker::new(engine, Timing::PRODUCT, Arc::new(Off), Arc::new(|_: &Status| {}));
+        let tree = Tree::spawn(&mut Command::new("true")).expect("the tree starts");
+        let (reply, _acknowledged) = mpsc::channel();
+        worker.tx.send(Msg::Pause(reply)).expect("the queue takes the pause");
+        let deferred = worker.cleanup(Some(tree)).expect("the cleanup reads no shutdown");
+        assert!(deferred.pause.is_some());
+    }
 
     #[test]
     fn a_pause_handed_over_but_never_read_resumes_the_engine() {
