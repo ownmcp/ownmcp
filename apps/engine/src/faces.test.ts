@@ -7,6 +7,7 @@ import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
+import { connectSocket } from "./socket.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 import { currentUserSid } from "./windows/pipe.ts";
@@ -261,7 +262,9 @@ describe("the command line before it reaches the engine", () => {
 
   test.skipIf(process.platform === "win32")("prints an unsafe endpoint before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const directory = process.platform === "darwin" ? path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop") : path.dirname((await Effect.runPromise(endpointOn.linux)).path);
+    const endpoint = process.platform === "darwin" ? socketIn(path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop")) : await Effect.runPromise(endpointOn.linux);
+    if (endpoint.kind !== "socket" || (await Effect.runPromise(connectSocket(endpoint))) !== "absent") throw new Error(`An engine answers on ${endpoint.path}.`);
+    const directory = endpoint.directory;
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o000);
     const output = await cli(env, ["settings", "show", "--json"]).finally(() => fs.chmodSync(directory, 0o700));

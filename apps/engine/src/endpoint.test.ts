@@ -107,19 +107,23 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     children.push(daemon);
     const logged = daemon.stderr.pipeThrough(new TextDecoderStream()).getReader();
     let log = "";
-    for (const deadline = Date.now() + 10_000; !log.includes("listening on ") && Date.now() < deadline; ) log += (await logged.read()).value ?? "";
+    while (!log.includes("listening on ")) {
+      const read = await logged.read();
+      if (read.done) break;
+      log += read.value;
+    }
+    const socket = path.join(loginctl(), "dev.ownmcp.desktop", "engine.sock");
+    if (!log.includes(`listening on ${socket}`)) throw new Error(`The spawned daemon does not listen on ${socket}: ${log}`);
     const foreignBus = { DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" };
     const doctor = await run(["doctor"], {});
     const shim = await run(["stdio"], foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
     const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
-    const socket = path.join(loginctl(), "dev.ownmcp.desktop", "engine.sock");
     expect({
-      daemon: log.includes(`listening on ${socket}`),
       doctor: [doctor.exitCode, endpointLine(doctor.stdout), doctor.stdout.includes("engine: answering")],
       shim: [shim.exitCode, shim.stdout.includes(JSON.stringify({ structuredContent: { version } }).slice(1, -1))],
       group: group.exitCode,
       stored: fs.existsSync(path.join(data, "dev.ownmcp.desktop", "profiles.json")),
-    }).toEqual({ daemon: true, doctor: [0, `endpoint: ${socket}`, true], shim: [0, true], group: 0, stored: true });
+    }).toEqual({ doctor: [0, `endpoint: ${socket}`, true], shim: [0, true], group: 0, stored: true });
   });
 
   test("reports the login manager unavailable behind an unreachable system bus", async () => {
