@@ -1,5 +1,5 @@
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -83,6 +83,22 @@ describe("the changelog check", () => {
     expect(check({ number: 68, title: "fix(engine): Keep the lock", files: [source("apps/engine/src/main.ts"), edited] })).toHaveLength(1);
   });
 
+  test("refuses an added fragment that names another pull request", () => {
+    expect(check({ number: 80, title: "fix(engine): Keep the lock", files: [source("apps/engine/src/main.ts"), fragment("changelog.d/desktop/80.fix.md", "The engine keeps its lock.\n"), fragment("changelog.d/desktop/79.feat.md", "The tray names each account.\n")] })).toEqual([
+      "changelog.d/desktop/79.feat.md: name the fragment for this pull request, 80.",
+    ]);
+  });
+
+  test("keeps a fragment until the version bump of its package", () => {
+    const files: ChangedFile[] = [{ path: "changelog.d/desktop/79.fix.md", status: "D" }];
+    expect(check({ number: 81, title: "docs(changelog): Tidy up", files })).toEqual(["changelog.d/desktop/79.fix.md: keep the fragment until the version bump of desktop folds it."]);
+    expect(check({ number: 81, title: "chore(release): Release 0.2.0", files, bumped: new Set(["desktop"]) })).toEqual([]);
+  });
+
+  test("counts the root lockfile as a change of desktop", () => {
+    expect(check({ number: 82, title: "fix(engine): Pin a runtime dependency", files: [source("bun.lock")] })).toHaveLength(1);
+  });
+
   test("refuses two fragments of one pull request for one package", () => {
     expect(check({ number: 68, title: "fix(engine): Keep the lock", files: [source("apps/engine/src/main.ts"), fragment("changelog.d/desktop/68.fix.md", "The engine keeps its lock.\n"), fragment("changelog.d/desktop/68.feat.md", "The engine names its lock.\n")] })).toEqual([
       "This pull request adds 2 fragments to changelog.d/desktop. Keep one.",
@@ -103,7 +119,16 @@ describe("the changelog entries", () => {
     const credit = " ([#5](https://github.com/ownmcp/ownmcp/pull/5) by @stickerdaniel)";
     expect(entryErrors("CHANGELOG.md", `### Fixed\n\n- ${sentence(90)}${credit}\n`)).toEqual([]);
     expect(entryErrors("CHANGELOG.md", `### Fixed\n\n- ${sentence(91)}${credit}\n`)).toHaveLength(1);
-    expect(entryErrors("CHANGELOG.md", `### Fixed\n\n- ${sentence(60)}\n  ${sentence(31)}\n`)).toHaveLength(1);
+  });
+
+  test.each([
+    ["a plus marker", `+ ${sentence(20)}\n`, "start the entry"],
+    ["a tab after the marker", `-\t${sentence(20)}\n`, "start the entry"],
+    ["an indented marker", `  - ${sentence(20)}\n`, "start the entry"],
+    ["an indented continuation", `- ${sentence(60)}\n  ${sentence(31)}\n`, "on one line"],
+    ["a lazy continuation", `- ${sentence(60)}\n${sentence(31)}\n`, "on one line"],
+  ])("refuse %s", (_, text, message) => {
+    expect(entryErrors("CHANGELOG.md", `### Fixed\n\n${text}`).join("\n")).toContain(message);
   });
 
   test("of the repository each fit on one line", () => {
@@ -159,6 +184,7 @@ describe("the fold", () => {
     ["the same version", { version: "0.1.0" }, "already holds"],
     ["no fragment", { version: "0.2.0", fragments: [] }, "holds no fragment"],
     ["an unknown author", { version: "0.2.0", authors: new Map() }, "No author"],
+    ["two fragments of one pull request", { version: "0.2.0", fragments: [...fragments, { number: 70, type: "fix" as const, text: "The tray names each account.\n" }] }, "more than one fragment"],
   ])("refuses %s", (_, change, message) => {
     expect(() => fold({ name: "desktop", changelog: first, fragments, date: "2026-12-20", authors, ...change })).toThrow(message);
   });
@@ -187,6 +213,10 @@ describe("the fold", () => {
     expect(releaseNotes("CHANGELOG.md", fixes, "0.1.0")).toStartWith("### Fixed\n\n- The engine keeps its lock.");
   });
 
+  test("refuses notes with an entry outside a group", () => {
+    expect(() => releaseNotes("CHANGELOG.md", `${header}\n## [0.2.0] - 2026-12-20\n\n- Unrelated change.\n`, "0.2.0")).toThrow("under a ### heading");
+  });
+
   test("refuses notes for a version without a section", () => {
     expect(() => releaseNotes("CHANGELOG.md", first, "0.2.0")).toThrow("holds no section");
   });
@@ -203,13 +233,14 @@ const write = (directory: string, file: string, text: string) => {
   writeFileSync(path.join(directory, file), text);
 };
 
-const runCheck = async (name: string, title: string, change: (directory: string) => void, executable?: string) => {
+const runCheck = async (name: string, title: string, change: (directory: string) => void, { executable, base: setup }: { readonly executable?: string; readonly base?: (directory: string) => void } = {}) => {
   const directory = path.join(scratch, name);
   mkdirSync(directory);
   git(directory, "init", "-q", "-b", "main");
   write(directory, "apps/desktop/src-tauri/tauri.conf.json", '{"version":"0.1.0"}\n');
   write(directory, "apps/desktop/CHANGELOG.md", header);
   write(directory, "apps/engine/src/main.ts", "export {};\n");
+  setup?.(directory);
   git(directory, "add", ".");
   git(directory, "commit", "-q", "-m", "base");
   const base = git(directory, "rev-parse", "HEAD");
@@ -241,19 +272,37 @@ describe("the check command", () => {
     const result = await runCheck("mode", "fix(engine): Keep the lock", (directory) => {
       write(directory, "apps/engine/src/main.ts", "export const lock = 1;\n");
       write(directory, "changelog.d/desktop/80.fix.md", "The engine keeps its lock.\n");
-    }, "changelog.d/desktop/80.fix.md");
+    }, { executable: "changelog.d/desktop/80.fix.md" });
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain("make the fragment a regular file");
   });
 
+  const pending = (directory: string) => write(directory, "changelog.d/desktop/79.fix.md", "The engine keeps its lock.\n");
+  const folded = `${header}\n## [0.1.0] - 2026-12-05\n\n### Fixed\n\n- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n\n[0.1.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.1.0\n`;
+
+  test("passes the first release that folds every fragment", async () => {
+    const result = await runCheck("first-release", "chore(release): Release 0.1.0", (directory) => {
+      rmSync(path.join(directory, "changelog.d"), { recursive: true });
+      write(directory, "apps/desktop/CHANGELOG.md", folded);
+    }, { base: pending });
+    expect(result).toEqual({ exitCode: 0, output: "changelog ok: no fragment needed\n" });
+  });
+
   test("fails a version bump that leaves fragments unfolded", async () => {
-    const result = await runCheck("bump", "chore(release): Release 0.2.0", (directory) => {
-      write(directory, "changelog.d/desktop/79.fix.md", "The engine keeps its lock.\n");
-      write(directory, "apps/desktop/src-tauri/tauri.conf.json", '{"version":"0.2.0"}\n');
-    });
+    const result = await runCheck("bump", "chore(release): Release 0.2.0", (directory) => write(directory, "apps/desktop/src-tauri/tauri.conf.json", '{"version":"0.2.0"}\n'), { base: pending });
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain("leaves 79.fix.md in changelog.d/desktop");
     expect(result.output).toContain("holds no section ## [0.2.0]");
+  });
+
+  test("fails a version bump that drops a fragment for another entry", async () => {
+    const result = await runCheck("dropped", "chore(release): Release 0.2.0", (directory) => {
+      rmSync(path.join(directory, "changelog.d"), { recursive: true });
+      write(directory, "apps/desktop/src-tauri/tauri.conf.json", '{"version":"0.2.0"}\n');
+      write(directory, "apps/desktop/CHANGELOG.md", `${header}\n## [0.2.0] - 2026-12-05\n\n### Fixed\n\n- Unrelated change. ([#80](https://github.com/ownmcp/ownmcp/pull/80) by @stickerdaniel)\n`);
+    }, { base: pending });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("lacks the entry of pull request 79 under Fixed");
   });
 
   test("fails a hand-written entry over 90 characters", async () => {

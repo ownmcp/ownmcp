@@ -1,1 +1,3 @@
 telemetry/schema.json text eol=lf
+changelog.d/** text eol=lf
+**/CHANGELOG.md text eol=lf

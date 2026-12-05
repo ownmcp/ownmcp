@@ -17,7 +17,7 @@ type Package = { readonly label: string; readonly paths: readonly string[]; read
 export const packages = {
   desktop: {
     label: "the OwnMCP desktop app and its engine",
-    paths: ["apps/desktop/", "apps/engine/", "packages/"],
+    paths: ["apps/desktop/", "apps/engine/", "packages/", "package.json", "bun.lock"],
     changelog: "apps/desktop/CHANGELOG.md",
     manifest: "apps/desktop/src-tauri/tauri.conf.json",
     tagPrefix: "v",
@@ -81,14 +81,25 @@ const fragmentPathError = (file: Exclude<ChangedFile, { status: "D" }>): string 
   return fragmentError(file.path, file.text);
 };
 
-export const check = ({ number, title, files }: { readonly number: number; readonly title: string; readonly files: readonly ChangedFile[] }): readonly string[] => {
+const fragmentPackage = (file: string): PackageName | undefined => {
+  const [root, name] = file.split("/");
+  return root === fragmentRoot && name !== undefined && isPackageName(name) ? name : undefined;
+};
+
+export const check = ({ number, title, files, bumped = new Set() }: { readonly number: number; readonly title: string; readonly files: readonly ChangedFile[]; readonly bumped?: ReadonlySet<PackageName> }): readonly string[] => {
   const errors: string[] = [];
   const surviving = files.filter((file): file is Exclude<ChangedFile, { status: "D" }> => file.status !== "D");
   for (const file of surviving) {
     if (file.path === fragmentRoot) errors.push(`${fragmentRoot} must stay a directory.`);
     if (!file.path.startsWith(`${fragmentRoot}/`)) continue;
     const error = fragmentPathError(file);
+    const added = parseFragmentName(path.posix.basename(file.path));
     if (error) errors.push(error);
+    else if (file.status === "A" && added?.number !== number) errors.push(`${file.path}: name the fragment for this pull request, ${number}.`);
+  }
+  for (const file of files) {
+    const name = fragmentPackage(file.path);
+    if (file.status === "D" && name !== undefined && !bumped.has(name)) errors.push(`${file.path}: keep the fragment until the version bump of ${name} folds it.`);
   }
   for (const name of packageNames) {
     const own = surviving.filter((file) => file.path.startsWith(`${fragmentRoot}/${name}/${number}.`));
@@ -105,23 +116,18 @@ export const check = ({ number, title, files }: { readonly number: number; reado
   return errors;
 };
 
-export const entrySentences = (changelog: string): readonly string[] => {
-  const bullets: string[] = [];
-  let open = false;
-  for (const row of changelog.split("\n")) {
-    if (/^[-*] /u.test(row)) {
-      bullets.push(row.slice(2).trim());
-      open = true;
-    } else if (open && /^\s+\S/u.test(row)) bullets[bullets.length - 1] += ` ${row.trim()}`;
-    else open = false;
-  }
-  return bullets.map((bullet) => bullet.replace(credit, ""));
-};
+const entry = /^- \S/u;
+const listMarker = /^\s*(?:[-*+]|\d+[.)])(?:\s|$)/u;
 
 export const entryErrors = (file: string, changelog: string): readonly string[] =>
-  entrySentences(changelog)
-    .filter((sentence) => [...sentence].length > maxChars)
-    .map((sentence) => `${file}: the entry "${sentence}" has ${[...sentence].length} characters, and the limit is ${maxChars}.`);
+  changelog.split("\n").flatMap((row, index, rows) => {
+    const at = `${file}:${index + 1}`;
+    if (listMarker.test(row) && !entry.test(row)) return [`${at}: start the entry with "- " at the start of the line.`];
+    if (entry.test(rows[index - 1] ?? "") && row.trim() !== "" && !/^(?:- |#|\[)/u.test(row)) return [`${at}: write the entry on one line.`];
+    if (!entry.test(row)) return [];
+    const length = [...row.slice(2).trim().replace(credit, "")].length;
+    return length > maxChars ? [`${at}: the entry has ${length} characters, and the limit is ${maxChars}.`] : [];
+  });
 
 const versionParts = (version: string) => version.split(".").map(Number);
 const isNewer = (candidate: string, previous: string) => {
@@ -135,6 +141,9 @@ export const fold = ({ name, changelog, fragments, version, date, authors }: { r
   if (!/^\d+\.\d+\.\d+$/u.test(version)) throw new ChangelogError(`${version} is not a version x.y.z.`);
   if (!/^\d{4}-\d{2}-\d{2}$/u.test(date)) throw new ChangelogError(`${date} is not a date YYYY-MM-DD.`);
   if (fragments.length === 0) throw new ChangelogError(`${fragmentRoot}/${name} holds no fragment, so ${version} has no entry.`);
+  const numbers = fragments.map(({ number }) => number);
+  const repeated = numbers.find((number, index) => numbers.indexOf(number) !== index);
+  if (repeated !== undefined) throw new ChangelogError(`${fragmentRoot}/${name} holds more than one fragment of pull request ${repeated}.`);
   if (changelog.includes(`## [${version}]`)) throw new ChangelogError(`${file} already holds ## [${version}].`);
   const latest = releaseHeading.exec(changelog);
   const previous = latest?.slice(1, 4).join(".");
@@ -165,7 +174,9 @@ export const fold = ({ name, changelog, fragments, version, date, authors }: { r
   return `${rows.join("\n").replace(/\n{3,}/gu, "\n\n")}\n`;
 };
 
-export const releaseNotes = (file: string, changelog: string, version: string): string => {
+type Group = { readonly heading: string; readonly rows: string[] };
+
+const sectionGroups = (file: string, changelog: string, version: string): readonly Group[] => {
   const rows = changelog.split("\n");
   const heading = `## [${version}]`;
   const starts = rows.flatMap((row, index) => (row.startsWith(heading) ? [index] : []));
@@ -179,11 +190,18 @@ export const releaseNotes = (file: string, changelog: string, version: string): 
   const body = rows.slice(start + 1, end < 0 ? rows.length : end);
   if (!body.some((row) => /^[-*]\s+\S/u.test(row))) throw new ChangelogError(`${file}: the section ${heading} lists no entry.`);
 
-  const groups: { heading: string; rows: string[] }[] = [];
+  const groups: Group[] = [];
   for (const row of body) {
+    const group = groups.at(-1);
     if (row.startsWith("### ")) groups.push({ heading: row, rows: [] });
-    else groups.at(-1)?.rows.push(row);
+    else if (group) group.rows.push(row);
+    else if (row.trim()) throw new ChangelogError(`${file}: put "${row}" of ${version} under a ### heading.`);
   }
+  return groups;
+};
+
+export const releaseNotes = (file: string, changelog: string, version: string): string => {
+  const groups = sectionGroups(file, changelog, version);
   const trim = (lines: readonly string[]) => lines.join("\n").trim();
   return `${groups
     .map(({ heading: title, rows: lines }) => {
@@ -227,17 +245,53 @@ const pendingFragments = (root: string, name: PackageName) => {
   return existsSync(directory) ? readdirSync(directory) : [];
 };
 
-export const bumpErrors = (root: string, base: string): readonly string[] =>
-  packageNames.flatMap((name) => {
-    const { manifest, changelog } = packages[name];
-    const before = manifestVersion(run("git", ["show", `${base}:${manifest}`], root));
-    const after = manifestVersion(readFileSync(path.join(root, manifest), "utf8"));
-    if (before === after || after === undefined) return [];
-    const pending = pendingFragments(root, name);
-    const errors = pending.length ? [`This bump of ${name} to ${after} leaves ${pending.join(", ")} in ${fragmentRoot}/${name}. Fold them with bun scripts/changelog.ts fold ${name} ${after}.`] : [];
-    const text = existsSync(path.join(root, changelog)) ? readFileSync(path.join(root, changelog), "utf8") : "";
-    return text.includes(`## [${after}] - `) ? errors : [...errors, `${changelog} holds no section ## [${after}]. Fold the fragments in this bump.`];
-  });
+export const foldErrors = ({ name, version, inventory, pending, changelog }: { readonly name: PackageName; readonly version: string; readonly inventory: readonly Fragment[]; readonly pending: readonly string[]; readonly changelog: string }): readonly string[] => {
+  const file = packages[name].changelog;
+  const errors = pending.length ? [`This bump of ${name} to ${version} leaves ${pending.join(", ")} in ${fragmentRoot}/${name}. Fold them with bun scripts/changelog.ts fold ${name} ${version}.`] : [];
+  let groups: readonly Group[];
+  try {
+    groups = sectionGroups(file, changelog, version);
+  } catch (error) {
+    if (!(error instanceof ChangelogError)) throw error;
+    return [...errors, error.message];
+  }
+  for (const { number, type, text } of inventory) {
+    const lead = `- ${text.trim()} ([#${number}](https://github.com/${repository}/pull/${number}) by @`;
+    const group = groups.find(({ heading }) => heading === `### ${headings[type]}`);
+    if (!group?.rows.some((row) => row.startsWith(lead) && credit.test(row))) errors.push(`${file}: the section ${version} lacks the entry of pull request ${number} under ${headings[type]}.`);
+  }
+  return errors;
+};
+
+const baseInventory = (root: string, base: string, name: PackageName): readonly Fragment[] =>
+  run("git", ["ls-tree", "--name-only", base, "--", `${fragmentRoot}/${name}/`], root)
+    .split("\n")
+    .filter(Boolean)
+    .flatMap((file) => {
+      const parsed = parseFragmentName(path.posix.basename(file));
+      return parsed ? [{ ...parsed, text: run("git", ["show", `${base}:${file}`], root) }] : [];
+    });
+
+const showAt = (root: string, revision: string, file: string) => {
+  try {
+    return run("git", ["show", `${revision}:${file}`], root);
+  } catch {
+    return "";
+  }
+};
+
+const bumps = (root: string, base: string): ReadonlyMap<PackageName, string> =>
+  new Map(
+    packageNames.flatMap((name) => {
+      const { manifest, changelog } = packages[name];
+      const after = manifestVersion(showAt(root, "HEAD", manifest) || "{}");
+      if (after === undefined) return [];
+      const section = `## [${after}] - `;
+      const bumped = manifestVersion(showAt(root, base, manifest) || "{}") !== after;
+      const folded = !showAt(root, base, changelog).includes(section) && showAt(root, "HEAD", changelog).includes(section);
+      return bumped || folded ? [[name, after] as const] : [];
+    }),
+  );
 
 const readEvent = () => {
   const file = process.env.GITHUB_EVENT_PATH;
@@ -253,10 +307,14 @@ const readEvent = () => {
 const checkCommand = (root: string) => {
   const { number, title, base } = readEvent();
   const files = changedFiles(root, base, "HEAD");
+  const bumped = bumps(root, base);
   const changelogs = packageNames.map((name) => packages[name].changelog).filter((file) => existsSync(path.join(root, file)));
+  const readChangelog = (file: string) => (existsSync(path.join(root, file)) ? readFileSync(path.join(root, file), "utf8") : "");
   const errors = [
-    ...check({ number, title, files }),
-    ...bumpErrors(root, base),
+    ...check({ number, title, files, bumped: new Set(bumped.keys()) }),
+    ...[...bumped].flatMap(([name, version]) =>
+      foldErrors({ name, version, inventory: baseInventory(root, base, name), pending: pendingFragments(root, name), changelog: readChangelog(packages[name].changelog) }),
+    ),
     ...changelogs.flatMap((file) => entryErrors(file, readFileSync(path.join(root, file), "utf8"))),
   ];
   for (const error of errors) console.error(`::error::${error}`);
