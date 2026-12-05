@@ -129,6 +129,7 @@ describe("the changelog entries", () => {
     ["a lazy continuation", `- ${sentence(60)}\n${sentence(31)}\n`, "on one line"],
     ["a lazy continuation in brackets", `- ${sentence(60)}\n[More detail] ${sentence(31)}\n`, "on one line"],
     ["a second paragraph", `- ${sentence(60)}\n\n  ${sentence(31)}\n`, "on one line"],
+    ["a link definition without a blank line before it", `- ${sentence(60)}\n[0.2.0]: https://github.com/ownmcp/ownmcp/releases/tag/v0.2.0\n`, "on one line"],
   ])("refuse %s", (_, text, message) => {
     expect(entryErrors("CHANGELOG.md", `### Fixed\n\n${text}`).join("\n")).toContain(message);
   });
@@ -301,6 +302,8 @@ describe("the check command", () => {
   test.each([
     ["the same group", `### Fixed\n\n${entry79}\n${entry79}\n`],
     ["another group", `### Added\n\n${entry79}\n\n### Fixed\n\n${entry79}\n`],
+    ["a second credit", `### Fixed\n\n${entry79} ([#78](https://github.com/ownmcp/ownmcp/pull/78) by @stickerdaniel)\n`],
+    ["a repeated credit", `### Fixed\n\n${entry79} ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)\n`],
     ["an entry of a pull request without a fragment", `### Fixed\n\n${entry79}\n- Another change. ([#78](https://github.com/ownmcp/ownmcp/pull/78) by @stickerdaniel)\n`],
   ])("fails a version bump that adds an entry in %s", async (name, groups) => {
     const result = await runCheck(`extra-${name.replaceAll(" ", "-")}`, "chore(release): Release 0.2.0", (directory) => {

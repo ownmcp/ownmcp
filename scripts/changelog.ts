@@ -124,7 +124,7 @@ export const entryErrors = (file: string, changelog: string): readonly string[] 
     const at = `${file}:${index + 1}`;
     if (listMarker.test(row) && !entry.test(row)) return [`${at}: start the entry with "- " at the start of the line.`];
     if (/^\s+\S/u.test(row)) return [`${at}: write the entry on one line.`];
-    if (entry.test(rows[index - 1] ?? "") && row.trim() !== "" && !/^(?:- |#{1,6} )/u.test(row) && !linkDefinition.test(row)) return [`${at}: write the entry on one line.`];
+    if (entry.test(rows[index - 1] ?? "") && row.trim() !== "" && !/^(?:- |#{1,6} )/u.test(row)) return [`${at}: write the entry on one line.`];
     if (!entry.test(row)) return [];
     const length = [...row.slice(2).trim().replace(credit, "")].length;
     return length > maxChars ? [`${at}: the entry has ${length} characters, and the limit is ${maxChars}.`] : [];
@@ -259,7 +259,10 @@ export const foldErrors = ({ name, version, inventory, pending, changelog }: { r
   const unmatched = new Set(inventory);
   for (const { heading, rows } of groups) {
     for (const row of rows.filter((line) => line.startsWith("- "))) {
-      const match = [...unmatched].find(({ number, type, text }) => heading === `### ${headings[type]}` && row.startsWith(`- ${text.trim()} ([#${number}](https://github.com/${repository}/pull/${number}) by @`) && credit.test(row));
+      const match = [...unmatched].find(({ number, type, text }) => {
+        const lead = `- ${text.trim()} ([#${number}](https://github.com/${repository}/pull/${number}) by @`;
+        return heading === `### ${headings[type]}` && row.startsWith(lead) && /^[A-Za-z0-9-]+(?:\[bot\])?\)$/u.test(row.slice(lead.length));
+      });
       if (match) unmatched.delete(match);
       else errors.push(`${file}: the entry "${row}" of ${version} matches no fragment that this bump folds.`);
     }
