@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { client, field, type Get, GitHubError, pages, readEvent } from "./github.ts";
 
 export const repository = "ownmcp/ownmcp";
 export const fragmentRoot = "changelog.d";
@@ -28,9 +29,9 @@ export type PackageName = keyof typeof packages;
 const packageNames = Object.keys(packages) as readonly PackageName[];
 const isPackageName = (name: string): name is PackageName => Object.hasOwn(packages, name);
 
-export type ChangedFile =
-  | { readonly path: string; readonly status: "D" }
-  | { readonly path: string; readonly status: "A" | "M" | "T"; readonly mode: string; readonly text: string };
+export type Change = { readonly path: string; readonly status: "A" | "M" | "D" };
+export type Blob = { readonly mode: string; readonly text: string };
+export type Snapshot = ReadonlyMap<string, Blob>;
 
 export type Fragment = { readonly number: number; readonly type: FragmentType; readonly text: string };
 
@@ -58,7 +59,7 @@ export const requiredType = (title: string): FragmentType | undefined => {
   return fragmentTypes.find((candidate) => candidate === type && candidate !== "breaking");
 };
 
-export const changedPackages = (files: readonly ChangedFile[]): readonly PackageName[] =>
+export const changedPackages = (files: readonly Change[]): readonly PackageName[] =>
   packageNames.filter((name) => files.some((file) => packages[name].paths.some((prefix) => file.path.startsWith(prefix))));
 
 export const fragmentError = (file: string, text: string): string | undefined => {
@@ -71,14 +72,14 @@ export const fragmentError = (file: string, text: string): string | undefined =>
   return undefined;
 };
 
-const fragmentPathError = (file: Exclude<ChangedFile, { status: "D" }>): string | undefined => {
-  const [, directory, name, extra] = file.path.split("/");
+const fragmentPathError = (file: string, blob: Blob | undefined): string | undefined => {
+  const [, directory, name, extra] = file.split("/");
   const form = `${fragmentRoot}/<package>/<PR number>.<${fragmentTypes.join("|")}>.md with a package of ${packageNames.join(", ")}`;
   if (directory === undefined || name === undefined || extra !== undefined || !isPackageName(directory) || !parseFragmentName(name)) {
-    return `${file.path}: name the fragment ${form}.`;
+    return `${file}: name the fragment ${form}.`;
   }
-  if (file.mode !== "100644") return `${file.path}: make the fragment a regular file.`;
-  return fragmentError(file.path, file.text);
+  if (blob?.mode !== "100644") return `${file}: make the fragment a regular file.`;
+  return fragmentError(file, blob.text);
 };
 
 const fragmentPackage = (file: string): PackageName | undefined => {
@@ -86,13 +87,13 @@ const fragmentPackage = (file: string): PackageName | undefined => {
   return root === fragmentRoot && name !== undefined && isPackageName(name) ? name : undefined;
 };
 
-export const check = ({ number, title, files, bumped = new Set() }: { readonly number: number; readonly title: string; readonly files: readonly ChangedFile[]; readonly bumped?: ReadonlySet<PackageName> }): readonly string[] => {
+export const check = ({ number, title, files, head, bumped = new Set() }: { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly head: Snapshot; readonly bumped?: ReadonlySet<PackageName> }): readonly string[] => {
   const errors: string[] = [];
-  const surviving = files.filter((file): file is Exclude<ChangedFile, { status: "D" }> => file.status !== "D");
+  const surviving = files.filter((file) => file.status !== "D");
   for (const file of surviving) {
     if (file.path === fragmentRoot) errors.push(`${fragmentRoot} must stay a directory.`);
     if (!file.path.startsWith(`${fragmentRoot}/`)) continue;
-    const error = fragmentPathError(file);
+    const error = fragmentPathError(file.path, head.get(file.path));
     const added = parseFragmentName(path.posix.basename(file.path));
     if (error) errors.push(error);
     else if (file.status === "A" && added?.number !== number) errors.push(`${file.path}: name the fragment for this pull request, ${number}.`);
@@ -215,35 +216,13 @@ export const releaseNotes = (file: string, changelog: string, version: string): 
 
 const run = (command: string, args: readonly string[], cwd: string) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 26 });
 
-export const changedFiles = (cwd: string, base: string, head: string): readonly ChangedFile[] => {
-  const fields = run("git", ["diff", "--name-status", "-z", "--no-renames", base, head], cwd).split("\0").filter(Boolean);
-  const files: ChangedFile[] = [];
-  for (let index = 0; index + 1 < fields.length; index += 2) {
-    const status = fields[index]?.[0];
-    const file = fields[index + 1] ?? "";
-    if (status === "D") {
-      files.push({ path: file, status });
-      continue;
-    }
-    if (status !== "A" && status !== "M" && status !== "T") throw new ChangelogError(`git reports the status ${status} for ${file}.`);
-    if (!file.startsWith(`${fragmentRoot}/`)) {
-      files.push({ path: file, status, mode: "", text: "" });
-      continue;
-    }
-    const mode = run("git", ["ls-tree", head, "--", file], cwd).split(" ")[0] ?? "";
-    files.push({ path: file, status, mode, text: mode === "100644" ? run("git", ["show", `${head}:${file}`], cwd) : "" });
+const manifestVersion = (text: string | undefined): string | undefined => {
+  try {
+    const value: unknown = JSON.parse(text ?? "");
+    return typeof value === "object" && value !== null && "version" in value && typeof value.version === "string" ? value.version : undefined;
+  } catch {
+    return undefined;
   }
-  return files;
-};
-
-const manifestVersion = (text: string): string | undefined => {
-  const value: unknown = JSON.parse(text);
-  return typeof value === "object" && value !== null && "version" in value && typeof value.version === "string" ? value.version : undefined;
-};
-
-const pendingFragments = (root: string, name: PackageName) => {
-  const directory = path.join(root, fragmentRoot, name);
-  return existsSync(directory) ? readdirSync(directory) : [];
 };
 
 export const foldErrors = ({ name, version, inventory, pending, changelog }: { readonly name: PackageName; readonly version: string; readonly inventory: readonly Fragment[]; readonly pending: readonly string[]; readonly changelog: string }): readonly string[] => {
@@ -271,65 +250,127 @@ export const foldErrors = ({ name, version, inventory, pending, changelog }: { r
   return errors;
 };
 
-const baseInventory = (root: string, base: string, name: PackageName): readonly Fragment[] =>
-  run("git", ["ls-tree", "--name-only", base, "--", `${fragmentRoot}/${name}/`], root)
-    .split("\n")
-    .filter(Boolean)
-    .flatMap((file) => {
-      const parsed = parseFragmentName(path.posix.basename(file));
-      return parsed ? [{ ...parsed, text: run("git", ["show", `${base}:${file}`], root) }] : [];
-    });
+export const isRelevant = (file: string): boolean =>
+  file === fragmentRoot || file.startsWith(`${fragmentRoot}/`) || packageNames.some((name) => packages[name].manifest === file || packages[name].changelog === file);
 
-const showAt = (root: string, revision: string, file: string) => {
-  try {
-    return run("git", ["show", `${revision}:${file}`], root);
-  } catch {
-    return "";
+const fragmentFiles = (snapshot: Snapshot, name: PackageName): readonly string[] => [...snapshot.keys()].filter((file) => file.startsWith(`${fragmentRoot}/${name}/`));
+
+const inventoryOf = (snapshot: Snapshot, name: PackageName): readonly Fragment[] =>
+  fragmentFiles(snapshot, name).flatMap((file) => {
+    const parsed = parseFragmentName(path.posix.basename(file));
+    const blob = snapshot.get(file);
+    return parsed && blob ? [{ ...parsed, text: blob.text }] : [];
+  });
+
+export const merged = (base: Snapshot, head: Snapshot, files: readonly Change[]): Snapshot => {
+  const result = new Map(base);
+  for (const { path: file, status } of files) {
+    if (!isRelevant(file)) continue;
+    const blob = head.get(file);
+    if (status === "D") result.delete(file);
+    else if (blob) result.set(file, blob);
   }
+  return result;
 };
 
-const bumps = (root: string, base: string): ReadonlyMap<PackageName, string> =>
+const bumps = (base: Snapshot, after: Snapshot): ReadonlyMap<PackageName, string> =>
   new Map(
     packageNames.flatMap((name) => {
       const { manifest, changelog } = packages[name];
-      const after = manifestVersion(showAt(root, "HEAD", manifest) || "{}");
-      if (after === undefined) return [];
-      const section = `## [${after}] - `;
-      const bumped = manifestVersion(showAt(root, base, manifest) || "{}") !== after;
-      const folded = !showAt(root, base, changelog).includes(section) && showAt(root, "HEAD", changelog).includes(section);
-      return bumped || folded ? [[name, after] as const] : [];
+      const version = manifestVersion(after.get(manifest)?.text);
+      if (version === undefined) return [];
+      const section = `## [${version}] - `;
+      const bumped = manifestVersion(base.get(manifest)?.text) !== version;
+      const folded = !(base.get(changelog)?.text ?? "").includes(section) && (after.get(changelog)?.text ?? "").includes(section);
+      return bumped || folded ? [[name, version] as const] : [];
     }),
   );
 
-const readEvent = () => {
-  const file = process.env.GITHUB_EVENT_PATH;
-  if (!file) throw new ChangelogError("GITHUB_EVENT_PATH names no pull request event.");
-  const event: unknown = JSON.parse(readFileSync(file, "utf8"));
-  const pull = typeof event === "object" && event !== null && "pull_request" in event ? event.pull_request : undefined;
-  if (typeof pull !== "object" || pull === null || !("number" in pull) || !("title" in pull)) throw new ChangelogError("The event holds no pull request.");
-  if (typeof pull.number !== "number" || typeof pull.title !== "string") throw new ChangelogError("The event holds no pull request number and title.");
-  return { number: pull.number, title: pull.title };
+export type Pull = { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly base: Snapshot; readonly head: Snapshot };
+
+export const evaluate = ({ number, title, files, base, head }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
+  const after = merged(base, head, files);
+  const bumped = bumps(base, after);
+  const errors = [
+    ...check({ number, title, files, head: after, bumped: new Set(bumped.keys()) }),
+    ...[...bumped].flatMap(([name, version]) =>
+      foldErrors({ name, version, inventory: inventoryOf(base, name), pending: fragmentFiles(after, name).map((file) => path.posix.basename(file)), changelog: after.get(packages[name].changelog)?.text ?? "" }),
+    ),
+    ...packageNames.flatMap((name) => {
+      const file = packages[name].changelog;
+      const blob = after.get(file);
+      return blob ? entryErrors(file, blob.text) : [];
+    }),
+  ];
+  const type = requiredType(title);
+  return { errors, needed: type ? changedPackages(files).map((name) => `${fragmentRoot}/${name}/${number}.${type}.md`) : [] };
 };
 
-const checkCommand = (root: string) => {
-  const { number, title } = readEvent();
-  const base = "HEAD^1";
-  const files = changedFiles(root, base, "HEAD");
-  const bumped = bumps(root, base);
-  const changelogs = packageNames.map((name) => packages[name].changelog).filter((file) => existsSync(path.join(root, file)));
-  const readChangelog = (file: string) => (existsSync(path.join(root, file)) ? readFileSync(path.join(root, file), "utf8") : "");
-  const errors = [
-    ...check({ number, title, files, bumped: new Set(bumped.keys()) }),
-    ...[...bumped].flatMap(([name, version]) =>
-      foldErrors({ name, version, inventory: baseInventory(root, base, name), pending: pendingFragments(root, name), changelog: readChangelog(packages[name].changelog) }),
-    ),
-    ...changelogs.flatMap((file) => entryErrors(file, readFileSync(path.join(root, file), "utf8"))),
-  ];
+const statuses: Readonly<Record<string, Change["status"] | "renamed" | "skip">> = { added: "A", copied: "A", modified: "M", changed: "M", removed: "D", renamed: "renamed", unchanged: "skip" };
+
+export const changesOf = (entries: readonly unknown[]): readonly Change[] =>
+  entries.flatMap((entry): Change[] => {
+    const file = field(entry, "filename");
+    const status = statuses[String(field(entry, "status"))];
+    const previous = field(entry, "previous_filename");
+    if (typeof file !== "string" || status === undefined) throw new ChangelogError("GitHub returned a changed file without a name or a known status.");
+    if (status === "skip") return [];
+    if (status !== "renamed") return [{ path: file, status }];
+    if (typeof previous !== "string") throw new ChangelogError(`GitHub returned the rename of ${file} without its previous name.`);
+    return [
+      { path: previous, status: "D" },
+      { path: file, status: "A" },
+    ];
+  });
+
+const snapshotOf = async (get: Get, repo: string, sha: string): Promise<Snapshot> => {
+  const { body } = await get(`repos/${repo}/git/trees/${sha}?recursive=1`);
+  const tree = field(body, "tree");
+  if (field(body, "truncated") !== false || !Array.isArray(tree)) throw new ChangelogError(`GitHub returned no complete tree for ${sha}.`);
+  const entries = tree.flatMap((item) => {
+    const file = field(item, "path");
+    const mode = field(item, "mode");
+    const blob = field(item, "sha");
+    return typeof file === "string" && typeof mode === "string" && typeof blob === "string" && field(item, "type") !== "tree" && isRelevant(file) ? [{ file, mode, blob }] : [];
+  });
+  const blobs = await Promise.all(
+    entries.map(async ({ file, mode, blob }): Promise<readonly [string, Blob]> => {
+      if (mode !== "100644" && mode !== "100755") return [file, { mode, text: "" }];
+      const content = field((await get(`repos/${repo}/git/blobs/${blob}`)).body, "content");
+      if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
+      return [file, { mode, text: Buffer.from(content, "base64").toString("utf8") }];
+    }),
+  );
+  return new Map(blobs);
+};
+
+export const loadPull = async ({ get, repo, number, baseSha }: { readonly get: Get; readonly repo: string; readonly number: number; readonly baseSha: string }): Promise<Pull> => {
+  const pull = (await get(`repos/${repo}/pulls/${number}`)).body;
+  const title = field(pull, "title");
+  const headSha = field(field(pull, "head"), "sha");
+  const count = field(pull, "changed_files");
+  if (typeof title !== "string" || typeof headSha !== "string" || typeof count !== "number") throw new ChangelogError(`GitHub returned no title, head and file count for pull request ${number}.`);
+  const entries = await pages(get, `repos/${repo}/pulls/${number}/files?per_page=100`);
+  if (entries.length !== count) throw new ChangelogError(`GitHub listed ${entries.length} of the ${count} changed files. Split the pull request or rerun the check.`);
+  const [base, head] = await Promise.all([snapshotOf(get, repo, baseSha), snapshotOf(get, repo, headSha)]);
+  return { number, title, files: changesOf(entries), base, head };
+};
+
+const checkCommand = async () => {
+  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_SHA: baseSha, GITHUB_API_URL: root = "https://api.github.com" } = process.env;
+  if (!token || !repo || !baseSha) throw new ChangelogError("Set GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA, as a pull_request_target run does.");
+  const number = field(field(readEvent(), "pull_request"), "number");
+  if (typeof number !== "number") throw new ChangelogError("The event holds no pull request number.");
+  const pull = await loadPull({ get: client(token, root).get, repo, number, baseSha });
+  const { errors, needed } = evaluate(pull);
   for (const error of errors) console.error(`::error::${error}`);
   if (errors.length) process.exit(1);
-  const type = requiredType(title);
-  const needed = type ? changedPackages(files).map((name) => `${fragmentRoot}/${name}/${number}.${type}.md`) : [];
   console.log(`changelog ok: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
+};
+
+const pendingFragments = (root: string, name: PackageName) => {
+  const directory = path.join(root, fragmentRoot, name);
+  return existsSync(directory) ? readdirSync(directory) : [];
 };
 
 const readFragments = (root: string, name: PackageName): readonly Fragment[] =>
@@ -378,12 +419,12 @@ if (import.meta.main) {
   const [command, ...args] = process.argv.slice(2);
   const root = process.cwd();
   try {
-    if (command === "check") checkCommand(root);
+    if (command === "check") await checkCommand();
     else if (command === "fold") foldCommand(root, args);
     else if (command === "notes") notesCommand(root, args);
     else throw new ChangelogError(usage);
   } catch (error) {
-    if (!(error instanceof ChangelogError)) throw error;
+    if (!(error instanceof ChangelogError || error instanceof GitHubError)) throw error;
     console.error(error.message);
     process.exit(1);
   }
