@@ -45,23 +45,6 @@ fn sleeper(state: &Path) {
 }
 
 #[cfg(unix)]
-fn keeper(state: &Path) {
-    use std::os::unix::process::CommandExt;
-    if let Ok(exe) = std::env::current_exe()
-        && let Ok(child) = Command::new(exe)
-            .arg("keeper")
-            .arg(state)
-            .arg(std::process::id().to_string())
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .process_group(0)
-            .spawn()
-    {
-        let _ = std::fs::write(state.join("keeper"), child.id().to_string());
-    }
-}
-
-#[cfg(unix)]
 fn keep(state: &Path, group: i32) {
     use std::os::unix::process::CommandExt;
     if let Ok(exe) = std::env::current_exe()
@@ -148,23 +131,20 @@ fn main() {
         std::thread::sleep(Duration::from_secs(60));
         return;
     }
+    #[cfg(unix)]
+    if mode == "keeper"
+        && let Some(group) = args.next().and_then(|group| group.parse().ok())
+    {
+        keep(&state, group);
+        return;
+    }
     if mode == "orphan" && !state.join("grandchild").exists() {
+        let _ = std::fs::write(state.join("orphaning"), std::process::id().to_string());
         sleeper(&state);
         std::process::exit(3);
     }
     if mode == "family" {
         sleeper(&state);
-    }
-    #[cfg(unix)]
-    if mode == "keeper" {
-        let group = args.next().and_then(|group| group.parse().ok());
-        if let Some(group) = group {
-            keep(&state, group);
-            return;
-        }
-        if !state.join("keeper").exists() {
-            keeper(&state);
-        }
     }
     record(&state);
     if mode != "unready" {

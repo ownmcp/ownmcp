@@ -102,13 +102,27 @@ fn recorded(state: &Path, name: &str) -> u32 {
 }
 
 #[cfg(unix)]
-struct Kept(u32);
+struct Kept(std::process::Child);
 
 #[cfg(unix)]
 impl Drop for Kept {
     fn drop(&mut self) {
-        let _ = Command::new("kill").args(["-9", &self.0.to_string()]).status();
+        let _ = self.0.kill();
+        let _ = self.0.wait();
     }
+}
+
+#[cfg(unix)]
+fn keep(state: &Path, ready: &Status) -> (Kept, u32) {
+    let keeper = Command::new(env!("CARGO_BIN_EXE_fixture-engine"))
+        .arg("keeper")
+        .arg(state)
+        .arg(ready.engine.expect("an engine pid").to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("the keeper starts");
+    (Kept(keeper), recorded(state, "member"))
 }
 
 fn running(supervisor: &Supervisor) -> Status {
@@ -317,12 +331,13 @@ fn the_direct_exit_the_empty_tree_and_the_next_ready_are_distinct_events() {
     let supervisor = supervise_with("orphan", &state.0, &[], UNPARKED, listener);
     let next = running(&supervisor);
     supervisor.shutdown();
+    let first = recorded(&state.0, "orphaning");
     let seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let orphaning = next.spawns - 1;
-    let first = seen
+    let orphaning = seen
         .iter()
-        .find_map(|status| status.engine.filter(|_| status.spawns == orphaning))
-        .unwrap_or_else(|| panic!("no engine {orphaning}: {seen:?}"));
+        .find(|status| status.engine == Some(first))
+        .unwrap_or_else(|| panic!("no engine {first}: {seen:?}"))
+        .spawns;
     let at = |found: &dyn Fn(&Status) -> bool| seen.iter().position(found).unwrap_or_else(|| panic!("an event is missing: {seen:?}"));
     let exited = at(&|status| status.engine.is_none() && status.retiring == Some(first));
     let emptied = at(&|status| status.spawns == orphaning && status.engine.is_none() && status.retiring.is_none() && status.phase == Phase::Restarting);
@@ -397,10 +412,9 @@ fn an_engine_that_exits_at_once_leaves_no_child_alive_when_the_next_one_is_ready
 #[test]
 fn a_pause_whose_tree_does_not_end_is_refused_and_no_engine_replaces_it_until_the_tree_ends() {
     let state = scratch("keeper-pause");
-    let supervisor = supervise("keeper", &state.0, &[]);
+    let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
-    let keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let (keeper, _) = keep(&state.0, &ready);
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     let held = supervisor.status();
     assert_eq!((held.engine, held.retiring.is_some(), held.failed_stops), (None, true, ready.failed_stops + 1));
@@ -427,11 +441,10 @@ fn a_restart_withdraws_the_endpoint_at_the_direct_exit_and_starts_the_next_engin
     let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
     let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(status.clone()));
-    let supervisor = supervise_with("keeper", &state.0, &[], UNPARKED, listener);
+    let supervisor = supervise_with("normal", &state.0, &[], UNPARKED, listener);
     let kept = running(&supervisor);
     let first = kept.engine.expect("an engine pid");
-    let keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let (keeper, _) = keep(&state.0, &kept);
     supervisor.restart();
     let failed = supervisor
         .wait_until(WITHIN, |status| status.failed_stops > kept.failed_stops)
@@ -457,10 +470,9 @@ fn a_restart_withdraws_the_endpoint_at_the_direct_exit_and_starts_the_next_engin
 #[test]
 fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
     let state = scratch("keeper-deferred");
-    let supervisor = supervise("keeper", &state.0, &[]);
+    let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
-    let keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let (keeper, _) = keep(&state.0, &ready);
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     let asking = supervisor.clone();
     let asks = Arc::new(Barrier::new(2));
@@ -490,10 +502,9 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
 #[test]
 fn a_shutdown_asked_while_the_tree_retires_starts_no_engine_after_the_tree_ends() {
     let state = scratch("keeper-quit");
-    let supervisor = supervise("keeper", &state.0, &[]);
+    let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
-    let keeper = Kept(recorded(&state.0, "keeper"));
-    let member = recorded(&state.0, "member");
+    let (keeper, member) = keep(&state.0, &ready);
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     supervisor.shutdown();
     drop(keeper);
@@ -512,10 +523,9 @@ fn a_shutdown_asked_while_the_tree_retires_starts_no_engine_after_the_tree_ends(
 #[test]
 fn a_pause_whose_caller_gave_up_leaves_no_pause_behind_when_the_tree_ends() {
     let state = scratch("keeper-abandoned");
-    let supervisor = supervise("keeper", &state.0, &[]);
+    let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
-    let keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let (keeper, _) = keep(&state.0, &ready);
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     assert_eq!(supervisor.status().spawns, ready.spawns);
@@ -529,10 +539,9 @@ fn a_pause_whose_caller_gave_up_leaves_no_pause_behind_when_the_tree_ends() {
 #[test]
 fn a_tree_that_does_not_end_is_counted_and_shutdown_still_answers() {
     let state = scratch("keeper-shutdown");
-    let supervisor = supervise("keeper", &state.0, &[]);
+    let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
-    let _keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let _keeper = keep(&state.0, &ready);
     supervisor.shutdown();
     let ended = supervisor.status();
     assert_eq!((ended.phase, ended.engine, ended.failed_stops), (Phase::Ended, None, ready.failed_stops + 1));
