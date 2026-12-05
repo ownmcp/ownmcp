@@ -28,6 +28,7 @@ type Target = {
   readonly scheme: () => Promise<string>;
   readonly opener: (url: string) => readonly string[];
   readonly launcher?: (urls: readonly string[]) => readonly string[];
+  readonly cold?: (url: string, stderr: string) => readonly string[];
   readonly open: readonly (readonly [string, string])[];
 };
 
@@ -140,6 +141,7 @@ const macos = async (bundle: string): Promise<Target> => {
     loginItem: async () => read(path.join(os.homedir(), "Library", "LaunchAgents", "OwnMCP.plist")),
     scheme: async () => (await run(["plutil", "-extract", "CFBundleURLTypes", "json", "-o", "-", path.join(app, "Contents", "Info.plist")])).stdout,
     opener: (url) => ["open", url],
+    cold: (url, stderr) => ["open", "--stderr", stderr, url],
     open: [
       ["removal: a person quits from the tray, the exit is verified and the bundle goes to the Trash", "a hosted Mac has no person at the menu bar, so the harness ends the shell by signal and moves the bundle"],
       ["removal: a move of the live bundle in Finder gives no exit receipt", "the harness ends the shell before each move, and a hosted Mac has no Finder session"],
@@ -268,8 +270,34 @@ const delivered = async (shell: Shell, urls: readonly string[], spawn: () => Pro
     () => false,
   );
   await Bun.sleep(1_000);
-  const admitted = after(shell.lines, from, "admitted ").length;
-  return verdict(settledAll && admitted === urls.length, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted} admitted for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
+  const admitted = numbers(after(shell.lines, from, "admitted "), "admitted ");
+  const retired = numbers(after(shell.lines, from, "retired "), "retired ");
+  const once = admitted.length === urls.length && retired.length === urls.length && admitted.every((number) => retired.includes(number));
+  return verdict(settledAll && once, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted.length} admitted and ${retired.length} retired for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
+};
+
+const shells = async (target: Target) => {
+  const found = await run(["pgrep", "-x", path.basename(target.shell)]);
+  if (found.exitCode > 1) throw new Error(`The process lookup failed: ${shown(found)}`);
+  return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
+};
+
+const coldStart = async (target: Target, cold: (url: string, stderr: string) => readonly string[]) => {
+  const before = await shells(target);
+  if (before.length > 0) throw new Error(`Shells ${JSON.stringify(before)} ran before the cold link.`);
+  const stderr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-cold-")), "stderr.log");
+  const shell: Shell = {
+    get lines() {
+      return read(stderr).split(/\r?\n/).filter((line) => line !== "");
+    },
+    stop: async () => {
+      for (const pid of await shells(target)) await stopPid(pid);
+    },
+  };
+  await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", () =>
+    delivered(shell, [link], () => settled(within(Bun.spawn([...cold(link, stderr)], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited, 30_000, "The opener's exit"))),
+  );
+  await shell.stop();
 };
 
 const deepLinkCase = async (target: Target) => {
@@ -278,6 +306,7 @@ const deepLinkCase = async (target: Target) => {
     const passes = process.platform === "linux" ? /^Exec=.*%[uU]/m.test(scheme) && declared.test(scheme) : process.platform === "win32" ? scheme.includes("ownmcp.exe") && scheme.includes("%1") : scheme.includes('"ownmcp"');
     return verdict(passes, JSON.stringify(scheme.trim()));
   });
+  if (target.cold !== undefined) await coldStart(target, target.cold);
   const shell = await launch(target);
   const seeded = seed(target);
   await row("deep link: a link opened through the system is admitted once, retired and shown by the running shell", () =>
