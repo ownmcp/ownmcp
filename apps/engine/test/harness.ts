@@ -121,11 +121,10 @@ export const run = async (command: readonly string[], options: { readonly env?: 
   return { stdout, stderr, exitCode, ms: Math.round(performance.now() - started) };
 };
 
-export const engineEndpoint = async (engine: string, env: Environment) => {
-  const doctor = await run([engine, "doctor"], { env });
-  const line = doctor.stdout.split("\n").find((entry) => entry.startsWith("endpoint: "));
-  if (line === undefined) throw new Error(`doctor printed no endpoint: ${doctor.stdout}`);
-  return line.slice("endpoint: ".length).trim();
+export const engineEndpoint = async (env: Environment) => {
+  const resolved = await run([process.execPath, path.join(import.meta.dir, "endpoint-path.ts")], { env });
+  if (resolved.exitCode !== 0) throw new Error(`The endpoint lookup failed: ${resolved.stderr}`);
+  return resolved.stdout.trim();
 };
 
 export const answering = async (engine: string, env: Environment) => (await run([engine, "doctor"], { env, timeoutMs: 10_000 })).exitCode === 0;

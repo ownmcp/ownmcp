@@ -82,18 +82,41 @@ describe("the bounded doctor read", () => {
       { engine: "refused", at: 0, reads: 0 },
     ]);
   });
+
+  test("reports unknown for a resolution that throws, before any read", async () => {
+    const run = await observed(reply("0.1.0", "0 millis"), Effect.die(new Error("The token of the process is unreadable.")));
+    expect({ engine: run.observation.engine, cause: run.observation.engine === "answering" ? undefined : run.observation.cause, reads: run.reads }).toEqual({ engine: "unknown", cause: "EndpointUnavailable", reads: 0 });
+  });
 });
 
 describe("the doctor deadline on the live clock", () => {
-  test("ends at its bound when a resolution holds the thread for two thirds of it and the engine stays silent", async () => {
+  test("ends at its bound when a resolution holds the thread for a third of it and the engine stays silent", async () => {
     const blocking = Effect.sync(() => {
       Bun.sleepSync(200);
       return target;
     });
     const begun = performance.now();
-    const observation = await Effect.runPromise(observe(blocking, () => Effect.never, Duration.millis(300)));
+    const observation = await Effect.runPromise(observe(blocking, () => Effect.never, Duration.millis(600)));
     const elapsed = performance.now() - begun;
-    expect({ engine: observation.engine, inBound: elapsed >= 290 && elapsed < 450 }).toEqual({ engine: "not_answering", inBound: true });
+    expect({ engine: observation.engine, inBound: elapsed >= 590 && elapsed < 750 }).toEqual({ engine: "not_answering", inBound: true });
+  });
+
+  test("reports not answering and reads nothing after a resolution that outlasts its bound, also when the resolution then fails", async () => {
+    const outlasting = <A>(result: Effect.Effect<A, EndpointUnavailable>) =>
+      Effect.andThen(
+        Effect.sync(() => Bun.sleepSync(700)),
+        result,
+      );
+    let reads = 0;
+    const read = () => Effect.sync(() => ((reads += 1), { version: "0.1.0" }));
+    const found = await Effect.runPromise(observe(outlasting(Effect.succeed(target)), read, Duration.millis(600)));
+    const failed = await Effect.runPromise(observe(outlasting(Effect.fail(new EndpointUnavailable({ endpoint: "the runtime directory of user 1000", reason: "the system bus is unavailable" }))), read, Duration.millis(600)));
+    expect({ found: found.engine, failed: failed.engine, reads }).toEqual({ found: "not_answering", failed: "not_answering", reads: 0 });
+  });
+
+  test("reports not answering for a valid reply that arrives after its bound", async () => {
+    const late = () => Effect.sync(() => (Bun.sleepSync(700), { version: "0.1.0" }));
+    expect((await Effect.runPromise(observe(Effect.succeed(target), late, Duration.millis(600)))).engine).toBe("not_answering");
   });
 });
 

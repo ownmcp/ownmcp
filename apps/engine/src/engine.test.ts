@@ -7,6 +7,7 @@ import { Runtime } from "effect";
 import { repair } from "./doctor.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
+import { engineEndpoint } from "../test/harness.ts";
 import { version } from "./version.ts";
 
 const main = path.join(import.meta.dir, "main.ts");
@@ -75,18 +76,18 @@ describe("the engine binary", () => {
     expect(seen.map((run) => ({ exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr }))).toEqual(seen.map(() => ({ exitCode: 0, stdout: `ownmcp-engine v${version}\n`, stderr: "" })));
   });
 
-  test.skipIf(process.platform === "win32")("leaves exit code 1 in the mode doctor on an unsafe endpoint, prints the first repair, and points to doctor --help on stderr", async () => {
+  test.skipIf(process.platform === "win32")("leaves exit code 1 in the mode doctor on an unsafe endpoint, prints the first repair without the endpoint path, and points to doctor --help on stderr", async () => {
     const env = environment(await home());
     const before = (await engine(["doctor"], env)).stdout;
-    const socket = before.match(/^endpoint: (.+)$/m)?.[1];
-    if (socket === undefined || !before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
+    if (!before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
+    const socket = await engineEndpoint(env);
     fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     fs.rmSync(socket, { force: true });
     fs.writeFileSync(socket, "", { mode: 0o600, flag: "wx" });
     const seen = await engine(["doctor"], env).finally(() => fs.rmSync(socket));
     expect({ exitCode: seen.exitCode, stdout: seen.stdout.split("\n").filter((line) => line !== ""), stderr: seen.stderr }).toEqual({
       exitCode: 1,
-      stdout: [`version: ${version}`, `endpoint: ${socket}`, "engine: refused, EndpointUnsafe", `next: ${repair.refused}`],
+      stdout: [`version: ${version}`, "engine: refused, EndpointUnsafe", `next: ${repair.refused}`],
       stderr: "Run ownmcp-engine doctor --help for the first repair of each state.\n",
     });
   });

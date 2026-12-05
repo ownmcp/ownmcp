@@ -1,8 +1,8 @@
 import { actions } from "@ownmcp/actions/registry";
-import { Console, Duration, Effect, Schema } from "effect";
+import { Clock, Console, Duration, Effect, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { EndpointForeign, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
+import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
 import { version } from "./version.ts";
@@ -40,9 +40,7 @@ const encodeSupport = Schema.encodeEffect(Schema.fromJsonString(Support));
 
 type State = "answering" | "refused" | "not_answering" | "unknown";
 
-export type Observation =
-  | { readonly engine: "answering"; readonly release: string; readonly target: Endpoint }
-  | { readonly engine: Exclude<State, "answering">; readonly cause?: string; readonly target?: Endpoint };
+export type Observation = { readonly engine: "answering"; readonly release: string } | { readonly engine: Exclude<State, "answering">; readonly cause?: string };
 
 export const repair: { readonly [S in State]: string } = {
   answering: "Retry your original client and check its read on this device.",
@@ -62,18 +60,24 @@ const silent: Observation = { engine: "not_answering" };
 const statusOf = (target: Endpoint) =>
   Effect.scoped(Effect.flatMap(Effect.acquireRelease(dial(target), (duplex) => Effect.sync(duplex.destroy)), (duplex) => Effect.flatMap(callerOver(duplex, actions), (call) => call("status show", {}))));
 
+const lookupFailed = new EndpointUnavailable({ endpoint: "the engine endpoint", reason: "the lookup failed" });
+
 export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: Effect.Effect<Endpoint, E, R>, read: (target: Endpoint) => Effect.Effect<unknown, F, Q>, bound: Duration.Duration = deadline) =>
   Effect.raceFirst(
     Effect.as(Effect.sleep(bound), silent),
-    Effect.matchEffect(resolved, {
-      onFailure: (error) => Effect.succeed<Observation>({ engine: isRefusal(error) ? "refused" : "unknown", cause: error._tag }),
-      onSuccess: (target) =>
-        read(target).pipe(
-          Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
-          Effect.map((reply): Observation => ({ engine: "answering", release: reply.version, target })),
-          Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag, target })),
-          Effect.orElseSucceed((): Observation => ({ engine: "not_answering", target })),
-        ),
+    Effect.gen(function* () {
+      const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(bound);
+      const late = Effect.map(Clock.monotonicTimeNanos, (now) => now >= end);
+      const found = yield* Effect.result(Effect.catchDefect(resolved, () => Effect.fail(lookupFailed)));
+      if (yield* late) return silent;
+      if (found._tag === "Failure") return { engine: isRefusal(found.failure) ? "refused" : "unknown", cause: found.failure._tag } satisfies Observation;
+      const observed = yield* read(found.success).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
+        Effect.map((reply): Observation => ({ engine: "answering", release: reply.version })),
+        Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag })),
+        Effect.orElseSucceed(() => silent),
+      );
+      return (yield* late) ? silent : observed;
     }),
   );
 
@@ -98,7 +102,6 @@ const plainState = (observation: Observation) => {
 const plain = (observation: Observation) =>
   Effect.gen(function* () {
     yield* Console.log(`version: ${version}`);
-    if (observation.target !== undefined) yield* Console.log(`endpoint: ${observation.target.path}`);
     yield* Console.log(`engine: ${plainState(observation)}`);
     yield* Console.log(`next: ${repair[observation.engine]}`);
     if (observation.engine !== "answering") yield* Console.error("Run ownmcp-engine doctor --help for the first repair of each state.");

@@ -143,7 +143,7 @@ await script(async () => {
     return { child, listening };
   };
 
-  const inodeOf = async (env: Environment) => (process.platform === "win32" ? undefined : fs.lstatSync(await engineEndpoint(engine, env), { throwIfNoEntry: false })?.ino);
+  const inodeOf = async (env: Environment) => (process.platform === "win32" ? undefined : fs.lstatSync(await engineEndpoint(env), { throwIfNoEntry: false })?.ino);
 
   const firstListening = (pair: readonly ReturnType<typeof daemonProcess>[]) =>
     new Promise<ReturnType<typeof daemonProcess> | undefined>((resolve) => {

@@ -306,7 +306,7 @@ await script(async () => {
 
     await row("a second operating-system user cannot open the engine's socket or pipe, while the same user opens a control endpoint", async () => {
       const daemon = await startDaemon(engine, env);
-      const endpoint = await engineEndpoint(engine, env);
+      const endpoint = await engineEndpoint(env);
       const production = await account.open(endpoint, shared);
       await daemon.stop();
       const controlServer = await controlEndpoint(shared);
@@ -318,7 +318,7 @@ await script(async () => {
     if (process.platform !== "win32") return;
 
     const squatted = async (label: string, command: readonly string[], stdin: string | undefined) => {
-      const endpoint = await engineEndpoint(engine, env);
+      const endpoint = await engineEndpoint(env);
       const script = path.join(shared, "squatter.ps1");
       const out = path.join(shared, `squatter-${label}.json`);
       fs.writeFileSync(script, squatterServer);
@@ -381,11 +381,11 @@ await script(async () => {
 
   if (system === "linux" && onRunner) {
     await row("a stdio shim that cannot reach the login manager ends with EndpointUnavailable and exit 7, writes nothing and starts no desktop app", async () => {
-      const control = await inNamespace(undefined, ["doctor"]);
+      const control = await inNamespace(undefined, ["doctor", "--json"]);
       const shim = await inNamespace(hiddenBus, ["stdio"], discover);
       const observed = `control exit ${control.exitCode} "${control.stdout.trim()}", shim exit ${shim.exitCode} after ${shim.ms} ms, stdout "${shim.stdout}", stderr "${shim.stderr.trim()}"`;
       return verdict(
-        control.stdout.includes("endpoint: /") &&
+        control.stdout.includes('"engine":"not_answering"') &&
           shim.exitCode === 7 &&
           shim.stdout === "" &&
           shim.stderr.includes("EndpointUnavailable: the runtime directory of user") &&
