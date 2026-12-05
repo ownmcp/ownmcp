@@ -32,6 +32,13 @@ const instantOf = ({ year, month: name, day: text, hour, minute, second }: Field
   return date.getTime();
 };
 
+const civilTime = ({ year, month: name, day: text, hour, minute, second }: Fields) => {
+  const date = new Date(0);
+  date.setUTCFullYear(year, months.indexOf(name), Number(text));
+  date.setUTCHours(Number(hour), Number(minute), Number(second), 0);
+  return date.getTime();
+};
+
 const shiftYears = (at: number, years: number) => {
   const date = new Date(at);
   date.setUTCFullYear(date.getUTCFullYear() + years);
@@ -41,11 +48,12 @@ const shiftYears = (at: number, years: number) => {
 const receiptRelative = (fields: Omit<Fields, "year">, twoDigits: number, receipt: number) => {
   const receiptYear = new Date(receipt).getUTCFullYear();
   const nearest = receiptYear - (receiptYear % 100) + twoDigits;
-  const at = instantOf({ ...fields, year: nearest });
-  if (at === undefined) return undefined;
-  if (at > shiftYears(receipt, 50)) return instantOf({ ...fields, year: nearest - 100 });
-  if (at <= shiftYears(receipt, -50)) return instantOf({ ...fields, year: nearest + 100 });
-  return at;
+  const [earliest, latest] = [shiftYears(receipt, -50), shiftYears(receipt, 50)];
+  const year = [nearest - 100, nearest, nearest + 100].find((candidate) => {
+    const at = civilTime({ ...fields, year: candidate });
+    return earliest < at && at <= latest;
+  });
+  return year === undefined ? undefined : instantOf({ ...fields, year });
 };
 
 const dateOf = (value: string, receipt: number): number | undefined => {
