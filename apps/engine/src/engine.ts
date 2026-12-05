@@ -65,7 +65,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
       Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
         Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
       ),
-      Command.make("doctor", {}, () => doctor),
+      doctor,
       Command.make("cli").pipe(Command.withSubcommands(commands)),
     ]),
   );

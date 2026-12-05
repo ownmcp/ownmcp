@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { build, controlFlags, productionFlags } from "../build.ts";
 import { type System, system } from "../src/system.ts";
+import { version } from "../src/version.ts";
 import {
   buildEngine,
   engineEndpoint,
@@ -393,19 +394,17 @@ await script(async () => {
       );
     });
 
-    await row("doctor that cannot reach the login manager reports the engine as unknown with exit 1", async () => {
-      const doctor = await inNamespace(hiddenBus, ["doctor"]);
-      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
-      return verdict(doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: unknown, EndpointUnavailable", `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}`);
+    const support = (engine: string) =>
+      `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: null, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+
+    await row("doctor --json that cannot reach the login manager reports the engine as unknown with exit 1 and empty stderr", async () => {
+      const doctor = await inNamespace(hiddenBus, ["doctor", "--json"]);
+      return verdict(doctor.exitCode === 1 && doctor.stdout === support("unknown") && doctor.stderr === "", `exit ${doctor.exitCode}, stdout ${JSON.stringify(doctor.stdout)}, stderr ${JSON.stringify(doctor.stderr)}`);
     });
 
-    await row("doctor on a runtime directory with mode 755 reports the engine as refused with exit 1", async () => {
-      const doctor = await inNamespace(openRuntime, ["doctor"]);
-      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
-      return verdict(
-        doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: refused, EndpointUnsafe" && doctor.stderr.includes("has mode 755, not 700"),
-        `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}, stderr "${doctor.stderr.trim()}"`,
-      );
+    await row("doctor --json on a runtime directory with mode 755 reports the engine as refused with exit 1 and empty stderr", async () => {
+      const doctor = await inNamespace(openRuntime, ["doctor", "--json"]);
+      return verdict(doctor.exitCode === 1 && doctor.stdout === support("refused") && doctor.stderr === "", `exit ${doctor.exitCode}, stdout ${JSON.stringify(doctor.stdout)}, stderr ${JSON.stringify(doctor.stderr)}`);
     });
   } else {
     await row("the rows without a reachable login manager", async () => open("they hide the system bus in a mount namespace and run on the Linux CI runner alone"));

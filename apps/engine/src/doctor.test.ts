@@ -1,0 +1,125 @@
+import { describe, expect, test } from "bun:test";
+import { Clock, Duration, Effect, Exit, Fiber } from "effect";
+import { TestClock } from "effect/testing";
+import { decodeSupport, type Observation, observe } from "./doctor.ts";
+import { socketIn } from "./endpoint.ts";
+import { EndpointAbsent, EndpointForeign, EndpointUnavailable, EndpointUnsafe } from "./errors.ts";
+
+const target = socketIn("/nonexistent/ownmcp-doctor-test");
+
+type Run = { readonly observation: Observation; readonly at: number; readonly reads: number };
+
+const observed = (read: Effect.Effect<unknown, unknown>, resolved: Effect.Effect<typeof target, EndpointUnavailable | EndpointUnsafe> = Effect.succeed(target)) =>
+  Effect.gen(function* () {
+    let reads = 0;
+    const fiber = yield* Effect.forkChild(
+      Effect.flatMap(
+        observe(resolved, () => Effect.andThen(Effect.sync(() => void (reads += 1)), read)),
+        (observation) => Effect.map(Clock.currentTimeMillis, (at) => ({ observation, at })),
+      ),
+    );
+    for (let step = 0; step < 6_000 && fiber.pollUnsafe() === undefined; step += 1) {
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust("1 millis");
+    }
+    const { observation, at } = yield* Fiber.join(fiber);
+    return { observation, at, reads } satisfies Run;
+  }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+const reply = (version: string, after: Duration.Input) => Effect.delay(Effect.succeed({ version }), after);
+
+describe("the bounded doctor read", () => {
+  test("reports answering with the engine release for a valid reply 1 ms before the 5 s", async () => {
+    const run = await observed(reply("0.1.0", "4999 millis"));
+    expect({ engine: run.observation.engine, release: run.observation.engine === "answering" && run.observation.release, at: run.at }).toEqual({ engine: "answering", release: "0.1.0", at: 4_999 });
+  });
+
+  test("reports not answering for a valid reply at the 5 s", async () => {
+    const run = await observed(reply("0.1.0", "5 seconds"));
+    expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "not_answering", at: 5_000 });
+  });
+
+  test("reports not answering at the 5 s for an engine that stays silent", async () => {
+    const run = await observed(Effect.never);
+    expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "not_answering", at: 5_000 });
+  });
+
+  test("counts a resolution of 3 s against the 5 s, so a reply 2.5 s after it gets not answering", async () => {
+    const run = await observed(reply("0.1.0", "2500 millis"), Effect.delay(Effect.succeed(target), "3 seconds"));
+    expect({ engine: run.observation.engine, at: run.at }).toEqual({ engine: "not_answering", at: 5_000 });
+  });
+
+  test("reports not answering for a reply with an invalid release, a malformed reply and a lost outcome", async () => {
+    const runs = await Promise.all([reply("01.2.3", "0 millis"), reply("10000.0.0", "0 millis"), reply("1.2", "0 millis"), Effect.succeed({ release: "0.1.0" }), Effect.fail({ _tag: "OutcomeUnknown" })].map((read) => observed(read)));
+    expect(runs.map((run) => run.observation.engine)).toEqual(["not_answering", "not_answering", "not_answering", "not_answering", "not_answering"]);
+  });
+
+  test("reports refused for an unsafe or a foreign endpoint at the dial, and not answering for an absent or a busy one", async () => {
+    const runs = await Promise.all(
+      [
+        new EndpointUnsafe({ path: target.path, reason: "is not a socket" }),
+        new EndpointForeign({ endpoint: target.path }),
+        new EndpointAbsent({ endpoint: target.path }),
+        new EndpointUnavailable({ endpoint: target.path, reason: "the pipe stayed busy for 2 s" }),
+      ].map((error) => observed(Effect.fail(error))),
+    );
+    expect(runs.map(({ observation }) => [observation.engine, observation.engine === "answering" ? undefined : observation.cause])).toEqual([
+      ["refused", "EndpointUnsafe"],
+      ["refused", "EndpointForeign"],
+      ["not_answering", undefined],
+      ["not_answering", undefined],
+    ]);
+  });
+
+  test("reports unknown for a failed resolution and refused for an unsafe runtime directory, before any read", async () => {
+    const runs = await Promise.all(
+      [new EndpointUnavailable({ endpoint: "the runtime directory of user 1000", reason: "the system bus is unavailable" }), new EndpointUnsafe({ path: "/run/user/1000", reason: "has mode 755, not 700" })].map((error) =>
+        observed(reply("0.1.0", "0 millis"), Effect.fail(error)),
+      ),
+    );
+    expect(runs.map(({ observation, at, reads }) => ({ engine: observation.engine, at, reads }))).toEqual([
+      { engine: "unknown", at: 0, reads: 0 },
+      { engine: "refused", at: 0, reads: 0 },
+    ]);
+  });
+});
+
+describe("the doctor deadline on the live clock", () => {
+  test("ends at its bound when a resolution holds the thread for two thirds of it and the engine stays silent", async () => {
+    const blocking = Effect.sync(() => {
+      Bun.sleepSync(200);
+      return target;
+    });
+    const begun = performance.now();
+    const observation = await Effect.runPromise(observe(blocking, () => Effect.never, Duration.millis(300)));
+    const elapsed = performance.now() - begun;
+    expect({ engine: observation.engine, inBound: elapsed >= 290 && elapsed < 450 }).toEqual({ engine: "not_answering", inBound: true });
+  });
+});
+
+const answering = { format: "ownmcp-support@1", doctor_version: "0.1.0", engine: "answering", engine_version: "0.1.0", managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" };
+
+const refused = { ...answering, engine: "refused", engine_version: null };
+
+const decoded = async (input: unknown) => Exit.isSuccess(await Effect.runPromiseExit(decodeSupport(input)));
+
+describe("the ownmcp-support@1 codec", () => {
+  test("accepts an answering and a refused document", async () => {
+    expect([await decoded(answering), await decoded(refused), await decoded({ ...answering, managed_registration: "valid", store: "key_missing", relay_link: "not_configured" })]).toEqual([true, true, true]);
+  });
+
+  test("rejects an extra key, a missing key, a release outside the grammar and every impossible state", async () => {
+    const { relay_link: _, ...missing } = answering;
+    const rejected = [
+      { ...answering, endpoint: "/run/user/1000" },
+      missing,
+      { ...answering, engine_version: "1.02.3" },
+      { ...answering, engine_version: null },
+      { ...refused, engine_version: "0.1.0" },
+      { ...refused, store: "ready" },
+      { ...answering, engine: "not answering" },
+      { ...answering, format: "ownmcp-support@2" },
+    ];
+    expect(await Promise.all(rejected.map(decoded))).toEqual(rejected.map(() => false));
+  });
+});
