@@ -308,7 +308,7 @@ mod tests {
                 invoke.resolver.resolve("reached");
                 true
             })
-            .build(tauri::generate_context!())
+            .build(tauri::generate_context!(test = true))
             .expect("the app builds");
         let main = webview(&app, crate::WINDOW);
         let sibling = webview(&app, "sibling");
@@ -328,7 +328,7 @@ mod tests {
     }
 
     fn granted(command: &str, webview: &str, origin: &Origin) -> bool {
-        let mut context: tauri::Context<Wry> = tauri::generate_context!();
+        let mut context: tauri::Context<Wry> = tauri::generate_context!(test = true);
         context
             .runtime_authority_mut()
             .resolve_access(command, crate::WINDOW, webview, origin)
@@ -357,7 +357,7 @@ mod tests {
 
     #[test]
     fn the_bundled_document_loads_no_frame() {
-        let context: tauri::Context<Wry> = tauri::generate_context!();
+        let context: tauri::Context<Wry> = tauri::generate_context!(test = true);
         let policy = context.config().app.security.csp.as_ref().map(ToString::to_string).unwrap_or_default();
         assert!(policy.split(';').any(|directive| directive.trim() == "frame-src 'none'"), "{policy}");
     }
