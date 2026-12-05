@@ -34,6 +34,10 @@
 	};
 
 	const dismiss = () => sidebar.setOpenMobile(false);
+
+	$effect(() => {
+		if (!sidebar.docked) release();
+	});
 </script>
 
 <div
@@ -76,6 +80,7 @@
 			onpointermove={drag}
 			onpointerup={release}
 			onpointercancel={release}
+			onlostpointercapture={release}
 		></div>
 	{/if}
 </div>

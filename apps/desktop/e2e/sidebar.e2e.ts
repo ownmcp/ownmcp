@@ -177,6 +177,21 @@ test.describe("T22 the design width", () => {
     await expect(shell(page).inner).toBeHidden();
     await expect(shell(page).opener).toBeFocused();
   });
+
+  for (const [way, close] of [
+    ["Escape", (page: Page) => page.keyboard.press("Escape")],
+    ["a scrim click", (page: Page) => page.mouse.click(520, 300)],
+  ] as const) {
+    test(`${way} after a click on the empty floating sidebar returns focus to the opener`, async ({ page }) => {
+      await openFloating(page);
+      const area = await box(shell(page).inner);
+      await page.mouse.click(area.x + area.width / 2, area.y + area.height - 24);
+      await close(page);
+      await settle(page);
+      await expect(shell(page).inner).toBeHidden();
+      await expect(shell(page).opener).toBeFocused();
+    });
+  }
 });
 
 test.describe("T23 the manual close", () => {
@@ -214,6 +229,10 @@ test.describe("T23 the manual close", () => {
     await expect(inner).toHaveAttribute("id", id ?? "");
     await expect(inner).toHaveAttribute("role", "dialog");
     await expect(opener).toHaveAttribute("aria-controls", id ?? "");
+    await expect(opener).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await expect(opener).toHaveAttribute("aria-expanded", "false");
   });
 
   test("the opener toggles on Enter and on Space", async ({ page }) => {
@@ -313,6 +332,25 @@ test.describe("T25 the panel", () => {
     await page.mouse.move(grip.x + grip.width / 2, grip.y + grip.height / 2);
     expect(await style(edge, "background-color", "::after")).toBe(await style(divider, "background-color"));
     expect(await style(edge, "width", "::after")).toBe("2px");
+  });
+
+  test("a keyboard close during an edge drag leaves the cursor and the motion as before", async ({ page }) => {
+    const { edge } = shell(page);
+    const wrapper = page.locator('[data-slot="sidebar-wrapper"]');
+    const grip = await box(edge);
+    const y = grip.y + grip.height / 2;
+    await page.mouse.move(grip.x + grip.width / 2, y);
+    await page.mouse.down();
+    await page.mouse.move(300, y, { steps: 4 });
+    await page.keyboard.press("ControlOrMeta+b");
+    await page.mouse.up();
+    await settle(page);
+    await toggle(page);
+    await page.mouse.move(600, 400);
+    expect(await style(wrapper, "cursor")).toBe("auto");
+    expect(await style(wrapper, "--sidebar-duration")).toBe("380ms");
+    await toggle(page);
+    expect(await style(wrapper, "--sidebar-duration")).toBe("320ms");
   });
 
   test("a sidebar dragged to 208 px still closes below 768 px", async ({ page }) => {

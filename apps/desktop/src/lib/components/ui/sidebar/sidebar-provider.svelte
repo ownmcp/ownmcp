@@ -22,14 +22,19 @@
 	const focusable = "a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
 	let returning = false;
+	let floated = false;
 
 	$effect(() => {
 		if (!sidebar.isMobile) untrack(() => sidebar.setOpenMobile(false));
 	});
 
 	$effect.pre(() => {
-		if (sidebar.visible) return;
-		returning = document.getElementById(sidebar.id)?.contains(document.activeElement) ?? false;
+		if (sidebar.visible) {
+			floated = sidebar.floating;
+			return;
+		}
+		returning = floated || (document.getElementById(sidebar.id)?.contains(document.activeElement) ?? false);
+		floated = false;
 	});
 
 	$effect(() => {
