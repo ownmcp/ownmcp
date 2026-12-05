@@ -1,5 +1,5 @@
 import { preface } from "@ownmcp/protocol/interface";
-import { Effect, Schedule, Schema } from "effect";
+import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
@@ -7,7 +7,7 @@ import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts
 import { dial } from "./transport.ts";
 import { stdoutPipe } from "./windows/pipe.ts";
 
-const startWindow = "10 seconds";
+const startWindow = Duration.seconds(10);
 
 const absentRetry = Schedule.spaced("100 millis");
 
@@ -15,14 +15,23 @@ const isAbsent = Schema.is(EndpointAbsent);
 
 export type Reached = { readonly target: Endpoint; readonly duplex: Duplex };
 
-export const reach = <E>(resolved: Effect.Effect<Endpoint, E>) =>
-  Effect.flatMap(resolved, (target) =>
-    dial(target).pipe(
-      Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
-      Effect.catchIf(isAbsent, () => Effect.fail(new DesktopAppNotRunning())),
-      Effect.map((duplex): Reached => ({ target, duplex })),
-    ),
-  ).pipe(Effect.timeoutOrElse({ duration: startWindow, orElse: () => Effect.fail(new DesktopAppNotRunning()) }));
+const notRunning = () => Effect.fail(new DesktopAppNotRunning());
+
+const connected = (target: Endpoint) =>
+  dial(target).pipe(
+    Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
+    Effect.catchIf(isAbsent, notRunning),
+    Effect.map((duplex): Reached => ({ target, duplex })),
+  );
+
+export const reach = <E>(resolved: Effect.Effect<Endpoint, E>, window: Duration.Duration = startWindow) =>
+  Effect.gen(function* () {
+    const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
+    const target = yield* resolved;
+    const left = end - (yield* Clock.monotonicTimeNanos);
+    if (left <= 0n) return yield* notRunning();
+    return yield* Effect.timeoutOrElse(connected(target), { duration: Duration.nanos(left), orElse: notRunning });
+  }).pipe(Effect.timeoutOrElse({ duration: window, orElse: notRunning }));
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 

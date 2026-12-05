@@ -356,7 +356,11 @@ await script(async () => {
     }
   }
 
-  const withoutSystemBus = (hidden: boolean, command: readonly string[], stdin?: string) =>
+  const hiddenBus = "mount -t tmpfs tmpfs /run/dbus";
+
+  const openRuntime = 'mount -t tmpfs -o mode=0755,uid="$SUDO_UID",gid="$SUDO_GID" tmpfs "/run/user/$SUDO_UID"';
+
+  const inNamespace = (setup: string | undefined, command: readonly string[], stdin?: string) =>
     run(
       [
         "sudo",
@@ -366,7 +370,7 @@ await script(async () => {
         "private",
         "sh",
         "-c",
-        `${hidden ? "mount -t tmpfs tmpfs /run/dbus && " : ""}exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"`,
+        `${setup === undefined ? "" : `${setup} && `}exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"`,
         "sh",
         engine,
         ...command,
@@ -376,8 +380,8 @@ await script(async () => {
 
   if (system === "linux" && onRunner) {
     await row("a stdio shim that cannot reach the login manager ends with EndpointUnavailable and exit 7, writes nothing and starts no desktop app", async () => {
-      const control = await withoutSystemBus(false, ["doctor"]);
-      const shim = await withoutSystemBus(true, ["stdio"], discover);
+      const control = await inNamespace(undefined, ["doctor"]);
+      const shim = await inNamespace(hiddenBus, ["stdio"], discover);
       const observed = `control exit ${control.exitCode} "${control.stdout.trim()}", shim exit ${shim.exitCode} after ${shim.ms} ms, stdout "${shim.stdout}", stderr "${shim.stderr.trim()}"`;
       return verdict(
         control.stdout.includes("endpoint: /") &&
@@ -390,9 +394,18 @@ await script(async () => {
     });
 
     await row("doctor that cannot reach the login manager reports the engine as unknown with exit 1", async () => {
-      const doctor = await withoutSystemBus(true, ["doctor"]);
+      const doctor = await inNamespace(hiddenBus, ["doctor"]);
       const lines = doctor.stdout.split("\n").filter((line) => line !== "");
       return verdict(doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: unknown, EndpointUnavailable", `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}`);
+    });
+
+    await row("doctor on a runtime directory with mode 755 reports the engine as refused with exit 1", async () => {
+      const doctor = await inNamespace(openRuntime, ["doctor"]);
+      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
+      return verdict(
+        doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: refused, EndpointUnsafe" && doctor.stderr.includes("has mode 755, not 700"),
+        `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}, stderr "${doctor.stderr.trim()}"`,
+      );
     });
   } else {
     await row("the rows without a reachable login manager", async () => open("they hide the system bus in a mount namespace and run on the Linux CI runner alone"));
