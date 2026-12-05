@@ -2,6 +2,8 @@
 
 mod activity;
 mod bridge;
+#[cfg(test)]
+mod commands;
 mod links;
 #[cfg(windows)]
 mod pipe;
@@ -269,4 +271,107 @@ fn main() {
         RunEvent::Exit => app.state::<Supervisor>().shutdown(),
         _ => {}
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::commands::COMMANDS;
+    use tauri::ipc::{CallbackFn, InvokeBody, Origin};
+    use tauri::test::{INVOKE_KEY, MockRuntime, get_ipc_response, mock_builder};
+    use tauri::webview::InvokeRequest;
+    use tauri::{App, Manager, WebviewWindow, WebviewWindowBuilder, Wry};
+
+    const LOCAL: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
+
+    fn webview(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
+        app.get_webview_window(label)
+            .unwrap_or_else(|| WebviewWindowBuilder::new(app, label, Default::default()).build().expect("a webview"))
+    }
+
+    fn reached(webview: &WebviewWindow<MockRuntime>, url: &str, command: &str) -> bool {
+        let request = InvokeRequest {
+            cmd: command.into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: url.parse().expect("a URL"),
+            body: InvokeBody::default(),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        };
+        get_ipc_response(webview, request).is_ok()
+    }
+
+    #[test]
+    fn a_call_reaches_a_handler_only_from_the_bundled_main_webview() {
+        let app = mock_builder()
+            .invoke_handler(|invoke| {
+                invoke.resolver.resolve("reached");
+                true
+            })
+            .build(tauri::generate_context!())
+            .expect("the app builds");
+        let main = webview(&app, crate::WINDOW);
+        let sibling = webview(&app, "sibling");
+        let reach: Vec<(&str, bool, bool, bool)> = COMMANDS
+            .iter()
+            .map(|command| {
+                (
+                    *command,
+                    reached(&main, LOCAL, command),
+                    reached(&sibling, LOCAL, command),
+                    reached(&main, "https://example.com", command),
+                )
+            })
+            .collect();
+        let expected: Vec<(&str, bool, bool, bool)> = COMMANDS.iter().map(|command| (*command, true, false, false)).collect();
+        assert_eq!(reach, expected);
+    }
+
+    fn granted(command: &str, webview: &str, origin: &Origin) -> bool {
+        let mut context: tauri::Context<Wry> = tauri::generate_context!();
+        context
+            .runtime_authority_mut()
+            .resolve_access(command, crate::WINDOW, webview, origin)
+            .is_some()
+    }
+
+    #[test]
+    fn only_the_bundled_main_webview_reaches_the_registered_commands() {
+        let remote = Origin::Remote {
+            url: "https://example.com".parse().expect("a URL"),
+        };
+        let reach: Vec<(&str, bool, bool, bool)> = COMMANDS
+            .iter()
+            .map(|command| {
+                (
+                    *command,
+                    granted(command, crate::WINDOW, &Origin::Local),
+                    granted(command, "sibling", &Origin::Local),
+                    granted(command, crate::WINDOW, &remote),
+                )
+            })
+            .collect();
+        let expected: Vec<(&str, bool, bool, bool)> = COMMANDS.iter().map(|command| (*command, true, false, false)).collect();
+        assert_eq!(reach, expected);
+    }
+
+    #[test]
+    fn the_bundled_document_loads_no_frame() {
+        let context: tauri::Context<Wry> = tauri::generate_context!();
+        let policy = context.config().app.security.csp.as_ref().map(ToString::to_string).unwrap_or_default();
+        assert!(policy.split(';').any(|directive| directive.trim() == "frame-src 'none'"), "{policy}");
+    }
+
+    #[test]
+    fn the_main_webview_reaches_no_command_outside_the_inventory() {
+        let outside = [
+            "plugin:window|show",
+            "plugin:event|listen",
+            "plugin:deep-link|get_current",
+            "plugin:autostart|enable",
+            "quit",
+        ];
+        let reached: Vec<&str> = outside.into_iter().filter(|command| granted(command, crate::WINDOW, &Origin::Local)).collect();
+        assert_eq!(reached, Vec::<&str>::new());
+    }
 }
