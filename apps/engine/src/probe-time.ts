@@ -1,7 +1,4 @@
-import { retryAfter } from "@ownmcp/core/retry-after";
-import { dataVersion, offsetAt, offsetChanges, supportedRange, TimeZone, type TimeZone as Zone, timeZoneNames } from "@ownmcp/core/time";
-import { createEmbeddedTzdbEngine } from "clockworktz";
-import { tzdb } from "clockworktz/tzdb";
+import type { TimeZone as Zone } from "@ownmcp/core/time";
 import { Console, Duration, Effect, Result, Schema } from "effect";
 import { Argument, Command } from "effect/cli";
 
@@ -46,10 +43,10 @@ const settled = <A>(result: Result.Result<A, { readonly _tag: string }>) => (Res
 
 const blockHostLookup = () => {
   const calls = { count: 0 };
-  const blocked = () => {
+  function blocked(): never {
     calls.count++;
     throw new Error("host time-zone lookup is disabled");
-  };
+  }
   Object.defineProperty(Intl, "DateTimeFormat", { value: blocked });
   Object.defineProperty(Intl, "supportedValuesOf", { value: blocked });
   Object.defineProperty(globalThis, "Temporal", { get: blocked });
@@ -60,6 +57,9 @@ const blockHostLookup = () => {
 const run = (root: string) =>
   Effect.gen(function* () {
     const host = blockHostLookup();
+    const { dataVersion, offsetAt, offsetChanges, readerOf, supportedRange, TimeZone, timeZoneNames } = yield* Effect.promise(() => import("@ownmcp/core/time"));
+    const { tzdb } = yield* Effect.promise(() => import("clockworktz/tzdb"));
+    const { retryAfter } = yield* Effect.promise(() => import("@ownmcp/core/retry-after"));
     const reference = Schema.decodeUnknownSync(Reference)(yield* Effect.promise(() => Bun.file(`${root}/reference.json`).json()));
     const oldData: unknown = yield* Effect.promise(() => Bun.file(`${root}/tzdb-2026a.json`).json());
     const report = (name: string, check: Check, details: object = {}) =>
@@ -72,6 +72,8 @@ const run = (root: string) =>
     names.expect("missing names", [], required.filter((name) => !isZone(name)));
     names.expect("extra names", [], timeZoneNames.filter((name) => !required.includes(name)));
     names.expect("Factory", false, isZone("Factory"));
+    const links: Record<string, string> = tzdb.links;
+    names.expect("link targets", reference.links, Object.fromEntries(Object.keys(reference.links).map((alias) => [alias, links[alias]])));
     const zones = required.filter(isZone);
     const tableOf = (zone: Zone) => reference.zones[reference.links[zone] ?? zone];
     const windows = [
@@ -84,7 +86,10 @@ const run = (root: string) =>
     const range = new Check();
     for (const zone of zones) {
       const table = tableOf(zone);
-      if (table === undefined) continue;
+      if (table === undefined) {
+        names.expect(`${zone} reference table`, "present", "missing");
+        continue;
+      }
       for (const { start, end, initial, ordered, lookups } of windows) {
         initial.expect(zone, referenceOffset(table, start), settled(offsetAt(zone, start)));
         const expected = table.changes.filter(([at]) => start <= at * 1000 && at * 1000 < end);
@@ -120,21 +125,20 @@ const run = (root: string) =>
       const guess = vancouverWall - offsetOf(vancouverWall) * 1000;
       return new Date(vancouverWall - offsetOf(guess) * 1000).toISOString();
     };
-    const shipped = (at: number) => {
-      const offset = settled(offsetAt("America/Vancouver", at));
+    const offsetOf = (reader: { readonly offsetAt: typeof offsetAt }, zone: Zone) => (at: number) => {
+      const offset = settled(reader.offsetAt(zone, at));
       return typeof offset === "number" ? offset : Number.NaN;
     };
-    const old = createEmbeddedTzdbEngine(oldData);
-    const current = createEmbeddedTzdbEngine(tzdb);
-    swap.expect("2026a version", "2026a", old.getVersion());
-    swap.expect("2026a Vancouver", "2027-01-15T17:00:00.000Z", localToUtc((at) => old.getZoneInfo(at, "America/Vancouver").offsetSeconds));
-    swap.expect("2026f Vancouver", "2027-01-15T16:00:00.000Z", localToUtc((at) => current.getZoneInfo(at, "America/Vancouver").offsetSeconds));
-    swap.expect("shipped Vancouver", "2027-01-15T16:00:00.000Z", localToUtc(shipped));
+    const old = readerOf(oldData);
+    const current = { offsetAt };
+    swap.expect("2026a version", "2026a", old.dataVersion);
+    swap.expect("2026a Vancouver", "2027-01-15T17:00:00.000Z", localToUtc(offsetOf(old, "America/Vancouver")));
+    swap.expect("shipped Vancouver", "2027-01-15T16:00:00.000Z", localToUtc(offsetOf(current, "America/Vancouver")));
     const havana = Date.UTC(2026, 10, 2, 12);
     const oldHavana = reference.old["America/Havana"];
     const newHavana = reference.zones["America/Havana"];
-    swap.expect("2026a Havana", oldHavana === undefined ? "missing" : referenceOffset(oldHavana, havana), old.getZoneInfo(havana, "America/Havana").offsetSeconds);
-    swap.expect("shipped Havana", newHavana === undefined ? "missing" : referenceOffset(newHavana, havana), settled(offsetAt("America/Havana", havana)));
+    swap.expect("2026a Havana", oldHavana === undefined ? "missing" : referenceOffset(oldHavana, havana), offsetOf(old, "America/Havana")(havana));
+    swap.expect("shipped Havana", newHavana === undefined ? "missing" : referenceOffset(newHavana, havana), offsetOf(current, "America/Havana")(havana));
     const retry = new Check();
     for (const [header, receipt, expected] of [
       ["120", "2010-01-01T00:00:00Z", 120_000],

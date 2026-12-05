@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { tzdb } from "clockworktz/tzdb";
 import { Result, Schema } from "effect";
-import { dataVersion, offsetAt, offsetChanges, supportedRange, TimeZone, timeZoneNames } from "./time.ts";
+import { dataVersion, offsetAt, offsetChanges, readerOf, supportedRange, TimeZone, timeZoneNames } from "./time.ts";
 
 const isTimeZone = Schema.is(TimeZone);
 const hour = 3_600_000;
@@ -38,5 +38,13 @@ describe("time zone reader", () => {
     expect(Result.isSuccess(offsetChanges("Europe/Berlin", supportedRange.until - 24 * hour, supportedRange.until))).toBe(true);
     expect(failureTag(offsetChanges("Europe/Berlin", supportedRange.from - 1, supportedRange.from + hour))).toBe("TimeOutOfRange");
     expect(failureTag(offsetChanges("Europe/Berlin", supportedRange.from, supportedRange.until + 1))).toBe("TimeOutOfRange");
+  });
+
+  test("reads whichever release it is given", () => {
+    const reader = readerOf({ ...tzdb, version: "test", zones: { ...tzdb.zones, "America/Vancouver": tzdb.zones["Etc/GMT+8"] } });
+    const wall = Date.UTC(2027, 0, 15, 17);
+    expect(reader.dataVersion).toBe("test");
+    expect(valueOf(reader.offsetAt("America/Vancouver", wall))).toBe(-8 * 3600);
+    expect(valueOf(offsetAt("America/Vancouver", wall))).toBe(-7 * 3600);
   });
 });

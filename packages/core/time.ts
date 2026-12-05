@@ -19,22 +19,25 @@ export interface OffsetChange {
   readonly after: number;
 }
 
-const engine = createEmbeddedTzdbEngine(tzdb);
-
-export const dataVersion = engine.getVersion();
-
 const supported = (at: number) => Number.isInteger(at) && at >= supportedRange.from && at < supportedRange.until;
 
-export const offsetAt = (zone: TimeZone, at: number): Result.Result<number, TimeOutOfRange> =>
-  supported(at) ? Result.succeed(engine.getZoneInfo(at, zone).offsetSeconds) : Result.fail(new TimeOutOfRange({ at }));
-
-export const offsetChanges = (zone: TimeZone, from: number, until: number): Result.Result<ReadonlyArray<OffsetChange>, TimeOutOfRange> => {
-  if (!supported(from)) return Result.fail(new TimeOutOfRange({ at: from }));
-  if (!(supported(until) || until === supportedRange.until)) return Result.fail(new TimeOutOfRange({ at: until }));
-  return Result.succeed(
-    engine
-      .getTransitions(zone, from, until)
-      .filter(({ before, after }) => before.offsetSeconds !== after.offsetSeconds)
-      .map(({ at, before, after }) => ({ at, before: before.offsetSeconds, after: after.offsetSeconds })),
-  );
+export const readerOf = (data: Parameters<typeof createEmbeddedTzdbEngine>[0]) => {
+  const engine = createEmbeddedTzdbEngine(data);
+  return {
+    dataVersion: engine.getVersion(),
+    offsetAt: (zone: TimeZone, at: number): Result.Result<number, TimeOutOfRange> =>
+      supported(at) ? Result.succeed(engine.getZoneInfo(at, zone).offsetSeconds) : Result.fail(new TimeOutOfRange({ at })),
+    offsetChanges: (zone: TimeZone, from: number, until: number): Result.Result<ReadonlyArray<OffsetChange>, TimeOutOfRange> => {
+      if (!supported(from)) return Result.fail(new TimeOutOfRange({ at: from }));
+      if (!(supported(until) || until === supportedRange.until)) return Result.fail(new TimeOutOfRange({ at: until }));
+      return Result.succeed(
+        engine
+          .getTransitions(zone, from, until)
+          .filter(({ before, after }) => before.offsetSeconds !== after.offsetSeconds)
+          .map(({ at, before, after }) => ({ at, before: before.offsetSeconds, after: after.offsetSeconds })),
+      );
+    },
+  };
 };
+
+export const { dataVersion, offsetAt, offsetChanges } = readerOf(tzdb);
