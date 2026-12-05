@@ -738,35 +738,34 @@ fn a_restart_for_a_running_or_paused_engine_is_refused() {
     let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
     let record = seen.clone();
     let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.clone()));
-    let supervisor = supervise_with("normal", &state.0, &[], UNPARKED, listener);
-    let since = |mark: usize| seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner)[mark..].to_vec();
-    let mut ready = running(&supervisor);
-    let deadline = Instant::now() + WITHIN;
-    let paused = loop {
-        let mark = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).len();
-        assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-        let answer = supervisor.pause();
-        let after = since(mark);
-        if let Ok(paused) = answer {
-            let left = after.iter().position(|status| status.engine != ready.engine).unwrap_or(after.len());
-            if after.get(left).is_some_and(|status| status.retiring == ready.engine) && after.get(left + 1).is_some_and(|status| status.phase == Phase::Paused)
-            {
-                break paused;
-            }
-            let replaced = after
-                .iter()
-                .position(|status| status.spawns > ready.spawns || status.phase == Phase::Paused)
-                .unwrap_or(after.len());
-            let crashed = after.iter().position(|status| status.crashes > ready.crashes);
-            assert!(
-                crashed.is_some_and(|crashed| crashed < replaced),
-                "the refused restart ended the running engine: {after:?}"
-            );
-            drop(paused);
-        }
-        assert!(Instant::now() < deadline, "no engine acknowledges the stop: {:?}", supervisor.status());
-        ready = running(&supervisor);
+    let patient = Timing {
+        ready_within: Duration::from_secs(30),
+        hang_after: Duration::from_secs(30),
+        stop_within: Duration::from_secs(10),
+        ..UNPARKED
     };
+    let supervisor = supervise_with("normal", &state.0, &[], patient, listener);
+    let ready = running(&supervisor);
+    let log = || seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let deadline = Instant::now() + WITHIN;
+    let anchor = loop {
+        if let Some(anchor) = log().iter().rposition(|status| status.phase == Phase::Running && status.engine == ready.engine) {
+            break anchor;
+        }
+        assert!(Instant::now() < deadline, "no Running status of the ready engine was recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+    let paused = supervisor.pause().expect("the engine acknowledges the stop");
+    let after: Vec<(Phase, Option<u32>, Option<u32>)> = log()[anchor + 1..]
+        .iter()
+        .map(|status| (status.phase, status.engine, status.retiring))
+        .collect();
+    assert_eq!(
+        after.get(..2),
+        Some(&[(Phase::Restarting, None, ready.engine), (Phase::Paused, None, None)][..]),
+        "the refused restart ended the running engine: {after:?}"
+    );
     let spawns = supervisor.status().spawns;
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
     let held = supervisor.status();
