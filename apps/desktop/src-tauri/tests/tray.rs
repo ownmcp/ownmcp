@@ -538,6 +538,9 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
         std::thread::sleep(Duration::from_millis(20));
     }
     assert_eq!(started, HashSet::from([restarted]), "the restart started more than one engine");
+    until(Duration::from_secs(15), "answering engine after the restart", || {
+        qualified(&desk.home, restarted).then_some(())
+    });
     until(Duration::from_secs(15), "running engine after the restart", || {
         (tray.state() == "Engine running").then_some(())
     });
@@ -556,10 +559,10 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     let exit = until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.0.try_wait().ok().flatten());
     let seen = desk.seen();
     assert!(exit.success(), "the shell ended with {exit}: {seen:#?}");
-    assert_eq!(last.len(), 1, "another number of engines ran before Quit: {last:?}");
+    assert_eq!(last, vec![restarted], "another engine ran before Quit");
     assert!(
-        seen.contains(&format!("engine retired {}", last[0].pid)) && !seen.iter().any(|line| line.starts_with("engine not retired")),
-        "the shell did not retire the last engine: {seen:#?}"
+        seen.contains(&format!("engine retired {}", restarted.pid)) && !seen.iter().any(|line| line.starts_with("engine not retired")),
+        "the shell did not retire the restarted engine: {seen:#?}"
     );
-    assert!(!alive(last[0]), "the last engine outlived the shell");
+    assert!(!alive(restarted), "the restarted engine outlived the shell");
 }
