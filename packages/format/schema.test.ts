@@ -23,4 +23,9 @@ describe("the emitted JSON Schema documents", () => {
     expect([validateRecipe({ ...recipe, version: 2 }), validateRecipe({ ...recipe, extra: true }), validateRecipe({ ...recipe, brandColor: "#abc" })]).toEqual([false, false, false]);
     expect([validateCases({ ...cases, version: 2 }), validateCases({ ...cases, cases: [{ ...cases.cases[0], expect: { result: 1, error: "SignedOut" } }] })]).toEqual([false, false]);
   });
+
+  test("let an independent reader refuse a reply with both json and text, and accept one with either or neither", () => {
+    const withReply = (reply: object) => ({ ...cases, cases: [{ ...cases.cases[0], exchanges: [{ ...cases.cases[0].exchanges[0], reply }] }] });
+    expect([{ status: 200, json: {}, text: "{}" }, { status: 204 }, { status: 200, json: null }, { status: 200, text: "{}" }].map((reply) => validateCases(withReply(reply)))).toEqual([false, true, true, true]);
+  });
 });

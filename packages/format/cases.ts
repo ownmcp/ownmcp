@@ -1,6 +1,7 @@
 import { catalog, pointerOf } from "@ownmcp/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
 import type { CompiledRecipe, Refusals } from "./document.ts";
+import { isObject, toolInputOf } from "./input.ts";
 import type { Refusal } from "./profile.ts";
 import { sameJson } from "./request.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -23,12 +24,12 @@ export const RecordedRequest = Schema.Struct({
 });
 export type RecordedRequest = typeof RecordedRequest.Type;
 
-export const RecordedReply = Schema.Struct({
+const replyHead = {
   status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
-  json: Schema.optionalKey(Schema.Json),
-  text: Schema.optionalKey(Schema.String),
-});
+};
+
+export const RecordedReply = Schema.Union([Schema.Struct({ ...replyHead, json: Schema.Json }), Schema.Struct({ ...replyHead, text: Schema.String }), Schema.Struct(replyHead)]);
 export type RecordedReply = typeof RecordedReply.Type;
 
 export const ErrorClass = Schema.Literals(Record.keys(catalog));
@@ -55,7 +56,6 @@ export const ReplayCases = Schema.Struct({
 export type ReplayCases = typeof ReplayCases.Type;
 
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
-const isObject = (value: Json): value is { readonly [name: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 const decode = Schema.decodeUnknownResult(ReplayCases);
 
 const refusalAt = (path: ReadonlyArray<string | number>, reason: string): Refusal => ({
@@ -82,12 +82,12 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
     const key = `${replayCase.tool}/${replayCase.id}`;
     if (seen.has(key)) refusals.push(refusalAt(["cases", index, "id"], `the id ${replayCase.id} appears twice for the tool ${replayCase.tool}`));
     seen.add(key);
-    replayCase.exchanges.forEach(({ reply }, exchange) => {
-      if (reply.json !== undefined && reply.text !== undefined) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "reply"], "a reply holds json or text, not both"));
-    });
   });
-  for (const [tool, { inputDependent = [] }] of Object.entries(recipe.document.tools)) {
-    const results = decoded.success.cases.flatMap((replayCase) => (replayCase.tool === tool && "result" in replayCase.expect ? [{ input: replayCase.input, result: replayCase.expect.result }] : []));
+  for (const [tool, { task, inputDependent = [] }] of Object.entries(recipe.document.tools)) {
+    const results = decoded.success.cases.flatMap((replayCase) => {
+      const input = toolInputOf(recipe, task, replayCase.input);
+      return replayCase.tool === tool && "result" in replayCase.expect && Result.isSuccess(input) ? [{ input: input.success, result: replayCase.expect.result }] : [];
+    });
     for (const field of inputDependent) {
       const fieldOf = (result: Json) => (isObject(result) && Object.hasOwn(result, field) ? result[field] : undefined);
       const evidenced = results.some((left, index) =>

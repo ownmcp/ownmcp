@@ -22,6 +22,12 @@ const caseOf = (id: string, edit: (replayCase: Node) => void = () => {}): Replay
 const at = (node: Node, ...path: ReadonlyArray<string | number>) => path.reduce<Node>((current, key) => current[key] as Node, node);
 const run = (replayCase: ReplayCase, compiled: CompiledRecipe = recipe) => Effect.runPromise(runCase(compiled, replayCase));
 const summary = ({ passed, attempts, claims, failures }: CaseVerdict) => ({ passed, attempts, claims, failures: failures.map(({ kind }) => kind) });
+const compiled = (edit: (document: Node) => void) => {
+  const document = JSON.parse(recipeSource.toString()) as Node;
+  edit(document);
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+};
+const observed = (verdict: CaseVerdict) => ({ attempts: verdict.attempts, outcome: verdict.outcome });
 
 let fetches = 0;
 const realFetch = globalThis.fetch;
@@ -71,6 +77,33 @@ describe("runCase", () => {
     expect(summary(await run(withNextPage))).toEqual({ passed: false, attempts: 1, claims: 1, failures: ["unusedExchange"] });
     expect(summary(await run(caseOf("second-page")))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
     expect((await run(caseOf("second-page", (replayCase) => void (replayCase.continuation = "conversationDetail:p2")))).outcome).toEqual({ _tag: "error", error: "InputInvalid" });
+  });
+
+  test("passes two one-request originals with one attempt and one claim each, and fails them with their 200 replies swapped", async () => {
+    const other = caseOf("signed-in", (replayCase) => {
+      Object.assign(replayCase, { id: "other", expect: { result: { id: "you" } } });
+      at(replayCase, "exchanges", 0).reply = { status: 200, json: { id: "you", name: "Other" } };
+    });
+    const signedIn = caseOf("signed-in");
+    const swap = (replayCase: ReplayCase, from: ReplayCase) => caseOf("signed-in", (copy) => {
+      Object.assign(copy, structuredClone(replayCase));
+      at(copy, "exchanges", 0).reply = structuredClone(at(from as unknown as Node, "exchanges", 0).reply);
+    });
+    expect((await Promise.all([run(signedIn), run(other)])).map(summary)).toEqual([0, 1].map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+    expect((await Promise.all([run(swap(signedIn, other)), run(swap(other, signedIn))])).map(summary)).toEqual([0, 1].map(() => ({ passed: false, attempts: 1, claims: 1, failures: ["outcome"] })));
+  });
+
+  test("answers three equal requests with the first reply, the second reply and a miss", async () => {
+    const capThree = compiled((document) => void (at(document, "tools", "list_conversation_details", "task").cap = 3));
+    const three = caseOf("two-details", (replayCase) => {
+      const exchanges = at(replayCase, "exchanges") as unknown as Array<Node>;
+      at(exchanges[0] as Node, "reply", "json").items = [{ id: "c1" }, { id: "c1" }, { id: "c1" }];
+      const second = structuredClone(exchanges[1] as Node);
+      at(second, "reply", "json", "conversation").title = "Ada again";
+      exchanges.splice(2, 1, second);
+    });
+    const verdict = await run(three, capThree);
+    expect({ ...summary(verdict), occurrence: verdict.failures.map((failure) => (failure.kind === "extraAttempt" ? failure.occurrence : -1)) }).toEqual({ passed: false, attempts: 4, claims: 3, failures: ["extraAttempt"], occurrence: [3] });
   });
 
   test("fails a consumed request that is repeated, and answers two ordered equal requests with their own replies", async () => {
@@ -144,6 +177,71 @@ describe("runCase", () => {
     const paged = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
     const verdict = await run(caseOf("first-page"), paged);
     expect({ ...summary(verdict), reasons: verdict.failures.map((failure) => (failure.kind === "unsupported" ? failure.reason.includes("pageNumber") : false)) }).toEqual({ passed: false, attempts: 0, claims: 0, failures: ["unsupported"], reasons: [true] });
+  });
+
+  test("refuses an invalid invocation input with InputInvalid before any request", async () => {
+    const closed = compiled((document) => void (at(document, "operations", "session").input = { type: "object", additionalProperties: false }));
+    const outcomes = await Promise.all([
+      run(caseOf("signed-in", (replayCase) => void (replayCase.input = []))),
+      run(caseOf("signed-in", (replayCase) => void (replayCase.input = 42))),
+      run(caseOf("signed-in", (replayCase) => void (replayCase.input = { extra: 1 })), closed),
+      run(caseOf("hello", (replayCase) => void (replayCase.input = { conversation: "c1" }))),
+    ]);
+    expect(outcomes.map(observed)).toEqual([0, 1, 2, 3].map(() => ({ attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } })));
+    expect(summary(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { extra: 1 }))))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
+  test("refuses a resolved path that leaves the declared origin with OriginDenied before any claim", async () => {
+    const segmented = compiled((document) => {
+      at(document, "operations").segmentRead = {
+        ...structuredClone(at(document, "operations", "session")),
+        path: "/{segment}/example.org",
+        input: { type: "object", properties: { segment: { type: "string" } }, required: ["segment"] },
+        request: { slots: { segment: { from: "input", field: "segment" } } },
+      };
+      at(document, "tools").segment = { description: "Reads a segment.", task: { kind: "single", operation: "segmentRead" } };
+    });
+    const segment = (value: string, url: string): ReplayCase => ({
+      id: "segment",
+      tool: "segment",
+      input: { segment: value },
+      expect: { result: { id: "me" } },
+      exchanges: [{ request: { method: "GET", url }, reply: { status: 200, json: { id: "me" } } }],
+    });
+    const left = await run(segment("", "http://example.org/"), segmented);
+    expect({ ...summary(left), outcome: left.outcome }).toEqual({ passed: false, attempts: 0, claims: 0, failures: ["outcome", "unusedExchange"], outcome: { _tag: "error", error: "OriginDenied" } });
+    expect(summary(await run(segment("a", "http://127.0.0.1:8787/a/example.org"), segmented))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
+  test("returns InputInvalid for a malformed continuation and runs the following case", async () => {
+    const malformed = ["listConversations:%", "listConversations:%C3%28"].map((continuation) => caseOf("second-page", (replayCase) => void (replayCase.continuation = continuation)));
+    const verdicts = await Effect.runPromise(runCases(recipe, [...malformed, caseOf("second-page")]));
+    expect(verdicts.map((verdict) => ({ passed: verdict.passed, ...observed(verdict) }))).toEqual([
+      { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
+      { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
+      { passed: true, attempts: 1, outcome: { _tag: "result", value: { items: [{ id: "c3" }] } } },
+    ]);
+  });
+
+  test("tells an absent or null cursor from a duplicate or ill-typed one", async () => {
+    const page = (reply: Node) => caseOf("first-page", (replayCase) => void (at(replayCase, "exchanges", 0).reply = { status: 200, ...reply }));
+    const items = [{ id: "c1" }];
+    const outcomes = await Promise.all(
+      [
+        page({ json: { items } }),
+        page({ json: { items, next: null } }),
+        page({ text: '{"items":[{"id":"c1"}],"next":"p2","next":"p3"}' }),
+        page({ json: { items, next: { page: 2 } } }),
+        page({ json: { items, next: "p2" } }),
+      ].map(async (replayCase) => (await run(replayCase)).outcome),
+    );
+    expect(outcomes).toEqual([
+      { _tag: "result", value: { items } },
+      { _tag: "result", value: { items } },
+      { _tag: "error", error: "UpstreamChanged" },
+      { _tag: "error", error: "UpstreamChanged" },
+      { _tag: "result", value: { items, continuation: "listConversations:p2" } },
+    ]);
   });
 
   test("fails an unused required exchange", async () => {

@@ -10,10 +10,7 @@ export interface ConcreteRequest {
   readonly body: RecordedBody | undefined;
 }
 
-export interface MissingSlot {
-  readonly _tag: "MissingSlot";
-  readonly slot: string;
-}
+export type BuildFailure = { readonly _tag: "MissingSlot"; readonly slot: string } | { readonly _tag: "OriginLeft"; readonly url: string };
 
 const whole = /^\{([^{}]*)\}$/u;
 const embedded = /\{([^{}]*)\}/gu;
@@ -24,7 +21,7 @@ class Missing {
 
 const textOf = (value: Json) => (typeof value === "string" ? value : JSON.stringify(value));
 
-export const buildRequest = (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined): Result.Result<ConcreteRequest, MissingSlot> => {
+export const buildRequest = (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined): Result.Result<ConcreteRequest, BuildFailure> => {
   const fill = (template: string, encode: (text: string) => string = (text) => text) =>
     template.replaceAll(embedded, (_, slot: string) => {
       const value = valueOf(slot);
@@ -53,6 +50,7 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
   };
   try {
     const url = new URL(fill(operation.path, encodeURIComponent), origin);
+    if (url.origin !== new URL(origin).origin) return Result.fail({ _tag: "OriginLeft", url: url.href });
     for (const { name, value } of operation.request?.query ?? []) {
       const filled = optional(value);
       if (filled !== undefined) url.searchParams.append(name, filled);

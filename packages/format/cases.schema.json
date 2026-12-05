@@ -182,28 +182,74 @@
                       "additionalProperties": false
                     },
                     "reply": {
-                      "type": "object",
-                      "properties": {
-                        "status": {
-                          "type": "integer",
-                          "minimum": 100,
-                          "maximum": 599
-                        },
-                        "headers": {
+                      "anyOf": [
+                        {
                           "type": "object",
-                          "additionalProperties": {
-                            "type": "string"
-                          }
+                          "properties": {
+                            "status": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "json": {}
+                          },
+                          "required": [
+                            "status",
+                            "json"
+                          ],
+                          "additionalProperties": false
                         },
-                        "json": {},
-                        "text": {
-                          "type": "string"
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "additionalProperties": false
                         }
-                      },
-                      "required": [
-                        "status"
-                      ],
-                      "additionalProperties": false
+                      ]
                     }
                   },
                   "required": [

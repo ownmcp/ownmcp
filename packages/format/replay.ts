@@ -1,13 +1,12 @@
-import { Effect, Ref, Result, Schema } from "effect";
+import { Effect, Ref, Result } from "effect";
 import type { ErrorClass, RecordedReply, ReplayCase } from "./cases.ts";
 import { type CompiledRecipe, type RoleName, rolesOf } from "./document.ts";
+import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
 import { compileSelector, evaluate, readBody, select } from "./selector.ts";
 import type { Json } from "./source.ts";
 
 type ErrorTag = typeof ErrorClass.Type;
-type JsonObject = { readonly [name: string]: Json };
-
 export type Outcome = { readonly _tag: "result"; readonly value: Json } | { readonly _tag: "error"; readonly error: ErrorTag };
 
 export type CaseFailure =
@@ -48,24 +47,31 @@ const bounded = (value: unknown) => {
   return text.length > boundLength ? `${text.slice(0, boundLength - 3)}...` : text;
 };
 
-const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const own = <V>(record: { readonly [name: string]: V } | undefined, name: string): V | undefined => (record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined);
 const refused = (error: ErrorTag) => Effect.fail<Halt>({ _tag: "Refused", error });
 const unquote = (value: string) => (value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
 
-const cursorIn = (text: string, fragment: string) => {
+const cursorIn = (text: string, fragment: string): Result.Result<string | undefined, "UpstreamChanged"> => {
   const selector = compileSelector(fragment);
   const body = readBody(text);
-  if (Result.isFailure(selector) || body === undefined) return undefined;
-  const value = Result.getOrUndefined(select(body, selector.success));
-  return typeof value === "string" || typeof value === "number" ? String(value) : undefined;
+  if (Result.isFailure(selector) || body === undefined) return Result.fail("UpstreamChanged");
+  const selected = select(body, selector.success);
+  if (Result.isFailure(selected)) return Result.fail("UpstreamChanged");
+  const value = selected.success;
+  if (value === undefined || value === null) return Result.succeed(undefined);
+  return typeof value === "string" || typeof value === "number" ? Result.succeed(String(value)) : Result.fail("UpstreamChanged");
 };
 
 export const continuationOf = (operation: string, cursor: string) => `${operation}:${encodeURIComponent(cursor)}`;
 
 const cursorOf = (operation: string, continuation: string | undefined) => {
   if (continuation === undefined) return Result.succeed(undefined);
-  return continuation.startsWith(`${operation}:`) ? Result.succeed(decodeURIComponent(continuation.slice(operation.length + 1))) : Result.fail("InputInvalid" as const);
+  if (!continuation.startsWith(`${operation}:`)) return Result.fail("InputInvalid" as const);
+  try {
+    return Result.succeed(decodeURIComponent(continuation.slice(operation.length + 1)));
+  } catch {
+    return Result.fail("InputInvalid" as const);
+  }
 };
 
 export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.Effect<CaseVerdict> =>
@@ -73,7 +79,9 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
     const ledger = yield* Ref.make<Ledger>({ next: 0, attempts: 0 });
     const { exchanges } = replayCase;
     const document = recipe.document;
-    const input = isObject(replayCase.input) ? replayCase.input : {};
+    const tool = own(document.tools, replayCase.tool);
+    const validated = tool === undefined ? Result.fail("InputInvalid" as const) : toolInputOf(recipe, tool.task, replayCase.input);
+    const input = Result.getOrElse(validated, (): JsonObject => ({}));
 
     const send = (request: ConcreteRequest) =>
       Effect.flatMap(
@@ -94,7 +102,6 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const { declaration } = operation;
         const declared = isObject(declaration.input) && isObject(declaration.input["properties"]) ? Object.keys(declaration.input["properties"]) : [];
         const given = Object.fromEntries(declared.flatMap((name) => (Object.hasOwn(input, name) ? [[name, input[name] ?? null] as const] : [])));
-        if (Result.isFailure(Schema.decodeUnknownResult(operation.input.codec)(given, { onExcessProperty: "error" }))) return yield* refused("InputInvalid");
         const slots = declaration.request?.slots ?? {};
         const missingCookies: string[] = [];
         const valueOf = (name: string): Json | undefined => {
@@ -115,21 +122,22 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         };
         const built = buildRequest(declaration, operation.origin, valueOf);
         if (missingCookies.length > 0) return yield* refused("UpstreamChanged");
-        if (Result.isFailure(built)) return yield* refused("InputInvalid");
+        if (Result.isFailure(built)) return yield* refused(built.failure._tag === "OriginLeft" ? "OriginDenied" : "InputInvalid");
         const reply = yield* send(built.success);
         if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
         const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
         if (mapped !== undefined) return yield* refused(mapped.error);
         if (reply.status < 200 || reply.status >= 300) return yield* refused("UpstreamChanged");
-        const text = reply.text ?? JSON.stringify(reply.json ?? null);
+        const text = "text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null);
         const projected = evaluate(operation.projection, text, operation.output.codec);
         if (Result.isFailure(projected)) return yield* refused("UpstreamChanged");
-        return { value: projected.success, next: declaration.paging?.kind === "cursor" ? cursorIn(text, declaration.paging.next) : undefined };
+        const next = declaration.paging?.kind === "cursor" ? cursorIn(text, declaration.paging.next) : Result.succeed(undefined);
+        if (Result.isFailure(next)) return yield* refused(next.failure);
+        return { value: projected.success, next: next.success };
       });
 
-    const tool = own(document.tools, replayCase.tool);
     const invoke = Effect.gen(function* () {
-      if (tool === undefined) return yield* refused("InputInvalid");
+      if (tool === undefined || Result.isFailure(validated)) return yield* refused("InputInvalid");
       const { task } = tool;
       const roles = new Map<RoleName, Json>();
       if (replayCase.continuation !== undefined && task.kind !== "listPaged") return yield* refused("InputInvalid");

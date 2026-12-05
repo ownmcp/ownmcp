@@ -31,13 +31,21 @@ export const checkDirectory = (directory: string) =>
     if (Result.isFailure(listed)) return { refusals: [fileRefusal(directory, "the recipe directory cannot be read")], recipe: undefined, cases: undefined } satisfies CheckedDirectory;
     const names = new Set(listed.success);
     const refusals: FileRefusal[] = [];
+    const notFiles = new Set<string>();
     for (const name of [...names].toSorted()) {
       if (otherKindFiles.includes(name)) refusals.push(fileRefusal(name, "the file belongs to another kind of release; a recipe directory holds recipe.json"));
       else if (!requiredFiles.includes(name) && !optionalFiles.includes(name)) refusals.push(fileRefusal(name, `a recipe directory holds ${[...requiredFiles, ...optionalFiles].join(", ")} alone`));
+      else {
+        const info = yield* Effect.result(fs.stat(path.join(directory, name)));
+        if (Result.isFailure(info) || info.success.type !== "File") {
+          notFiles.add(name);
+          refusals.push(fileRefusal(name, "a recipe directory holds this name as a regular file"));
+        }
+      }
     }
     for (const name of requiredFiles) if (!names.has(name)) refusals.push(fileRefusal(name, "the recipe directory lacks this required file"));
     const read = (name: string) =>
-      names.has(name)
+      names.has(name) && !notFiles.has(name)
         ? Effect.map(Effect.result(fs.readFile(path.join(directory, name))), (bytes) => {
             if (Result.isSuccess(bytes)) return Option.some(bytes.success);
             refusals.push(fileRefusal(name, "the file cannot be read"));
