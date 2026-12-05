@@ -644,8 +644,16 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
         .iter()
         .find(|control| control.opener)
         .unwrap_or_else(|| panic!("no opener: {closed:?}"));
+    drag(before.point(opener.rect().centre()), DRAG);
+    shell.poised(narrow, "the window in place after a drag from the opener", |header| {
+        shows(header, "floating", "false")
+    });
     click(before.point(opener.rect().centre()));
     shell.until_header("the sidebar opened by a click on the opener", |header| shows(header, "floating", "true"));
     let after = shell.state();
-    assert_eq!((after.x, after.y), (before.x, before.y), "the click on the opener moved the window");
+    assert_eq!(
+        (after.x, after.y),
+        (before.x, before.y),
+        "the drag from the opener or the click on it moved the window"
+    );
 }
