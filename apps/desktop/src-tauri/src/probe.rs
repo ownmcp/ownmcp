@@ -57,6 +57,7 @@ enum Step {
     Click(Target),
     Header,
     Clicks,
+    Hit(i32, i32),
     State,
     Press(Button),
 }
@@ -99,6 +100,10 @@ fn step(line: &[u8]) -> Option<Step> {
         b"press minimize" => Some(Step::Press(Button::Minimize)),
         b"press zoom" => Some(Step::Press(Button::Zoom)),
         _ => {
+            if let Some(point) = line.strip_prefix(b"hit ") {
+                let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
+                return Some(Step::Hit(x.parse().ok()?, y.parse().ok()?));
+            }
             if let Some(size) = line.strip_prefix(b"size ") {
                 let (width, height) = std::str::from_utf8(size).ok()?.split_once(' ')?;
                 return Some(Step::Size(width.parse().ok()?, height.parse().ok()?));
@@ -147,6 +152,7 @@ fn run(app: &AppHandle, step: Step) {
         }
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
         Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
+        Step::Hit(x, y) => evaluate(app, "hit", &format!("JSON.stringify(window.__OWNMCP_PROBE__.hit({x}, {y}))")),
         Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),
         Step::Press(button) => on_window(app, move |window| press(window, button)),
     }

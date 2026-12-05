@@ -85,13 +85,11 @@
     const box = element?.getBoundingClientRect();
     return box === undefined ? null : { x: box.x, y: box.y, width: box.width, height: box.height };
   };
-  const clicks = [];
+  const inputs = [];
   const named = (target) => (target instanceof Element && target.matches("[data-location]") ? "content" : target instanceof Element ? (target.closest("[data-slot]")?.dataset.slot ?? target.localName) : null);
-  window.addEventListener(
-    "click",
-    (event) => clicks.push({ target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() }),
-    true,
-  );
+  const record = (event) =>
+    inputs.push({ kind: event.type, target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() });
+  for (const kind of ["pointerdown", "pointerup", "click"]) window.addEventListener(kind, record, true);
   window.__OWNMCP_PROBE__ = {
     header: () => {
       const header = document.querySelector('[data-slot="sidebar-panel"] header');
@@ -107,7 +105,11 @@
         controls: rendered.map((element) => ({ opener: element.dataset.sidebar === "trigger", ...rect(element) })),
       };
     },
-    clicks: () => clicks,
+    clicks: () => inputs,
+    hit: (x, y) => {
+      const element = document.elementFromPoint(x, y);
+      return { target: named(element), drag: element?.hasAttribute("data-tauri-drag-region") ?? false };
+    },
   };
 
   window.addEventListener("load", () =>

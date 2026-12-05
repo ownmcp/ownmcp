@@ -152,7 +152,14 @@ impl Header {
 }
 
 #[derive(Clone, Debug, Deserialize)]
+struct Hit {
+    target: Option<String>,
+    drag: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
 struct Click {
+    kind: String,
     target: Option<String>,
     x: f64,
     y: f64,
@@ -164,7 +171,13 @@ struct Click {
 
 impl Click {
     fn single_left_on(&self, target: &str, (x, y): (f64, f64)) -> bool {
-        self.target.as_deref() == Some(target) && self.button == 0 && self.detail == 1 && self.trusted && (self.x - x).abs() <= 1.0 && (self.y - y).abs() <= 1.0
+        self.kind == "click"
+            && self.target.as_deref() == Some(target)
+            && self.button == 0
+            && self.detail == 1
+            && self.trusted
+            && (self.x - x).abs() <= 1.0
+            && (self.y - y).abs() <= 1.0
     }
 }
 
@@ -376,14 +389,26 @@ impl Shell {
         self.answer("clicks", "clicks")
     }
 
+    fn hit(&mut self, (x, y): (f64, f64)) -> Hit {
+        self.answer(&format!("hit {x:.0} {y:.0}"), "hit")
+    }
+
     fn poised(&mut self, frame: Rect, what: &str, wanted: impl Fn(&Header) -> bool) -> (Window, Header) {
+        self.observe(what, |window| window.poised(frame), wanted)
+    }
+
+    fn settled(&mut self, frame: Rect, what: &str, wanted: impl Fn(&Header) -> bool) -> (Window, Header) {
+        self.observe(what, |window| window.at_rest(frame), wanted)
+    }
+
+    fn observe(&mut self, what: &str, ready: impl Fn(&Window) -> bool, wanted: impl Fn(&Header) -> bool) -> (Window, Header) {
         let deadline = Instant::now() + WITHIN;
         loop {
             let window = self.state();
-            if window.poised(frame) {
+            if ready(&window) {
                 let header = self.header();
                 let fresh = self.state();
-                if header.fills(&fresh) && wanted(&header) && fresh.poised(frame) {
+                if header.fills(&fresh) && wanted(&header) && ready(&fresh) {
                     return (fresh, header);
                 }
                 assert!(Instant::now() < deadline, "no {what} within {WITHIN:?}, last {fresh:?} {header:?}");
@@ -400,20 +425,34 @@ impl Shell {
         });
         let content = header.content.unwrap_or_else(|| panic!("no content: {header:?}"));
         let target = (content.x + content.width / 2.0, content.y + 12.0);
+        let hit = self.hit(target);
+        assert!(
+            hit.target.as_deref() == Some("content") && !hit.drag,
+            "the delivery target {target:?} hits {hit:?}, not the page's content outside a drag region: {header:?}"
+        );
         let before = self.clicks().len();
         click(window.point(target));
         let deadline = Instant::now() + DELIVERY;
         loop {
-            let clicks = self.clicks();
-            let fresh = &clicks[before.min(clicks.len())..];
-            if fresh.len() == 1 && fresh[0].single_left_on("content", target) && fresh[0].focused {
+            let inputs = self.clicks();
+            let fresh = &inputs[before.min(inputs.len())..];
+            let completed: Vec<&Click> = fresh.iter().filter(|input| input.kind == "click").collect();
+            if let [only] = completed.as_slice()
+                && only.single_left_on("content", target)
+                && only.focused
+            {
                 return Ok(());
             }
             if Instant::now() > deadline {
                 let after = self.state();
-                return Err(format!(
+                let evidence = format!(
                     "a posted single left click at window point {target:?} on the content of the key window {window:?} reached the page as {fresh:?} within {DELIVERY:?}, window after {after:?}"
-                ));
+                );
+                assert!(
+                    fresh.is_empty() && after.at_rest(frame),
+                    "the page or the window saw the posted click, but not as one focused single left click on the content: {evidence}"
+                );
+                return Err(evidence);
             }
             std::thread::sleep(Duration::from_millis(50));
         }
@@ -458,12 +497,14 @@ fn expanded(header: &Header) -> Option<&str> {
 fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
-    shell.until_header("the docked open sidebar", |header| expanded(header) == Some("true"));
+    let frame = shell.fit.wide();
+    shell.settled(frame, "the docked open sidebar", |header| expanded(header) == Some("true"));
     expect_design(&mut shell, "with the sidebar open");
     shell.send("click sidebar");
     shell.until_header("the closed sidebar", |header| expanded(header) == Some("false"));
     expect_design(&mut shell, "with the sidebar closed");
-    shell.narrow();
+    let narrow = shell.narrow();
+    shell.settled(narrow, "the closed sidebar at the narrow width", |header| expanded(header) == Some("false"));
     shell.send("click sidebar");
     let floating = shell.until_header("the floating sidebar", |header| expanded(header) == Some("true"));
     assert_eq!(
@@ -498,9 +539,12 @@ fn each_window_button_answers_a_programmatic_press() {
 fn at_720_px_closed_every_header_control_clears_the_three_buttons() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
-    shell.narrow();
-    let header = shell.until_header("the closed sidebar at 720 px", |header| expanded(header) == Some("false"));
-    let window = expect_design(&mut shell, "at 720 px with the sidebar closed");
+    let narrow = shell.narrow();
+    let (window, header) = shell.observe(
+        "the closed sidebar at 720 px with the buttons at their design place",
+        |window| window.at_rest(narrow) && window.buttons == DESIGN,
+        |header| expanded(header) == Some("false"),
+    );
     let union = Rect::union(&window.buttons);
     assert_eq!(
         header.header.map(|rect| (rect.x, rect.y)),
