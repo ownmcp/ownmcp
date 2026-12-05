@@ -261,7 +261,7 @@ describe("the command line before it reaches the engine", () => {
 
   test.skipIf(process.platform === "win32")("prints an unsafe endpoint before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const directory = process.platform === "darwin" ? path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop") : (await Effect.runPromise(endpointOn.linux)).directory;
+    const directory = process.platform === "darwin" ? path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop") : path.dirname((await Effect.runPromise(endpointOn.linux)).path);
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o000);
     const output = await cli(env, ["settings", "show", "--json"]).finally(() => fs.chmodSync(directory, 0o700));
