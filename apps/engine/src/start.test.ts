@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { Clock, Effect, Exit, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { socketIn } from "./endpoint.ts";
-import { EndpointForeign, type EngineError, PipeBusy } from "./errors.ts";
+import { EndpointForeign, EndpointUnavailable, type EngineError, PipeBusy } from "./errors.ts";
 import { knownProfile } from "./cli.ts";
 import { DesktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
@@ -15,7 +15,7 @@ const duplex: Duplex = { readable: new ReadableStream(), write: async () => unde
 
 type Answer = (now: number) => Effect.Effect<Duplex | "absent", EngineError | PipeBusy>;
 
-const started = (answer: Answer, run: Effect.Effect<unknown, EngineError, Transport | DesktopApp> = Effect.scoped(reach(target))) =>
+const started = (answer: Answer, run: Effect.Effect<unknown, EngineError, Transport | DesktopApp> = Effect.scoped(reach(Effect.succeed(target)))) =>
   Effect.gen(function* () {
     const attempts: number[] = [];
     let launches = 0;
@@ -48,6 +48,22 @@ describe("the start of the stdio shim", () => {
   test("connects to an endpoint that appears 9.9 s after its start, trying every 100 ms after it started the desktop app", async () => {
     const seen = await started((now) => Effect.succeed(now >= 9_900 ? duplex : "absent"));
     expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches, gaps: gaps(seen.attempts.slice(1)) }).toEqual({ outcome: "connected", at: 9_900, launches: 1, gaps: [100] });
+  });
+
+  test("counts a discovery of 3 s against its 10 s and returns DesktopAppNotRunning at 10 s while no endpoint appears", async () => {
+    const seen = await started(() => Effect.succeed("absent"), Effect.scoped(reach(Effect.delay(Effect.succeed(target), "3 seconds"))));
+    expect({ outcome: seen.outcome, at: seen.at, first: seen.attempts[0], last: seen.attempts.at(-1), launches: seen.launches }).toEqual({
+      outcome: "DesktopAppNotRunning",
+      at: 10_000,
+      first: 3_000,
+      last: 9_900,
+      launches: 1,
+    });
+  });
+
+  test("ends with the failure of the discovery before any attempt and starts no desktop app", async () => {
+    const seen = await started(() => Effect.succeed("absent"), Effect.scoped(reach(Effect.fail(new EndpointUnavailable({ endpoint: "the runtime directory of user 1000", reason: "the system bus is unavailable" })))));
+    expect(seen).toEqual({ outcome: "EndpointUnavailable", at: 0, attempts: [], launches: 0 });
   });
 
   test("returns DesktopAppNotRunning at 10 s while no endpoint appears", async () => {

@@ -356,6 +356,48 @@ await script(async () => {
     }
   }
 
+  const withoutSystemBus = (hidden: boolean, command: readonly string[], stdin?: string) =>
+    run(
+      [
+        "sudo",
+        "unshare",
+        "--mount",
+        "--propagation",
+        "private",
+        "sh",
+        "-c",
+        `${hidden ? "mount -t tmpfs tmpfs /run/dbus && " : ""}exec setpriv --reuid="$SUDO_UID" --regid="$SUDO_GID" --init-groups -- "$@"`,
+        "sh",
+        engine,
+        ...command,
+      ],
+      { ...(stdin === undefined ? {} : { stdin }), timeoutMs: 15_000 },
+    );
+
+  if (system === "linux" && onRunner) {
+    await row("a stdio shim that cannot reach the login manager ends with EndpointUnavailable and exit 7, writes nothing and starts no desktop app", async () => {
+      const control = await withoutSystemBus(false, ["doctor"]);
+      const shim = await withoutSystemBus(true, ["stdio"], discover);
+      const observed = `control exit ${control.exitCode} "${control.stdout.trim()}", shim exit ${shim.exitCode} after ${shim.ms} ms, stdout "${shim.stdout}", stderr "${shim.stderr.trim()}"`;
+      return verdict(
+        control.stdout.includes("endpoint: /") &&
+          shim.exitCode === 7 &&
+          shim.stdout === "" &&
+          shim.stderr.includes("EndpointUnavailable: the runtime directory of user") &&
+          !shim.stderr.includes("starting the desktop app"),
+        observed,
+      );
+    });
+
+    await row("doctor that cannot reach the login manager reports the engine as unknown with exit 1", async () => {
+      const doctor = await withoutSystemBus(true, ["doctor"]);
+      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
+      return verdict(doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: unknown, EndpointUnavailable", `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}`);
+    });
+  } else {
+    await row("the rows without a reachable login manager", async () => open("they hide the system bus in a mount namespace and run on the Linux CI runner alone"));
+  }
+
   await row("the same rows through an installed package", async () => open("no installed package exists yet"));
   await row("the bridge worker beside its verified tree", async () => open("the bridge worker and its loader are not built yet"));
 });

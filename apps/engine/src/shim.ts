@@ -13,12 +13,16 @@ const absentRetry = Schedule.spaced("100 millis");
 
 const isAbsent = Schema.is(EndpointAbsent);
 
-export const reach = (target: Endpoint) =>
-  dial(target).pipe(
-    Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
-    Effect.catchIf(isAbsent, () => Effect.fail(new DesktopAppNotRunning())),
-    Effect.timeoutOrElse({ duration: startWindow, orElse: () => Effect.fail(new DesktopAppNotRunning()) }),
-  );
+export type Reached = { readonly target: Endpoint; readonly duplex: Duplex };
+
+export const reach = <E>(resolved: Effect.Effect<Endpoint, E>) =>
+  Effect.flatMap(resolved, (target) =>
+    dial(target).pipe(
+      Effect.catchIf(isAbsent, () => Effect.andThen(DesktopApp.use((app) => app.start), Effect.retry(dial(target), { while: isAbsent, schedule: absentRetry }))),
+      Effect.catchIf(isAbsent, () => Effect.fail(new DesktopAppNotRunning())),
+      Effect.map((duplex): Reached => ({ target, duplex })),
+    ),
+  ).pipe(Effect.timeoutOrElse({ duration: startWindow, orElse: () => Effect.fail(new DesktopAppNotRunning()) }));
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
@@ -52,8 +56,7 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
 };
 
 export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string) {
-  const target = yield* endpoint;
-  const duplex = yield* Effect.acquireRelease(reach(target), (duplex) => Effect.sync(duplex.destroy));
+  const { target, duplex } = yield* Effect.acquireRelease(reach(endpoint), (reached) => Effect.sync(reached.duplex.destroy));
   forwardInput(duplex, profile).catch(() => undefined);
   const sleep = sleepOn(yield* Effect.context<never>());
   const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));
