@@ -236,15 +236,21 @@ async function runCase(adapter: string, trial: number, name: string, run: (field
 
 async function routeFixture(cdp: Cdp, fields: Record<string, unknown>) {
   const counters = { sends: 0, originRequests: 0, captures: 0 };
+  type FixtureDocument = { uri: string; origin: string; readyState: string };
+  const navigation = { origin: "", requests: 0, errorText: null as string | null, document: null as FixtureDocument | null };
+  fields.navigation = navigation;
   const marker = "selected-account-p22";
   const server = Bun.serve({
     hostname: "127.0.0.1",
     port: 0,
     fetch(request) {
       const path = new URL(request.url).pathname;
-      if (path === "/") return new Response("fixture", {
-        headers: { "Content-Type": "text/html", "Set-Cookie": "account=selected; HttpOnly; SameSite=Strict; Path=/" },
-      });
+      if (path === "/") {
+        navigation.requests++;
+        return new Response("fixture", {
+          headers: { "Content-Type": "text/html", "Set-Cookie": "account=selected; HttpOnly; SameSite=Strict; Path=/" },
+        });
+      }
       if (path !== "/account") return new Response(null, { status: 404 });
       counters.originRequests++;
       if (request.headers.get("cookie") !== "account=selected") return new Response("wrong account", { status: 403 });
@@ -252,8 +258,9 @@ async function routeFixture(cdp: Cdp, fields: Record<string, unknown>) {
     },
   });
   const origin = server.url.origin;
+  navigation.origin = origin;
   try {
-    const targetId = await page(cdp, server.url.href);
+    const targetId = await page(cdp);
     const { sessionId } = await cdp.request("Target.attachToTarget", { targetId, flatten: true }) as { sessionId: string };
     const evaluate = async (expression: string) => {
       const reply = await cdp.request("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }, sessionId) as {
@@ -262,14 +269,20 @@ async function routeFixture(cdp: Cdp, fields: Record<string, unknown>) {
       assert.equal(reply.exceptionDetails, undefined);
       return reply.result.value;
     };
-    let document: unknown;
+    const { errorText } = await cdp.request("Page.navigate", { url: server.url.href }, sessionId) as { errorText?: string };
+    navigation.errorText = errorText ?? null;
+    assert(!errorText, `Fixture navigation to ${origin} failed: ${errorText}`);
     const deadline = now() + 5000;
     do {
-      document = await evaluate('JSON.stringify([location.origin, document.readyState])');
-      if (document === JSON.stringify([origin, "complete"])) break;
+      const document = await evaluate("({ uri: document.documentURI, origin: location.origin, readyState: document.readyState })") as FixtureDocument;
+      navigation.document = document;
+      assert(!document.uri.startsWith("chrome-error:"), `Chrome loaded an error document for ${origin}`);
+      if (document.origin === origin && document.readyState === "complete") break;
       await sleep(30);
     } while (now() < deadline);
-    assert.equal(document, JSON.stringify([origin, "complete"]));
+    assert(navigation.document?.origin === origin && navigation.document.readyState === "complete",
+      `Fixture document at ${origin} did not reach complete`);
+    assert(navigation.requests > 0, "Chrome did not request the fixture document");
     const read = async (binding: { origin: string; account: string; generation: number } | undefined) => {
       if (!binding || binding.account !== "selected" || binding.origin !== origin || binding.generation !== 1) return null;
       const eligible = await evaluate("location.origin") === binding.origin;
