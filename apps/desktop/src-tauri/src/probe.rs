@@ -27,8 +27,11 @@ impl Drop for Settled {
 }
 
 pub fn plugin() -> TauriPlugin<Wry> {
-    let remote = serde_json::to_string(&std::env::var("OWNMCP_PROBE_REMOTE").unwrap_or_default()).unwrap_or_else(|_| "\"\"".into());
+    let text = |name: &str| serde_json::to_string(&std::env::var(name).unwrap_or_default()).unwrap_or_else(|_| "\"\"".into());
+    let (remote, mode) = (text("OWNMCP_PROBE_REMOTE"), text("OWNMCP_PROBE_MODE"));
     tauri::plugin::Builder::<Wry, ()>::new("webview-probe")
-        .js_init_script(format!("window.__OWNMCP_PROBE_REMOTE__ = {remote};\n{SCRIPT}"))
+        .js_init_script(format!(
+            "window.__OWNMCP_PROBE_REMOTE__ = {remote};\nwindow.__OWNMCP_PROBE_MODE__ = {mode};\n{SCRIPT}"
+        ))
         .build()
 }

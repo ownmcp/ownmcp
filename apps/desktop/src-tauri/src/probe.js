@@ -1,6 +1,7 @@
 (() => {
   const bundled = location.protocol === "tauri:" || location.hostname === "tauri.localhost";
   const remote = window.__OWNMCP_PROBE_REMOTE__;
+  const mode = window.__OWNMCP_PROBE_MODE__;
   const internals = () => window.__TAURI_INTERNALS__;
   const channel = () => `__CHANNEL__:${internals().transformCallback(() => undefined)}`;
   const report = (line) => internals().invoke("shown", { destination: `probe ${line}` });
@@ -59,6 +60,23 @@
     await fetch(new URL("result", remote), { method: "POST", body: outcomes.join("\n") });
   };
 
+  const holding = async () => {
+    const listener = internals().transformCallback((raw) => {
+      const delivery = raw?.message ?? raw;
+      if (!Array.isArray(delivery?.[1]) || delivery[1].length === 0) return;
+      sessionStorage.setItem("ownmcp-probe", "pending");
+      void report("received").then(() => location.reload());
+    });
+    await invoke("links", { listener: `__CHANNEL__:${listener}` });
+    await report("listening");
+  };
+
+  const pending = () =>
+    setTimeout(() => {
+      sessionStorage.setItem("ownmcp-probe", "neutral");
+      location.href = "/";
+    }, 3000);
+
   window.addEventListener("load", () =>
     setTimeout(() => {
       if (!bundled) {
@@ -66,6 +84,11 @@
         return;
       }
       const step = sessionStorage.getItem("ownmcp-probe");
+      if (mode === "pending") {
+        if (step === null) void holding();
+        if (step === "pending") pending();
+        return;
+      }
       if (step === null) void commands();
       if (step === "reloaded") void navigation();
     }, 500),
