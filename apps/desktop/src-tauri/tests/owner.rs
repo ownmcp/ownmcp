@@ -263,7 +263,11 @@ fn owner_of(home: &Path, owner: &Child) -> Vec<(u32, u32)> {
             std::thread::sleep(Duration::from_secs(2));
             return engines(home);
         }
-        assert!(Instant::now() < deadline, "no single answering engine of shell {} within {WAIT:?}: {found:?}", owner.id());
+        assert!(
+            Instant::now() < deadline,
+            "no single answering engine of shell {} within {WAIT:?}: {found:?}",
+            owner.id()
+        );
         std::thread::sleep(Duration::from_millis(200));
     }
 }
@@ -282,7 +286,10 @@ fn started(lines: &Receiver<String>, within: Duration) -> bool {
 #[test]
 fn shells_started_together_leave_one_owner_with_one_answering_engine() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    for (round, bus) in [Some("disabled:"), None, Some("disabled:"), None, Some("disabled:"), None].into_iter().enumerate() {
+    for (round, bus) in [Some("disabled:"), None, Some("disabled:"), None, Some("disabled:"), None]
+        .into_iter()
+        .enumerate()
+    {
         let home = home(&format!("together-{round}"));
         let launch = || {
             let mut command = shell(&home);
@@ -348,7 +355,9 @@ fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
 }
 
 #[test]
-fn losing_the_owners_session_bus_starts_no_second_owner() {
+fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
+    use std::os::unix::process::ExitStatusExt;
+
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = home("bus-lost");
     let mut daemon = tool("dbus-daemon", &["--session", "--nofork", "--print-address=1"])
@@ -363,26 +372,40 @@ fn losing_the_owners_session_bus_starts_no_second_owner() {
         .recv_timeout(WAIT)
         .unwrap_or_else(|error| panic!("dbus-daemon printed no address: {error}"));
     let daemon = Running(daemon);
-    let mut first = shell(&home)
-        .env("DBUS_SESSION_BUS_ADDRESS", &address)
-        .spawn()
-        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
-    let lines_of_first = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
-    let first = Running(first);
-    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
-    let before = owner_of(&home, &first.0);
-    drop(daemon);
-
-    for bus in [Some(address.as_str()), None] {
+    let on_bus = |bus: Option<&str>| {
         let mut launch = shell(&home);
         if let Some(address) = bus {
             launch.env("DBUS_SESSION_BUS_ADDRESS", address);
         }
-        let (status, stderr) = leave(launch.spawn().unwrap_or_else(|error| panic!("the next shell does not start: {error}")));
+        launch
+    };
+    let mut first = on_bus(Some(&address)).spawn().unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let lines_of_first = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let mut first = Running(first);
+    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
+    let before = owner_of(&home, &first.0);
+    drop(daemon);
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = first.0.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}")) {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the first shell still ran {WAIT:?} after its bus left");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.signal(), Some(15), "the first shell ended with {status:?} after its bus left");
+
+    let mut next = on_bus(Some(&address)).spawn().unwrap_or_else(|error| panic!("the next shell does not start: {error}"));
+    let lines_of_next = next.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let next = Running(next);
+    assert!(started(&lines_of_next, COLD_START), "the next shell wrote no started line");
+    let after = owner_of(&home, &next.0);
+    assert_ne!(after[0].0, before[0].0, "the engine of the ended shell still answers");
+
+    for bus in [Some(address.as_str()), None] {
+        let (status, stderr) = leave(on_bus(bus).spawn().unwrap_or_else(|error| panic!("another shell does not start: {error}")));
         assert_eq!(status.code(), Some(3), "the shell on bus {bus:?} ended with {status:?}: {stderr}");
         assert!(!stderr.lines().any(|line| line == "started"), "the shell on bus {bus:?} started: {stderr}");
     }
-
-    let after = owner_of(&home, &first.0);
-    assert_eq!(after, before, "the engines changed after the bus was lost");
+    assert_eq!(owner_of(&home, &next.0), after, "the engines changed after more launches");
 }
