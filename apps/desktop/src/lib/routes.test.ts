@@ -40,9 +40,13 @@ describe("an ownmcp link", () => {
     expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example", noInstalledTools)).toBeUndefined();
   });
 
-  test("opens nothing for a query it cannot decode or a destination that takes no query", () => {
+  test("opens nothing for a link it cannot read exactly as written or a destination that takes no query", () => {
     const installed = () => true;
     for (const link of [
+      "ownmcp://integration/%GG/../github",
+      "ownmcp://integration/x/./../github",
+      "ownmcp://integration/github#%GG",
+      "ownmcp://integration/git hub",
       "ownmcp://integration/github?x=%GG",
       "ownmcp://integration/github?x=%FF",
       "ownmcp://integration/github?x=1",

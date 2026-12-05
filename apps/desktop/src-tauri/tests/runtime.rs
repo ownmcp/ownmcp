@@ -145,17 +145,23 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
         ["retired 4", "shown /integration/linear"],
         "a link with a query it cannot decode changed the view"
     );
+    assert!(second(&["ownmcp://integration/%GG/../github"]).success());
+    assert_eq!(
+        first.until_shown(None),
+        ["retired 5", "shown /integration/linear"],
+        "a link with a path it cannot decode changed the view"
+    );
     assert!(second(&["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]).success());
-    assert_eq!(retired(&first.until_shown(Some("/integration/notion"))), ["5", "6"]);
+    assert_eq!(retired(&first.until_shown(Some("/integration/notion"))), ["6", "7"]);
     assert!(second(&["ownmcp://integration/a%0Ashown%20forged"]).success());
     assert_eq!(
         first.until_shown(None),
-        ["retired 7", "shown /integration/a%0Ashown%20forged"],
+        ["retired 8", "shown /integration/a%0Ashown%20forged"],
         "a decoded line break in a link split the log line"
     );
     let seen = first.seen.borrow();
     let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
-    assert_eq!(admitted, ["1", "2", "3", "4", "5", "6", "7"], "the queue admitted other numbers: {seen:?}");
+    assert_eq!(admitted, ["1", "2", "3", "4", "5", "6", "7", "8"], "the queue admitted other numbers: {seen:?}");
     let early: Vec<&String> = seen
         .iter()
         .enumerate()

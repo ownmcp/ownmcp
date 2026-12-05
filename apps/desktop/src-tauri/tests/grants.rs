@@ -233,13 +233,28 @@ fn a_link_pending_across_a_reload_of_the_main_view_is_shown_and_retired_once() {
     until(&lines, COLD_START, "listening probe", |seen| {
         seen.iter().any(|line| line == "shown probe listening")
     });
-    let forwarded = shell(&home)
+    let mut forwarding = shell(&home)
         .arg("ownmcp://integration/pending")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status()
+        .spawn()
         .unwrap_or_else(|error| panic!("the second shell does not start: {error}"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let forwarded = loop {
+        if let Some(status) = forwarding
+            .try_wait()
+            .unwrap_or_else(|error| panic!("the second shell cannot be awaited: {error}"))
+        {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = forwarding.kill();
+            let _ = forwarding.wait();
+            panic!("the second shell ran longer than 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
     assert!(forwarded.success(), "the second shell ended with {forwarded}");
     let shown = |line: &str, path: &str| {
         line.strip_prefix("shown ")
