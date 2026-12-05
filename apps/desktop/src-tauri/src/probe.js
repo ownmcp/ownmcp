@@ -4,35 +4,48 @@
   const internals = () => window.__TAURI_INTERNALS__;
   const channel = () => `__CHANNEL__:${internals().transformCallback(() => undefined)}`;
   const report = (line) => internals().invoke("shown", { heading: `probe ${line}` });
-  const outcome = (call) => call.then(
-    () => "ok",
-    (error) => `refused ${String(error).split("\n")[0]}`,
-  );
-  const settle = (call, within) => Promise.race([outcome(call), new Promise((resolve) => setTimeout(() => resolve("timeout"), within))]);
+  const settle = (call) =>
+    Promise.race([
+      call.then(
+        (value) => `ok ${JSON.stringify(value)}`,
+        (error) => `refused ${String(error).split("\n")[0]}`,
+      ),
+      new Promise((resolve) => setTimeout(() => resolve("timeout"), 5000)),
+    ]);
+  const invoke = (command, args, options) => internals().invoke(command, args, options);
+  const calls = (phase, connection) => [
+    ["links", () => invoke("links", { listener: channel() })],
+    ["links_applied", () => invoke("links_applied", { number: 0 })],
+    ["shown", () => invoke("shown", { heading: "probe call" })],
+    ["phases", () => invoke("phases", { listener: channel() })],
+    ["phases_close", () => invoke("phases_close", { id: phase })],
+    ["rpc_open", () => invoke("rpc_open", { incoming: channel() })],
+    ["rpc_send", () => invoke("rpc_send", new Uint8Array([10]), { headers: { "ownmcp-connection": String(connection) } })],
+    ["rpc_close", () => invoke("rpc_close", { id: connection })],
+  ];
+
+  const running = () =>
+    new Promise((resolve) => {
+      const listener = internals().transformCallback((raw) => (raw?.message ?? raw) === "running" && resolve());
+      void invoke("phases", { listener: `__CHANNEL__:${listener}` });
+    });
 
   const commands = async () => {
-    const phase = await internals().invoke("phases", { listener: channel() }).catch(() => 0);
-    const opened = await internals().invoke("rpc_open", { incoming: channel() }).catch(() => 4294967295);
-    const calls = [
-      ["links", () => internals().invoke("links", { listener: channel() })],
-      ["links_applied", () => internals().invoke("links_applied", { number: 0 })],
-      ["shown", () => internals().invoke("shown", { heading: "probe call" })],
-      ["phases", () => internals().invoke("phases", { listener: channel() })],
-      ["phases_close", () => internals().invoke("phases_close", { id: phase })],
-      ["rpc_open", () => internals().invoke("rpc_open", { incoming: channel() })],
-      ["rpc_send", () => internals().invoke("rpc_send", new Uint8Array([0]), { headers: { "ownmcp-connection": String(opened) } })],
-      ["rpc_close", () => internals().invoke("rpc_close", { id: opened })],
-      ["quit", () => internals().invoke("quit")],
-      ["plugin:window|show", () => internals().invoke("plugin:window|show", { label: "main" })],
+    await running();
+    const phase = await invoke("phases", { listener: channel() }).catch(() => 0);
+    const connection = await invoke("rpc_open", { incoming: channel() }).catch(() => 0);
+    const outsiders = [
+      ["quit", () => invoke("quit")],
+      ["plugin:window|show", () => invoke("plugin:window|show", { label: "main" })],
     ];
-    for (const [name, call] of calls) await report(`${name} ${await outcome(call())}`);
-    await internals().invoke("phases", { listener: channel() });
+    for (const [name, call] of [...calls(phase, connection), ...outsiders]) await report(`${name} ${await settle(call())}`);
     sessionStorage.setItem("ownmcp-probe", "reloaded");
     location.reload();
   };
 
   const navigation = async () => {
     await report("reloaded");
+    await report(`reopened ${await settle(invoke("rpc_open", { incoming: channel() }))}`);
     location.href = "https://example.com/";
     await new Promise((resolve) => setTimeout(resolve, 1500));
     await report(`location ${location.href}`);
@@ -41,8 +54,9 @@
   };
 
   const fromRemote = async () => {
-    const result = internals() === undefined ? "absent" : await settle(internals().invoke("shown", { heading: "probe remote" }), 5000);
-    await fetch(new URL(`result?${encodeURIComponent(result)}`, remote));
+    const outcomes = [];
+    for (const [name, call] of calls(0, 0)) outcomes.push(`${name} ${internals() === undefined ? "absent" : await settle(call())}`);
+    await fetch(new URL("result", remote), { method: "POST", body: outcomes.join("\n") });
   };
 
   window.addEventListener("load", () =>

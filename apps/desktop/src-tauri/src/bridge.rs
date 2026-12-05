@@ -1,6 +1,6 @@
 use std::collections::HashMap;
-use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, MutexGuard};
 use tauri::ipc::{Channel, InvokeResponseBody};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, WriteHalf};
 
@@ -11,10 +11,21 @@ type Stream = tokio::net::UnixStream;
 #[cfg(windows)]
 type Stream = tokio::net::windows::named_pipe::NamedPipeClient;
 
+struct Connection {
+    outgoing: tokio::sync::mpsc::UnboundedSender<Vec<u8>>,
+    reader: tauri::async_runtime::JoinHandle<()>,
+}
+
+#[derive(Default)]
+struct Open {
+    page: u64,
+    connections: HashMap<u32, Connection>,
+}
+
 #[derive(Default)]
 pub struct Bridge {
     next: AtomicU32,
-    open: Mutex<HashMap<u32, tokio::sync::mpsc::UnboundedSender<Vec<u8>>>>,
+    open: Mutex<Open>,
 }
 
 #[cfg(unix)]
@@ -45,15 +56,25 @@ async fn pump(mut writer: WriteHalf<Stream>, mut outgoing: tokio::sync::mpsc::Un
 }
 
 impl Bridge {
-    pub async fn open(&self, endpoint: &str, incoming: Channel<InvokeResponseBody>) -> std::io::Result<u32> {
+    fn open(&self) -> MutexGuard<'_, Open> {
+        self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    pub async fn connect(&self, endpoint: &str, incoming: Channel<InvokeResponseBody>) -> std::io::Result<u32> {
+        let page = self.open().page;
         let mut stream = dial(endpoint).await?;
         stream.write_all(PREFACE).await?;
         let (mut reader, writer) = tokio::io::split(stream);
+        let mut open = self.open();
+        if open.page != page {
+            return Err(std::io::Error::new(std::io::ErrorKind::ConnectionAborted, "The view loaded another page."));
+        }
         let (outgoing, queued) = tokio::sync::mpsc::unbounded_channel();
         let id = self.next.fetch_add(1, Ordering::Relaxed);
-        self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).insert(id, outgoing);
         tauri::async_runtime::spawn(pump(writer, queued));
-        tauri::async_runtime::spawn(async move {
+        let reader = tauri::async_runtime::spawn(async move {
+            #[cfg(feature = "webview-probe")]
+            let _settled = crate::probe::Settled(id);
             let mut buffer = vec![0; 64 * 1024];
             while let Ok(read) = reader.read(&mut buffer).await {
                 if read == 0 || incoming.send(InvokeResponseBody::Raw(buffer[..read].to_vec())).is_err() {
@@ -62,26 +83,27 @@ impl Bridge {
             }
             let _ = incoming.send(InvokeResponseBody::Raw(Vec::new()));
         });
+        open.connections.insert(id, Connection { outgoing, reader });
         Ok(id)
     }
 
     pub fn send(&self, id: u32, bytes: Vec<u8>) -> bool {
-        self.open
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+        self.open()
+            .connections
             .get(&id)
-            .is_some_and(|outgoing| outgoing.send(bytes).is_ok())
+            .is_some_and(|connection| connection.outgoing.send(bytes).is_ok())
     }
 
-    pub fn close_all(&self) -> usize {
-        let mut open = self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        let count = open.len();
-        open.clear();
-        count
+    pub fn retire(&self) -> usize {
+        let mut open = self.open();
+        open.page += 1;
+        let connections = std::mem::take(&mut open.connections);
+        connections.values().for_each(|connection| connection.reader.abort());
+        connections.len()
     }
 
     pub fn close(&self, id: u32) {
-        self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).remove(&id);
+        self.open().connections.remove(&id);
     }
 }
 
@@ -131,7 +153,7 @@ mod tests {
             }
             seen
         });
-        let opened = Bridge::default().open(&name, Channel::new(|_| Ok(()))).await.is_ok();
+        let opened = Bridge::default().connect(&name, Channel::new(|_| Ok(()))).await.is_ok();
         let seen = tokio::time::timeout(std::time::Duration::from_secs(10), reading)
             .await
             .unwrap_or_else(|_| panic!("the pipe server read nothing within 10 s"))
@@ -172,7 +194,7 @@ mod tests {
         let server_user = appeared(&result.with_extension("ready"));
         assert_ne!(server_user, user(), "the pipe server runs as the current user");
         assert!(name.ends_with(&format!("-{}", user())), "the pipe {name} does not carry the current user's SID");
-        let opened = tauri::async_runtime::block_on(Bridge::default().open(&name, Channel::new(|_| Ok(())))).is_ok();
+        let opened = tauri::async_runtime::block_on(Bridge::default().connect(&name, Channel::new(|_| Ok(())))).is_ok();
         assert_eq!((opened, appeared(&result)), (false, "0".to_owned()));
     }
 }

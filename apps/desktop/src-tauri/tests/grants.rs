@@ -25,24 +25,31 @@ fn serve(stream: TcpStream, outcomes: &Sender<String>) -> std::io::Result<()> {
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut request = String::new();
     reader.read_line(&mut request)?;
+    let mut length = 0;
     let mut header = String::new();
     while reader.read_line(&mut header)? > 2 {
+        if let Some((name, value)) = header.split_once(':')
+            && name.eq_ignore_ascii_case("content-length")
+        {
+            length = value.trim().parse().unwrap_or(0);
+        }
         header.clear();
     }
-    let target = request.split(' ').nth(1).unwrap_or_default();
-    let (status, body) = match target.strip_prefix("/result?") {
-        Some(outcome) => {
-            let _ = outcomes.send(outcome.to_owned());
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body)?;
+    let (status, page) = match request.split(' ').take(2).collect::<Vec<_>>()[..] {
+        ["POST", "/result"] => {
+            let _ = outcomes.send(String::from_utf8_lossy(&body).into_owned());
             ("204 No Content", "")
         }
-        None if target == "/" => ("200 OK", "<!doctype html><title>remote</title><p>remote</p>"),
-        None => ("404 Not Found", ""),
+        ["GET", "/"] => ("200 OK", "<!doctype html><title>remote</title><p>remote</p>"),
+        _ => ("404 Not Found", ""),
     };
     let mut stream = stream;
     write!(
         stream,
-        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-        body.len()
+        "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
+        page.len()
     )?;
     stream.flush()?;
     let _ = stream.shutdown(std::net::Shutdown::Write);
@@ -66,6 +73,10 @@ fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>) {
     let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
     let home = base.join(format!("ownmcp-grants-{}", std::process::id()));
     std::fs::create_dir_all(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+    #[cfg(target_os = "linux")]
+    std::os::unix::fs::DirBuilderExt::mode(std::fs::DirBuilder::new().recursive(true), 0o700)
+        .create(home.join("data/dev.ownmcp.desktop"))
+        .unwrap_or_else(|error| panic!("the test cannot create the data directory: {error}"));
     let mut child = Command::new(SHELL)
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("data"))
@@ -105,8 +116,9 @@ fn position(lines: &[String], after: usize, wanted: impl Fn(&str) -> bool) -> us
         .unwrap_or_else(|| panic!("no expected line after line {after} in {lines:#?}"))
 }
 
-fn released(line: &str) -> Option<usize> {
-    line.strip_prefix("released phases ")?.split(' ').next()?.parse().ok()
+fn released(line: &str) -> Option<[usize; 3]> {
+    let mut counts = line.strip_prefix("released ")?.split(' ').skip(1).step_by(2).map(|count| count.parse().ok());
+    Some([counts.next()??, counts.next()??, counts.next()??])
 }
 
 #[test]
@@ -119,7 +131,7 @@ fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reache
     let reported = reported.unwrap_or_else(|_| panic!("the remote document reported nothing within {COLD_START:?}: {lines:#?}"));
 
     for name in COMMANDS {
-        assert!(!outcome(&lines, name).contains("not allowed"), "the main view was refused {name}: {lines:#?}");
+        assert!(outcome(&lines, name).starts_with("ok "), "the main view got no result from {name}: {lines:#?}");
         assert!(lines.contains(&format!("entered {name}")), "the handler never received {name}: {lines:#?}");
     }
     for name in OUTSIDERS {
@@ -136,11 +148,16 @@ fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reache
         "the handler entries and the shown lines differ: {lines:#?}"
     );
 
+    let kept = outcome(&lines, "rpc_open").trim_start_matches("ok ").split(' ').next().unwrap_or_default();
     let probed = position(&lines, 0, |line| line.starts_with("shown probe plugin:window|show "));
-    let reloaded = position(&lines, probed, |line| line.starts_with("shown probe reloaded"));
+    let reload = position(&lines, probed, |line| released(line).is_some());
+    let [phases, connections, links] = released(&lines[reload]).unwrap_or_default();
+    assert!(phases > 0 && connections > 0 && links == 1, "the reload released too little: {lines:#?}");
+    position(&lines, probed, |line| line == format!("settled rpc {kept}"));
+    let reloaded = position(&lines, reload, |line| line.starts_with("shown probe reloaded"));
     assert!(
-        lines[probed..reloaded].iter().filter_map(|line| released(line)).any(|phases| phases > 0),
-        "the reload released no phase listener: {lines:#?}"
+        outcome(&lines[reloaded..], "reopened").starts_with("ok "),
+        "the reloaded view opened no connection: {lines:#?}"
     );
 
     let location = position(&lines, reloaded, |line| line.starts_with("shown probe location "));
@@ -154,6 +171,16 @@ fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reache
         !lines[navigated..].iter().any(|line| line.starts_with("entered ")),
         "the handler received a call from the remote document: {lines:#?}"
     );
-    assert_ne!(reported, "ok", "the remote document reached shown: {lines:#?}");
-    eprintln!("remote outcome {reported}");
+    let remote: Vec<(&str, &str)> = reported.lines().filter_map(|line| line.split_once(' ')).collect();
+    assert_eq!(
+        remote.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
+        COMMANDS,
+        "the remote document reported other commands: {reported}"
+    );
+    assert!(
+        remote
+            .iter()
+            .all(|(_, outcome)| *outcome == "absent" || (outcome.starts_with("refused") && outcome.contains("not allowed"))),
+        "the remote document reached a command: {reported}"
+    );
 }

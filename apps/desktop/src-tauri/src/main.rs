@@ -145,7 +145,7 @@ fn phases_close(id: u32, phases: State<'_, Phases>) {
 #[tauri::command]
 async fn rpc_open(incoming: Channel<InvokeResponseBody>, supervisor: State<'_, Supervisor>, bridge: State<'_, Bridge>) -> Result<u32, String> {
     let endpoint = supervisor.status().endpoint.ok_or("The engine is not ready.")?;
-    bridge.open(&endpoint, incoming).await.map_err(|error| error.to_string())
+    bridge.connect(&endpoint, incoming).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -237,9 +237,11 @@ fn navigable(url: &tauri::Url) -> bool {
     bundled(url)
 }
 
-fn release(webview: &Webview) -> (usize, usize) {
+fn release(webview: &Webview) {
     let phases = webview.state::<Phases>().listeners().drain().count();
-    (phases, webview.state::<Bridge>().close_all())
+    let connections = webview.state::<Bridge>().retire();
+    let links = webview.state::<Links>().release();
+    reported(phases, connections, links);
 }
 
 macro_rules! handler {
@@ -259,12 +261,12 @@ fn probed(handler: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'sta
 }
 
 #[cfg(feature = "webview-probe")]
-fn reported(phases: usize, connections: usize) {
-    eprintln!("released phases {phases} connections {connections}");
+fn reported(phases: usize, connections: usize, links: bool) {
+    eprintln!("released phases {phases} connections {connections} links {}", u8::from(links));
 }
 
 #[cfg(not(feature = "webview-probe"))]
-fn reported(_: usize, _: usize) {}
+fn reported(_: usize, _: usize, _: bool) {}
 
 fn main() {
     let builder = tauri::Builder::default();
@@ -289,8 +291,7 @@ fn main() {
         .invoke_handler(probed(with_commands!(handler)))
         .on_page_load(|webview, payload| {
             if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
-                let (phases, connections) = release(webview);
-                reported(phases, connections);
+                release(webview);
             }
         })
         .setup(|app| {

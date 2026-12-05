@@ -18,6 +18,14 @@ pub fn counted(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) ->
     }
 }
 
+pub struct Settled(pub u32);
+
+impl Drop for Settled {
+    fn drop(&mut self) {
+        eprintln!("settled rpc {}", self.0);
+    }
+}
+
 pub fn plugin() -> TauriPlugin<Wry> {
     let remote = serde_json::to_string(&std::env::var("OWNMCP_PROBE_REMOTE").unwrap_or_default()).unwrap_or_else(|_| "\"\"".into());
     tauri::plugin::Builder::<Wry, ()>::new("webview-probe")
