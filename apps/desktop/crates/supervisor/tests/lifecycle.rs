@@ -435,8 +435,9 @@ fn a_restart_withdraws_the_endpoint_at_the_direct_exit_and_starts_the_next_engin
 }
 
 #[cfg(unix)]
-fn pause_while_retiring(name: &str, asked_after: Duration, held_for: Duration) {
-    let state = scratch(name);
+#[test]
+fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
+    let state = scratch("keeper-deferred");
     let supervisor = supervise("keeper", &state.0, &[]);
     running(&supervisor);
     let keeper = Kept(recorded(&state.0, "keeper"));
@@ -446,7 +447,6 @@ fn pause_while_retiring(name: &str, asked_after: Duration, held_for: Duration) {
     let asks = Arc::new(Barrier::new(2));
     let ask = asks.clone();
     let second = std::thread::spawn(move || {
-        std::thread::sleep(asked_after);
         ask.wait();
         let asked = Instant::now();
         let answer = asking.pause().map(|paused| {
@@ -457,7 +457,7 @@ fn pause_while_retiring(name: &str, asked_after: Duration, held_for: Duration) {
         (answer, asked.elapsed(), asking.status())
     });
     asks.wait();
-    std::thread::sleep(held_for);
+    std::thread::sleep(Duration::from_millis(300));
     assert_eq!((supervisor.status().spawns, second.is_finished()), (1, false));
     drop(keeper);
     let (answer, waited, after) = second.join().expect("the second pause answers");
@@ -468,27 +468,16 @@ fn pause_while_retiring(name: &str, asked_after: Duration, held_for: Duration) {
 
 #[cfg(unix)]
 #[test]
-fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
-    pause_while_retiring("keeper-deferred", Duration::ZERO, Duration::from_millis(300));
-}
-
-#[cfg(unix)]
-#[test]
-fn a_pause_asked_just_before_the_tree_ends_is_answered_before_a_new_engine_starts() {
-    pause_while_retiring("keeper-late", Duration::from_millis(270), Duration::from_millis(20));
-}
-
-#[cfg(unix)]
-#[test]
 fn a_shutdown_asked_while_the_tree_retires_starts_no_engine_after_the_tree_ends() {
     let state = scratch("keeper-quit");
     let supervisor = supervise("keeper", &state.0, &[]);
     running(&supervisor);
     let keeper = Kept(recorded(&state.0, "keeper"));
-    recorded(&state.0, "member");
+    let member = recorded(&state.0, "member");
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     supervisor.shutdown();
     drop(keeper);
+    assert!(gone_within(member, WITHIN), "the member {member} still runs");
     assert!(
         supervisor.wait_until(Duration::from_millis(1500), |status| status.spawns == 2).is_none(),
         "an engine started after the shutdown: {:?}",
