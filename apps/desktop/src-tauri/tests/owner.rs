@@ -394,8 +394,10 @@ fn shells_started_together_leave_one_owner_with_one_answering_engine() {
         );
         let (owner, lines) = &shells[1 - loser];
         assert!(started(lines, WAIT), "round {round}: the remaining shell wrote no started line");
-        owner_of(&home, &owner.0, &[shells[loser].0.0.id()], Overlap::Refused);
-        seen.extend(engines(&home));
+        let engine = owner_of(&home, &owner.0, &[shells[loser].0.0.id()], Overlap::Refused);
+        let last = engines(&home);
+        assert_eq!(last, [(engine, owner.0.id())], "round {round}: the engines changed after they settled");
+        seen.extend(last);
         assert!(
             seen.iter().all(|(_, parent)| *parent == owner.0.id()),
             "round {round}: an engine of the later shell appeared: {seen:?}"
