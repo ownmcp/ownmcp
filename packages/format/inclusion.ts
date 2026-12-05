@@ -49,6 +49,13 @@ export interface GapBudget {
 export const gapBudget = (): GapBudget => ({ left: 256, omitted: 0 });
 
 const rank = ({ inconclusive, witness }: Gap) => (inconclusive === true ? 0 : 2) + (witness === undefined ? 1 : 0);
+const pathKey = ({ path }: Gap) => path.join("/");
+const byRank = (left: Gap, right: Gap) => rank(left) - rank(right) || (pathKey(left) < pathKey(right) ? -1 : pathKey(left) > pathKey(right) ? 1 : 0);
+
+const spareName = (taken: (name: string) => boolean, index = -1): string => {
+  const name = index < 0 ? "extra" : `extra${index}`;
+  return taken(name) ? spareName(taken, index + 1) : name;
+};
 
 const targetOf = (reference: string, definitions: JsonObject): Json => own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? false;
 
@@ -194,7 +201,7 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean, budge
   const inSub = (schema: Json, value: Json) => admits(schema, sub.definitions, value);
   const inSup = (schema: Json, value: Json) => admits(schema, sup.definitions, value);
   const spend = (gaps: ReadonlyArray<Gap>) => {
-    const kept = budget.left >= gaps.length ? gaps : gaps.toSorted((left, right) => rank(left) - rank(right)).slice(0, Math.max(1, budget.left));
+    const kept = budget.left >= gaps.length ? gaps : gaps.toSorted(byRank).slice(0, Math.max(1, budget.left));
     budget.omitted += gaps.length - kept.length;
     budget.left = Math.max(0, budget.left - kept.length);
     return kept;
@@ -329,7 +336,7 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean, budge
     const defaulted = checkDefaults
       ? fresh.filter((name) => defaultOf(rightProperties[name] ?? true, sup.definitions) !== undefined).map((name): Gap => ({ path: ["properties", name, "default"], reason: `an omitted ${name} now means its default`, omission: true, ...(inSub(left, baseObject) ? { witness: baseObject } : {}) }))
       : [];
-    const spare = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`)].find((name) => !Object.hasOwn(leftProperties, name) && !Object.hasOwn(rightProperties, name)) ?? "extra-member";
+    const spare = spareName((name) => Object.hasOwn(leftProperties, name) || Object.hasOwn(rightProperties, name));
     const extras = leftExtra === false ? [] : nested(compare(leftExtra, extraOf(right)), ["additionalProperties"], withValue(spare), left);
     return [...required, ...declared, ...added, ...defaulted, ...extras];
   };

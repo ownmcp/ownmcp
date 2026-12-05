@@ -327,6 +327,34 @@ describe("diffRecipes", () => {
     }).toEqual({ level: "major", bounded: true, witnessed: true, omitted: true });
   });
 
+  test("names a spare member that neither side declares when a closed object opens", () => {
+    const names = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`), "extra-member"];
+    const dictionary = (additionalProperties: boolean) => (document: Node) =>
+      void (at(document, "operations", "session").input = {
+        type: "object",
+        properties: { dictionary: { type: "object", properties: Object.fromEntries(names.map((name) => [name, { type: ["string", "null"] }])), additionalProperties } },
+      });
+    const opened = compare(dictionary(false), dictionary(true));
+    expect({ level: opened.level, changes: forTool(opened.changes, "whoami") }).toEqual({
+      level: "minor",
+      changes: [{ level: "minor", direction: "input", path: "/tools/whoami/input/properties/dictionary/additionalProperties", witness: { dictionary: { extra8: null } }, codecs: "confirmed" }],
+    });
+  });
+
+  test("keeps the class and the representative paths independent of property order once the gap budget is spent", () => {
+    const names = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`), "extra-member"];
+    const variants = (order: ReadonlyArray<"widen" | "dictionary">) => {
+      const input = (exhaust: ReadonlyArray<string>, widen: ReadonlyArray<string>, additionalProperties: boolean) => (document: Node) => {
+        const members = { widen: { type: "string", enum: widen }, dictionary: { type: "object", properties: Object.fromEntries(names.map((name) => [name, { type: ["string", "null"] }])), additionalProperties } };
+        at(document, "operations", "session").input = { type: "object", properties: { exhaust: { type: "string", enum: exhaust }, bundle: { type: "object", properties: Object.fromEntries(order.map((name) => [name, members[name]])) } } };
+      };
+      return compare(input(["base"], ["a"], false), input(["base", ...Array.from({ length: 256 }, (_, index) => `v${index}`)], ["a", "b"], true), none);
+    };
+    const observed = (diff: RecipeDiff) => ({ level: diff.level, refuted: diff.changes.filter(({ codecs }) => codecs === "refuted").length, paths: diff.changes.map(({ path }) => path).filter((path) => path.includes("/bundle")) });
+    const [first, second] = [observed(variants(["widen", "dictionary"])), observed(variants(["dictionary", "widen"]))];
+    expect({ first: first.level, refuted: first.refuted, bundled: first.paths.length > 0, same: second }).toEqual({ first: "minor", refuted: 0, bundled: true, same: first });
+  });
+
   test("requires an inconclusive major when the candidate cannot replay a released case", () => {
     const paged = compare(unchanged, (document) => void (at(document, "operations", "listConversations").paging = { kind: "pageNumber", page: "cursor", first: 1 }));
     expect({ level: paged.level, callers: paged.changes.filter(({ direction }) => direction === "caller").map(({ witness, inconclusive }) => ({ witness, inconclusive })), notes: paged.notes }).toEqual({
