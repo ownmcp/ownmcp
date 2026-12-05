@@ -65,7 +65,7 @@ const cursorIn = (text: string, fragment: string): Result.Result<string | undefi
 
 export const continuationOf = (operation: string, cursor: string) => `${operation}:${encodeURIComponent(cursor)}`;
 
-export const cursorOf = (operation: string, continuation: string | undefined) => {
+const cursorOf = (operation: string, continuation: string | undefined) => {
   if (continuation === undefined) return Result.succeed(undefined);
   if (!continuation.startsWith(`${operation}:`)) return Result.fail("InputInvalid" as const);
   try {

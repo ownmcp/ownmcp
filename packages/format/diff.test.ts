@@ -227,6 +227,7 @@ describe("diffRecipes", () => {
     expect({ level: renamed.level, changes: renamed.changes.filter(({ direction }) => direction === "operation" || direction === "caller").map(shown) }).toEqual({
       level: "major",
       changes: [
+        { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "first-page" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
         { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:p2" },
         { level: "minor", direction: "operation", path: "/operations/listConversationsV2" },
@@ -260,11 +261,77 @@ describe("diffRecipes", () => {
       }),
     );
     const diff = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversations/{limit}"), defaultPage);
-    expect({ level: diff.level, callers: diff.changes.filter(({ direction }) => direction === "caller").map(({ path, reason, witness }) => ({ path, reason, witness })) }).toEqual({
+    expect({ level: diff.level, callers: diff.changes.filter(({ direction }) => direction === "caller").map(({ path, witness }) => ({ path, witness })), notes: diff.notes.map((note) => note.case) }).toEqual({
       level: "major",
       callers: [
-        { path: "/tools/list_conversation_details", reason: "the released case two-details is refused: the list request lacks the slot limit", witness: "two-details" },
-        { path: "/tools/list_conversations", reason: "the released case default-page is refused: the list request lacks the slot limit", witness: "default-page" },
+        { path: "/tools/list_conversation_details", witness: "two-details" },
+        { path: "/tools/list_conversations", witness: "default-page" },
+      ],
+      notes: ["first-page", "second-page"],
+    });
+  });
+
+  test("replays each released case on the candidate and requires a major for a changed result, error or task behaviour", () => {
+    const callers = ({ level, changes, notes }: RecipeDiff) => ({ level, callers: changes.filter(({ direction }) => direction === "caller").map(({ witness }) => witness), notes: notes.map((note) => note.case) });
+    const projected = compare(unchanged, (document) => void (at(document, "operations", "session").projection = { id: "#/name" }));
+    const capped = compare(unchanged, (document) => void (at(document, "tools", "list_conversation_details", "task").cap = 1));
+    const remapped = compare(unchanged, (document) => void (at(document, "auth").errors = [{ status: 401, error: "UpstreamChanged" }]));
+    const repaired = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversation-list"));
+    expect([callers(projected), callers(capped), callers(remapped), callers(repaired)]).toEqual([
+      { level: "major", callers: ["signed-in"], notes: [] },
+      { level: "major", callers: ["two-details"], notes: [] },
+      { level: "major", callers: ["signed-out"], notes: [] },
+      { level: "patch", callers: [], notes: ["two-details", "first-page", "second-page"] },
+    ]);
+  });
+
+  test("requires a major when a property with a default is removed from an open input", () => {
+    const withDefault = (document: Node) => void (at(document, "operations", "listConversations", "input", "properties", "limit").default = 20);
+    const removed = compare(withDefault, (document) => {
+      const list = at(document, "operations", "listConversations");
+      list.input = { type: "object" };
+      list.request = { query: [{ name: "cursor", value: "{cursor}" }] };
+    });
+    expect({ level: removed.level, changes: forTool(removed.changes, "list_conversations") }).toEqual({
+      level: "major",
+      changes: [
+        { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
+        { level: "minor", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: null }, codecs: "confirmed" },
+      ],
+    });
+  });
+
+  test("bounds the whole witness across nested arrays", () => {
+    const matrix = (values: ReadonlyArray<string>) => (document: Node) => {
+      const nest = (items: Node): Node => ({ type: "array", minItems: 64, maxItems: 64, items });
+      at(document, "operations", "session").input = { type: "object", properties: { matrix: nest(nest(nest({ type: "string", enum: values }))) } };
+    };
+    const diff = compare(matrix(["x", "y"]), matrix(["x"]));
+    expect({ level: diff.level, changes: forTool(diff.changes, "whoami") }).toEqual({
+      level: "major",
+      changes: [{ level: "major", direction: "input", path: "/tools/whoami/input/properties/matrix/items/items/items", codecs: "unavailable" }],
+    });
+  });
+
+  test("requires a major when a retained paging tool switches its continuation identity", () => {
+    const copy = (document: Node) => void (at(document, "operations").listConversationsV2 = structuredClone(at(document, "operations", "listConversations")));
+    const switched = compare(copy, (document) => void (at(document, "tools", "list_conversations", "task").list = "listConversationsV2"), none);
+    expect({ level: switched.level, changes: switched.changes.filter(({ direction }) => direction === "tool").map(shown) }).toEqual({
+      level: "major",
+      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:next" }],
+    });
+  });
+
+  test("names the origin and path of an added operation and the authority of an added tool", () => {
+    const added = compare(unchanged, (document) => {
+      at(document, "operations").ping = { ...structuredClone(at(document, "operations", "session")), origin: "http://localhost:8788", path: "/api/ping" };
+      at(document, "tools").ping = { description: "Pings the site.", task: { kind: "single", operation: "ping" } };
+    });
+    expect({ level: added.level, changes: added.changes.map(({ level, direction, path, reason }) => ({ level, direction, path, reason })) }).toEqual({
+      level: "minor",
+      changes: [
+        { level: "minor", direction: "tool", path: "/tools/ping", reason: "the candidate adds the tool, which reaches http://localhost:8788" },
+        { level: "minor", direction: "operation", path: "/operations/ping", reason: "the candidate adds the operation at the origin http://localhost:8788 with the path /api/ping" },
       ],
     });
   });
@@ -319,9 +386,18 @@ describe("diffRecipes", () => {
       at(document, "operations", "conversationDetail").input = { type: "object", additionalProperties: { type: "string" } };
     };
     const relabelled = compare(dictionaries, (document) => void (at(document, "tools", "list_conversation_details").description = "Lists conversations with all details."), none);
-    expect([classified(compare(dictionaries, unchanged, none)), classified(relabelled)]).toEqual([
+    const annotated = compare(dictionaries, (document) => void (at(document, "operations", "listConversations", "input").description = "Extra numeric filters."), none);
+    const form = "the tool changes in prose or form, not in meaning";
+    expect([classified(compare(dictionaries, unchanged, none)), classified(relabelled), classified(annotated)]).toEqual([
       { level: "none", changes: [] },
-      { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: "the tool changes in prose or form, not in meaning" }] },
+      { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form }] },
+      {
+        level: "patch",
+        changes: [
+          { level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form },
+          { level: "patch", direction: "tool", path: "/tools/list_conversations", reason: form },
+        ],
+      },
     ]);
   });
 

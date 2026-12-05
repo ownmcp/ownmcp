@@ -160,13 +160,13 @@ describe("ownmcp-engine cli recipe", () => {
       files.set("recipe.json", JSON.stringify(document));
     });
     const seen = await engine(["diff", huge, huge, "--json"]);
-    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout) }).toEqual({ exitCode: 0, output: { level: "none", changes: [], structure: [] } });
+    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout) }).toEqual({ exitCode: 0, output: { level: "none", changes: [], notes: [], structure: [] } });
   });
 
   test("diff reports no change for the same directory and refuses an invalid candidate with exit code 1", async () => {
     const released = await recipeDirectory();
     const same = await engine(["diff", released, released, "--json"]);
-    expect({ exitCode: same.exitCode, output: JSON.parse(same.stdout) }).toEqual({ exitCode: 0, output: { level: "none", changes: [], structure: [] } });
+    expect({ exitCode: same.exitCode, output: JSON.parse(same.stdout) }).toEqual({ exitCode: 0, output: { level: "none", changes: [], notes: [], structure: [] } });
     const broken = await engine(["diff", released, await recipeDirectory((files) => files.delete("icon.svg"))]);
     expect({ exitCode: broken.exitCode, stdout: broken.stdout, file: broken.stderr.startsWith("icon.svg: ") }).toEqual({ exitCode: 1, stdout: "", file: true });
   });

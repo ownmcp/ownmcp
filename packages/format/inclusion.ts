@@ -137,6 +137,17 @@ export const sample = (schema: Json, definitions: JsonObject, budget = witnessBu
   return undefined;
 };
 
+const sizeOf = (value: Json, memo: Map<object, number>): number => {
+  if (typeof value !== "object" || value === null) return 1;
+  const known = memo.get(value);
+  if (known !== undefined) return known;
+  const size = Math.max(1, (Array.isArray(value) ? value : Object.values(value)).reduce<number>((total, item) => total + sizeOf(item, memo), 0));
+  memo.set(value, size);
+  return size;
+};
+
+const fits = (value: Json) => sizeOf(value, new Map()) <= witnessBudget;
+
 const fractional = (value: number) => Number.isFinite(value) && !Number.isInteger(value);
 
 const fractionalIn = (low: number, high: number) =>
@@ -176,7 +187,7 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
   const nested = (gaps: ReadonlyArray<Gap>, path: ReadonlyArray<string>, wrap: (witness: Json) => Json | undefined, owner: Json): ReadonlyArray<Gap> =>
     gaps.map(({ witness, ...gap }) => {
       const wrapped = witness === undefined ? undefined : wrap(witness);
-      return { ...gap, path: [...path, ...gap.path], ...(wrapped !== undefined && inSub(owner, wrapped) ? { witness: wrapped } : {}) };
+      return { ...gap, path: [...path, ...gap.path], ...(wrapped !== undefined && fits(wrapped) && inSub(owner, wrapped) ? { witness: wrapped } : {}) };
     });
 
   const compare = (subSchema: Json, supSchema: Json): ReadonlyArray<Gap> => {
@@ -220,7 +231,7 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
     const witnessOf = (measures: ReadonlyArray<number | undefined>) =>
       measures.flatMap((measure) => {
         const built = measure === undefined ? undefined : build(measure);
-        return built !== undefined && inSub(left, built) ? [built] : [];
+        return built !== undefined && fits(built) && inSub(left, built) ? [built] : [];
       })[0];
     const gap = (path: string, reason: string, witness: Json | undefined): Gap => ({ path: [path], reason, ...(witness === undefined ? {} : { witness }) });
     return [
@@ -290,8 +301,8 @@ export const within = (sub: Located, sup: Located, checkDefaults: boolean): Read
       const leftSchema = leftProperties[name] ?? true;
       const gaps = nested(compare(leftSchema, own(rightProperties, name) ?? extraOf(right)), ["properties", name], withValue(name), left);
       const rightSchema = own(rightProperties, name);
-      if (!checkDefaults || rightSchema === undefined) return gaps;
-      const [leftDefault, rightDefault] = [defaultOf(leftSchema, sub.definitions), defaultOf(rightSchema, sup.definitions)];
+      if (!checkDefaults) return gaps;
+      const [leftDefault, rightDefault] = [defaultOf(leftSchema, sub.definitions), rightSchema === undefined ? undefined : defaultOf(rightSchema, sup.definitions)];
       const changed = (leftDefault === undefined) !== (rightDefault === undefined) || (leftDefault !== undefined && rightDefault !== undefined && !sameJson(leftDefault, rightDefault));
       if (!changed) return gaps;
       const witness = without(name);

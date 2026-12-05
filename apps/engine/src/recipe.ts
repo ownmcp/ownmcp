@@ -76,9 +76,10 @@ const diff = Command.make("diff", { released, candidate, json }, ({ released, ca
   Effect.gen(function* () {
     const before = yield* checked(released, false, json);
     const after = yield* checked(candidate, false, json);
-    const { level, changes, structure } = diffRecipes(before.recipe, after.recipe, before.cases);
+    const { level, changes, notes, structure } = diffRecipes(before.recipe, after.recipe, before.cases);
+    const noteLines = notes.map(({ path, reason }) => `  note ${path}: ${reason}`);
     const structureLines = structure.map(({ op, path }) => `  structure ${op} ${path === "" ? "/" : path}`);
-    yield* json ? Console.log(JSON.stringify({ level, changes, structure })) : Console.log([`${level}: ${changes.length} changes`, ...changes.map((change) => `  ${changeLine(change)}`), ...structureLines].join("\n"));
+    yield* json ? Console.log(JSON.stringify({ level, changes, notes, structure })) : Console.log([`${level}: ${changes.length} changes`, ...changes.map((change) => `  ${changeLine(change)}`), ...noteLines, ...structureLines].join("\n"));
   }),
 ).pipe(Command.withDescription("Compares a candidate recipe directory with the released one and names the release level it requires."));
 

@@ -1,9 +1,8 @@
-import { JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
-import { callOf } from "./caller.ts";
+import { Effect, JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { ReplayCase } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, rolesOf, type Task } from "./document.ts";
 import { type Gap, type Located, within } from "./inclusion.ts";
-import { continuationOf } from "./replay.ts";
+import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
 import type { Json } from "./source.ts";
 import { summarizeTool, type ToolSummary } from "./summary.ts";
@@ -24,9 +23,16 @@ export interface Change {
   readonly inconclusive?: true;
 }
 
+export interface Note {
+  readonly path: string;
+  readonly case: string;
+  readonly reason: string;
+}
+
 export interface RecipeDiff {
   readonly level: Level | "none";
   readonly changes: ReadonlyArray<Change>;
+  readonly notes: ReadonlyArray<Note>;
   readonly structure: JsonPatch.JsonPatch;
 }
 
@@ -75,7 +81,11 @@ const normalSchema = (schema: Json) =>
     ),
   );
 
+const prose = new Set(["description", "title", "examples"]);
+const meaningSchema = (schema: Json) => mapSchema(normalSchema(schema), (node) => Object.fromEntries(Object.entries(node).filter(([name]) => !prose.has(name))));
+
 const normalLocated = ({ schema, definitions }: Located): Json => ({ schema: normalSchema(schema), definitions: eachValue(definitions, normalSchema) });
+const meaningOf = ({ schema, definitions }: Located): Json => ({ schema: meaningSchema(schema), definitions: eachValue(definitions, meaningSchema) });
 const sameLocated = (left: Located, right: Located) => sameJson(normalLocated(left), normalLocated(right));
 const sameSides = (left: Sides, right: Sides) => sameLocated(left.input, right.input) && sameLocated(left.result, right.result);
 
@@ -201,12 +211,13 @@ const sideChanges = (at: string, released: Sides, candidate: Sides, resultSegmen
 
 const contractChanges = (tool: string, released: Contract, candidate: Contract): ReadonlyArray<Change> => {
   const at = toolPath(tool);
-  const prose: ReadonlyArray<Change> = [{ level: "patch", direction: "tool", path: at, reason: "the tool changes in prose or form, not in meaning" }];
+  const form: ReadonlyArray<Change> = [{ level: "patch", direction: "tool", path: at, reason: "the tool changes in prose or form, not in meaning" }];
   const identical = sameJson(released.parts.map(normalLocated), candidate.parts.map(normalLocated)) && sameLocated(released.result, candidate.result);
-  if (identical) return released.description === candidate.description ? [] : prose;
+  if (identical) return released.description === candidate.description ? [] : form;
+  if (sameJson(released.parts.map(meaningOf), candidate.parts.map(meaningOf)) && sameJson(meaningOf(released.result), meaningOf(candidate.result))) return form;
   const unsupported = [...released.unsupported, ...candidate.unsupported].map((reason): Change => ({ level: "major", direction: "input", path: `${at}/input`, reason: `${reason}; the comparison is inconclusive`, inconclusive: true }));
   const all = [...unsupported, ...sideChanges(at, released, candidate, "result")];
-  return all.length > 0 ? all : prose;
+  return all.length > 0 ? all : form;
 };
 
 const grantsOf = (recipe: CompiledRecipe, { origin, declaration }: CompiledOperation): ReadonlyArray<string> => {
@@ -262,15 +273,30 @@ const summaryChanges = (tool: string, released: CompiledRecipe, candidate: Compi
   ];
 };
 
-const callerChanges = (tool: string, released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> =>
+type Observation = { readonly _tag: "Change"; readonly change: Change } | { readonly _tag: "Note"; readonly note: Note };
+
+const callerObservations = (tool: string, released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Observation> =>
   cases
     .filter((replayCase) => replayCase.tool === tool)
-    .flatMap((replayCase): ReadonlyArray<Change> => {
-      const [before, after] = [callOf(released, replayCase), callOf(candidate, replayCase)];
-      return before._tag === "Accepted" && after._tag === "Refused"
-        ? [{ level: "major", direction: "caller", path: toolPath(tool), reason: `the released case ${replayCase.id} is refused: ${after.reason}`, witness: replayCase.id }]
-        : [];
+    .flatMap((replayCase): ReadonlyArray<Observation> => {
+      if (!Effect.runSync(runCase(released, replayCase)).passed) return [];
+      const { passed, failures } = Effect.runSync(runCase(candidate, replayCase));
+      if (passed) return [];
+      const at = toolPath(tool);
+      const unrecorded = failures.find(({ kind }) => kind === "mismatch" || kind === "extraAttempt" || kind === "unsupported");
+      if (unrecorded !== undefined) return [{ _tag: "Note", note: { path: at, case: replayCase.id, reason: `the candidate sends a request the released case ${replayCase.id} has no recording for (${unrecorded.kind}), so its behaviour is not established` } }];
+      const outcome = failures.find((failure) => failure.kind === "outcome");
+      const observed = outcome?.kind === "outcome" ? `expected ${outcome.expected}, observed ${outcome.observed}` : "the candidate leaves recorded exchanges unused";
+      return [{ _tag: "Change", change: { level: "major", direction: "caller", path: at, reason: `the released case ${replayCase.id} fails on the candidate: ${observed}`, witness: replayCase.id } }];
     });
+
+const continuationWitness = (id: string, cases: ReadonlyArray<ReplayCase>) => cases.find(({ continuation }) => continuation?.startsWith(`${id}:`) === true)?.continuation ?? continuationOf(id, "next");
+
+const pagingChanges = (tool: string, leftTask: Task, rightTask: Task, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> => {
+  if (leftTask.kind !== "listPaged" || (rightTask.kind === "listPaged" && rightTask.list === leftTask.list)) return [];
+  const accepted = rightTask.kind === "listPaged" ? `the candidate accepts continuations of ${rightTask.list} alone` : "the candidate accepts no continuation";
+  return [{ level: "major", direction: "tool", path: `${toolPath(tool)}/task/list`, reason: `the released tool issues continuations of ${leftTask.list}, and ${accepted}`, witness: continuationWitness(leftTask.list, cases) }];
+};
 
 const sidesOf = ({ input, output }: CompiledOperation): Sides => ({ input: relocated(input.document, ""), result: relocated(output.document, "") });
 
@@ -280,9 +306,9 @@ const operationChanges = (released: CompiledRecipe, candidate: CompiledRecipe, c
   [...new Set([...released.operations.keys(), ...candidate.operations.keys()])].toSorted().flatMap((id): ReadonlyArray<Change> => {
     const [left, right] = [released.operations.get(id), candidate.operations.get(id)];
     const at = `/operations/${JsonPointer.escapeToken(id)}`;
-    if (left === undefined) return [{ level: "minor", direction: "operation", path: at, reason: "the candidate adds the operation" }];
+    if (left === undefined) return right === undefined ? [] : [{ level: "minor", direction: "operation", path: at, reason: `the candidate adds the operation at the origin ${right.origin} with the path ${right.declaration.path}` }];
     if (right === undefined) {
-      const continuation = pagedBy(released, id) ? (cases.find(({ continuation }) => continuation?.startsWith(`${id}:`) === true)?.continuation ?? continuationOf(id, "next")) : undefined;
+      const continuation = pagedBy(released, id) ? continuationWitness(id, cases) : undefined;
       return [{ level: "major", direction: "operation", path: at, reason: "the candidate removes or renames the operation", ...(continuation === undefined ? {} : { witness: continuation }) }];
     }
     const origin: ReadonlyArray<Change> = left.origin === right.origin ? [] : [{ level: "major", direction: "authority", path: at, reason: `the operation moves from the authority ${left.origin} to ${right.origin}` }];
@@ -298,19 +324,26 @@ const operationChanges = (released: CompiledRecipe, candidate: CompiledRecipe, c
 export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase> = []): RecipeDiff => {
   const [before, after] = [contractsOf(released), contractsOf(candidate)];
   const tools = [...new Set([...before.keys(), ...after.keys()])].toSorted();
-  const toolChanges = tools.flatMap((tool): ReadonlyArray<Change> => {
+  const observed = tools.flatMap((tool): ReadonlyArray<Observation> => {
     const [left, right] = [before.get(tool), after.get(tool)];
     const at = toolPath(tool);
-    if (right === undefined) return [{ level: "major", direction: "tool", path: at, reason: "the candidate drops the tool" }];
-    if (left === undefined) return [{ level: "minor", direction: "tool", path: at, reason: "the candidate adds the tool" }];
+    const changed = (changes: ReadonlyArray<Change>) => changes.map((change): Observation => ({ _tag: "Change", change }));
+    if (right === undefined) return changed([{ level: "major", direction: "tool", path: at, reason: "the candidate drops the tool" }]);
+    if (left === undefined) {
+      const summary = summarizeTool(candidate, tool);
+      const reach = Result.isSuccess(summary) ? `, which reaches ${summary.success.origins.join(", ")}` : "";
+      return changed([{ level: "minor", direction: "tool", path: at, reason: `the candidate adds the tool${reach}` }]);
+    }
     const [leftTask, rightTask] = [released.document.tools[tool]?.task, candidate.document.tools[tool]?.task];
-    const summary = leftTask === undefined || rightTask === undefined ? [] : summaryChanges(tool, released, candidate, leftTask, rightTask);
-    return [...contractChanges(tool, left, right), ...callerChanges(tool, released, candidate, cases), ...summary];
+    const tasks = leftTask === undefined || rightTask === undefined ? [] : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask)];
+    return [...changed(contractChanges(tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
+  const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
+  const notes = observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : []));
   const changes = [...toolChanges, ...operationChanges(released, candidate, cases)];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];
   const document = outside.map(({ op, path }): Change => ({ level: "patch", direction: "document", path, reason: `the document ${op === "add" ? "adds" : op === "remove" ? "removes" : "replaces"} a value outside the tool contracts` }));
   const all = [...changes, ...document];
   const level = all.reduce<Level | "none">((highest, { level }) => (highest === "none" || levels.indexOf(level) > levels.indexOf(highest) ? level : highest), "none");
-  return { level, changes: all, structure: JsonPatch.get(released.document, candidate.document) };
+  return { level, changes: all, notes, structure: JsonPatch.get(released.document, candidate.document) };
 };
