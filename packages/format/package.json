@@ -7,6 +7,7 @@
   "exports": {
     "./brand": "./brand.ts",
     "./cases": "./cases.ts",
+    "./diff": "./diff.ts",
     "./directory": "./directory.ts",
     "./document": "./document.ts",
     "./profile": "./profile.ts",

@@ -1,0 +1,495 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { JsonPointer, Result, Schema } from "effect";
+import { type ReplayCase, validateCases } from "./cases.ts";
+import { type Change, diffRecipes, type RecipeDiff } from "./diff.ts";
+import { type CompiledRecipe, validateRecipe } from "./document.ts";
+
+type Node = { [name: string]: unknown };
+
+const source = JSON.parse(readFileSync(new URL("./fixture-recipe.json", import.meta.url), "utf8")) as Node;
+const casesSource = readFileSync(new URL("./fixture-cases.json", import.meta.url), "utf8");
+
+const at = (node: Node, ...path: ReadonlyArray<string>) => path.reduce<Node>((current, key) => current[key] as Node, node);
+const compiled = (document: Node) => Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+const variant = (edit: (document: Node) => void) => {
+  const document = structuredClone(source);
+  edit(document);
+  return document;
+};
+type Cases = (recipe: CompiledRecipe) => ReadonlyArray<ReplayCase>;
+const casesOf =
+  (edit: (document: { cases: Array<Node> }) => void = () => {}): Cases =>
+  (recipe) => {
+    const document = JSON.parse(casesSource) as { cases: Array<Node> };
+    edit(document);
+    return Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify(document)), recipe)).cases;
+  };
+const none: Cases = () => [];
+const compare = (released: (document: Node) => void, candidate: (document: Node) => void, cases: Cases = casesOf()) => {
+  const before = compiled(variant(released));
+  return diffRecipes(before, compiled(variant((document) => (released(document), candidate(document)))), cases(before));
+};
+const unchanged = () => {};
+const shown = ({ level, direction, path, witness, codecs }: Change) => ({ level, direction, path, ...(witness === undefined ? {} : { witness }), ...(codecs === undefined ? {} : { codecs }) });
+const classified = ({ level, changes }: RecipeDiff) => ({ level, changes });
+const forTool = (changes: ReadonlyArray<Change>, tool: string) => changes.filter(({ path }) => path === `/tools/${tool}` || path.startsWith(`/tools/${tool}/`)).map(shown);
+
+const closedSession = (document: Node) => void (at(document, "operations", "session", "output").schema = { type: "object", properties: { id: { type: "string" } }, required: ["id"], additionalProperties: false });
+const referencedWho = (values: ReadonlyArray<string>) => (document: Node) =>
+  void (at(document, "operations", "findConversation").input = { type: "object", properties: { with: { $ref: "#/$defs/Who" } }, required: ["with"], $defs: { Who: { type: "string", enum: values } } });
+const titles = (values: ReadonlyArray<string>) => (document: Node) => void (at(document, "operations", "readConversation", "output", "schema", "properties").title = { type: "string", enum: values });
+
+describe("diffRecipes", () => {
+  test("requires a major for an optional input made required, with the request it now refuses", () => {
+    const diff = compare(unchanged, (document) => void (at(document, "operations", "listConversations", "input").required = ["limit"]));
+    expect({ level: diff.level, changes: forTool(diff.changes, "list_conversations") }).toEqual({
+      level: "major",
+      changes: [{ level: "major", direction: "input", path: "/tools/list_conversations/input/required", witness: {}, codecs: "confirmed" }],
+    });
+  });
+
+  test("requires a major for a widened output enum, with the result the released contract refuses", () => {
+    const diff = compare(titles(["Ada", "Bob"]), titles(["Ada", "Bob", "Cy"]));
+    expect(forTool(diff.changes, "read_conversation")).toEqual([{ level: "major", direction: "result", path: "/tools/read_conversation/result/properties/title", witness: { id: "", title: "Cy" }, codecs: "confirmed" }]);
+  });
+
+  test("requires a major for a typed optional input added to an open object", () => {
+    const diff = compare(unchanged, (document) => void (at(document, "operations", "session").input = { type: "object", properties: { verbose: { type: "boolean" } } }));
+    expect(forTool(diff.changes, "whoami")).toEqual([{ level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null }, codecs: "confirmed" }]);
+  });
+
+  test("requires a major for an optional output added to a closed object", () => {
+    const diff = compare(closedSession, (document) => void (at(document, "operations", "session", "output", "schema", "properties").name = { type: "string" }));
+    expect(forTool(diff.changes, "whoami")).toEqual([{ level: "major", direction: "result", path: "/tools/whoami/result/properties/name", witness: { id: "", name: "" }, codecs: "confirmed" }]);
+  });
+
+  test("requires a major when a referenced definition drops a permitted input value", () => {
+    const diff = compare(referencedWho(["ada", "bob"]), referencedWho(["ada"]));
+    expect({ level: diff.level, changes: forTool(diff.changes, "read_conversation") }).toEqual({
+      level: "major",
+      changes: [
+        { level: "major", direction: "input", path: "/tools/read_conversation/input/properties/with", witness: { with: "bob" }, codecs: "confirmed" },
+        { level: "major", direction: "caller", path: "/tools/read_conversation", witness: "bob" },
+      ],
+    });
+  });
+
+  test("passes compatible extensions at a minor and a change of prose at a patch", () => {
+    const closedInput = (document: Node) => void (at(document, "operations", "session").input = { type: "object", additionalProperties: false });
+    const extended = compare(
+      (document) => (closedInput(document), closedSession(document)),
+      (document) => {
+        at(document, "operations", "session").input = { type: "object", properties: { verbose: { type: "boolean" } }, additionalProperties: false };
+        at(document, "operations", "session", "output", "schema").required = ["id"];
+      },
+    );
+    expect({ level: extended.level, changes: forTool(extended.changes, "whoami") }).toEqual({
+      level: "minor",
+      changes: [{ level: "minor", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: true }, codecs: "confirmed" }],
+    });
+    const prose = compare(unchanged, (document) => {
+      at(document, "tools", "whoami").description = "Returns the account that is signed in.";
+      at(document, "operations", "session", "output", "schema", "properties", "id").description = "The account id.";
+    });
+    expect({ level: prose.level, changes: prose.changes.map(shown) }).toEqual({ level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/whoami" }] });
+  });
+
+  test("requires a major for a changed input default and a patch for a changed result default", () => {
+    const limit = (value: number) => (document: Node) => void (at(document, "operations", "listConversations", "input", "properties", "limit").default = value);
+    const input = compare(limit(20), limit(50));
+    expect(forTool(input.changes, "list_conversations")).toEqual([{ level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" }]);
+    const id = (value: string) => (document: Node) => void (at(document, "operations", "session", "output", "schema", "properties", "id").default = value);
+    expect(compare(id("a"), id("b")).changes.map(shown)).toEqual([{ level: "patch", direction: "tool", path: "/tools/whoami" }]);
+  });
+
+  test("reports a changed origin, port, grant and transitive effect apart, and a newly reachable authority is breaking", () => {
+    const origin = compare(unchanged, (document) => void (at(document, "operations", "findConversation").origin = "http://localhost:8787"));
+    const port = compare(unchanged, (document) => void (at(document, "operations", "findConversation").origin = "http://127.0.0.1:8788"));
+    const grant = compare(unchanged, (document) => {
+      at(document, "operations", "readConversation", "request").headers = { "x-csrf": "{csrf}" };
+      at(document, "operations", "readConversation", "request", "slots").csrf = { from: "auth", value: "csrf" };
+    });
+    const ping = (effect: string) => (document: Node) => {
+      at(document, "operations").ping = { ...structuredClone(at(document, "operations", "session")), path: "/api/ping", effect, class: effect === "write" ? "message" : "read" };
+      at(document, "tools").ping = { description: "Pings the site.", task: { kind: "single", operation: "ping" } };
+    };
+    const effect = compare(ping("read"), ping("write"));
+    const reach = (changes: ReadonlyArray<Change>) => changes.filter(({ direction }) => ["authority", "grant", "effect"].includes(direction)).map(({ level, direction, path, reason }) => ({ level, direction, path, reason }));
+    expect([...reach(origin.changes), ...reach(port.changes), ...reach(grant.changes), ...reach(effect.changes)]).toEqual([
+      { level: "major", direction: "authority", path: "/tools/read_conversation", reason: "the tool newly reaches the authority http://localhost:8787" },
+      { level: "major", direction: "authority", path: "/operations/findConversation", reason: "the operation moves from the authority http://127.0.0.1:8787 to http://localhost:8787" },
+      { level: "major", direction: "authority", path: "/tools/read_conversation", reason: "the tool newly reaches the authority http://127.0.0.1:8788" },
+      { level: "major", direction: "authority", path: "/operations/findConversation", reason: "the operation moves from the authority http://127.0.0.1:8787 to http://127.0.0.1:8788" },
+      { level: "major", direction: "grant", path: "/tools/read_conversation", reason: "the tool newly sends http://127.0.0.1:8787 cookie csrf" },
+      { level: "major", direction: "grant", path: "/operations/readConversation", reason: "the operation newly sends http://127.0.0.1:8787 cookie csrf" },
+      { level: "major", direction: "effect", path: "/tools/ping", reason: "the tool now writes" },
+      { level: "major", direction: "effect", path: "/operations/ping", reason: "the operation now writes" },
+    ]);
+    expect([origin.level, port.level, grant.level, effect.level]).toEqual(["major", "major", "major", "major"]);
+  });
+
+  test("reports an inserted enum element once at a minor, and reordered unordered ids as no change", () => {
+    const inserted = compare(referencedWho(["ada", "bob"]), referencedWho(["cy", "ada", "bob"]));
+    expect({ level: inserted.level, changes: inserted.changes.map(shown) }).toEqual({
+      level: "minor",
+      changes: [
+        { level: "minor", direction: "input", path: "/tools/read_conversation/input/properties/with", witness: { with: "cy" }, codecs: "confirmed" },
+        { level: "minor", direction: "input", path: "/operations/findConversation/input/properties/with", witness: { with: "cy" }, codecs: "confirmed" },
+      ],
+    });
+    const reordered = compare(referencedWho(["ada", "bob"]), (document) => {
+      referencedWho(["bob", "ada"])(document);
+      at(document, "operations", "sendMessage", "input").required = ["text", "conversation"];
+      document.tools = Object.fromEntries(Object.entries(at(document, "tools")).toReversed());
+    });
+    expect(classified(reordered)).toEqual({ level: "none", changes: [] });
+  });
+
+  test("classifies one meaning reached by two valid patch sequences alike", () => {
+    type Operation = { readonly op: "add" | "replace" | "remove"; readonly path: string; readonly value?: unknown };
+    const applied = (operations: ReadonlyArray<Operation>) =>
+      variant((document) => {
+        for (const { op, path, value } of operations) {
+          const tokens = path.split("/").slice(1).map(JsonPointer.unescapeToken);
+          const parent = at(document, ...tokens.slice(0, -1));
+          const last = tokens.at(-1) ?? "";
+          if (op === "remove") delete parent[last];
+          else parent[last] = structuredClone(value);
+        }
+      });
+    const direct = applied([{ op: "replace", path: "/operations/session/input", value: { type: "object", properties: { verbose: { type: "boolean" } } } }]);
+    const stepwise = applied([
+      { op: "add", path: "/operations/session/input/properties", value: {} },
+      { op: "add", path: "/operations/session/input/required", value: [] },
+      { op: "add", path: "/operations/session/input/properties/verbose", value: { type: "string" } },
+      { op: "replace", path: "/operations/session/input/properties/verbose", value: { type: "boolean" } },
+    ]);
+    const released = compiled(source);
+    const [first, second] = [diffRecipes(released, compiled(direct), casesOf()(released)), diffRecipes(released, compiled(stepwise), casesOf()(released))];
+    expect(second.changes.map(shown)).toEqual(first.changes.map(shown));
+    expect([first.level, second.level]).toEqual(["major", "major"]);
+  });
+
+  test("requires a major for an inconclusive comparison", () => {
+    const listed = ["", "a", "b", "z", "0", "aa", "bb", "zz", "00", "aaa", "bbb", "zzz", "000"];
+    const diff = compare(titles(listed), (document) => void (at(document, "operations", "readConversation", "output", "schema", "properties").title = { type: "string", maxLength: 3 }));
+    expect(forTool(diff.changes, "read_conversation").map(({ level, direction, path }) => ({ level, direction, path }))).toEqual([{ level: "major", direction: "result", path: "/tools/read_conversation/result/properties/title" }]);
+    expect(diff.changes.every((change) => change.direction !== "result" || change.inconclusive === true)).toBe(true);
+  });
+
+  test("follows a reference under a property named like a literal keyword", () => {
+    for (const name of ["default", "enum", "const", "examples"]) {
+      const mode = (values: ReadonlyArray<string>) => (document: Node) =>
+        void (at(document, "operations", "session").input = { type: "object", properties: { [name]: { $ref: "#/$defs/Mode" } }, $defs: { Mode: { type: "string", enum: values } } });
+      const diff = compare(mode(["full", "short"]), mode(["short"]));
+      expect({ name, level: diff.level, changes: forTool(diff.changes, "whoami") }).toEqual({
+        name,
+        level: "major",
+        changes: [{ level: "major", direction: "input", path: `/tools/whoami/input/properties/${name}`, witness: { [name]: "full" }, codecs: "confirmed" }],
+      });
+    }
+  });
+
+  test("requires a major when a fractional number range becomes integers, with a fractional released request", () => {
+    const n = (schema: Node) => (document: Node) => void (at(document, "operations", "session").input = { type: "object", properties: { n: schema } });
+    const integral = compare(n({ type: "number", minimum: 0, maximum: 0.25 }), n({ type: "integer", minimum: 0, maximum: 1 }));
+    expect({ level: integral.level, majors: forTool(integral.changes, "whoami").filter(({ level }) => level === "major") }).toEqual({
+      level: "major",
+      majors: [{ level: "major", direction: "input", path: "/tools/whoami/input/properties/n/type", witness: { n: 0.25 }, codecs: "confirmed" }],
+    });
+    const shrunk = compare(n({ type: "number", minimum: 0, maximum: 0.25 }), n({ type: "number", minimum: 0, maximum: 0.125 }));
+    expect(forTool(shrunk.changes, "whoami")).toEqual([{ level: "major", direction: "input", path: "/tools/whoami/input/properties/n/maximum", witness: { n: 0.25 }, codecs: "confirmed" }]);
+    const unproved = compare(n({ type: "number", minimum: 2 ** 52, maximum: 2 ** 52 + 2 }), n({ type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+    expect(unproved.changes.filter(({ path, level }) => path.startsWith("/tools/whoami/") && level === "major").map(({ path, inconclusive }) => ({ path, inconclusive }))).toEqual([{ path: "/tools/whoami/input/properties/n/type", inconclusive: true }]);
+  });
+
+  test("compares an array bound of 2^32 items without building the array", () => {
+    const huge = (document: Node) => void (at(document, "operations", "listConversations", "output", "schema").minItems = 4294967296);
+    expect(classified(compare(huge, unchanged))).toEqual({ level: "none", changes: [] });
+    const widened = compare(huge, (document) => void (at(document, "operations", "listConversations", "output", "schema", "items", "properties").title = { type: "string" }));
+    expect({ level: widened.level, changes: forTool(widened.changes, "list_conversations") }).toEqual({
+      level: "minor",
+      changes: [{ level: "minor", direction: "result", path: "/tools/list_conversations/result/properties/items/items/properties/title", codecs: "unavailable" }],
+    });
+    const named = (properties: Node) => (document: Node) => void (at(document, "operations", "session").input = { type: "object", properties: { name: { type: "string", minLength: 4294967296 }, ...properties }, required: ["name"] });
+    expect(forTool(compare(named({}), named({ verbose: { type: "boolean" } })).changes, "whoami")).toEqual([{ level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", codecs: "unavailable" }]);
+  });
+
+  test("compares operations by id: a renamed paging operation is major with the old continuation", () => {
+    const renamed = compare(unchanged, (document) => {
+      const operations = at(document, "operations");
+      operations.listConversationsV2 = operations.listConversations;
+      delete operations.listConversations;
+      at(document, "tools", "list_conversations", "task").list = "listConversationsV2";
+      at(document, "tools", "list_conversation_details", "task").list = "listConversationsV2";
+    });
+    expect({ level: renamed.level, changes: renamed.changes.filter(({ direction }) => direction === "operation" || direction === "caller").map(shown) }).toEqual({
+      level: "major",
+      changes: [
+        { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "first-page" },
+        { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
+        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:p2" },
+        { level: "minor", direction: "operation", path: "/operations/listConversationsV2" },
+      ],
+    });
+  });
+
+  test("reports a swap of origins between two roles per operation", () => {
+    const origins = (lookup: string, read: string) => (document: Node) => {
+      at(document, "operations", "findConversation").origin = lookup;
+      at(document, "operations", "readConversation").origin = read;
+    };
+    const swapped = compare(origins("http://127.0.0.1:8787", "http://localhost:8787"), origins("http://localhost:8787", "http://127.0.0.1:8787"), none);
+    expect({ level: swapped.level, authority: swapped.changes.filter(({ direction }) => direction === "authority").map(({ path, reason }) => ({ path, reason })) }).toEqual({
+      level: "major",
+      authority: [
+        { path: "/operations/findConversation", reason: "the operation moves from the authority http://127.0.0.1:8787 to http://localhost:8787" },
+        { path: "/operations/readConversation", reason: "the operation moves from the authority http://localhost:8787 to http://127.0.0.1:8787" },
+      ],
+    });
+  });
+
+  test("runs each released case through the candidate's input check and request builder", () => {
+    const defaultPage = casesOf((document) =>
+      document.cases.push({
+        id: "default-page",
+        tool: "list_conversations",
+        input: {},
+        expect: { result: { items: [] } },
+        exchanges: [{ request: { method: "GET", url: "http://127.0.0.1:8787/api/conversations" }, reply: { status: 200, json: { items: [] } } }],
+      }),
+    );
+    const diff = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversations/{limit}"), defaultPage);
+    expect({ level: diff.level, callers: diff.changes.filter(({ direction }) => direction === "caller").map(({ path, witness }) => ({ path, witness })), notes: diff.notes.map((note) => note.case) }).toEqual({
+      level: "major",
+      callers: [
+        { path: "/tools/list_conversation_details", witness: "two-details" },
+        { path: "/tools/list_conversations", witness: "default-page" },
+      ],
+      notes: ["first-page", "second-page"],
+    });
+  });
+
+  test("replays each released case on the candidate and requires a major for a changed result, error or task behaviour", () => {
+    const callers = ({ level, changes, notes }: RecipeDiff) => ({ level, callers: changes.filter(({ direction }) => direction === "caller").map(({ witness }) => witness), notes: notes.map((note) => note.case) });
+    const projected = compare(unchanged, (document) => void (at(document, "operations", "session").projection = { id: "#/name" }));
+    const capped = compare(unchanged, (document) => void (at(document, "tools", "list_conversation_details", "task").cap = 1));
+    const remapped = compare(unchanged, (document) => void (at(document, "auth").errors = [{ status: 401, error: "UpstreamChanged" }]));
+    const repaired = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversation-list"));
+    expect([callers(projected), callers(capped), callers(remapped), callers(repaired)]).toEqual([
+      { level: "major", callers: ["signed-in"], notes: [] },
+      { level: "major", callers: ["two-details"], notes: [] },
+      { level: "major", callers: ["signed-out"], notes: [] },
+      { level: "patch", callers: [], notes: ["two-details", "first-page", "second-page"] },
+    ]);
+  });
+
+  test("requires a major when a property with a default is removed from an open input", () => {
+    const withDefault = (document: Node) => void (at(document, "operations", "listConversations", "input", "properties", "limit").default = 20);
+    const removed = compare(withDefault, (document) => {
+      const list = at(document, "operations", "listConversations");
+      list.input = { type: "object" };
+      list.request = { query: [{ name: "cursor", value: "{cursor}" }] };
+    });
+    expect({ level: removed.level, changes: forTool(removed.changes, "list_conversations") }).toEqual({
+      level: "major",
+      changes: [
+        { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
+        { level: "minor", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: null }, codecs: "confirmed" },
+      ],
+    });
+  });
+
+  test("bounds the whole witness across nested arrays", () => {
+    const matrix = (values: ReadonlyArray<string>) => (document: Node) => {
+      const nest = (items: Node): Node => ({ type: "array", minItems: 64, maxItems: 64, items });
+      at(document, "operations", "session").input = { type: "object", properties: { matrix: nest(nest(nest({ type: "string", enum: values }))) } };
+    };
+    const diff = compare(matrix(["x", "y"]), matrix(["x"]));
+    expect({ level: diff.level, changes: forTool(diff.changes, "whoami") }).toEqual({
+      level: "major",
+      changes: [{ level: "major", direction: "input", path: "/tools/whoami/input/properties/matrix/items/items/items", codecs: "unavailable" }],
+    });
+  });
+
+  test("bounds the expanded gap paths of a shared definition chain and keeps the major", () => {
+    const chain = (values: ReadonlyArray<string>) => (document: Node) => {
+      const definitions = Object.fromEntries(Array.from({ length: 14 }, (_, level) => [`D${level}`, { type: "object", properties: { a: { $ref: `#/$defs/D${level + 1}` }, b: { $ref: `#/$defs/D${level + 1}` } } }]));
+      at(document, "operations", "session").input = { type: "object", properties: { tree: { $ref: "#/$defs/D0" } }, $defs: { ...definitions, D14: { type: "string", enum: values } } };
+    };
+    const diff = compare(chain(["x", "y"]), chain(["x"]));
+    expect({
+      level: diff.level,
+      bounded: diff.changes.length <= 300,
+      witnessed: diff.changes.some(({ level, witness }) => level === "major" && witness !== undefined),
+      omitted: diff.notes.some(({ reason }) => reason.startsWith("the comparison omits")),
+    }).toEqual({ level: "major", bounded: true, witnessed: true, omitted: true });
+  });
+
+  test("names a spare member that neither side declares when a closed object opens", () => {
+    const names = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`), "extra-member"];
+    const dictionary = (additionalProperties: boolean) => (document: Node) =>
+      void (at(document, "operations", "session").input = {
+        type: "object",
+        properties: { dictionary: { type: "object", properties: Object.fromEntries(names.map((name) => [name, { type: ["string", "null"] }])), additionalProperties } },
+      });
+    const opened = compare(dictionary(false), dictionary(true));
+    expect({ level: opened.level, changes: forTool(opened.changes, "whoami") }).toEqual({
+      level: "minor",
+      changes: [{ level: "minor", direction: "input", path: "/tools/whoami/input/properties/dictionary/additionalProperties", witness: { dictionary: { extra8: null } }, codecs: "confirmed" }],
+    });
+  });
+
+  test("keeps the class and the representative paths independent of property order once the gap budget is spent", () => {
+    const names = ["extra", ...Array.from({ length: 8 }, (_, index) => `extra${index}`), "extra-member"];
+    const variants = (order: ReadonlyArray<"widen" | "dictionary">) => {
+      const input = (exhaust: ReadonlyArray<string>, widen: ReadonlyArray<string>, additionalProperties: boolean) => (document: Node) => {
+        const members = { widen: { type: "string", enum: widen }, dictionary: { type: "object", properties: Object.fromEntries(names.map((name) => [name, { type: ["string", "null"] }])), additionalProperties } };
+        at(document, "operations", "session").input = { type: "object", properties: { exhaust: { type: "string", enum: exhaust }, bundle: { type: "object", properties: Object.fromEntries(order.map((name) => [name, members[name]])) } } };
+      };
+      return compare(input(["base"], ["a"], false), input(["base", ...Array.from({ length: 256 }, (_, index) => `v${index}`)], ["a", "b"], true), none);
+    };
+    const observed = (diff: RecipeDiff) => ({ level: diff.level, refuted: diff.changes.filter(({ codecs }) => codecs === "refuted").length, paths: diff.changes.map(({ path }) => path).filter((path) => path.includes("/bundle")) });
+    const [first, second] = [observed(variants(["widen", "dictionary"])), observed(variants(["dictionary", "widen"]))];
+    expect({ first: first.level, refuted: first.refuted, bundled: first.paths.length > 0, same: second }).toEqual({ first: "minor", refuted: 0, bundled: true, same: first });
+  });
+
+  test("requires an inconclusive major when the candidate cannot replay a released case", () => {
+    const paged = compare(unchanged, (document) => void (at(document, "operations", "listConversations").paging = { kind: "pageNumber", page: "cursor", first: 1 }));
+    expect({ level: paged.level, callers: paged.changes.filter(({ direction }) => direction === "caller").map(({ witness, inconclusive }) => ({ witness, inconclusive })), notes: paged.notes }).toEqual({
+      level: "major",
+      callers: [
+        { witness: "first-page", inconclusive: true },
+        { witness: "second-page", inconclusive: true },
+      ],
+      notes: [],
+    });
+  });
+
+  test("requires a major when a retained paging tool switches its continuation identity", () => {
+    const copy = (document: Node) => void (at(document, "operations").listConversationsV2 = structuredClone(at(document, "operations", "listConversations")));
+    const switched = compare(copy, (document) => void (at(document, "tools", "list_conversations", "task").list = "listConversationsV2"), none);
+    expect({ level: switched.level, changes: switched.changes.filter(({ direction }) => direction === "tool").map(shown) }).toEqual({
+      level: "major",
+      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:next" }],
+    });
+  });
+
+  test("names the origin and path of an added operation and the authority of an added tool", () => {
+    const added = compare(unchanged, (document) => {
+      at(document, "operations").ping = { ...structuredClone(at(document, "operations", "session")), origin: "http://localhost:8788", path: "/api/ping" };
+      at(document, "tools").ping = { description: "Pings the site.", task: { kind: "single", operation: "ping" } };
+    });
+    expect({ level: added.level, changes: added.changes.map(({ level, direction, path, reason }) => ({ level, direction, path, reason })) }).toEqual({
+      level: "minor",
+      changes: [
+        { level: "minor", direction: "tool", path: "/tools/ping", reason: "the candidate adds the tool, which reaches http://localhost:8788" },
+        { level: "minor", direction: "operation", path: "/operations/ping", reason: "the candidate adds the operation at the origin http://localhost:8788 with the path /api/ping" },
+      ],
+    });
+  });
+
+  test("compares the default beside a reference and the default of an added optional input", () => {
+    const limit = (value: number) => (document: Node) => {
+      const input = at(document, "operations", "listConversations", "input");
+      input.properties = { limit: { $ref: "#/$defs/Limit", default: value } };
+      input.$defs = { Limit: { type: "integer", minimum: 1, maximum: 50 } };
+    };
+    expect(forTool(compare(limit(20), limit(50)).changes, "list_conversations")).toEqual([
+      { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
+    ]);
+    const added = compare(unchanged, (document) => void (at(document, "operations", "session").input = { type: "object", properties: { verbose: { type: "boolean", default: false } } }));
+    expect(forTool(added.changes, "whoami")).toEqual([
+      { level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null }, codecs: "confirmed" },
+      { level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose/default", witness: {}, codecs: "unavailable" },
+    ]);
+  });
+
+  test("reads the compiled summary: a higher weighted cost is major and a lower one minor", () => {
+    const weight = (value: number) => (document: Node) => void (at(document, "operations", "sendMessage").weight = value);
+    const costs = ({ changes }: RecipeDiff) => changes.filter(({ direction }) => direction === "cost").map(({ level, path, reason }) => ({ level, path, reason }));
+    const [raised, lowered] = [compare(weight(2), weight(3)), compare(weight(3), weight(2))];
+    expect({ raised: [raised.level, costs(raised)], lowered: [lowered.level, costs(lowered)] }).toEqual({
+      raised: ["major", [{ level: "major", path: "/tools/send_message/cost/classes/message", reason: "cost/classes/message rises from 2 to 3" }]],
+      lowered: ["minor", [{ level: "minor", path: "/tools/send_message/cost/classes/message", reason: "cost/classes/message falls from 3 to 2" }]],
+    });
+  });
+
+  test("keeps the order of literal arrays and treats equivalent open schemas and unchanged dictionaries as equal", () => {
+    const body = (order: ReadonlyArray<string>) => (document: Node) => void (at(document, "operations", "sendMessage", "request", "body").value = { text: "{text}", token: "{token}", required: order });
+    const literal = compare(body(["first", "second"]), body(["second", "first"]));
+    expect({ level: literal.level, changes: literal.changes.map(({ level, direction, path }) => ({ level, direction, path })) }).toEqual({
+      level: "patch",
+      changes: [
+        { level: "patch", direction: "document", path: "/operations/sendMessage/request/body/value/required/0" },
+        { level: "patch", direction: "document", path: "/operations/sendMessage/request/body/value/required/1" },
+      ],
+    });
+    const catchall = (extra: Node | boolean) => (document: Node) => void (at(document, "operations", "session").input = { type: "object", additionalProperties: extra });
+    const described = (document: Node) => void (at(document, "operations", "session").input = { type: "object", additionalProperties: {}, description: "Any input." });
+    expect([classified(compare(catchall(true), catchall({}))), classified(compare(catchall({}), catchall(true))), classified(compare(catchall(true), described))]).toEqual([
+      { level: "none", changes: [] },
+      { level: "none", changes: [] },
+      { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/whoami", reason: "the tool changes in prose or form, not in meaning" }] },
+    ]);
+    const dictionaries = (document: Node) => {
+      const list = at(document, "operations", "listConversations");
+      list.input = { type: "object", additionalProperties: { type: "integer" } };
+      list.request = { query: [{ name: "cursor", value: "{cursor}" }] };
+      at(document, "operations", "conversationDetail").input = { type: "object", additionalProperties: { type: "string" } };
+    };
+    const relabelled = compare(dictionaries, (document) => void (at(document, "tools", "list_conversation_details").description = "Lists conversations with all details."), none);
+    const narrowed = compare(dictionaries, (document) => void (at(document, "operations", "conversationDetail", "output", "schema", "properties").title = { type: "string", enum: ["Ada", "Bob"] }), none);
+    expect({ level: narrowed.level, inconclusive: narrowed.changes.filter(({ inconclusive }) => inconclusive === true).length }).toEqual({ level: "minor", inconclusive: 0 });
+    const annotated = compare(dictionaries, (document) => void (at(document, "operations", "listConversations", "input").description = "Extra numeric filters."), none);
+    const form = "the tool changes in prose or form, not in meaning";
+    expect([classified(compare(dictionaries, unchanged, none)), classified(relabelled), classified(annotated)]).toEqual([
+      { level: "none", changes: [] },
+      { level: "patch", changes: [{ level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form }] },
+      {
+        level: "patch",
+        changes: [
+          { level: "patch", direction: "tool", path: "/tools/list_conversation_details", reason: form },
+          { level: "patch", direction: "tool", path: "/tools/list_conversations", reason: form },
+        ],
+      },
+    ]);
+  });
+
+  test("reports the ordered structural diff beside the classification", () => {
+    const inserted = compare(referencedWho(["ada", "bob"]), referencedWho(["ada", "cy", "bob"]));
+    expect({ level: inserted.level, structure: inserted.structure }).toEqual({
+      level: "minor",
+      structure: [
+        { op: "replace", path: "/operations/findConversation/input/$defs/Who/enum/1", value: "cy" },
+        { op: "add", path: "/operations/findConversation/input/$defs/Who/enum/2", value: "bob" },
+      ],
+    });
+  });
+});
+
+describe("the encoded projection of a native codec", () => {
+  test("emits a recursive definition with the renamed wire key and a self-reference", () => {
+    interface Category {
+      readonly name: string;
+      readonly children: ReadonlyArray<Category>;
+    }
+    interface CategoryEncoded {
+      readonly display_name: string;
+      readonly children: ReadonlyArray<CategoryEncoded>;
+    }
+    const Category: Schema.Codec<Category, CategoryEncoded> = Schema.Struct({
+      name: Schema.String,
+      children: Schema.Array(Schema.suspend((): Schema.Codec<Category, CategoryEncoded> => Category)),
+    }).pipe(Schema.encodeKeys({ name: "display_name" }));
+    const { schema, definitions } = Schema.toJsonSchemaDocument(Schema.toEncoded(Category));
+    const reference = (schema as { readonly $ref?: string }).$ref ?? "";
+    const definition = definitions[JsonPointer.unescapeToken(reference.slice("#/$defs/".length))] as { readonly properties?: { readonly [name: string]: { readonly items?: { readonly $ref?: string } } } } | undefined;
+    expect({ reference: reference.startsWith("#/$defs/"), keys: Object.keys(definition?.properties ?? {}).toSorted(), child: definition?.properties?.["children"]?.items?.$ref }).toEqual({
+      reference: true,
+      keys: ["children", "display_name"],
+      child: reference,
+    });
+  });
+});
