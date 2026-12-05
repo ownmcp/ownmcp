@@ -688,7 +688,7 @@ mod tests {
     fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
         use super::{End, Engine, Phase, Status, Timing, Worker};
         use ownmcp_control::Autostart;
-        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::atomic::{AtomicBool, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
@@ -706,10 +706,11 @@ mod tests {
 
         let phases = Arc::new(Mutex::new(Vec::new()));
         let record = phases.clone();
+        let hang_after = Duration::from_millis(500);
         let timing = Timing {
             ready_within: Duration::from_secs(10),
             ping_every: Duration::from_millis(100),
-            hang_after: Duration::from_millis(500),
+            hang_after,
             ..Timing::PRODUCT
         };
         let engine = Engine {
@@ -731,23 +732,37 @@ mod tests {
         for line in ["ready /earlier", "pong"] {
             worker.tx.send(Msg::Line(earlier, line.into())).expect("the queue takes the line");
         }
-        let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
-        let (stop, count) = (done.clone(), sent.clone());
+        let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+        let (stop, sends) = (done.clone(), sent.clone());
         let feeding = std::thread::spawn(move || {
             while !stop.load(Ordering::SeqCst) && tx.send(Msg::Line(earlier, "pong".into())).is_ok() {
-                count.fetch_add(1, Ordering::SeqCst);
-                std::thread::sleep(Duration::from_millis(50));
+                sends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Instant::now());
+                std::thread::sleep(Duration::from_millis(20));
             }
         });
         let started = Instant::now();
         let end = worker.supervise(&mut running);
         let ended = started.elapsed();
-        let pongs = sent.load(Ordering::SeqCst);
         done.store(true, Ordering::SeqCst);
         feeding.join().expect("the feeder ends");
         worker.stop(running, &end);
+        let marks = std::iter::once(started)
+            .chain(
+                sent.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .copied()
+                    .filter(|at| *at <= started + ended),
+            )
+            .chain(std::iter::once(started + ended))
+            .collect::<Vec<_>>();
+        let widest = marks
+            .windows(2)
+            .map(|pair| pair[1].saturating_duration_since(pair[0]))
+            .max()
+            .unwrap_or_default();
         let phases = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        assert!(pongs >= 5, "only {pongs} earlier pongs were sent before the end");
+        assert!(widest < hang_after, "the earlier pongs left a gap of {widest:?}");
         assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
         assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
     }
