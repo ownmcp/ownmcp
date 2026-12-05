@@ -53,20 +53,12 @@ export const evaluateHead = async ({ get, repo, head }: { readonly get: Get; rea
 };
 
 const descriptionLimit = 140;
-export const maxPosts = 5;
-
-const sameVerdict = (a: Verdict, b: Verdict) => a.state === b.state && a.summary === b.summary && a.url === b.url;
 
 export const report = async ({ get, post, repo, head }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly head: string }): Promise<Verdict> => {
-  let result = await evaluateHead({ get, repo, head });
-  for (let posts = 1; ; posts++) {
-    const description = result.summary.length > descriptionLimit ? `${result.summary.slice(0, descriptionLimit - 3)}...` : result.summary;
-    await post(`repos/${repo}/statuses/${head}`, { state: result.state, context: "required", description, ...(result.url ? { target_url: result.url } : {}) });
-    const now = await evaluateHead({ get, repo, head });
-    if (sameVerdict(now, result)) return result;
-    if (posts === maxPosts) throw new GitHubError(`ci changed on ${head} after each of ${maxPosts} posts. The next ci event reports it.`);
-    result = now;
-  }
+  const result = await evaluateHead({ get, repo, head });
+  const description = result.summary.length > descriptionLimit ? `${result.summary.slice(0, descriptionLimit - 3)}...` : result.summary;
+  await post(`repos/${repo}/statuses/${head}`, { state: result.state, context: "required", description, ...(result.url ? { target_url: result.url } : {}) });
+  return result;
 };
 
 if (import.meta.main) {

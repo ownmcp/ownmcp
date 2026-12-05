@@ -216,13 +216,16 @@ export const releaseNotes = (file: string, changelog: string, version: string): 
 
 const run = (command: string, args: readonly string[], cwd: string) => execFileSync(command, args, { cwd, encoding: "utf8", maxBuffer: 1 << 26 });
 
-const manifestVersion = (text: string | undefined): string | undefined => {
+const manifestVersion = (file: string, text: string | undefined): string | undefined => {
+  if (text === undefined) return undefined;
+  let value: unknown;
   try {
-    const value: unknown = JSON.parse(text ?? "");
-    return typeof value === "object" && value !== null && "version" in value && typeof value.version === "string" ? value.version : undefined;
+    value = JSON.parse(text);
   } catch {
-    return undefined;
+    throw new ChangelogError(`${file} holds no valid JSON.`);
   }
+  const version = field(value, "version");
+  return typeof version === "string" ? version : undefined;
 };
 
 export const foldErrors = ({ name, version, inventory, pending, changelog }: { readonly name: PackageName; readonly version: string; readonly inventory: readonly Fragment[]; readonly pending: readonly string[]; readonly changelog: string }): readonly string[] => {
@@ -266,10 +269,10 @@ const bumps = (base: Snapshot, after: Snapshot): ReadonlyMap<PackageName, string
   new Map(
     packageNames.flatMap((name) => {
       const { manifest, changelog } = packages[name];
-      const version = manifestVersion(after.get(manifest)?.text);
+      const version = manifestVersion(manifest, after.get(manifest)?.text);
       if (version === undefined) return [];
       const section = `## [${version}] - `;
-      const bumped = manifestVersion(base.get(manifest)?.text) !== version;
+      const bumped = manifestVersion(manifest, base.get(manifest)?.text) !== version;
       const folded = !(base.get(changelog)?.text ?? "").includes(section) && (after.get(changelog)?.text ?? "").includes(section);
       return bumped || folded ? [[name, version] as const] : [];
     }),
@@ -423,7 +426,7 @@ const foldCommand = (root: string, args: readonly string[]) => {
   const name = packageArgument(rawName);
   if (version === undefined || positionals.length !== 2) throw new ChangelogError(usage);
   const { changelog: file, manifest } = packages[name];
-  const current = manifestVersion(readFileSync(path.join(root, manifest), "utf8"));
+  const current = manifestVersion(manifest, readFileSync(path.join(root, manifest), "utf8"));
   const dryRun = values["dry-run"] ?? false;
   if (!dryRun && current !== version) throw new ChangelogError(`${manifest} holds version ${current}. Bump it to ${version} first, or pass --dry-run.`);
   const fragments = readFragments(root, name);

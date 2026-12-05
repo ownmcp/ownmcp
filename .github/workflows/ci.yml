@@ -265,5 +265,5 @@ jobs:
           workflow-exceptions: >-
             [{"path": ".github/workflows/labels.yml", "job": "labels", "event": "pull_request_target", "permissions": {"pull-requests": "write"}},
              {"path": ".github/workflows/changelog.yml", "job": "changelog", "event": "pull_request_target", "permissions": {}, "checkout": true},
+             {"path": ".github/workflows/required.yml", "job": "head", "event": "workflow_run", "permissions": {}},
              {"path": ".github/workflows/required.yml", "job": "required", "event": "workflow_run", "permissions": {"statuses": "write"}, "checkout": true}]
-

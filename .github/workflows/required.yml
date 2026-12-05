@@ -8,10 +8,32 @@ on:
 permissions: {}
 
 jobs:
+  head:
+    name: ci head
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      sha: ${{ steps.head.outputs.sha }}
+    steps:
+      - name: Read the head commit of the ci run
+        id: head
+        run: |
+          sha=$(jq -r '.workflow_run.head_sha' "$GITHUB_EVENT_PATH")
+          if [[ ! "$sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::The event holds no head commit."
+            exit 1
+          fi
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
   required:
     name: required verdict
+    needs: head
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    concurrency:
+      group: required-${{ needs.head.outputs.sha }}
+      cancel-in-progress: false
     permissions:
       actions: read
       contents: read

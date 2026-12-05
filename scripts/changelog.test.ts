@@ -297,6 +297,10 @@ describe("the evaluation of a pull request", () => {
     expect(errors.join("\n")).toContain("lacks the entry of pull request 79 under Fixed");
   });
 
+  test("fails a manifest without valid JSON", () => {
+    expect(() => pull("chore(desktop): Adjust the manifest", [{ path: "apps/desktop/src-tauri/tauri.conf.json", text: "{" }])).toThrow("apps/desktop/src-tauri/tauri.conf.json holds no valid JSON.");
+  });
+
   test("fails a hand-written entry over 90 characters", () => {
     expect(pull("docs(changelog): Reword an entry", [changelog(`${header}\n## [0.1.0] - 2026-12-05\n\n### Fixed\n\n- ${sentence(91)}\n`)]).errors.join("\n")).toContain("has 91 characters");
   });
