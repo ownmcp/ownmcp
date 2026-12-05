@@ -56,9 +56,15 @@ export const pathOf = (destination: Destination) => {
   }
 };
 
-export const linkPath = (link: string) => {
+export type InstalledTools = (integration: string, name: string) => boolean;
+
+export const noInstalledTools: InstalledTools = () => false;
+
+export const linkPath = (link: string, installed: InstalledTools) => {
   const url = URL.parse(link);
   if (url === null || url.protocol !== "ownmcp:") return undefined;
   const destination = destinationOf(`/${url.host}${url.pathname}${url.search}`);
-  return destination.view === "section" ? undefined : pathOf(destination);
+  if (destination.view === "section") return undefined;
+  if (destination.view === "tool" && !installed(destination.integration, destination.name)) return undefined;
+  return pathOf(destination);
 };

@@ -2,11 +2,11 @@ import { connect } from "@ownmcp/actions/client";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Effect, Queue, Stream } from "effect";
 import { Socket } from "effect/socket";
-import type { Link } from "./links.ts";
+import type { Delivery } from "./links.ts";
 
-export const listenForLinks = (onLinks: (links: readonly Link[]) => void) => invoke<null>("links", { listener: new Channel<Link[]>(onLinks) });
+export const listenForLinks = (onDelivery: (delivery: Delivery) => void) => invoke<null>("links", { listener: new Channel<Delivery>(onDelivery) });
 
-export const linksApplied = (number: number) => invoke<null>("links_applied", { number });
+export const linksApplied = (subscription: number, number: number) => invoke<null>("links_applied", { subscription, number });
 
 export const shown = (heading: string) => invoke("shown", { heading });
 

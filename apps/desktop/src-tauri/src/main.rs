@@ -15,7 +15,7 @@ mod probe;
 
 use activity::Activity;
 use bridge::Bridge;
-use links::{Link, Links};
+use links::{Delivery, Links};
 use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
@@ -109,13 +109,13 @@ fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
 }
 
 #[tauri::command]
-fn links(listener: Channel<Vec<Link>>, queue: State<'_, Links>) {
+fn links(listener: Channel<Delivery>, queue: State<'_, Links>) {
     queue.listen(listener);
 }
 
 #[tauri::command]
-fn links_applied(number: u64, queue: State<'_, Links>) {
-    queue.applied(number);
+fn links_applied(subscription: u64, number: u64, queue: State<'_, Links>) {
+    queue.applied(subscription, number);
 }
 
 #[tauri::command]
