@@ -1,6 +1,6 @@
 import { actions } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, Duration, Effect, Schedule, Schema } from "effect";
+import { Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { ClientProfileUnknown, DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
@@ -26,14 +26,13 @@ const connected = (target: Endpoint) =>
     Effect.map((duplex): Reached => ({ target, duplex })),
   );
 
-export const reach = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow) =>
-  Effect.gen(function* () {
-    const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
-    const target = yield* resolved;
-    const left = end - (yield* Clock.monotonicTimeNanos);
-    if (left <= 0n) return yield* notRunning();
-    return yield* Effect.timeoutOrElse(connected(target), { duration: Duration.nanos(left), orElse: notRunning });
-  }).pipe(Effect.timeoutOrElse({ duration: window, orElse: notRunning }));
+const within = <A, E, R>(work: Effect.Effect<A, E, R>, window: Duration.Duration) => Effect.raceFirst(Effect.andThen(Effect.sleep(window), notRunning), work);
+
+export const reach = <E, R, F = never, Q = never>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow, check?: (target: Endpoint) => Effect.Effect<void, F, Q>) =>
+  within(
+    Effect.flatMap(resolved, (target) => (check === undefined ? connected(target) : Effect.andThen(check(target), connected(target)))),
+    window,
+  );
 
 const isListed = Schema.is(Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema.String })) }));
 
@@ -50,8 +49,7 @@ export const knownProfile = (profile: string) => (target: Endpoint) =>
     Effect.flatMap((listed) => (isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void)),
   );
 
-export const start = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, profile?: string, window?: Duration.Duration) =>
-  reach(profile === undefined ? resolved : Effect.tap(resolved, knownProfile(profile)), window);
+export const start = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, profile?: string, window?: Duration.Duration) => reach(resolved, window, profile === undefined ? undefined : knownProfile(profile));
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
