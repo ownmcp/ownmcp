@@ -482,3 +482,62 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
         "the engine changed after more launches"
     );
 }
+
+fn gather(lines: &Receiver<String>, seen: &mut Vec<String>, within: Duration, found: impl Fn(&[String]) -> bool) -> bool {
+    let deadline = Instant::now() + within;
+    while !found(seen) {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => seen.push(line),
+            Err(_) => return false,
+        }
+    }
+    true
+}
+
+#[test]
+fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("background");
+    let mut first = Running(
+        shell(&home)
+            .arg("--background")
+            .spawn()
+            .unwrap_or_else(|error| panic!("the shell does not start: {error}")),
+    );
+    let lines_of_first = first.0.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    let mut seen = Vec::new();
+    let shown = |seen: &[String]| seen.iter().any(|line| line.starts_with("shown /"));
+    assert!(
+        gather(&lines_of_first, &mut seen, COLD_START, shown),
+        "the background shell reported no view: {seen:?}"
+    );
+    assert_eq!(
+        seen.iter().find(|line| line.starts_with("shown /")).map(String::as_str),
+        Some("shown /"),
+        "the window was visible at the first view report: {seen:?}"
+    );
+
+    let (status, stderr) = leave(
+        shell(&home)
+            .arg("--background")
+            .spawn()
+            .unwrap_or_else(|error| panic!("the second shell does not start: {error}")),
+    );
+    assert!(status.success(), "the second background launch ended with {status:?}: {stderr}");
+    let opened = |seen: &[String]| seen.iter().any(|line| line == "window visible");
+    assert!(
+        !gather(&lines_of_first, &mut seen, Duration::from_secs(3), opened),
+        "a background start showed the window: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|line| line == "window hidden"),
+        "the background shell never hid its window: {seen:?}"
+    );
+
+    let (status, stderr) = leave(shell(&home).spawn().unwrap_or_else(|error| panic!("the third shell does not start: {error}")));
+    assert!(status.success(), "the plain launch ended with {status:?}: {stderr}");
+    assert!(
+        gather(&lines_of_first, &mut seen, WAIT, opened),
+        "a plain launch did not show the window: {seen:?}"
+    );
+}
