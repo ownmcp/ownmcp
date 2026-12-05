@@ -77,5 +77,9 @@ export const openConnection = async (origin: string, localPort?: number) => {
     close: () => {
       socket.destroy();
     },
+    reset: () => {
+      socket.resetAndDestroy();
+      return ended;
+    },
   };
 };

@@ -57,8 +57,8 @@ describe("fixture site transport", () => {
 
   test("treats a new connection from an address and port seen before as fresh", async () => {
     const first = await connection();
-    expect((await first.send("GET", "/transport", { headers: { connection: "close" } })).status).toBe(200);
-    await first.ended;
+    expect((await first.send("GET", "/transport")).status).toBe(200);
+    await first.reset();
     await fixture.run(fixture.site.misdirect(1));
 
     const second = await connection(first.localPort);
