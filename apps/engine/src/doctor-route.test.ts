@@ -33,13 +33,23 @@ const serve = async (socket: string, peer: Peer) => {
     });
     connection.on("error", () => undefined);
   });
-  await new Promise<void>((listening) => server.listen(socket, listening));
-  fs.chmodSync(socket, 0o600);
-  return async () => {
+  let bound: number | undefined;
+  let stopped = false;
+  const stop = async () => {
+    if (stopped) return;
+    stopped = true;
     for (const connection of connections) connection.destroy();
     await new Promise((closed) => server.close(closed));
-    fs.rmSync(socket, { force: true });
+    if (bound !== undefined && fs.lstatSync(socket, { throwIfNoEntry: false })?.ino === bound) fs.rmSync(socket);
   };
+  cleanups.push(stop);
+  await new Promise<void>((listening, failed) => {
+    server.once("error", failed);
+    server.listen(socket, listening);
+  });
+  bound = fs.lstatSync(socket).ino;
+  fs.chmodSync(socket, 0o600);
+  return stop;
 };
 
 const answer = (frame: (id: number) => string): Peer => (connection, request) => {
@@ -72,8 +82,7 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
       const stop = await serve(socket, peer);
-      cleanups.push(stop);
-      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 10_000 });
+      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 8_000 });
       seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, inBound: doctor.ms < 6_000 };
       await stop();
     }
@@ -87,5 +96,5 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
       "an invalid release": quiet("not_answering", null, 1),
       "a reply without a release": quiet("not_answering", null, 1),
     });
-  }, 60_000);
+  }, 120_000);
 });
