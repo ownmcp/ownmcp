@@ -123,7 +123,8 @@ export const entryErrors = (file: string, changelog: string): readonly string[] 
   changelog.split("\n").flatMap((row, index, rows) => {
     const at = `${file}:${index + 1}`;
     if (listMarker.test(row) && !entry.test(row)) return [`${at}: start the entry with "- " at the start of the line.`];
-    if (entry.test(rows[index - 1] ?? "") && row.trim() !== "" && !/^(?:- |#|\[)/u.test(row)) return [`${at}: write the entry on one line.`];
+    if (/^\s+\S/u.test(row)) return [`${at}: write the entry on one line.`];
+    if (entry.test(rows[index - 1] ?? "") && row.trim() !== "" && !/^(?:- |#{1,6} )/u.test(row) && !linkDefinition.test(row)) return [`${at}: write the entry on one line.`];
     if (!entry.test(row)) return [];
     const length = [...row.slice(2).trim().replace(credit, "")].length;
     return length > maxChars ? [`${at}: the entry has ${length} characters, and the limit is ${maxChars}.`] : [];
@@ -255,11 +256,15 @@ export const foldErrors = ({ name, version, inventory, pending, changelog }: { r
     if (!(error instanceof ChangelogError)) throw error;
     return [...errors, error.message];
   }
-  for (const { number, type, text } of inventory) {
-    const lead = `- ${text.trim()} ([#${number}](https://github.com/${repository}/pull/${number}) by @`;
-    const group = groups.find(({ heading }) => heading === `### ${headings[type]}`);
-    if (!group?.rows.some((row) => row.startsWith(lead) && credit.test(row))) errors.push(`${file}: the section ${version} lacks the entry of pull request ${number} under ${headings[type]}.`);
+  const unmatched = new Set(inventory);
+  for (const { heading, rows } of groups) {
+    for (const row of rows.filter((line) => line.startsWith("- "))) {
+      const match = [...unmatched].find(({ number, type, text }) => heading === `### ${headings[type]}` && row.startsWith(`- ${text.trim()} ([#${number}](https://github.com/${repository}/pull/${number}) by @`) && credit.test(row));
+      if (match) unmatched.delete(match);
+      else errors.push(`${file}: the entry "${row}" of ${version} matches no fragment that this bump folds.`);
+    }
   }
+  for (const { number, type } of unmatched) errors.push(`${file}: the section ${version} lacks the entry of pull request ${number} under ${headings[type]}.`);
   return errors;
 };
 

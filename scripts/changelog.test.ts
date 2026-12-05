@@ -127,6 +127,8 @@ describe("the changelog entries", () => {
     ["an indented marker", `  - ${sentence(20)}\n`, "start the entry"],
     ["an indented continuation", `- ${sentence(60)}\n  ${sentence(31)}\n`, "on one line"],
     ["a lazy continuation", `- ${sentence(60)}\n${sentence(31)}\n`, "on one line"],
+    ["a lazy continuation in brackets", `- ${sentence(60)}\n[More detail] ${sentence(31)}\n`, "on one line"],
+    ["a second paragraph", `- ${sentence(60)}\n\n  ${sentence(31)}\n`, "on one line"],
   ])("refuse %s", (_, text, message) => {
     expect(entryErrors("CHANGELOG.md", `### Fixed\n\n${text}`).join("\n")).toContain(message);
   });
@@ -293,6 +295,21 @@ describe("the check command", () => {
     expect(result.exitCode).toBe(1);
     expect(result.output).toContain("leaves 79.fix.md in changelog.d/desktop");
     expect(result.output).toContain("holds no section ## [0.2.0]");
+  });
+
+  const entry79 = "- The engine keeps its lock. ([#79](https://github.com/ownmcp/ownmcp/pull/79) by @stickerdaniel)";
+  test.each([
+    ["the same group", `### Fixed\n\n${entry79}\n${entry79}\n`],
+    ["another group", `### Added\n\n${entry79}\n\n### Fixed\n\n${entry79}\n`],
+    ["an entry of a pull request without a fragment", `### Fixed\n\n${entry79}\n- Another change. ([#78](https://github.com/ownmcp/ownmcp/pull/78) by @stickerdaniel)\n`],
+  ])("fails a version bump that adds an entry in %s", async (name, groups) => {
+    const result = await runCheck(`extra-${name.replaceAll(" ", "-")}`, "chore(release): Release 0.2.0", (directory) => {
+      rmSync(path.join(directory, "changelog.d"), { recursive: true });
+      write(directory, "apps/desktop/src-tauri/tauri.conf.json", '{"version":"0.2.0"}\n');
+      write(directory, "apps/desktop/CHANGELOG.md", `${header}\n## [0.2.0] - 2026-12-05\n\n${groups}`);
+    }, { base: pending });
+    expect(result.exitCode).toBe(1);
+    expect(result.output).toContain("matches no fragment that this bump folds");
   });
 
   test("fails a version bump that drops a fragment for another entry", async () => {
