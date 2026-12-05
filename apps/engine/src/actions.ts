@@ -34,12 +34,12 @@ const handlers: Handlers = {
       if (effectiveFor === undefined) return { autostart };
       const principal = yield* Principal;
       if (Option.isSome(principal) && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.value) {
-        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", message: "An MCP client reads the group of its own profile only." });
+        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }] });
       }
       const id = Option.getOrElse(principal, () => effectiveFor.profile ?? defaultProfile);
       const profiles = yield* Profiles;
       const profile = yield* profiles.find(id);
-      if (Option.isNone(profile)) return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", message: `No client profile is named ${id} on this device.` });
+      if (Option.isNone(profile)) return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
       return { autostart, effective: profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const } };
     }),
   "settings set": ({ autostart }) =>

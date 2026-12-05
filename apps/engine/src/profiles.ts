@@ -21,7 +21,7 @@ const decodeStored = Schema.decodeUnknownEffect(Stored);
 
 const encodeStored = Schema.encodeEffect(Stored);
 
-const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", message: `No client profile is named ${id} on this device.` });
+const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
 

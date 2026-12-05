@@ -20,7 +20,7 @@
     Effect.flatMap(engine, (client) =>
       Effect.flatMap(client["client list"]({}), ({ profiles }) => {
         const found = profiles.find((held) => held.id === id);
-        return found === undefined ? Effect.fail<CatalogError>({ _tag: "InputInvalid", message: `No client profile is named ${id} on this device.` }) : Effect.succeed(found);
+        return found === undefined ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] }) : Effect.succeed(found);
       }),
     ),
   );
