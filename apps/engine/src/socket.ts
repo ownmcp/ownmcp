@@ -7,6 +7,7 @@ import type { SocketEndpoint } from "./endpoint.ts";
 import { EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning } from "./errors.ts";
 import { lockError } from "./posix/ffi.ts";
 import type { Duplex } from "./session.ts";
+import { system } from "./system.ts";
 
 export type Listener = { readonly close: () => void };
 
@@ -29,12 +30,19 @@ const owned = (file: string, stats: fs.Stats, kind: string, expected: boolean, m
         ? new EndpointUnsafe({ path: file, reason: `has mode ${octal(modeOf(stats))}, not ${octal(mode)}` })
         : undefined;
 
-const checkDirectory = Effect.fnUntraced(function* (directory: string) {
+export const checkDirectory = Effect.fnUntraced(function* (directory: string) {
   const stats = yield* statOf(directory);
   if (stats === undefined) return yield* new EndpointUnsafe({ path: directory, reason: "does not exist" });
   const refusal = owned(directory, stats, "directory", stats.isDirectory(), 0o700);
   if (refusal !== undefined) return yield* refusal;
 });
+
+const pathLimit = system === "darwin" ? 103 : 107;
+
+const checkLength = (endpoint: SocketEndpoint) => {
+  const bytes = Buffer.byteLength(endpoint.path);
+  return bytes > pathLimit ? Effect.fail(new EndpointUnavailable({ endpoint: endpoint.path, reason: `the socket path has ${bytes} bytes, over the limit of ${pathLimit}` })) : Effect.void;
+};
 
 const checkSocket = Effect.fnUntraced(function* (file: string) {
   const stats = yield* statOf(file);
@@ -109,6 +117,7 @@ const dial = (endpoint: SocketEndpoint) =>
   });
 
 export const connectSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
+  yield* checkLength(endpoint);
   if ((yield* checkSocket(endpoint.path)) === "absent") return "absent" as const;
   yield* checkDirectory(endpoint.directory);
   const socket = yield* dial(endpoint);
@@ -155,6 +164,7 @@ const bind = (endpoint: SocketEndpoint, server: net.Server) =>
   });
 
 export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint, accept: (duplex: Duplex) => void) {
+  yield* checkLength(endpoint);
   yield* prepareDirectory(endpoint);
   const lock = yield* takeLock(endpoint);
   const served = Effect.gen(function* () {

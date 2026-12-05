@@ -316,23 +316,27 @@ await script(async () => {
 
     if (process.platform !== "win32") return;
 
-    await row("a pipe that another user created first under the expected name gets no byte from the stdio shim", async () => {
+    const squatted = async (label: string, command: readonly string[], stdin: string | undefined) => {
       const endpoint = await engineEndpoint(engine, env);
       const script = path.join(shared, "squatter.ps1");
-      const out = path.join(shared, "squatter.json");
+      const out = path.join(shared, `squatter-${label}.json`);
       fs.writeFileSync(script, squatterServer);
       const started = await asSecondUser(shared, script, ["-Pipe", endpoint.replace("\\\\.\\pipe\\", ""), "-Out", out], false);
       await until(async () => fs.existsSync(`${out}.ready`), 30_000, `The squatter's pipe (${started.stdout}${started.stderr})`);
       const listed = fs.readdirSync("\\\\.\\pipe\\").filter((name) => name.startsWith("dev.ownmcp"));
-      const shim = await run([engine, "stdio"], { env, stdin: discover, timeoutMs: 15_000 });
+      const caller = await run([engine, ...command], { env, ...(stdin === undefined ? {} : { stdin }), timeoutMs: 15_000 });
       await until(async () => fs.existsSync(out), 15_000, "The squatter's result");
       const squatter = fs.readFileSync(out, "utf8").trim();
       const received: unknown = JSON.parse(squatter);
       const bytes = typeof received === "object" && received !== null && "bytes" in received ? received.bytes : undefined;
-      const observed = `shim exit ${shim.exitCode}, stderr "${shim.stderr.trim()}", squatter ${squatter}, expected ${endpoint}, pipes listed ${JSON.stringify(listed)}`;
+      const observed = `${label} exit ${caller.exitCode}, stdout "${caller.stdout.trim()}", stderr "${caller.stderr.trim()}", squatter ${squatter}, expected ${endpoint}, pipes listed ${JSON.stringify(listed)}`;
       if (!listed.includes(path.win32.basename(endpoint))) return open(`the pipe of the second user is invisible to the processes of this runner: ${observed}`);
-      return verdict(shim.exitCode !== 0 && shim.stderr.includes("EndpointForeign") && bytes === 0, observed);
-    });
+      return verdict(caller.exitCode !== 0 && `${caller.stdout}${caller.stderr}`.includes("EndpointForeign") && bytes === 0, observed);
+    };
+
+    await row("a pipe that another user created first under the expected name gets no byte from the stdio shim", () => squatted("shim", ["stdio"], discover));
+
+    await row("a pipe that another user created first under the expected name gets no byte from the command line", () => squatted("cli", ["cli", "status", "show", "--json"], undefined));
   };
 
   if (!onRunner) {

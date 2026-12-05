@@ -7,6 +7,7 @@ import { preface } from "@ownmcp/protocol/interface";
 import { Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
+import { type System, system } from "./system.ts";
 import { dial, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
@@ -26,6 +27,12 @@ afterEach(async () => {
 });
 
 const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
+
+const dataOf: { readonly [S in System]: (env: Environment, where: string) => string } = {
+  darwin: (_, where) => path.dirname(where),
+  linux: (env) => path.join(env.HOME ?? "", ".local", "share", "dev.ownmcp.desktop"),
+  win32: (env) => path.join(env.LOCALAPPDATA ?? "", "dev.ownmcp.desktop"),
+};
 
 const environment = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
 
@@ -69,7 +76,7 @@ const daemon = async (env: Environment) => {
   const where = ready.slice("ready ".length);
   return {
     writes,
-    store: process.platform === "win32" ? path.join(env.LOCALAPPDATA ?? "", "dev.ownmcp.desktop", "profiles.json") : path.join(path.dirname(where), "profiles.json"),
+    store: path.join(dataOf[system](env, where), "profiles.json"),
     target: endpointAt(where),
     stop: async () => {
       child.kill("SIGTERM");

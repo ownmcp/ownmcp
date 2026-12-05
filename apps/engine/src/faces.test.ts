@@ -259,13 +259,18 @@ describe("the command line before it reaches the engine", () => {
     ]);
   });
 
-  test.skipIf(process.platform === "win32")("prints a connection failure before the call as JSON under its own exit code", async () => {
+  test.skipIf(process.platform !== "darwin")("prints a connection failure before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const directory = path.join(env.HOME ?? "", ...(process.platform === "darwin" ? ["Library", "Application Support"] : [".local", "share"]), "dev.ownmcp.desktop");
+    const directory = path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop");
     fs.mkdirSync(directory, { recursive: true });
     fs.chmodSync(directory, 0o000);
     const output = await cli(env, ["settings", "show", "--json"]);
     fs.chmodSync(directory, 0o700);
+    expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([7, { error: { _tag: "EndpointUnavailable" } }]);
+  });
+
+  test.skipIf(process.platform !== "linux")("prints an unreachable login manager as JSON under the exit code of an unavailable endpoint", async () => {
+    const output = await cli({ ...isolatedEnvironment(), DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" }, ["settings", "show", "--json"]);
     expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([7, { error: { _tag: "EndpointUnavailable" } }]);
   });
 });
