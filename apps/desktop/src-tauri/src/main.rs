@@ -19,6 +19,7 @@ use links::{Delivery, Links};
 use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
+use std::io::Write;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
@@ -344,7 +345,10 @@ fn reported(_: usize, _: usize, _: bool) {}
 
 fn bound(answered: Receiver<()>) {
     if answered.recv_timeout(FORWARD_DEADLINE) == Err(RecvTimeoutError::Timeout) {
-        eprintln!("ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived.");
+        let _ = writeln!(
+            std::io::stderr(),
+            "ForwardFailed: the running instance did not answer within {FORWARD_DEADLINE:?}, the link may not have arrived."
+        );
         std::process::exit(4)
     }
 }
