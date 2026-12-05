@@ -43,13 +43,13 @@ impl Shell {
         }
     }
 
-    fn until_shown(&self, heading: Option<&str>) -> Vec<String> {
+    fn until_shown(&self, destination: Option<&str>) -> Vec<String> {
         let mut lines = Vec::new();
         loop {
             let line = self.next();
             let shown = line
                 .strip_prefix("shown ")
-                .is_some_and(|rest| heading.is_none_or(|heading| rest.starts_with(heading)));
+                .is_some_and(|rest| destination.is_none_or(|destination| rest.starts_with(destination)));
             lines.push(line);
             if shown {
                 return lines;
@@ -132,18 +132,24 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
     let first = start(&["ownmcp://integration/github"]);
     assert_eq!(first.next_within(COLD_START), "started");
     assert!(second(&["ownmcp://integration/linear"]).success());
-    assert_eq!(first.until_shown(None), ["retired 1", "retired 2", "shown linear"]);
+    assert_eq!(first.until_shown(None), ["retired 1", "retired 2", "shown /integration/linear"]);
     assert!(second(&["ownmcp://tool/github/search?tag=a&tag=b"]).success());
     assert_eq!(
         first.until_shown(None),
-        ["retired 3", "shown linear"],
+        ["retired 3", "shown /integration/linear"],
         "a tool outside the device catalog changed the view"
     );
     assert!(second(&["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]).success());
-    assert_eq!(retired(&first.until_shown(Some("notion"))), ["4", "5"]);
+    assert_eq!(retired(&first.until_shown(Some("/integration/notion"))), ["4", "5"]);
+    assert!(second(&["ownmcp://integration/a%0Ashown%20forged"]).success());
+    assert_eq!(
+        first.until_shown(None),
+        ["retired 6", "shown /integration/a%0Ashown%20forged"],
+        "a decoded line break in a link split the log line"
+    );
     let seen = first.seen.borrow();
     let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
-    assert_eq!(admitted, ["1", "2", "3", "4", "5"], "the queue admitted other numbers: {seen:?}");
+    assert_eq!(admitted, ["1", "2", "3", "4", "5", "6"], "the queue admitted other numbers: {seen:?}");
     let early: Vec<&String> = seen
         .iter()
         .enumerate()

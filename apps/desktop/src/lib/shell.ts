@@ -8,7 +8,7 @@ export const listenForLinks = (onDelivery: (delivery: Delivery) => void) => invo
 
 export const linksApplied = (subscription: number, number: number) => invoke<null>("links_applied", { subscription, number });
 
-export const shown = (heading: string) => invoke("shown", { heading });
+export const shown = (destination: string) => invoke("shown", { destination });
 
 export const enginePhases = Stream.callback<string>((queue) =>
   Effect.acquireRelease(

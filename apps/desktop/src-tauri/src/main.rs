@@ -119,12 +119,12 @@ fn links_applied(subscription: u64, number: u64, queue: State<'_, Links>) {
 }
 
 #[tauri::command]
-fn shown(heading: String, app: AppHandle) {
+fn shown(destination: String, app: AppHandle) {
     if let Some(window) = app.get_webview_window(WINDOW) {
         let first = !app.state::<Shown>().0.swap(true, Ordering::SeqCst);
         let early = if first && window.is_visible().unwrap_or(true) { " while visible" } else { "" };
         show(&app);
-        eprintln!("shown {heading}{early}");
+        eprintln!("shown {destination}{early}");
     }
 }
 
