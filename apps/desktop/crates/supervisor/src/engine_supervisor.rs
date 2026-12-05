@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SendError, Sender, SyncSender, TryRecvError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -76,7 +76,7 @@ type Listener = Arc<dyn Fn(&Status) + Send + Sync>;
 
 enum Msg {
     Line(u64, String),
-    Pause(Sender<bool>),
+    Pause(Sender<Paused>),
     Resume,
     Restart,
     Shutdown(Sender<()>),
@@ -112,12 +112,14 @@ pub struct Supervisor {
 }
 
 pub struct Paused {
-    tx: Sender<Msg>,
+    tx: Option<Sender<Msg>>,
 }
 
 impl Drop for Paused {
     fn drop(&mut self) {
-        let _ = self.tx.send(Msg::Resume);
+        if let Some(tx) = self.tx.take() {
+            let _ = tx.send(Msg::Resume);
+        }
     }
 }
 
@@ -181,10 +183,9 @@ impl Supervisor {
     pub fn pause(&self) -> Result<Paused, StopNotAcknowledged> {
         let (reply, acknowledged) = mpsc::channel();
         self.tx.send(Msg::Pause(reply)).map_err(|_| StopNotAcknowledged)?;
-        match acknowledged.recv_timeout(self.timing.stop_within + ANSWER_SLACK) {
-            Ok(true) => Ok(Paused { tx: self.tx.clone() }),
-            _ => Err(StopNotAcknowledged),
-        }
+        acknowledged
+            .recv_timeout(self.timing.stop_within + ANSWER_SLACK)
+            .map_err(|_| StopNotAcknowledged)
     }
 
     pub fn shutdown(&self) {
@@ -199,7 +200,7 @@ enum End {
     Exited,
     Hung,
     Requested,
-    Pause(Sender<bool>),
+    Pause(Sender<Paused>),
     Quit(Option<Sender<()>>),
 }
 
@@ -226,6 +227,13 @@ enum Parked {
     Quit,
 }
 
+#[derive(Clone, Copy)]
+enum Hold {
+    Stopped,
+    Delay(Instant),
+    Paused { stopped: bool },
+}
+
 enum Read {
     Ready,
     Late,
@@ -236,7 +244,7 @@ enum Read {
 #[derive(Default)]
 struct Deferred {
     restart: bool,
-    pause: Option<Sender<bool>>,
+    pause: Option<Sender<Paused>>,
 }
 
 struct Running {
@@ -254,6 +262,16 @@ const ANSWER_SLACK: Duration = Duration::from_secs(1);
 const QUEUED_WRITES: usize = 64;
 
 const CLEANUP_ATTEMPT: Duration = Duration::from_millis(250);
+
+fn deliver(reply: Sender<Paused>, tx: &Sender<Msg>) -> bool {
+    match reply.send(Paused { tx: Some(tx.clone()) }) {
+        Ok(()) => true,
+        Err(SendError(mut unsent)) => {
+            unsent.tx = None;
+            false
+        }
+    }
+}
 
 fn writer(mut stdin: ChildStdin) -> std::io::Result<SyncSender<String>> {
     let (tx, rx) = mpsc::sync_channel::<String>(QUEUED_WRITES);
@@ -455,11 +473,7 @@ impl Worker {
             loop {
                 match self.rx.try_recv() {
                     Ok(Msg::Restart) => deferred.restart = true,
-                    Ok(Msg::Pause(reply)) => {
-                        if let Some(earlier) = deferred.pause.replace(reply) {
-                            let _ = earlier.send(false);
-                        }
-                    }
+                    Ok(Msg::Pause(reply)) => deferred.pause = Some(reply),
                     Ok(Msg::Shutdown(reply)) => {
                         self.shared.update(|status| status.phase = Phase::Ended);
                         let _ = reply.send(());
@@ -473,31 +487,21 @@ impl Worker {
         }
     }
 
-    fn pause_with(&mut self, reply: Sender<bool>, stopped: bool) -> Option<Parked> {
+    fn grant(&self, reply: Sender<Paused>) -> bool {
         let before = self.shared.lock().phase;
         self.shared.update(|status| status.phase = Phase::Paused);
-        if reply.send(true).is_err() {
+        let delivered = deliver(reply, &self.tx);
+        if !delivered {
             self.shared.update(|status| status.phase = before);
-            return None;
         }
-        Some(self.hold_paused(stopped))
-    }
-
-    fn hold_paused(&mut self, stopped: bool) -> Parked {
-        match self.park(true, None) {
-            Parked::Spawn if stopped => {
-                self.shared.update(|status| status.phase = Phase::Stopped);
-                self.park(false, None)
-            }
-            parked => parked,
-        }
+        delivered
     }
 
     fn resume(&mut self, deferred: Deferred, stopped: bool, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
         if let Some(reply) = deferred.pause
-            && let Some(parked) = self.pause_with(reply, stopped)
+            && self.grant(reply)
         {
-            return Some(parked);
+            return Some(self.park(Hold::Paused { stopped }));
         }
         if deferred.restart {
             self.crashes.clear();
@@ -507,41 +511,45 @@ impl Worker {
         otherwise(self)
     }
 
-    fn park(&mut self, paused: bool, until: Option<Instant>) -> Parked {
+    fn park(&mut self, mut hold: Hold) -> Parked {
         loop {
-            let message = match until {
-                Some(deadline) => match self.rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            let message = match hold {
+                Hold::Delay(deadline) => match self.rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
                     Ok(message) => message,
                     Err(RecvTimeoutError::Timeout) => return Parked::Spawn,
                     Err(RecvTimeoutError::Disconnected) => return Parked::Quit,
                 },
-                None => match self.rx.recv() {
+                Hold::Stopped | Hold::Paused { .. } => match self.rx.recv() {
                     Ok(message) => message,
                     Err(_) => return Parked::Quit,
                 },
             };
-            match message {
-                Msg::Restart if paused => self.shared.update(|status| status.refused_restarts += 1),
-                Msg::Restart => {
+            match (message, hold) {
+                (Msg::Restart, Hold::Paused { .. }) => self.shared.update(|status| status.refused_restarts += 1),
+                (Msg::Restart, _) => {
                     self.crashes.clear();
                     self.shared.update(|status| status.crashes = 0);
                     return Parked::Spawn;
                 }
-                Msg::Resume if paused => return Parked::Spawn,
-                Msg::Pause(reply) if paused => {
-                    let _ = reply.send(false);
+                (Msg::Resume, Hold::Paused { stopped: true }) => {
+                    self.shared.update(|status| status.phase = Phase::Stopped);
+                    hold = Hold::Stopped;
                 }
-                Msg::Pause(reply) => {
-                    if let Some(parked) = self.pause_with(reply, until.is_none()) {
-                        return parked;
+                (Msg::Resume, Hold::Paused { stopped: false }) => return Parked::Spawn,
+                (Msg::Pause(reply), Hold::Paused { .. }) => drop(reply),
+                (Msg::Pause(reply), _) => {
+                    if self.grant(reply) {
+                        hold = Hold::Paused {
+                            stopped: matches!(hold, Hold::Stopped),
+                        };
                     }
                 }
-                Msg::Shutdown(reply) => {
+                (Msg::Shutdown(reply), _) => {
                     self.shared.update(|status| status.phase = Phase::Ended);
                     let _ = reply.send(());
                     return Parked::Quit;
                 }
-                Msg::Line(..) | Msg::Resume => {}
+                (Msg::Line(..) | Msg::Resume, _) => {}
             }
         }
     }
@@ -567,14 +575,11 @@ impl Worker {
             }
             End::Pause(reply) if within_budget => {
                 self.close(Phase::Paused, false, None, |_| {});
-                if reply.send(true).is_err() {
-                    return None;
-                }
-                Some(self.hold_paused(false))
+                self.grant(reply).then(|| self.park(Hold::Paused { stopped: false }))
             }
             End::Pause(reply) => {
                 self.close(Phase::Restarting, failed, retiring, |_| {});
-                let _ = reply.send(false);
+                drop(reply);
                 let deferred = self.cleanup(kept)?;
                 self.resume(deferred, false, |_| None)
             }
@@ -585,8 +590,12 @@ impl Worker {
                 self.close(phase, failed, retiring, |status| status.crashes = crashes);
                 let deferred = self.cleanup(kept)?;
                 self.resume(deferred, park, |worker| {
-                    let until = (!park).then(|| Instant::now() + worker.timing.restart_delay);
-                    Some(worker.park(false, until))
+                    let hold = if park {
+                        Hold::Stopped
+                    } else {
+                        Hold::Delay(Instant::now() + worker.timing.restart_delay)
+                    };
+                    Some(worker.park(hold))
                 })
             }
         }
@@ -598,7 +607,7 @@ impl Worker {
                 Ok(running) => running,
                 Err(_) => {
                     self.shared.update(|status| status.phase = Phase::Stopped);
-                    match self.park(false, None) {
+                    match self.park(Hold::Stopped) {
                         Parked::Spawn => continue,
                         Parked::Quit => return,
                     }
@@ -619,5 +628,40 @@ impl Worker {
                 return;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Msg, deliver};
+    use std::sync::mpsc::{self, TryRecvError};
+
+    #[test]
+    fn a_pause_handed_over_but_never_read_resumes_the_engine() {
+        let (tx, rx) = mpsc::channel();
+        let (reply, acknowledged) = mpsc::channel();
+        assert!(deliver(reply, &tx));
+        drop(acknowledged);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Resume)));
+    }
+
+    #[test]
+    fn a_pause_whose_caller_left_before_the_handover_sends_no_resume() {
+        let (tx, rx) = mpsc::channel();
+        let (reply, acknowledged) = mpsc::channel();
+        drop(acknowledged);
+        assert!(!deliver(reply, &tx));
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+    }
+
+    #[test]
+    fn a_pause_held_by_its_caller_resumes_the_engine_when_dropped() {
+        let (tx, rx) = mpsc::channel();
+        let (reply, acknowledged) = mpsc::channel();
+        assert!(deliver(reply, &tx));
+        let paused = acknowledged.recv().expect("the pause");
+        assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));
+        drop(paused);
+        assert!(matches!(rx.try_recv(), Ok(Msg::Resume)));
     }
 }

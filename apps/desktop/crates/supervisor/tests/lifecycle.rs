@@ -455,7 +455,7 @@ fn a_pause_asked_while_the_tree_retires_is_answered_when_the_tree_ends() {
         (answer, asked.elapsed(), asking.status())
     });
     std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(supervisor.status().spawns, 1);
+    assert_eq!((supervisor.status().spawns, second.is_finished()), (1, false));
     drop(keeper);
     let (answer, waited, after) = second.join().expect("the second pause answers");
     assert_eq!(answer, Ok((Phase::Paused, None, 1)), "after {waited:?}: {after:?}");
