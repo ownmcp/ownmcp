@@ -1,26 +1,27 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
-import { engineEndpoint, isolatedEnvironment } from "../test/harness.ts";
+import { engineEndpoint, run } from "../test/harness.ts";
 import { version } from "./version.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
 
 type Peer = (connection: net.Socket, request: { readonly id: number } | undefined) => void;
 
-const servers: net.Server[] = [];
+const cleanups: (() => Promise<void> | void)[] = [];
 
 afterEach(async () => {
-  for (const server of servers.splice(0)) await new Promise((closed) => server.close(closed));
+  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
 });
 
 const exitFrame = (requestId: number, value: unknown) => `${JSON.stringify({ _tag: "Exit", requestId, exit: { _tag: "Success", value } })}\n`;
 
 const serve = async (socket: string, peer: Peer) => {
-  fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
-  fs.rmSync(socket, { force: true });
+  const connections = new Set<net.Socket>();
   const server = net.createServer((connection) => {
+    connections.add(connection);
     let seen = "";
     let answered = false;
     peer(connection, undefined);
@@ -33,16 +34,13 @@ const serve = async (socket: string, peer: Peer) => {
     });
     connection.on("error", () => undefined);
   });
-  servers.push(server);
   await new Promise<void>((listening) => server.listen(socket, listening));
   fs.chmodSync(socket, 0o600);
-};
-
-const doctorJson = async (env: Record<string, string>) => {
-  const begun = performance.now();
-  const child = Bun.spawn([process.execPath, entry, "doctor", "--json"], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
-  return { exitCode, engine: (JSON.parse(stdout) as { readonly engine: string }).engine, stderr, inBound: performance.now() - begun < 6_000 };
+  return async () => {
+    for (const connection of connections) connection.destroy();
+    await new Promise((closed) => server.close(closed));
+    fs.rmSync(socket, { force: true });
+  };
 };
 
 const answer = (frame: (id: number) => string): Peer => (connection, request) => {
@@ -61,26 +59,34 @@ const peers: { readonly [name: string]: Peer } = {
   "a reply without a release": answer((id) => exitFrame(id, {})),
 };
 
+const support = (engine: string, engineVersion: string | null) =>
+  `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("reports answering only for a valid reply, and not answering within its bound for an end of input, silence, a corrupt reply, a wrong correlation and an invalid release", async () => {
-    const env = isolatedEnvironment();
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-route-"));
+    cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
+    const env = { PATH: process.env.PATH ?? "", HOME: home };
     const socket = await engineEndpoint(env);
+    if (fs.existsSync(socket)) throw new Error(`An engine endpoint exists at ${socket}; stop the engine of this user before the test.`);
+    fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
-      await serve(socket, peer);
-      seen[name] = await doctorJson(env);
-      await new Promise((closed) => servers.pop()?.close(closed));
-      fs.rmSync(socket, { force: true });
+      const stop = await serve(socket, peer);
+      cleanups.push(stop);
+      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 10_000 });
+      seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, inBound: doctor.ms < 6_000 };
+      await stop();
     }
-    const quiet = (engine: string, exitCode: number) => ({ exitCode, engine, stderr: "", inBound: true });
+    const quiet = (engine: string, engineVersion: string | null, exitCode: number) => ({ exitCode, stdout: support(engine, engineVersion), stderr: "", inBound: true });
     expect(seen).toEqual({
-      "a valid reply": quiet("answering", 0),
-      "an immediate end of input": quiet("not_answering", 1),
-      silence: quiet("not_answering", 1),
-      "a corrupt reply": quiet("not_answering", 1),
-      "a wrong correlation": quiet("not_answering", 1),
-      "an invalid release": quiet("not_answering", 1),
-      "a reply without a release": quiet("not_answering", 1),
+      "a valid reply": quiet("answering", version, 0),
+      "an immediate end of input": quiet("not_answering", null, 1),
+      silence: quiet("not_answering", null, 1),
+      "a corrupt reply": quiet("not_answering", null, 1),
+      "a wrong correlation": quiet("not_answering", null, 1),
+      "an invalid release": quiet("not_answering", null, 1),
+      "a reply without a release": quiet("not_answering", null, 1),
     });
   }, 60_000);
 });
