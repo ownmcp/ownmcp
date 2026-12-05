@@ -735,20 +735,42 @@ fn a_stop_whose_tree_still_retires_counts_once_and_admits_a_restart_only_after_t
 #[test]
 fn a_restart_for_a_running_or_paused_engine_is_refused() {
     let state = scratch("refused");
-    let supervisor = supervise("normal", &state.0, &[]);
-    running(&supervisor);
-    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-    let deadline = Instant::now() + WITHIN;
-    let paused = loop {
-        running(&supervisor);
-        if let Ok(paused) = supervisor.pause() {
-            break paused;
-        }
-        assert!(Instant::now() < deadline, "no engine acknowledges the stop: {:?}", supervisor.status());
+    let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.clone()));
+    let patient = Timing {
+        ready_within: WITHIN,
+        ping_every: Duration::from_secs(1),
+        hang_after: WITHIN,
+        stop_within: Duration::from_secs(10),
+        ..UNPARKED
     };
+    let supervisor = supervise_with("normal", &state.0, &[], patient, listener);
+    let ready = running(&supervisor);
+    let log = || seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let deadline = Instant::now() + WITHIN;
+    let anchor = loop {
+        if let Some(anchor) = log().iter().rposition(|status| status.phase == Phase::Running && status.engine == ready.engine) {
+            break anchor;
+        }
+        assert!(Instant::now() < deadline, "no Running status of the ready engine was recorded");
+        std::thread::sleep(Duration::from_millis(10));
+    };
+    assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
+    let paused = supervisor.pause().expect("the engine acknowledges the stop");
+    let after: Vec<(Phase, Option<u32>, Option<u32>)> = log()[anchor + 1..]
+        .iter()
+        .map(|status| (status.phase, status.engine, status.retiring))
+        .collect();
+    assert_eq!(
+        after.get(..2),
+        Some(&[(Phase::Restarting, None, ready.engine), (Phase::Paused, None, None)][..]),
+        "the refused restart ended the running engine: {after:?}"
+    );
     let spawns = supervisor.status().spawns;
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-    assert_eq!(supervisor.status().spawns, spawns);
+    let held = supervisor.status();
+    assert_eq!((held.phase, held.engine, held.spawns), (Phase::Paused, None, spawns));
     drop(paused);
     running(&supervisor);
     assert!(matches!(supervisor.shutdown(), Retirement::Retired(Some(_))));
