@@ -1,5 +1,5 @@
 import { JsonPointer, Result, Schema } from "effect";
-import { maximumDepth, type Json } from "./source.ts";
+import { maximumDepth, numberIssueOf, type Json } from "./source.ts";
 
 export interface Selector {
   readonly fragment: string;
@@ -25,6 +25,7 @@ export interface SelectionFailure {
 export interface Body {
   readonly value: Json;
   readonly duplicates: ReadonlySet<string>;
+  readonly lossy: ReadonlySet<string>;
 }
 
 export const compileSelector = (fragment: string): Result.Result<Selector, string> => {
@@ -39,6 +40,7 @@ class Malformed {}
 
 export const readBody = (text: string): Body | undefined => {
   const duplicates = new Set<string>();
+  const lossy = new Set<string>();
   let index = 0;
   const next = () => {
     lexeme.lastIndex = index;
@@ -65,7 +67,10 @@ export const readBody = (text: string): Body | undefined => {
     if (depth > maximumDepth) throw new Malformed();
     const [, string, number, literal, mark] = next();
     if (string !== undefined) return JSON.parse(string) as string;
-    if (number !== undefined) return Number(number);
+    if (number !== undefined) {
+      if (numberIssueOf(number) !== undefined) lossy.add(pointer);
+      return Number(number);
+    }
     if (literal !== undefined) return JSON.parse(literal) as boolean | null;
     if (mark === "[") {
       const items: Json[] = [];
@@ -91,7 +96,7 @@ export const readBody = (text: string): Body | undefined => {
   };
   try {
     const value = read("", 0);
-    return /^[ \t\n\r]*$/.test(text.slice(index)) ? { value, duplicates } : undefined;
+    return /^[ \t\n\r]*$/.test(text.slice(index)) ? { value, duplicates, lossy } : undefined;
   } catch (error) {
     if (error instanceof Malformed) return undefined;
     throw error;
@@ -99,6 +104,8 @@ export const readBody = (text: string): Body | undefined => {
 };
 
 const canonicalIndex = /^(?:0|[1-9]\d*)$/;
+
+const atOrBelow = (pointers: ReadonlySet<string>, pointer: string) => pointers.has(pointer) || [...pointers].some((candidate) => candidate.startsWith(`${pointer}/`));
 
 export const select = (body: Body, selector: Selector): Result.Result<Json | undefined, SelectionCause> => {
   let current: Json = body.value;
@@ -118,6 +125,8 @@ export const select = (body: Body, selector: Selector): Result.Result<Json | und
       return Result.fail("illTyped");
     }
   }
+  if (atOrBelow(body.duplicates, pointer)) return Result.fail("ambiguous");
+  if (atOrBelow(body.lossy, pointer)) return Result.fail("illTyped");
   return Result.succeed(current);
 };
 

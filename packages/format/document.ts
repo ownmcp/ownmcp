@@ -2,7 +2,7 @@ import { CoreType, coreVersion, resemblingCoreTypes } from "@ownmcp/contracts/co
 import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
-import { importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
 import { compileSelector, type Projection } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 
@@ -17,7 +17,7 @@ const HeaderName = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9!#$%&'*+.^_`
 const Positive = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
-export const RoleName = Schema.Literals(["operation", "lookup", "read", "list", "detail", "token", "write"]);
+export const RoleName = Schema.Literals(["operation", "lookup", "read", "list", "detail", "live", "token", "write"]);
 export type RoleName = typeof RoleName.Type;
 
 const Slot = Schema.Union([
@@ -70,7 +70,7 @@ export const Task = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("lookupThenRead"), lookup: Name, read: Name }),
   Schema.Struct({ kind: Schema.Literal("listPaged"), list: Name }),
   Schema.Struct({ kind: Schema.Literal("listThenDetail"), list: Name, detail: Name, cap: Positive }),
-  Schema.Struct({ kind: Schema.Literal("tokenThenWrite"), token: Name, write: Name }),
+  Schema.Struct({ kind: Schema.Literal("tokenThenWrite"), live: Name, token: Name, write: Name }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Task = typeof Task.Type;
 
@@ -156,7 +156,7 @@ export const rolesOf = (task: Task): ReadonlyArray<readonly [RoleName, string]> 
     case "listThenDetail":
       return [["list", task.list], ["detail", task.detail]];
     case "tokenThenWrite":
-      return [["token", task.token], ["write", task.write]];
+      return [["live", task.live], ["token", task.token], ["write", task.write]];
   }
 };
 
@@ -181,6 +181,33 @@ const isObject = (value: Json | undefined): value is JsonObject => typeof value 
 const propertiesOf = (schema: Json | undefined): JsonObject => (isObject(schema) && isObject(schema["properties"]) ? schema["properties"] : {});
 const requiredOf = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) && Array.isArray(schema["required"]) ? schema["required"].filter((name): name is string => typeof name === "string") : [];
+const own = <V>(record: { readonly [name: string]: V }, name: string): V | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
+const definitionsOf = (schema: Json): JsonObject => (isObject(schema) && isObject(schema["$defs"]) ? schema["$defs"] : {});
+const sorted = (value: Json): Json =>
+  Array.isArray(value) ? value.map(sorted) : isObject(value) ? Object.fromEntries(Object.keys(value).toSorted().map((name) => [name, sorted(value[name] ?? null)])) : value;
+
+const inlined = (schema: Json, definitions: JsonObject): Json => {
+  if (!isObject(schema)) return schema;
+  const reference = schema["$ref"];
+  if (typeof reference === "string") {
+    const target = inlined(own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? {}, definitions);
+    return { ...(isObject(target) ? target : {}), ...Object.fromEntries(Object.entries(schema).filter(([name]) => name !== "$ref")) };
+  }
+  return Object.fromEntries(
+    Object.entries(schema)
+      .filter(([name]) => name !== "$defs" && name !== "$schema")
+      .map(([name, value]): [string, Json] =>
+        name === "properties" && isObject(value)
+          ? [name, Object.fromEntries(Object.entries(value).map(([key, child]) => [key, inlined(child, definitions)]))]
+          : name === "items" || name === "additionalProperties"
+            ? [name, inlined(value, definitions)]
+            : [name, value],
+      ),
+  );
+};
+
+const contractOf = (schema: Json, definitions: JsonObject) => JSON.stringify(sorted(canonical(inlined(schema, definitions))));
+const slotValue = "slot";
 const placeholders = (template: string) => [...template.matchAll(/\{([^{}]*)\}/gu)].map(([, name = ""]) => name);
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
 
@@ -223,11 +250,26 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     return Result.getOrUndefined(selector);
   };
 
+  const entityKeys = new Map<string, string>();
+  for (const [name, entity] of Object.entries(entities)) {
+    const at = (...rest: Path): Path => ["entities", name, ...rest];
+    const imported = authorSchema(at("schema"), "value", entity.schema);
+    const fields = propertiesOf(entity.schema);
+    const keySchema = own(fields, entity.key);
+    if (keySchema === undefined || !requiredOf(entity.schema).includes(entity.key)) refuse(at("key"), `the key ${entity.key} is a required field of the entity schema`);
+    else if (imported !== undefined) entityKeys.set(name, contractOf(keySchema, definitionsOf(entity.schema)));
+    if (entity.core !== undefined) continue;
+    for (const core of resemblingCoreTypes(Object.keys(fields))) {
+      hints.push({ declaration: `entities.${name}`, pointer: pointerOf(at()), core, text: `The entity resembles ${coreVersion} ${core}. Map it with "core": "${core}" to share the type.` });
+    }
+  }
+
   for (const [id, operation] of Object.entries(document.operations)) {
     const at = (...rest: Path): Path => ["operations", id, ...rest];
     const origin = normalizeOrigin(operation.origin);
     if (origin === undefined) refuse(at("origin"), "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
-    if (!operation.path.startsWith("/")) refuse(at("path"), "the route template starts with /");
+    if (!/^\/(?!\/)/u.test(operation.path) || /[\\?#]/u.test(operation.path)) refuse(at("path"), "the route template starts with exactly one / and holds no backslash, ? or #");
+    else if (origin !== undefined && new URL(operation.path.replaceAll(/\{[^{}]*\}/gu, slotValue), origin).origin !== origin) refuse(at("path"), "the route template resolves outside the declared origin");
     const input = authorSchema(at("input"), "call", operation.input);
     const output = authorSchema(at("output", "schema"), "output", operation.output.schema);
     const inputFields = propertiesOf(operation.input);
@@ -239,7 +281,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const place = (path: Path, template: string, header: boolean) => {
       for (const name of placeholders(template)) {
         placed.add(name);
-        const slot = Object.hasOwn(slots, name) ? slots[name] : undefined;
+        const slot = own(slots, name);
         if (slot === undefined && !paged.has(name)) refuse(path, `the placeholder {${name}} names no declared slot`);
         if (slot?.from === "auth" && !header) refuse(path, `the slot ${name} carries a cookie value and stands in a header alone`);
       }
@@ -279,11 +321,23 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       return { _tag: "fields", fields };
     })();
 
-    const limit = Object.hasOwn(document.limits.classes, operation.class) ? document.limits.classes[operation.class] : undefined;
+    const limit = own(document.limits.classes, operation.class);
     if (limit === undefined) refuse(at("class"), `limits declares no action class ${operation.class}`);
     else if (operation.weight > limit.maximum) refuse(at("weight"), `the weight exceeds the maximum ${limit.maximum} of the class ${operation.class}`);
     if (!Object.hasOwn(document.limits.routes, operation.route)) refuse(at("route"), `limits declares no route ${operation.route}`);
-    if (operation.output.entity !== undefined && !Object.hasOwn(entities, operation.output.entity)) refuse(at("output", "entity"), `entities declares no ${operation.output.entity}`);
+    const entity = operation.output.entity;
+    if (entity !== undefined && !Object.hasOwn(entities, entity)) refuse(at("output", "entity"), `entities declares no ${entity}`);
+    const entityKey = entity === undefined ? undefined : entityKeys.get(entity);
+    if (entity !== undefined && entityKey !== undefined && output !== undefined) {
+      const schema = operation.output.schema;
+      const definitions = definitionsOf(schema);
+      const record = inlined(isObject(schema) && schema["type"] === "array" ? (schema["items"] ?? {}) : schema, definitions);
+      const key = own(entities, entity)?.key ?? "";
+      const declared = own(propertiesOf(record), key);
+      if (declared === undefined || !requiredOf(record).includes(key) || contractOf(declared, definitions) !== entityKey) {
+        refuse(at("output", "schema"), `the output of the entity ${entity} declares its key ${key} as a required field with the key schema of the entity`);
+      }
+    }
     if (operation.effect === "write" && operation.cache !== undefined) refuse(at("cache"), "a write is never cached");
     if (operation.effect === "read" && operation.invalidates !== undefined) refuse(at("invalidates"), "a read invalidates nothing");
     (operation.invalidates ?? []).forEach((target, index) => {
@@ -297,7 +351,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (limit.recommended > limit.maximum) refuse(["limits", "classes", name, "recommended"], "the recommended value exceeds the maximum");
   }
 
-  const probe = Object.hasOwn(document.operations, document.auth.probe) ? document.operations[document.auth.probe] : undefined;
+  const probe = own(document.operations, document.auth.probe);
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
@@ -306,7 +360,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const inputs = new Map<string, string>();
     roles.forEach(([role, id], position) => {
       const at: Path = ["tools", tool, "task", role];
-      const operation = Object.hasOwn(document.operations, id) ? document.operations[id] : undefined;
+      const operation = own(document.operations, id);
       if (operation === undefined) return refuse(at, `operations declares no ${id}`);
       const expected = role === "write" ? "write" : role === "operation" ? operation.effect : "read";
       if (operation.effect !== expected) refuse(at, `the role ${role} binds a ${expected}`);
@@ -318,26 +372,21 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       for (const [name, slot] of Object.entries(operation.request?.slots ?? {})) {
         if (slot.from !== "role") continue;
         const source = roles.slice(0, position).find(([earlier]) => earlier === slot.role);
-        const sourceOperation = source && document.operations[source[1]];
+        const sourceOperation = source && own(document.operations, source[1]);
         if (sourceOperation === undefined) refuse(at, `the slot ${name} of ${id} reads the role ${slot.role}, which does not precede ${role}`);
         else if (!Object.hasOwn(outputFieldsOf(sourceOperation, slot.role, task), slot.field)) refuse(at, `the slot ${name} of ${id} reads ${slot.field}, which the role ${slot.role} does not return`);
       }
+      if (!compiled.has(id)) return;
       for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) {
-        const spelled = JSON.stringify(fieldSchema);
+        const spelled = contractOf(fieldSchema, definitionsOf(operation.input));
         if (inputs.has(field) && inputs.get(field) !== spelled) refuse(at, `the input field ${field} differs from the field of an earlier role`);
         inputs.set(field, spelled);
       }
     });
-  }
-
-  for (const [name, entity] of Object.entries(entities)) {
-    const at = (...rest: Path): Path => ["entities", name, ...rest];
-    authorSchema(at("schema"), "value", entity.schema);
-    const fields = propertiesOf(entity.schema);
-    if (!Object.hasOwn(fields, entity.key) || !requiredOf(entity.schema).includes(entity.key)) refuse(at("key"), `the key ${entity.key} is a required field of the entity schema`);
-    if (entity.core !== undefined) continue;
-    for (const core of resemblingCoreTypes(Object.keys(fields))) {
-      hints.push({ declaration: `entities.${name}`, pointer: pointerOf(at()), core, text: `The entity resembles ${coreVersion} ${core}. Map it with "core": "${core}" to share the type.` });
+    if (task.kind === "tokenThenWrite") {
+      const live = own(document.operations, task.live);
+      const touched = (own(document.operations, task.write)?.invalidates ?? []).map(({ entity }) => entity);
+      if (live !== undefined && (live.output.entity === undefined || !touched.includes(live.output.entity))) refuse(["tools", tool, "task", "live"], "the live read returns an entity that the write invalidates");
     }
   }
 

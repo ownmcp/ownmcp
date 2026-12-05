@@ -56,6 +56,14 @@ const exactInteger = (literal: string): bigint | "unsafe" | undefined => {
   return sign === "-" ? -magnitude : magnitude;
 };
 
+export const numberIssueOf = (literal: string): "numberRange" | "unsafeInteger" | "inexactNumber" | undefined => {
+  const value = Number(literal);
+  if (!Number.isFinite(value)) return "numberRange";
+  const exact = exactInteger(literal);
+  if (exact === "unsafe" || (exact !== undefined && (exact > largestSafe || exact < -largestSafe))) return "unsafeInteger";
+  return exact === undefined && Number.isInteger(value) ? "inexactNumber" : undefined;
+};
+
 class Stop {
   constructor(readonly issue: SourceIssue) {}
 }
@@ -204,13 +212,10 @@ export const checkSource = (bytes: Uint8Array): Result.Result<Json, readonly [So
     numberGrammar.lastIndex = index;
     const literal = numberGrammar.exec(text)?.[0];
     if (literal === undefined) throw stop("syntax", index, path);
-    const value = Number(literal);
-    const exact = Number.isFinite(value) ? exactInteger(literal) : undefined;
-    if (!Number.isFinite(value)) note("numberRange", index, path);
-    else if (exact === "unsafe" || (exact !== undefined && (exact > largestSafe || exact < -largestSafe))) note("unsafeInteger", index, path);
-    else if (exact === undefined && Number.isInteger(value)) note("inexactNumber", index, path);
+    const issue = numberIssueOf(literal);
+    if (issue !== undefined) note(issue, index, path);
     index += literal.length;
-    return value;
+    return Number(literal);
   };
 
   try {

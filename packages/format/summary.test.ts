@@ -2,20 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { validateRecipe } from "./document.ts";
-import { summarizeTool, type Policy } from "./summary.ts";
+import { summarizeTool } from "./summary.ts";
+
+type Node = { [name: string]: unknown };
 
 const source = readFileSync(new URL("./fixture-recipe.json", import.meta.url));
 const recipe = Result.getOrThrow(validateRecipe(source));
-const withCap = (cap: number) => {
-  const document = JSON.parse(source.toString());
-  document.tools.list_conversation_details.task.cap = cap;
+
+const variant = (edit: (document: Node) => void) => {
+  const document = JSON.parse(source.toString()) as Node;
+  edit(document);
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
 };
-const summaryOf = (tool: string, policy?: Policy) => {
-  const summary = summarizeTool(recipe, tool, policy);
-  if (summary === undefined) throw new Error(`no tool ${tool}`);
-  return summary;
-};
+const nodeAt = (document: Node, ...path: ReadonlyArray<string>) => path.reduce((node, key) => node[key] as Node, document);
+const withCap = (cap: number) =>
+  variant((document) => {
+    nodeAt(document, "tools", "list_conversation_details", "task").cap = cap;
+  });
+const summaryOf = (tool: string, policy?: unknown) => Result.getOrThrow(summarizeTool(recipe, tool, policy));
+const failureOf = (result: ReturnType<typeof summarizeTool>) => Result.match(result, { onSuccess: () => undefined, onFailure: (failure) => failure });
 
 describe("summarizeTool", () => {
   test("bounds a single read and one requested page at one send", () => {
@@ -29,7 +34,7 @@ describe("summarizeTool", () => {
       { role: "detail", multiplicity: 2, maxOriginRequests: 2 },
     ]);
     expect(summary.maxOriginRequests).toBe(3);
-    expect(summarizeTool(withCap(5), "list_conversation_details")?.maxOriginRequests).toBe(6);
+    expect(Result.map(summarizeTool(withCap(5), "list_conversation_details"), ({ maxOriginRequests }) => maxOriginRequests)).toEqual(Result.succeed(6));
   });
 
   test("bounds lookupThenRead at two sends, and at four with two retries of the read", () => {
@@ -43,10 +48,10 @@ describe("summarizeTool", () => {
     expect({ handoffs: summary.maxHandoffs, sends: summary.maxOriginRequests }).toEqual({ handoffs: 2, sends: 4 });
   });
 
-  test("bounds the write at two prerequisite reads and one mutation, with its weighted cost", () => {
+  test("bounds the write at the live read, the token read and one mutation, with its weighted cost", () => {
     const summary = summaryOf("send_message");
     expect(summary.roles.map(({ role, operation, effect }) => ({ role, operation, effect }))).toEqual([
-      { role: "probe", operation: "session", effect: "read" },
+      { role: "live", operation: "liveConversation", effect: "read" },
       { role: "token", operation: "composeToken", effect: "read" },
       { role: "write", operation: "sendMessage", effect: "write" },
     ]);
@@ -56,6 +61,39 @@ describe("summarizeTool", () => {
       mutations: 1,
       cost: { classes: { read: 1, message: 2 }, routes: { api: 3 }, day: 3 },
     });
+  });
+
+  test("refuses a dispatcher retry of a mutation and multiplies its origin requests by transport retries alone", () => {
+    expect(failureOf(summarizeTool(recipe, "send_message", { retries: { write: 1 } }))).toEqual({ _tag: "MutationRetried", tool: "send_message", role: "write" });
+    expect(failureOf(summarizeTool(recipe, "send_message", { retries: { write: 0, live: 1 } }))).toBeUndefined();
+    const summary = summaryOf("send_message", { transportRetries: { api: 1 } });
+    expect({ mutations: summary.maxMutationHandoffs, sends: summary.maxOriginRequests }).toEqual({ mutations: 1, sends: 6 });
+  });
+
+  test("refuses a policy that holds no nonnegative safe integer", () => {
+    for (const policy of [{ retries: { read: -1 } }, { retries: { read: 1.5 } }, { retries: { read: Number.POSITIVE_INFINITY } }, { retries: { read: 2 ** 53 } }, { transportRetries: { api: Number.NaN } }, { retries: { probe: 1 } }]) {
+      expect({ policy, failure: failureOf(summarizeTool(recipe, "read_conversation", policy))?._tag }).toEqual({ policy, failure: "PolicyInvalid" });
+    }
+  });
+
+  test("refuses a count above the safe integer range", () => {
+    expect(failureOf(summarizeTool(withCap(Number.MAX_SAFE_INTEGER), "list_conversation_details", { retries: { detail: 2 } }))).toEqual({ _tag: "CountOverflow", tool: "list_conversation_details", role: "detail" });
+    expect(Result.map(summarizeTool(withCap(Number.MAX_SAFE_INTEGER - 1), "list_conversation_details"), ({ maxOriginRequests }) => maxOriginRequests)).toEqual(Result.succeed(Number.MAX_SAFE_INTEGER));
+  });
+
+  test("keeps numeric costs for classes and routes named like Object.prototype members", () => {
+    const named = variant((document) => {
+      const limits = nodeAt(document, "limits");
+      limits.classes = { constructor: { window: "utcDay", recommended: 500, maximum: 1000 }, toString: { window: "utcWeek", recommended: 20, maximum: 50 } };
+      limits.routes = { constructor: { perMinute: 30 }, toString: { perMinute: 10 } };
+      for (const [id, operation] of Object.entries(nodeAt(document, "operations"))) {
+        const write = id === "sendMessage";
+        Object.assign(operation as Node, { class: write ? "toString" : "constructor", route: write ? "toString" : "constructor" });
+      }
+    });
+    const summary = Result.getOrThrow(summarizeTool(named, "send_message", { transportRetries: {} }));
+    expect(summary.cost).toEqual({ classes: { constructor: 1, toString: 2 }, routes: { constructor: 2, toString: 1 }, day: 3 });
+    expect(Result.getOrThrow(summarizeTool(named, "whoami", { transportRetries: { toString: 1 } })).maxOriginRequests).toBe(1);
   });
 
   test("names the reachable operations, normalized origins, methods and route templates", () => {

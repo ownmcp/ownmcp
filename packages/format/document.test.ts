@@ -111,8 +111,56 @@ describe("validateRecipe", () => {
     expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([{ declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" }]);
     expect(pointersOf(edited([["operations", "readConversation", "request", "slots", "id", "field"], "title"]))).toEqual(["/tools/read_conversation/task/read"]);
     expect(pointersOf(edited([["tools", "read_conversation", "task"], { kind: "lookupThenRead", lookup: "readConversation", read: "findConversation" }]))).toEqual(["/tools/read_conversation/task/lookup"]);
-    expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", token: "sendMessage", write: "composeToken" }]))).toEqual(["/tools/send_message/task/token", "/tools/send_message/task/token", "/tools/send_message/task/write"]);
+    expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", live: "liveConversation", token: "sendMessage", write: "composeToken" }]))).toEqual([
+      "/tools/send_message/task/token",
+      "/tools/send_message/task/token",
+      "/tools/send_message/task/write",
+      "/tools/send_message/task/live",
+    ]);
     expect(pointersOf(edited([["tools", "list_conversations", "task", "list"], "session"]))).toEqual(["/tools/list_conversations/task/list"]);
+  });
+
+  test("requires the live read of tokenThenWrite to return an entity that the write invalidates", () => {
+    expect(pointersOf(edited([["tools", "send_message", "task", "live"], "session"]))).toEqual(["/tools/send_message/task/live"]);
+    expect(pointersOf(edited([["operations", "sendMessage", "invalidates"], [{ entity: "message", key: "conversation" }]]))).toEqual(["/tools/send_message/task/live"]);
+    expect(pointersOf(edited([["tools", "send_message", "task", "live"], undefined]))).toEqual(["/tools/send_message/task/live"]);
+  });
+
+  test("requires an output that names an entity to declare the entity key with its schema", () => {
+    const output = (schema: unknown) => edited([["operations", "readConversation", "output", "schema"], schema]);
+    expect(pointersOf(output({ type: "object", properties: { title: { type: "string" } }, required: ["title"] }))).toEqual(["/operations/readConversation/output/schema"]);
+    expect(pointersOf(output({ type: "object", properties: { id: { type: "string" } } }))).toEqual(["/operations/readConversation/output/schema"]);
+    expect(pointersOf(output({ type: "object", properties: { id: { type: "integer" } }, required: ["id"] }))).toEqual(["/operations/readConversation/output/schema"]);
+    expect(pointersOf(output({ type: "object", properties: { id: { $ref: "#/$defs/Id" } }, required: ["id"], $defs: { Id: { type: "string" } } }))).toEqual([]);
+    const list = (id: unknown) => edited([["operations", "listConversations", "output"], { schema: { type: "array", items: { type: "object", properties: { id }, required: ["id"] } }, entity: "conversation" }]);
+    expect(pointersOf(list({ type: "string" }))).toEqual([]);
+    expect(pointersOf(list({ type: "integer" }))).toEqual(["/operations/listConversations/output/schema"]);
+  });
+
+  test("compares shared input fields after inlining local definitions and in canonical key order", () => {
+    const inputs = (lookup: unknown, read: unknown) => edited([["operations", "findConversation", "input"], lookup], [["operations", "readConversation", "input"], read]);
+    const withX = (type: string, order: "type first" | "description first") => ({
+      type: "object",
+      properties: { with: order === "type first" ? { type: "string", description: "who" } : { description: "who", type: "string" }, x: { $ref: "#/$defs/X" } },
+      required: ["with"],
+      $defs: { X: { type } },
+    });
+    expect(pointersOf(inputs(withX("string", "type first"), withX("string", "description first")))).toEqual([]);
+    expect(pointersOf(inputs(withX("string", "type first"), withX("integer", "type first")))).toEqual(["/tools/read_conversation/task/read"]);
+  });
+
+  test("refuses a route template that can leave the declared origin", () => {
+    const reasonsAt = (path: string) =>
+      Result.match(validateRecipe(edited([["operations", "session", "path"], path])), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    for (const path of ["//other.example/api/me", "/api\\me", "/api?x=1", "/api#x", "api/me"]) {
+      expect({ path, reasons: reasonsAt(path) }).toEqual({ path, reasons: ["/operations/session/path the route template starts with exactly one / and holds no backslash, ? or #"] });
+    }
+    expect(reasonsAt("/\t/other.example/api/me")).toEqual(["/operations/session/path the route template resolves outside the declared origin"]);
+    expect(reasonsAt("/api/me/{id}")).toEqual(["/operations/session/path the placeholder {id} names no declared slot"]);
+  });
+
+  test("refuses class and route names that Object.prototype carries unless limits declares them", () => {
+    expect(pointersOf(edited([["operations", "session", "class"], "constructor"], [["operations", "session", "route"], "toString"]))).toEqual(["/operations/session/class", "/operations/session/route"]);
   });
 
   test("checks limit keys and windows", () => {

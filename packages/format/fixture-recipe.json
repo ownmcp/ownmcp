@@ -72,6 +72,19 @@
       "weight": 1,
       "route": "api"
     },
+    "liveConversation": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}",
+      "input": { "type": "object", "properties": { "conversation": { "type": "string" } }, "required": ["conversation"] },
+      "request": { "slots": { "conversation": { "from": "input", "field": "conversation" } } },
+      "projection": "#/conversation",
+      "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" } }, "required": ["id"] }, "entity": "conversation" },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
     "composeToken": {
       "origin": "http://127.0.0.1:8787",
       "method": "GET",
@@ -113,7 +126,7 @@
     "read_conversation": { "description": "Finds a conversation by participant and reads it.", "task": { "kind": "lookupThenRead", "lookup": "findConversation", "read": "readConversation" } },
     "list_conversations": { "description": "Lists one page of conversations.", "task": { "kind": "listPaged", "list": "listConversations" } },
     "list_conversation_details": { "description": "Lists conversations with their details.", "task": { "kind": "listThenDetail", "list": "listConversations", "detail": "conversationDetail", "cap": 2 } },
-    "send_message": { "description": "Sends a message to a conversation.", "task": { "kind": "tokenThenWrite", "token": "composeToken", "write": "sendMessage" } }
+    "send_message": { "description": "Sends a message to a conversation.", "task": { "kind": "tokenThenWrite", "live": "liveConversation", "token": "composeToken", "write": "sendMessage" } }
   },
   "entities": {
     "conversation": {

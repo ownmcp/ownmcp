@@ -60,6 +60,20 @@ describe("select", () => {
     expect(selected('{"x": 1, "\\u0078": 2}', "#/x")).toEqual({ cause: "ambiguous" });
     expect(selected('{"x": 1, "x": 2, "y": {"z": 3}}', "#/y/z")).toEqual({ value: 3 });
   });
+
+  test("finds a duplicated member at or below the selected value, also under the root", () => {
+    expect(selected('{"a": {"b": {"c": 1, "c": 2}}}', "#")).toEqual({ cause: "ambiguous" });
+    expect(selected('{"a": {"b": {"c": 1, "c": 2}}}', "#/a")).toEqual({ cause: "ambiguous" });
+    expect(selected('{"a": [{"c": 1, "c": 2}]}', "#/a")).toEqual({ cause: "ambiguous" });
+    expect(selected('{"a": {"b": 1}, "ab": {"c": 1, "c": 2}}', "#/a")).toEqual({ value: { b: 1 } });
+  });
+
+  test("refuses a selected number whose literal is not exactly the integer it converts to", () => {
+    for (const literal of ["1.00000000000000001", "1e-324", "9007199254740993", "1e400"]) expect({ literal, selection: selected(`{"n": ${literal}, "m": 2}`, "#/n") }).toEqual({ literal, selection: { cause: "illTyped" } });
+    expect(selected('{"n": {"deep": [1e-324]}}', "#/n")).toEqual({ cause: "illTyped" });
+    for (const [literal, value] of [["1.5", 1.5], ["1e2", 100], ["-0.0", -0], ["9007199254740991", 9007199254740991]] as const) expect(selected(`{"n": ${literal}}`, "#/n")).toEqual({ value });
+    expect(selected('{"n": 1e-324, "m": 2}', "#/m")).toEqual({ value: 2 });
+  });
 });
 
 describe("evaluate", () => {
@@ -83,6 +97,15 @@ describe("evaluate", () => {
     expect(evaluate(fields, '{"id": "a", "meta": "flat"}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/meta/note", cause: "illTyped" }));
     expect(evaluate(fields, '{"id": 7}', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#", cause: "contract" }));
     expect(evaluate(fields, '{"id": "a"', output)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#", cause: "malformed" }));
+  });
+
+  test("returns UpstreamChanged for a duplicate inside a whole selected object and for an inexact integer", () => {
+    const open = codec({ type: "object", properties: { id: { type: "string" } }, required: ["id"] });
+    const whole: Projection = { _tag: "whole", selector: compiled("#/conversation") };
+    expect(evaluate(whole, '{"conversation": {"id": "first", "id": "second"}}', open)).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#/conversation", cause: "ambiguous" }));
+    const root: Projection = { _tag: "whole", selector: compiled("#") };
+    expect(evaluate(root, "1.00000000000000001", codec({ type: "integer" }))).toEqual(Result.fail({ _tag: "UpstreamChanged", selector: "#", cause: "illTyped" }));
+    expect(evaluate(root, "1", codec({ type: "integer" }))).toEqual(Result.succeed(1));
   });
 
   test("copies the named fields alone and keeps the extra JSON of a whole open object", () => {
