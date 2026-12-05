@@ -138,7 +138,7 @@ describe("validateRecipe", () => {
     ).toEqual(["/tools/send_message/task/live"]);
     expect(live([["path"], "/api/conversations/current"], [["request", "headers"], { "x-conversation": "{conversation}" }])).toEqual(["/tools/send_message/task/live"]);
     expect(live([["input", "properties", "conversation"], { type: "string", minLength: 1 }])).toEqual(["/tools/send_message/task/write", "/tools/send_message/task/live"]);
-    expect(live([["path"], "/api/conversation"], [["request", "query"], { id: "{conversation}" }])).toEqual([]);
+    expect(live([["path"], "/api/conversation"], [["request", "query"], [{ name: "id", value: "{conversation}" }]])).toEqual([]);
   });
 
   test("requires the live read to bypass the mirror", () => {
