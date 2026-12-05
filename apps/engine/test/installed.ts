@@ -81,7 +81,7 @@ const linux = async (bundle: string): Promise<Target> => {
 const registry = async (key: string, value: readonly string[]) => {
   const ran = await run(["reg.exe", "query", key, ...value]);
   if (ran.exitCode === 0) return ran.stdout;
-  if (ran.exitCode === 1) return "";
+  if (ran.exitCode === 1 && ran.stderr.includes("unable to find the specified registry key or value")) return "";
   throw new Error(`The registry lookup of ${key} failed: ${shown(ran)}`);
 };
 
@@ -142,6 +142,7 @@ const macos = async (bundle: string): Promise<Target> => {
     opener: (url) => ["open", url],
     open: [
       ["removal: a person quits from the tray, the exit is verified and the bundle goes to the Trash", "a hosted Mac has no person at the menu bar, so the harness ends the shell by signal and moves the bundle"],
+      ["removal: a move of the live bundle in Finder gives no exit receipt", "the harness ends the shell before each move, and a hosted Mac has no Finder session"],
       ["deep link: LaunchServices drops the scheme of the removed bundle", "LaunchServices keeps a moved bundle's registration until it rescans, and the plan reports such a stale entry"],
     ],
   };
@@ -173,7 +174,12 @@ type Seeded = { readonly files: readonly (readonly [string, Buffer])[] };
 const client = path.join(os.homedir(), ".claude.json");
 
 const seed = (target: Target): Seeded => {
-  if (!fs.existsSync(client)) fs.writeFileSync(client, JSON.stringify({ mcpServers: { ownmcp: { type: "stdio", command: target.engine, args: ["stdio"], env: {} } } }));
+  const entry = { type: "stdio", command: target.engine, args: ["stdio"], env: {} };
+  if (!fs.existsSync(client)) fs.writeFileSync(client, JSON.stringify({ mcpServers: { ownmcp: entry } }));
+  const config: unknown = JSON.parse(fs.readFileSync(client, "utf8"));
+  const registered =
+    typeof config === "object" && config !== null && "mcpServers" in config && typeof config.mcpServers === "object" && config.mcpServers !== null && "ownmcp" in config.mcpServers && JSON.stringify(config.mcpServers.ownmcp) === JSON.stringify(entry);
+  if (!registered) throw new Error(`${client} holds no Claude Code entry for ${target.engine}.`);
   const markers = target.dataRoots.map((root) => {
     fs.mkdirSync(root, { recursive: true });
     const file = path.join(root, "ownmcp-installed-marker");
@@ -196,15 +202,16 @@ type Check = readonly [string, () => Promise<Outcome>];
 const ordinary = (target: Target): Removal => ({ label: "the removal", remove: target.remove });
 
 const removal = async (label: string, target: Target, seeded: Seeded, how: Removal, afterRemoval: readonly Check[] = []) => {
+  const { control } = target;
+  const purged = how === target.thorough;
+  const kept = purged ? [] : (control?.conffiles ?? []);
   const removed = await settled(within(how.remove(), long, `The removal in the ${label} case`));
   await row(`${label}: ${how.label} takes the payload within ${long / 1000} s`, async () => {
     if (removed instanceof Error) return fail(removed.message);
-    const left = target.payload.filter((file) => fs.existsSync(file));
-    return verdict(removed.exitCode === 0 && target.payload.length > 0 && left.length === 0, `${shown(removed)}, ${target.payload.length} payload files, left ${JSON.stringify(left)}`);
+    const left = target.payload.filter((file) => fs.existsSync(file) && !kept.includes(file));
+    return verdict(removed.exitCode === 0 && target.payload.length > 0 && left.length === 0, `${shown(removed)}, ${target.payload.length} payload files, kept conffiles ${JSON.stringify(kept)}, left ${JSON.stringify(left)}`);
   });
-  const { control } = target;
   if (control !== undefined) {
-    const purged = how === target.thorough;
     await row(`${label}: ${how.label} ${purged ? "takes" : "keeps"} the declared conffiles`, async () => {
       const present = control.conffiles.filter((file) => fs.existsSync(file));
       return verdict(present.length === (purged ? 0 : control.conffiles.length), `declared ${JSON.stringify(control.conffiles)}, present ${JSON.stringify(present)}`);
@@ -218,7 +225,7 @@ const removal = async (label: string, target: Target, seeded: Seeded, how: Remov
   const again = await target.install();
   await row(`${label}: the reinstall brings the payload back, and the per-user value and the Claude Code entry keep their bytes`, async () => {
     const lost = changed(seeded);
-    const missing = target.payload.filter((file) => !fs.existsSync(file));
+    const missing = [...target.payload, target.shell, target.engine].filter((file) => !fs.existsSync(file));
     return verdict(again.exitCode === 0 && missing.length === 0 && lost.length === 0, `reinstall ${shown(again)}, missing payload ${JSON.stringify(missing)}, changed or missing ${JSON.stringify(lost)}`);
   });
 };
@@ -226,16 +233,19 @@ const removal = async (label: string, target: Target, seeded: Seeded, how: Remov
 const loginItemCase = async (target: Target) => {
   const shell = await launch(target);
   const seeded = seed(target);
-  const fold = (text: string) => (process.platform === "win32" ? text.toLowerCase() : text);
-  await row("login item: the engine's settings command writes a per-user login entry that names the installed shell", async () => {
+  const command = target.shell.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const names = new RegExp(`${command}(?=["'\\s<]|$)`, process.platform === "win32" ? "im" : "m");
+  await row("login item: the engine's settings command writes a login entry whose command is the installed shell", async () => {
     const set = await run([target.engine, "cli", "settings", "set", "--autostart", "true", "--json"], { timeoutMs: 30_000 });
     const entry = await target.loginItem();
-    const hive = process.platform === "win32" ? ", an elevated process writes HKLM and the unelevated app writes HKCU" : "";
-    return verdict(set.exitCode === 0 && fold(entry).includes(fold(target.shell)), `settings ${shown(set)} ${set.stdout.trim()}, entry ${JSON.stringify(entry.trim())}${hive}`);
+    return verdict(set.exitCode === 0 && names.test(entry), `settings ${shown(set)} ${set.stdout.trim()}, entry ${JSON.stringify(entry.trim())}`);
   });
+  if (process.platform === "win32") await row("login item: the unelevated app writes the entry to HKCU", async () => open("the hosted runner is elevated, so the entry lands in HKLM"));
   await row("login item: a login starts the shell in the background", async () => open("a hosted runner offers no fresh login session"));
   await shell.stop();
-  await removal("login item", target, seeded, ordinary(target));
+  await removal("login item", target, seeded, ordinary(target), [
+    ["the app-written login entry after the removal", async () => open(`entry ${JSON.stringify((await target.loginItem()).trim())}; which entries the removal owns comes with the PR 1.5 packages`)],
+  ]);
 };
 
 const declared = /^MimeType=.*x-scheme-handler\/ownmcp/m;
@@ -275,7 +285,7 @@ const deepLinkCase = async (target: Target) => {
   );
   const { launcher } = target;
   if (launcher !== undefined) {
-    await row("deep link: two links in one launch through the desktop entry are admitted once each, retired, and the second is shown", () =>
+    await row("deep link: two links in one launch through the desktop entry are admitted once each and retired, and the second is shown", () =>
       delivered(shell, pair, () => settled(within(Bun.spawn([...launcher(pair)], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited, 30_000, "The launcher's exit"))),
     );
   }
