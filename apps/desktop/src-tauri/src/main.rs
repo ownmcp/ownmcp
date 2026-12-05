@@ -220,7 +220,7 @@ fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
 
 fn bundled(url: &tauri::Url) -> bool {
     let (scheme, host) = if cfg!(windows) { ("http", "tauri.localhost") } else { ("tauri", "localhost") };
-    url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty()
+    url.scheme() == scheme && url.host_str() == Some(host) && url.port().is_none() && url.username().is_empty() && url.password().is_none()
 }
 
 macro_rules! handler {
@@ -386,9 +386,25 @@ mod tests {
             format!("{}:8080/", LOCAL),
             "data:text/html,<p>x</p>".to_string(),
             "file:///etc/hosts".to_string(),
+            LOCAL.replace("://", "://:secret@"),
         ];
         let allowed: Vec<bool> = urls.iter().map(|url| crate::bundled(&url.parse().expect("a URL"))).collect();
-        assert_eq!(allowed, [true, true, false, false, false, false, false]);
+        assert_eq!(allowed, [true, true, false, false, false, false, false, false]);
+    }
+
+    #[test]
+    fn the_capability_grants_exactly_the_registered_commands() {
+        let capability: serde_json::Value = serde_json::from_str(include_str!("../capabilities/main.json")).expect("the capability");
+        let mut granted: Vec<String> = capability["permissions"]
+            .as_array()
+            .expect("the permissions")
+            .iter()
+            .filter_map(|permission| permission.as_str().map(str::to_string))
+            .collect();
+        let mut registered: Vec<String> = COMMANDS.iter().map(|command| format!("allow-{}", command.replace('_', "-"))).collect();
+        granted.sort();
+        registered.sort();
+        assert_eq!(granted, registered);
     }
 
     #[test]
