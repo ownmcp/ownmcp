@@ -162,6 +162,16 @@ export const tracked = (pid: number) => {
 export const startDaemon = async (engine: string, env: Environment, cwd?: string) => {
   const child = Bun.spawn([engine, "daemon"], { env, ...(cwd === undefined ? {} : { cwd }), stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
+  const logged = child.stderr.pipeThrough(new TextDecoderStream()).getReader();
+  let log = "";
+  const listening = async () => {
+    while (!log.includes("listening on ")) {
+      const read = await logged.read();
+      if (read.done) throw new Error(`The spawned daemon ended before it listened: ${log}`);
+      log += read.value;
+    }
+  };
+  await within(listening(), 10_000, "The spawned daemon's listening line");
   await until(() => answering(engine, env), 10_000, "The daemon's answer");
   return { pid: child.pid, stop: () => stopPid(child.pid) };
 };

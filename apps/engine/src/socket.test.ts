@@ -28,7 +28,7 @@ const listened = async (endpoint: SocketEndpoint) => {
   return exit;
 };
 
-const failure = (exit: Exit.Exit<Listener, unknown>) => (Exit.isFailure(exit) ? exit.cause.reasons.map((reason) => (reason._tag === "Fail" ? reason.error : reason)) : []);
+const failure = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? exit.cause.reasons.map((reason) => (reason._tag === "Fail" ? reason.error : reason)) : []);
 
 const modeOf = (file: string) => fs.lstatSync(file).mode & 0o777;
 
@@ -70,6 +70,17 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
     expect(modeOf(endpoint.directory)).toBe(0o755);
   });
 
+  test("is refused to a caller in a directory with mode 755 that holds no socket", async () => {
+    const endpoint = await endpointIn(0o755);
+    expect(failure(await Effect.runPromiseExit(connectSocket(endpoint)))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.directory, reason: "has mode 755, not 700" })]);
+  });
+
+  test("is absent to a caller while its directory does not exist", async () => {
+    const endpoint = await endpointIn();
+    fs.rmdirSync(endpoint.directory);
+    expect(await Effect.runPromise(connectSocket(endpoint))).toBe("absent");
+  });
+
   test("is refused where a regular file holds its path, and the file stays", async () => {
     const endpoint = await endpointIn();
     fs.writeFileSync(endpoint.path, "kept", { mode: 0o600 });
@@ -108,6 +119,57 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
       inode: held,
       queued: true,
     });
+  });
+
+  test("is refused where its lock file has mode 644, and the lock keeps its mode", async () => {
+    const endpoint = await endpointIn();
+    fs.writeFileSync(endpoint.lock, "", { mode: 0o644 });
+    fs.chmodSync(endpoint.lock, 0o644);
+    expect(failure(await listened(endpoint))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.lock, reason: "has mode 644, not 600" })]);
+    expect([modeOf(endpoint.lock), fs.existsSync(endpoint.path)]).toEqual([0o644, false]);
+  });
+
+  test("is refused to a listener and a caller where a socket with mode 666 holds its path, and that socket stays", async () => {
+    const endpoint = await endpointIn();
+    const other = net.createServer();
+    await new Promise<void>((resolve) => other.listen(endpoint.path, resolve));
+    cleanups.push(() => void other.close());
+    fs.chmodSync(endpoint.path, 0o666);
+    const held = fs.lstatSync(endpoint.path).ino;
+    const unsafe = expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.path, reason: "has mode 666, not 600" });
+    expect([failure(await listened(endpoint)), failure(await Effect.runPromiseExit(connectSocket(endpoint))), fs.lstatSync(endpoint.path).ino]).toEqual([[unsafe], [unsafe], held]);
+  });
+
+  test("leaves a socket that replaced its path when it closes", async () => {
+    const endpoint = await endpointIn();
+    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+    if (Exit.isFailure(exit)) throw new Error("The first engine did not listen.");
+    fs.rmSync(endpoint.path);
+    const replacement = net.createServer();
+    await new Promise<void>((resolve) => replacement.listen(endpoint.path, resolve));
+    cleanups.push(() => void replacement.close());
+    const replaced = fs.lstatSync(endpoint.path).ino;
+    exit.value.close();
+    expect(fs.lstatSync(endpoint.path, { throwIfNoEntry: false })?.ino).toBe(replaced);
+  });
+
+  test("removes its own socket when it closes", async () => {
+    const endpoint = await endpointIn();
+    const exit = await Effect.runPromiseExit(listenSocket(endpoint, (duplex) => duplex.destroy()));
+    if (Exit.isFailure(exit)) throw new Error("The engine did not listen.");
+    exit.value.close();
+    expect(fs.existsSync(endpoint.path)).toBe(false);
+  });
+
+  test("is refused to a listener and a caller where its path exceeds the socket path limit, and the listener creates nothing", async () => {
+    const root = await endpointIn();
+    const directory = path.join(root.directory, "d".repeat(120 - root.directory.length));
+    fs.mkdirSync(directory, { mode: 0o700 });
+    const endpoint = socketIn(directory);
+    const bytes = Buffer.byteLength(endpoint.path);
+    const limit = process.platform === "darwin" ? 103 : 107;
+    const unavailable = expect.objectContaining({ _tag: "EndpointUnavailable", endpoint: endpoint.path, reason: `the socket path has ${bytes} bytes, over the limit of ${limit}` });
+    expect([failure(await listened(endpoint)), failure(await Effect.runPromiseExit(connectSocket(endpoint))), fs.readdirSync(directory)]).toEqual([[unavailable], [unavailable], []]);
   });
 
   test("reports a lock that fails for another reason than a running engine as unavailable, with the reason", async () => {

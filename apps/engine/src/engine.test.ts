@@ -76,11 +76,13 @@ describe("the engine binary", () => {
 
   test.skipIf(process.platform === "win32")("leaves exit code 1 in the mode doctor on an unsafe endpoint, and writes its log lines to stderr alone", async () => {
     const env = environment(await home());
-    const socket = (await engine(["doctor"], env)).stdout.match(/^endpoint: (.+)$/m)?.[1];
-    if (socket === undefined) throw new Error("doctor printed no endpoint.");
+    const before = (await engine(["doctor"], env)).stdout;
+    const socket = before.match(/^endpoint: (.+)$/m)?.[1];
+    if (socket === undefined || !before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
     fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(socket, "", { mode: 0o600 });
-    const seen = await engine(["doctor"], env);
+    fs.rmSync(socket, { force: true });
+    fs.writeFileSync(socket, "", { mode: 0o600, flag: "wx" });
+    const seen = await engine(["doctor"], env).finally(() => fs.rmSync(socket));
     expect({ exitCode: seen.exitCode, stdout: seen.stdout.split("\n").filter((line) => line !== ""), logged: logLine.test(seen.stderr) && seen.stderr.includes("EndpointUnsafe") }).toEqual({
       exitCode: 1,
       stdout: [`version: ${version}`, `endpoint: ${socket}`, "engine: refused, EndpointUnsafe"],

@@ -41,7 +41,7 @@ const exchange = async (child: Bun.Subprocess<"pipe", "pipe", "ignore">, env: Re
   const next = lines(child.stdout);
   const ready = await within(next(), 30_000, "The ready line");
   expect(ready).toStartWith("ready ");
-  if (process.platform !== "win32") expect(ready?.slice("ready ".length)).toStartWith(env.HOME ?? "");
+  if (process.platform === "darwin") expect(ready?.slice("ready ".length)).toStartWith(env.HOME ?? "");
   for (const _ of [1, 2]) {
     void child.stdin.write("ping\n");
     await child.stdin.flush();

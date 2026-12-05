@@ -7,6 +7,7 @@ import type { SocketEndpoint } from "./endpoint.ts";
 import { EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning } from "./errors.ts";
 import { lockError } from "./posix/ffi.ts";
 import type { Duplex } from "./session.ts";
+import { system } from "./system.ts";
 
 export type Listener = { readonly close: () => void };
 
@@ -29,12 +30,19 @@ const owned = (file: string, stats: fs.Stats, kind: string, expected: boolean, m
         ? new EndpointUnsafe({ path: file, reason: `has mode ${octal(modeOf(stats))}, not ${octal(mode)}` })
         : undefined;
 
-const checkDirectory = Effect.fnUntraced(function* (directory: string) {
+export const checkDirectory = Effect.fnUntraced(function* (directory: string) {
   const stats = yield* statOf(directory);
   if (stats === undefined) return yield* new EndpointUnsafe({ path: directory, reason: "does not exist" });
   const refusal = owned(directory, stats, "directory", stats.isDirectory(), 0o700);
   if (refusal !== undefined) return yield* refusal;
 });
+
+const pathLimit = system === "darwin" ? 103 : 107;
+
+const checkLength = (endpoint: SocketEndpoint) => {
+  const bytes = Buffer.byteLength(endpoint.path);
+  return bytes > pathLimit ? Effect.fail(new EndpointUnavailable({ endpoint: endpoint.path, reason: `the socket path has ${bytes} bytes, over the limit of ${pathLimit}` })) : Effect.void;
+};
 
 const checkSocket = Effect.fnUntraced(function* (file: string) {
   const stats = yield* statOf(file);
@@ -109,8 +117,10 @@ const dial = (endpoint: SocketEndpoint) =>
   });
 
 export const connectSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
-  if ((yield* checkSocket(endpoint.path)) === "absent") return "absent" as const;
+  yield* checkLength(endpoint);
+  if ((yield* statOf(endpoint.directory)) === undefined) return "absent" as const;
   yield* checkDirectory(endpoint.directory);
+  if ((yield* checkSocket(endpoint.path)) === "absent") return "absent" as const;
   const socket = yield* dial(endpoint);
   return socket === "absent" ? socket : socketDuplex(socket);
 });
@@ -137,7 +147,7 @@ const takeLock = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
   return yield* failure;
 });
 
-const bind = (endpoint: SocketEndpoint, server: net.Server) =>
+const bind = (endpoint: SocketEndpoint, file: string, server: net.Server) =>
   Effect.callback<void, EngineAlreadyRunning | EndpointUnavailable>((resume) => {
     const previous = process.umask(0o177);
     server.once("error", (error: NodeJS.ErrnoException) => {
@@ -148,21 +158,31 @@ const bind = (endpoint: SocketEndpoint, server: net.Server) =>
         ),
       );
     });
-    server.listen(endpoint.path, () => {
+    server.listen(file, () => {
       process.umask(previous);
       resume(Effect.void);
     });
   });
 
+const fileStep = <A>(endpoint: SocketEndpoint, step: () => A) => Effect.try({ try: step, catch: (error) => new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf(error) }) });
+
 export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint, accept: (duplex: Duplex) => void) {
+  yield* checkLength(endpoint);
   yield* prepareDirectory(endpoint);
   const lock = yield* takeLock(endpoint);
   const served = Effect.gen(function* () {
-    if ((yield* checkSocket(endpoint.path)) !== "absent") yield* Effect.sync(() => fs.rmSync(endpoint.path, { force: true }));
+    yield* checkSocket(endpoint.path);
+    const staged = path.join(endpoint.directory, "engine.new");
+    yield* fileStep(endpoint, () => fs.rmSync(staged, { force: true }));
     const server = net.createServer({ allowHalfOpen: true }, (socket) => accept(socketDuplex(socket)));
-    yield* bind(endpoint, server);
-    yield* Effect.sync(() => fs.chmodSync(endpoint.path, 0o600));
-    const inode = yield* checkSocket(endpoint.path);
+    yield* bind(endpoint, staged, server);
+    const inode = yield* fileStep(endpoint, () => {
+      fs.chmodSync(staged, 0o600);
+      fs.renameSync(staged, endpoint.path);
+    }).pipe(
+      Effect.andThen(checkSocket(endpoint.path)),
+      Effect.onError(() => Effect.sync(() => server.close())),
+    );
     const listener: Listener = {
       close: () => {
         server.close();
