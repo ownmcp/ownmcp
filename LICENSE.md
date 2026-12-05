@@ -10,6 +10,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `packages/actions/` | Elastic-2.0 |
 | `packages/contracts/` | Apache-2.0 |
 | `packages/core/` | Elastic-2.0 |
+| `packages/format/` | Apache-2.0 |
 | `packages/front/` | Elastic-2.0 |
 | `packages/protocol/` | Apache-2.0 |
 | `scripts/` | Apache-2.0 |
