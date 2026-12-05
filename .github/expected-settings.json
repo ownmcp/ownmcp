@@ -69,11 +69,16 @@
             },
             {
               "app_id": 15368,
+              "context": "changelog"
+            },
+            {
+              "app_id": 15368,
               "context": "required"
             }
           ],
           "contexts": [
             "attribution",
+            "changelog",
             "required"
           ],
           "strict": false
