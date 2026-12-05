@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { client, field, type Get, GitHubError, pages, readEvent } from "./github.ts";
+import { client, field, type Get, GitHubError, readEvent, workflowText } from "./github.ts";
 
 export const repository = "ownmcp/ownmcp";
 export const fragmentRoot = "changelog.d";
@@ -262,17 +262,6 @@ const inventoryOf = (snapshot: Snapshot, name: PackageName): readonly Fragment[]
     return parsed && blob ? [{ ...parsed, text: blob.text }] : [];
   });
 
-export const merged = (base: Snapshot, head: Snapshot, files: readonly Change[]): Snapshot => {
-  const result = new Map(base);
-  for (const { path: file, status } of files) {
-    if (!isRelevant(file)) continue;
-    const blob = head.get(file);
-    if (status === "D") result.delete(file);
-    else if (blob) result.set(file, blob);
-  }
-  return result;
-};
-
 const bumps = (base: Snapshot, after: Snapshot): ReadonlyMap<PackageName, string> =>
   new Map(
     packageNames.flatMap((name) => {
@@ -286,10 +275,9 @@ const bumps = (base: Snapshot, after: Snapshot): ReadonlyMap<PackageName, string
     }),
   );
 
-export type Pull = { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly base: Snapshot; readonly head: Snapshot };
+export type Pull = { readonly number: number; readonly title: string; readonly files: readonly Change[]; readonly base: Snapshot; readonly after: Snapshot };
 
-export const evaluate = ({ number, title, files, base, head }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
-  const after = merged(base, head, files);
+export const evaluate = ({ number, title, files, base, after }: Pull): { readonly errors: readonly string[]; readonly needed: readonly string[] } => {
   const bumped = bumps(base, after);
   const errors = [
     ...check({ number, title, files, head: after, bumped: new Set(bumped.keys()) }),
@@ -306,74 +294,102 @@ export const evaluate = ({ number, title, files, base, head }: Pull): { readonly
   return { errors, needed: type ? changedPackages(files).map((name) => `${fragmentRoot}/${name}/${number}.${type}.md`) : [] };
 };
 
-const statuses: Readonly<Record<string, Change["status"] | "renamed" | "skip">> = { added: "A", copied: "A", modified: "M", changed: "M", removed: "D", renamed: "renamed", unchanged: "skip" };
+type Entry = { readonly mode: string; readonly sha: string };
+type Tree = ReadonlyMap<string, Entry>;
 
-export const changesOf = (entries: readonly unknown[]): readonly Change[] =>
-  entries.flatMap((entry): Change[] => {
-    const file = field(entry, "filename");
-    const status = statuses[String(field(entry, "status"))];
-    const previous = field(entry, "previous_filename");
-    if (typeof file !== "string" || status === undefined) throw new ChangelogError("GitHub returned a changed file without a name or a known status.");
-    if (status === "skip") return [];
-    if (status !== "renamed") return [{ path: file, status }];
-    if (typeof previous !== "string") throw new ChangelogError(`GitHub returned the rename of ${file} without its previous name.`);
-    return [
-      { path: previous, status: "D" },
-      { path: file, status: "A" },
-    ];
+export const treeChanges = (before: Tree, after: Tree): readonly Change[] =>
+  [...new Set([...before.keys(), ...after.keys()])].toSorted().flatMap((file): Change[] => {
+    const old = before.get(file);
+    const now = after.get(file);
+    if (old === undefined) return [{ path: file, status: "A" }];
+    if (now === undefined) return [{ path: file, status: "D" }];
+    return old.mode === now.mode && old.sha === now.sha ? [] : [{ path: file, status: "M" }];
   });
 
 export const maxRelevantChanges = 50;
 
-const snapshotOf = async (get: Get, repo: string, sha: string, wanted: (file: string) => boolean): Promise<Snapshot> => {
+const treeOf = async (get: Get, repo: string, sha: string): Promise<Tree> => {
   const { body } = await get(`repos/${repo}/git/trees/${sha}?recursive=1`);
   const tree = field(body, "tree");
   if (field(body, "truncated") !== false || !Array.isArray(tree)) throw new ChangelogError(`GitHub returned no complete tree for ${sha}.`);
-  const entries = tree.flatMap((item) => {
-    const file = field(item, "path");
-    const mode = field(item, "mode");
-    const blob = field(item, "sha");
-    return typeof file === "string" && typeof mode === "string" && typeof blob === "string" && field(item, "type") !== "tree" && isRelevant(file) && wanted(file) ? [{ file, mode, blob }] : [];
-  });
+  return new Map(
+    tree.flatMap((item) => {
+      const file = field(item, "path");
+      const mode = field(item, "mode");
+      const blob = field(item, "sha");
+      return typeof file === "string" && typeof mode === "string" && typeof blob === "string" && field(item, "type") !== "tree" ? [[file, { mode, sha: blob }] as const] : [];
+    }),
+  );
+};
+
+const snapshotOf = async (get: Get, repo: string, tree: Tree, known: Snapshot, knownTree: Tree): Promise<Snapshot> => {
   const snapshot = new Map<string, Blob>();
-  for (const { file, mode, blob } of entries) {
-    if (mode !== "100644" && mode !== "100755") {
-      snapshot.set(file, { mode, text: "" });
-      continue;
+  for (const [file, { mode, sha }] of tree) {
+    if (!isRelevant(file)) continue;
+    const same = knownTree.get(file);
+    const reused = same?.mode === mode && same.sha === sha ? known.get(file) : undefined;
+    if (reused) snapshot.set(file, reused);
+    else if (mode !== "100644" && mode !== "100755") snapshot.set(file, { mode, text: "" });
+    else {
+      const content = field((await get(`repos/${repo}/git/blobs/${sha}`)).body, "content");
+      if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
+      snapshot.set(file, { mode, text: Buffer.from(content, "base64").toString("utf8") });
     }
-    const content = field((await get(`repos/${repo}/git/blobs/${blob}`)).body, "content");
-    if (typeof content !== "string") throw new ChangelogError(`GitHub returned no content for ${file}.`);
-    snapshot.set(file, { mode, text: Buffer.from(content, "base64").toString("utf8") });
   }
   return snapshot;
 };
 
-export const loadPull = async ({ get, repo, number, baseSha }: { readonly get: Get; readonly repo: string; readonly number: number; readonly baseSha: string }): Promise<Pull> => {
-  const pull = (await get(`repos/${repo}/pulls/${number}`)).body;
-  const title = field(pull, "title");
-  const headSha = field(field(pull, "head"), "sha");
-  const count = field(pull, "changed_files");
-  if (typeof title !== "string" || typeof headSha !== "string" || typeof count !== "number") throw new ChangelogError(`GitHub returned no title, head and file count for pull request ${number}.`);
-  const entries = await pages(get, `repos/${repo}/pulls/${number}/files?per_page=100`);
-  if (entries.length !== count) throw new ChangelogError(`GitHub listed ${entries.length} of the ${count} changed files. Split the pull request or rerun the check.`);
-  const files = changesOf(entries);
-  const changed = new Set(files.filter(({ path: file, status }) => status !== "D" && isRelevant(file)).map(({ path: file }) => file));
-  if (changed.size > maxRelevantChanges) throw new ChangelogError(`This pull request changes ${changed.size} fragments, manifests or changelogs, and the limit is ${maxRelevantChanges}.`);
-  const base = await snapshotOf(get, repo, baseSha, () => true);
-  const head = await snapshotOf(get, repo, headSha, (file) => changed.has(file));
-  return { number, title, files, base, head };
+export type Wait = (milliseconds: number) => Promise<unknown>;
+export const mergeReads = 10;
+
+const shaOf = (value: unknown): unknown => field(value, "sha");
+
+const testMerge = async ({ get, repo, number, head, wait }: { readonly get: Get; readonly repo: string; readonly number: number; readonly head: string; readonly wait: Wait }) => {
+  for (let read = 1; ; read++) {
+    const pull = (await get(`repos/${repo}/pulls/${number}`)).body;
+    const title = field(pull, "title");
+    const current = shaOf(field(pull, "head"));
+    const target = field(field(pull, "base"), "ref");
+    const mergeable = field(pull, "mergeable");
+    const merge = field(pull, "merge_commit_sha");
+    if (typeof title !== "string" || typeof current !== "string") throw new ChangelogError(`GitHub returned no title and head for pull request ${number}.`);
+    if (current !== head) throw new ChangelogError(`Pull request ${number} moved from ${head} to ${current}. The run for ${current} checks it.`);
+    if (target !== "main") throw new ChangelogError(`Pull request ${number} targets ${String(target)}. The check covers pull requests to main.`);
+    if (field(pull, "state") !== "open") throw new ChangelogError(`Pull request ${number} is not open.`);
+    if (mergeable === false) throw new ChangelogError(`Pull request ${number} conflicts with main. Merge main into it.`);
+    if (mergeable === true && typeof merge === "string") {
+      const parents = field((await get(`repos/${repo}/git/commits/${merge}`)).body, "parents");
+      const [main, candidate, ...rest] = Array.isArray(parents) ? parents.map(shaOf) : [];
+      if (typeof main === "string" && candidate === head && rest.length === 0) return { title, main, merge };
+    }
+    if (read === mergeReads) throw new ChangelogError(`GitHub holds no test merge of ${head} after ${mergeReads} reads. Rerun the check.`);
+    await wait(3000);
+  }
+};
+
+export const loadPull = async ({ get, repo, number, head, wait = Bun.sleep }: { readonly get: Get; readonly repo: string; readonly number: number; readonly head: string; readonly wait?: Wait }): Promise<Pull & { readonly main: string; readonly merge: string }> => {
+  const { title, main, merge } = await testMerge({ get, repo, number, head, wait });
+  const before = await treeOf(get, repo, main);
+  const after = await treeOf(get, repo, merge);
+  const files = treeChanges(before, after);
+  const changed = files.filter(({ path: file, status }) => status !== "D" && isRelevant(file)).length;
+  if (changed > maxRelevantChanges) throw new ChangelogError(`This pull request changes ${changed} fragments, manifests or changelogs, and the limit is ${maxRelevantChanges}.`);
+  const base = await snapshotOf(get, repo, before, new Map(), new Map());
+  return { number, title, files, base, after: await snapshotOf(get, repo, after, base, before), main, merge };
 };
 
 const checkCommand = async () => {
-  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_SHA: baseSha, GITHUB_API_URL: root = "https://api.github.com" } = process.env;
-  if (!token || !repo || !baseSha) throw new ChangelogError("Set GH_TOKEN, GITHUB_REPOSITORY and GITHUB_SHA, as a pull_request_target run does.");
-  const number = field(field(readEvent(), "pull_request"), "number");
-  if (typeof number !== "number") throw new ChangelogError("The event holds no pull request number.");
-  const pull = await loadPull({ get: client(token, root).get, repo, number, baseSha });
-  const { errors, needed } = evaluate(pull);
-  for (const error of errors) console.error(`::error::${error}`);
+  const { GH_TOKEN: token, GITHUB_REPOSITORY: repo, GITHUB_API_URL: root = "https://api.github.com" } = process.env;
+  if (!token || !repo) throw new ChangelogError("Set GH_TOKEN and GITHUB_REPOSITORY, as a pull_request_target run does.");
+  const pull = field(readEvent(), "pull_request");
+  const number = field(pull, "number");
+  const head = shaOf(field(pull, "head"));
+  if (typeof number !== "number" || typeof head !== "string") throw new ChangelogError("The event holds no pull request number and head.");
+  const loaded = await loadPull({ get: client(token, root).get, repo, number, head });
+  const { errors, needed } = evaluate(loaded);
+  for (const error of errors) console.error(`::error::${workflowText(error)}`);
   if (errors.length) process.exit(1);
-  console.log(`changelog ok: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
+  console.log(`changelog ok on the test merge ${loaded.merge} of ${head} into ${loaded.main}: ${needed.length ? needed.join(", ") : "no fragment needed"}`);
 };
 
 const pendingFragments = (root: string, name: PackageName) => {
@@ -433,7 +449,7 @@ if (import.meta.main) {
     else throw new ChangelogError(usage);
   } catch (error) {
     if (!(error instanceof ChangelogError || error instanceof GitHubError)) throw error;
-    console.error(error.message);
+    console.error(command === "check" ? workflowText(error.message) : error.message);
     process.exit(1);
   }
 }

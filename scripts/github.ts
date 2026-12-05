@@ -13,9 +13,11 @@ const nextLink = (header: string | null): string | undefined => /<([^>]+)>;\s*re
 
 export const client = (token: string, root = "https://api.github.com"): { readonly get: Get; readonly post: Post } => {
   const call = async (method: "GET" | "POST", url: string, body?: unknown): Promise<Page> => {
-    const response = await fetch(url.startsWith("https://") ? url : `${root}/${url}`, {
+    const target = url.startsWith("https://") ? url : `${root}/${url}`;
+    if (!target.startsWith(`${root}/`)) throw new GitHubError(`GitHub pointed outside ${root}: ${url}.`);
+    const response = await fetch(target, {
       method,
-      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "X-GitHub-Api-Version": "2022-11-28" },
+      headers: { Accept: "application/vnd.github+json", Authorization: `Bearer ${token}`, "Content-Type": "application/json", "X-GitHub-Api-Version": "2022-11-28" },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
@@ -41,3 +43,5 @@ export const readEvent = (): unknown => {
   if (!file) throw new GitHubError("GITHUB_EVENT_PATH names no event.");
   return JSON.parse(readFileSync(file, "utf8"));
 };
+
+export const workflowText = (text: string): string => text.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");

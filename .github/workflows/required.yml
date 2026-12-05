@@ -3,9 +3,12 @@ name: required
 on:
   workflow_run:
     workflows: [ci]
-    types: [completed]
+    types: [requested, in_progress, completed]
 
 permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.workflow_run.head_sha }}
 
 jobs:
   required:
@@ -14,7 +17,8 @@ jobs:
     timeout-minutes: 5
     permissions:
       actions: read
-      checks: write
+      contents: read
+      statuses: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -26,7 +30,7 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
-      - name: Report the verdict of ci on its head commit
+      - name: Report the latest verdict of ci on its head commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: bun scripts/required.ts
