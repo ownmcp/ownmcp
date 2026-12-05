@@ -249,7 +249,7 @@ fn listening_endpoints() -> Vec<u64> {
         .filter_map(|line| {
             let columns = line.split_whitespace().collect::<Vec<_>>();
             let flags = u32::from_str_radix(columns.get(3)?, 16).ok()?;
-            let endpoint = columns.get(7)?.ends_with("/dev.ownmcp.desktop/engine.sock");
+            let endpoint = columns.get(7)?.rsplit_once('/')?.0.ends_with("/dev.ownmcp.desktop");
             (endpoint && flags & 0x0001_0000 != 0).then(|| columns.get(6)?.parse().ok()).flatten()
         })
         .collect()
