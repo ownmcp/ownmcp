@@ -152,6 +152,7 @@ fn main() {
     }
     match mode.as_str() {
         "crash" => std::process::exit(3),
+        "burst" if state.join("burst").exists() => std::process::exit(3),
         "flood" => flood(),
         "closed" => {
             close_stdin();

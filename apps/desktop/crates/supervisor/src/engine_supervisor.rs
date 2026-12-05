@@ -35,6 +35,7 @@ pub struct Status {
     pub crashes: u32,
     pub refused_restarts: u32,
     pub failed_stops: u32,
+    pub stops: u32,
 }
 
 pub struct Engine {
@@ -70,6 +71,21 @@ impl Timing {
 #[derive(Debug, PartialEq, Eq)]
 pub struct StopNotAcknowledged;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestartRefused {
+    NotStopped,
+    Unanswered,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retirement {
+    Retired(Option<u32>),
+    NotRetired(Option<u32>),
+    Unanswered,
+}
+
+const RESTART_ADMISSION: Duration = Duration::from_secs(2);
+
 pub type Handler = Arc<dyn Autostart + Send + Sync>;
 
 type Listener = Arc<dyn Fn(&Status) + Send + Sync>;
@@ -79,7 +95,8 @@ enum Msg {
     Pause(Sender<Paused>),
     Resume,
     Restart,
-    Shutdown(Sender<()>),
+    RestartStopped { episode: u32, deadline: Instant, reply: Sender<bool> },
+    Shutdown(Sender<Retirement>),
 }
 
 struct Shared {
@@ -96,7 +113,11 @@ impl Shared {
     fn update(&self, change: impl FnOnce(&mut Status)) {
         let status = {
             let mut status = self.lock();
+            let before = status.phase;
             change(&mut status);
+            if status.phase == Phase::Stopped && before != Phase::Stopped {
+                status.stops += 1;
+            }
             status.clone()
         };
         self.changed.notify_all();
@@ -161,6 +182,19 @@ impl Supervisor {
         let _ = self.tx.send(Msg::Restart);
     }
 
+    pub fn restart_stopped(&self, episode: u32) -> Result<(), RestartRefused> {
+        let (reply, answered) = mpsc::channel();
+        let deadline = Instant::now() + RESTART_ADMISSION;
+        self.tx
+            .send(Msg::RestartStopped { episode, deadline, reply })
+            .map_err(|_| RestartRefused::Unanswered)?;
+        match answered.recv_timeout(RESTART_ADMISSION + ANSWER_SLACK) {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(RestartRefused::NotStopped),
+            Err(_) => Err(RestartRefused::Unanswered),
+        }
+    }
+
     pub fn pause(&self) -> Result<Paused, StopNotAcknowledged> {
         let (reply, acknowledged) = mpsc::channel();
         self.tx.send(Msg::Pause(reply)).map_err(|_| StopNotAcknowledged)?;
@@ -169,11 +203,12 @@ impl Supervisor {
             .map_err(|_| StopNotAcknowledged)
     }
 
-    pub fn shutdown(&self) {
+    pub fn shutdown(&self) -> Retirement {
         let (reply, done) = mpsc::channel();
-        if self.tx.send(Msg::Shutdown(reply)).is_ok() {
-            let _ = done.recv_timeout(self.timing.stop_within + ANSWER_SLACK);
+        if self.tx.send(Msg::Shutdown(reply)).is_err() {
+            return Retirement::Unanswered;
         }
+        done.recv_timeout(self.timing.stop_within + ANSWER_SLACK).unwrap_or(Retirement::Unanswered)
     }
 }
 
@@ -182,7 +217,7 @@ enum End {
     Hung,
     Requested,
     Pause(Sender<Paused>),
-    Quit(Option<Sender<()>>),
+    Quit(Option<Sender<Retirement>>),
 }
 
 impl End {
@@ -295,6 +330,7 @@ impl Worker {
                 crashes: 0,
                 refused_restarts: 0,
                 failed_stops: 0,
+                stops: 0,
             }),
             changed: Condvar::new(),
             listener,
@@ -400,6 +436,9 @@ impl Worker {
                 },
                 Ok(Msg::Pause(reply)) => return End::Pause(reply),
                 Ok(Msg::Restart) => return End::Requested,
+                Ok(Msg::RestartStopped { reply, .. }) => {
+                    let _ = reply.send(false);
+                }
                 Ok(Msg::Shutdown(reply)) => {
                     self.shared.update(|status| {
                         status.phase = Phase::ShuttingDown;
@@ -474,6 +513,7 @@ impl Worker {
             return Some(Deferred::default());
         };
         let mut deferred = Deferred::default();
+        let retiring = self.shared.lock().retiring;
         loop {
             let retired = tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok();
             if retired {
@@ -482,10 +522,17 @@ impl Worker {
             loop {
                 match self.rx.try_recv() {
                     Ok(Msg::Restart) => deferred.restart = true,
+                    Ok(Msg::RestartStopped { reply, .. }) => {
+                        let _ = reply.send(false);
+                    }
                     Ok(Msg::Pause(reply)) => deferred.pause = Some(reply),
                     Ok(Msg::Shutdown(reply)) => {
                         self.shared.update(|status| status.phase = Phase::Ended);
-                        let _ = reply.send(());
+                        let _ = reply.send(if retired {
+                            Retirement::Retired(retiring)
+                        } else {
+                            Retirement::NotRetired(retiring)
+                        });
                         return None;
                     }
                     Ok(Msg::Line(..) | Msg::Resume) => {}
@@ -546,6 +593,18 @@ impl Worker {
                     self.shared.update(|status| status.crashes = 0);
                     return Parked::Spawn;
                 }
+                (Msg::RestartStopped { episode, deadline, reply }, Hold::Stopped) if episode == self.shared.lock().stops && Instant::now() < deadline => {
+                    self.crashes.clear();
+                    self.shared.update(|status| {
+                        status.phase = Phase::Starting;
+                        status.crashes = 0;
+                    });
+                    let _ = reply.send(true);
+                    return Parked::Spawn;
+                }
+                (Msg::RestartStopped { reply, .. }, _) => {
+                    let _ = reply.send(false);
+                }
                 (Msg::Resume, Hold::Paused { stopped: true }) => {
                     self.shared.update(|status| status.phase = Phase::Stopped);
                     hold = Hold::Stopped;
@@ -561,7 +620,7 @@ impl Worker {
                 }
                 (Msg::Shutdown(reply), _) => {
                     self.shared.update(|status| status.phase = Phase::Ended);
-                    let _ = reply.send(());
+                    let _ = reply.send(Retirement::Retired(None));
                     return Parked::Quit;
                 }
                 (Msg::Line(..) | Msg::Resume, _) => {}
@@ -577,7 +636,11 @@ impl Worker {
             End::Quit(reply) => {
                 self.close(Phase::Ended, failed, retiring, |_| {});
                 if let Some(reply) = reply {
-                    let _ = reply.send(());
+                    let _ = reply.send(if within_budget {
+                        Retirement::Retired(Some(pid))
+                    } else {
+                        Retirement::NotRetired(Some(pid))
+                    });
                 }
                 drop(kept);
                 Some(Parked::Quit)
@@ -685,6 +748,42 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn a_shutdown_queued_while_the_last_cleanup_attempt_ends_the_tree_reports_the_retired_engine() {
+        use super::{Engine, Retirement, Status, Timing, Worker};
+        use crate::tree::Tree;
+        use ownmcp_control::Autostart;
+        use std::process::Command;
+        use std::sync::Arc;
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let engine = Engine {
+            program: "true".into(),
+            args: Vec::new(),
+            envs: Vec::new(),
+            log: None,
+        };
+        let worker = Worker::new(engine, Timing::PRODUCT, Arc::new(Off), Arc::new(|_: &Status| {}));
+        worker.shared.update(|status| status.retiring = Some(4242));
+        let tree = Tree::spawn(&mut Command::new("true")).expect("the tree starts");
+        let (reply, answered) = mpsc::channel();
+        worker.tx.send(Msg::Shutdown(reply)).expect("the queue takes the shutdown");
+        assert!(worker.cleanup(Some(tree)).is_none());
+        assert_eq!(answered.try_recv(), Ok(Retirement::Retired(Some(4242))));
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
         use super::{End, Engine, Phase, Status, Timing, Worker};
         use ownmcp_control::Autostart;
@@ -765,6 +864,49 @@ mod tests {
         assert!(widest < hang_after, "the earlier pongs left a gap of {widest:?}");
         assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
         assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
+    }
+
+    #[test]
+    fn a_restart_request_read_after_its_deadline_starts_nothing() {
+        use super::{Engine, Phase, Status, Timing, Worker};
+        use ownmcp_control::Autostart;
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let engine = Engine {
+            program: "/nonexistent/ownmcp-engine".into(),
+            args: Vec::new(),
+            envs: Vec::new(),
+            log: None,
+        };
+        let worker = Worker::new(engine, Timing::PRODUCT, Arc::new(Off), Arc::new(|_: &Status| {}));
+        let (tx, shared) = (worker.tx.clone(), worker.shared.clone());
+        let (reply, answered) = mpsc::channel();
+        tx.send(Msg::RestartStopped {
+            episode: 1,
+            deadline: Instant::now(),
+            reply,
+        })
+        .expect("the queue takes the request");
+        let running = std::thread::spawn(move || worker.run());
+        assert_eq!(answered.recv_timeout(Duration::from_secs(5)), Ok(false));
+        let status = shared.lock().clone();
+        assert_eq!((status.phase, status.stops, status.spawns), (Phase::Stopped, 1, 0));
+        let (stop, _done) = mpsc::channel();
+        tx.send(Msg::Shutdown(stop)).expect("the queue takes the shutdown");
+        running.join().expect("the worker ends");
     }
 
     #[test]

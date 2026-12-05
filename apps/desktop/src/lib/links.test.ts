@@ -15,6 +15,7 @@ const follow = (listen: Listen, committed: () => Promise<unknown> = () => Promis
   const seen: string[] = [];
   const following = followLinks(listen, {
     open: (url, replace) => seen.push(`${replace ? "replace" : "push"} ${url}`),
+    go: (path, replace) => seen.push(`${replace ? "replace" : "push"} place ${path}`),
     committed: () => committed().then(() => seen.push("committed")),
     applied: (subscription, number) => {
       seen.push(`applied ${subscription}:${number}`);
@@ -107,5 +108,25 @@ describe("links from the shell", () => {
     desktop.reply();
     await following;
     expect(seen).toEqual(["report"]);
+  });
+
+  test("a tray place in a delivery goes to its section in queue order and is acknowledged with the links", async () => {
+    const desktop = shell();
+    const { seen, following } = follow(desktop.listen);
+    desktop.send([1, [[1, "ownmcp://integration/github"], [2, { place: "settings" }], [3, { place: "default" }]]]);
+    desktop.reply();
+    await following;
+    await settled();
+    expect(seen).toEqual(["replace ownmcp://integration/github", "push place /settings", "push place /", "committed", "applied 1:3", "report"]);
+  });
+
+  test("a place delivered first replaces the starting view", async () => {
+    const desktop = shell();
+    const { seen, following } = follow(desktop.listen);
+    desktop.send([1, [[1, { place: "settings" }]]]);
+    desktop.reply();
+    await following;
+    await settled();
+    expect(seen).toEqual(["replace place /settings", "committed", "applied 1:1", "report"]);
   });
 });

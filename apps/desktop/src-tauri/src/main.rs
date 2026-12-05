@@ -14,18 +14,22 @@ mod pipe;
 mod probe;
 
 use bridge::Bridge;
-use links::{Delivery, Links};
+use links::{Delivery, Links, Place};
 use ownmcp_control::Autostart;
-use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
+use ownmcp_supervisor::{Engine, Phase, RestartRefused, Retirement, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+#[cfg(not(target_os = "linux"))]
+use tauri::image::Image;
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
-use tauri::menu::{Menu, MenuItem};
+#[cfg(not(target_os = "linux"))]
+use tauri::menu::IconMenuItem;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Manager, RunEvent, State, Webview, WebviewWindow, WindowEvent, Wry};
@@ -55,15 +59,120 @@ struct Shown(AtomicBool);
 
 struct Background(AtomicBool);
 
-#[derive(Default)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+struct Snapshot {
+    phase: &'static str,
+    since: u64,
+    episode: u32,
+    version: String,
+}
+
+impl Snapshot {
+    fn advanced(&self, phase: Phase, stops: u32, now: u64) -> Snapshot {
+        let phase = phase_name(phase);
+        Snapshot {
+            phase,
+            since: if phase == self.phase { self.since } else { now },
+            episode: stops,
+            version: self.version.clone(),
+        }
+    }
+}
+
+struct Watched {
+    snapshot: Snapshot,
+    listeners: HashMap<u32, Channel<Snapshot>>,
+}
+
 struct Phases {
     next: AtomicU32,
-    listeners: Mutex<HashMap<u32, Channel<String>>>,
+    watched: Mutex<Watched>,
 }
 
 impl Phases {
-    fn listeners(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Channel<String>>> {
-        self.listeners.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    fn new(version: String) -> Phases {
+        Phases {
+            next: AtomicU32::new(0),
+            watched: Mutex::new(Watched {
+                snapshot: Snapshot {
+                    phase: phase_name(Phase::Starting),
+                    since: now_millis(),
+                    episode: 0,
+                    version,
+                },
+                listeners: HashMap::new(),
+            }),
+        }
+    }
+
+    fn watched(&self) -> std::sync::MutexGuard<'_, Watched> {
+        self.watched.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn subscribe(&self, listener: Channel<Snapshot>) -> u32 {
+        let mut watched = self.watched();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let _ = listener.send(watched.snapshot.clone());
+        watched.listeners.insert(id, listener);
+        id
+    }
+
+    fn observe(&self, status: &Status) {
+        let mut watched = self.watched();
+        let next = watched.snapshot.advanced(status.phase, status.stops, now_millis());
+        if next != watched.snapshot {
+            watched.snapshot = next;
+            for listener in watched.listeners.values() {
+                let _ = listener.send(watched.snapshot.clone());
+            }
+        }
+    }
+}
+
+fn now_millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX))
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Attempt {
+    generation: u64,
+    deadline: Instant,
+    done: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Check {
+    Focus,
+    Wait,
+    Stop,
+}
+
+fn check(attempt: Option<Attempt>, started: u64, current: u64, now: Instant, visible: bool, minimized: bool) -> Check {
+    match attempt {
+        Some(attempt) if attempt.generation == started && started == current && !attempt.done && now < attempt.deadline => {
+            if visible && !minimized {
+                Check::Focus
+            } else {
+                Check::Wait
+            }
+        }
+        _ => Check::Stop,
+    }
+}
+
+const FOCUS_WITHIN: Duration = Duration::from_secs(2);
+
+#[derive(Default)]
+struct Presence {
+    generation: AtomicU64,
+    attempt: Mutex<Option<Attempt>>,
+}
+
+impl Presence {
+    fn attempt(&self) -> std::sync::MutexGuard<'_, Option<Attempt>> {
+        self.attempt.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 }
 
@@ -82,7 +191,7 @@ fn label(phase: Phase) -> &'static str {
         Phase::Starting => "Engine starting",
         Phase::Running => "Engine running",
         Phase::Restarting => "Engine restarting",
-        Phase::Stopped => "Engine stopped",
+        Phase::Stopped => "The engine stopped",
         Phase::Paused => "Engine paused",
         Phase::ShuttingDown | Phase::Ended => "Engine stopping",
     }
@@ -101,7 +210,7 @@ fn phase_name(phase: Phase) -> &'static str {
 
 impl activity::Surface for WebviewWindow {
     fn present(&self, visible: bool) {
-        let _ = if visible { self.show().and_then(|()| self.set_focus()) } else { self.hide() };
+        let _ = if visible { self.show() } else { self.hide() };
     }
 
     fn visible(&self) -> Option<bool> {
@@ -113,15 +222,95 @@ fn present(app: &AppHandle, visible: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         if let Some(window) = handle.get_webview_window(WINDOW) {
+            let generation = handle.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst) + 1;
+            if visible && window.is_minimized().unwrap_or(false) {
+                let _ = window.unminimize();
+            }
             activity::turn_on_main_thread(&window, visible);
             eprintln!("window {}", if visible { "visible" } else { "hidden" });
+            if visible {
+                focus(&handle, generation);
+            }
         }
     });
 }
 
+fn focus(app: &AppHandle, generation: u64) {
+    *app.state::<Presence>().attempt() = Some(Attempt {
+        generation,
+        deadline: Instant::now() + FOCUS_WITHIN,
+        done: false,
+    });
+    if attempt_focus(app, generation) != Check::Wait {
+        return;
+    }
+    let handle = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            let (answer, answered) = channel();
+            let main = handle.clone();
+            if handle.run_on_main_thread(move || drop(answer.send(attempt_focus(&main, generation)))).is_err() {
+                return;
+            }
+            match answered.recv_timeout(Duration::from_millis(100)) {
+                Ok(Check::Wait) => std::thread::sleep(Duration::from_millis(25)),
+                _ => return,
+            }
+        }
+    });
+}
+
+fn attempt_focus(app: &AppHandle, started: u64) -> Check {
+    let Some(window) = app.get_webview_window(WINDOW) else {
+        return Check::Stop;
+    };
+    let presence = app.state::<Presence>();
+    let mut attempt = presence.attempt();
+    let minimized = window.is_minimized().unwrap_or(false);
+    let decision = check(
+        *attempt,
+        started,
+        presence.generation.load(Ordering::SeqCst),
+        Instant::now(),
+        window.is_visible().unwrap_or(false),
+        minimized,
+    );
+    if decision == Check::Wait && minimized {
+        let _ = window.unminimize();
+    }
+    if decision == Check::Focus {
+        let _ = window.set_focus();
+        if let Some(attempt) = attempt.as_mut() {
+            attempt.done = true;
+        }
+    }
+    decision
+}
+
 fn show(app: &AppHandle) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
-    present(app, true);
+    if app.state::<Shown>().0.load(Ordering::SeqCst) {
+        present(app, true);
+    }
+}
+
+fn place(phase: Phase) -> Place {
+    match phase {
+        Phase::Stopped => Place::Settings,
+        Phase::Starting | Phase::Running | Phase::Restarting | Phase::Paused | Phase::ShuttingDown | Phase::Ended => Place::Default,
+    }
+}
+
+fn presents_without_the_place(queued: bool, rendered: bool) -> bool {
+    !queued && rendered
+}
+
+fn go_to(app: &AppHandle, place: Place) {
+    app.state::<Background>().0.store(false, Ordering::SeqCst);
+    let queued = app.state::<Links>().place(place);
+    if presents_without_the_place(queued, app.state::<Shown>().0.load(Ordering::SeqCst)) {
+        present(app, true);
+    }
 }
 
 fn receive(app: &AppHandle, urls: impl IntoIterator<Item = String>) {
@@ -155,17 +344,38 @@ fn shown(destination: String, app: AppHandle) {
 }
 
 #[tauri::command]
-fn phases(listener: Channel<String>, phases: State<'_, Phases>, supervisor: State<'_, Supervisor>) -> u32 {
-    let mut listeners = phases.listeners();
-    let id = phases.next.fetch_add(1, Ordering::Relaxed);
-    let _ = listener.send(phase_name(supervisor.status().phase).into());
-    listeners.insert(id, listener);
-    id
+fn phases(listener: Channel<Snapshot>, phases: State<'_, Phases>) -> u32 {
+    phases.subscribe(listener)
 }
 
 #[tauri::command]
 fn phases_close(id: u32, phases: State<'_, Phases>) {
-    phases.listeners().remove(&id);
+    phases.watched().listeners.remove(&id);
+}
+
+#[derive(Debug, PartialEq, Eq, serde::Serialize)]
+struct Refusal {
+    refused: &'static str,
+}
+
+impl From<RestartRefused> for Refusal {
+    fn from(refused: RestartRefused) -> Refusal {
+        Refusal {
+            refused: match refused {
+                RestartRefused::NotStopped => "not_stopped",
+                RestartRefused::Unanswered => "unanswered",
+            },
+        }
+    }
+}
+
+#[tauri::command]
+async fn restart(episode: u32, supervisor: State<'_, Supervisor>) -> Result<(), Refusal> {
+    let supervisor = supervisor.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || supervisor.restart_stopped(episode))
+        .await
+        .unwrap_or(Err(RestartRefused::Unanswered))
+        .map_err(Refusal::from)
 }
 
 #[tauri::command]
@@ -196,18 +406,108 @@ fn rpc_close(id: u32, bridge: State<'_, Bridge>) {
     bridge.close(id);
 }
 
+#[cfg(target_os = "linux")]
+struct Tray(MenuItem<Wry>);
+
+#[cfg(not(target_os = "linux"))]
+struct Tray(IconMenuItem<Wry>);
+
+#[cfg(not(target_os = "linux"))]
+fn dot(phase: Phase) -> Image<'static> {
+    match (phase, cfg!(target_os = "macos")) {
+        (Phase::Running, true) => tauri::include_image!("icons/tray/dot-running@2x.png"),
+        (Phase::Running, false) => tauri::include_image!("icons/tray/dot-running.png"),
+        (Phase::Stopped, true) => tauri::include_image!("icons/tray/dot-stopped@2x.png"),
+        (Phase::Stopped, false) => tauri::include_image!("icons/tray/dot-stopped.png"),
+        (_, true) => tauri::include_image!("icons/tray/dot-waiting@2x.png"),
+        (_, false) => tauri::include_image!("icons/tray/dot-waiting.png"),
+    }
+}
+
+fn apply(app: &AppHandle) {
+    let (Some(tray), Some(supervisor)) = (app.try_state::<Tray>(), app.try_state::<Supervisor>()) else {
+        return;
+    };
+    let phase = supervisor.status().phase;
+    let _ = tray.0.set_text(label(phase));
+    #[cfg(not(target_os = "linux"))]
+    let _ = tray.0.set_icon(Some(dot(phase)));
+    mark(app, phase == Phase::Stopped);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mark(app: &AppHandle, stopped: bool) {
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let _ = tray.set_icon(if stopped {
+        Some(tauri::include_image!("icons/tray/app-stopped.png"))
+    } else {
+        app.default_window_icon().cloned()
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn mark(app: &AppHandle, stopped: bool) {
+    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::CGColor;
+    use objc2_quartz_core::CALayer;
+    const DOT: f64 = 7.0;
+    thread_local! {
+        static MARK: std::cell::OnceCell<Retained<CALayer>> = const { std::cell::OnceCell::new() };
+    }
+    let Some(tray) = app.tray_by_id("main") else {
+        return;
+    };
+    let _ = tray.with_inner_tray_icon(move |inner| {
+        let (Some(main), Some(item)) = (MainThreadMarker::new(), inner.ns_status_item()) else {
+            return;
+        };
+        let Some(button) = item.button(main) else {
+            return;
+        };
+        button.setWantsLayer(true);
+        let Some(layer) = button.layer() else {
+            return;
+        };
+        MARK.with(|cell| {
+            let dot = cell.get_or_init(|| {
+                let dot = CALayer::new();
+                dot.setBackgroundColor(Some(&CGColor::new_srgb(231.0 / 255.0, 0.0, 11.0 / 255.0, 1.0)));
+                dot.setCornerRadius(DOT / 2.0);
+                layer.addSublayer(&dot);
+                dot
+            });
+            let bounds = button.bounds();
+            let icon = button.image().map_or(bounds.size, |image| image.size());
+            let left = (bounds.size.width - icon.width) / 2.0 + icon.width * 15.5 / 16.0 - DOT / 2.0;
+            let top = ((bounds.size.height - icon.height) / 2.0 + icon.height * 2.5 / 16.0 - DOT / 2.0).max(0.0);
+            let y = if button.isFlipped() { top } else { bounds.size.height - top - DOT };
+            dot.setFrame(CGRect::new(CGPoint::new(left, y), CGSize::new(DOT, DOT)));
+            dot.setHidden(!stopped);
+        });
+    });
+}
+
 fn tray(app: &AppHandle) -> tauri::Result<()> {
-    let status = MenuItem::with_id(app, "status", label(Phase::Starting), false, None::<&str>)?;
+    #[cfg(target_os = "linux")]
+    let state = MenuItem::with_id(app, "state", label(Phase::Starting), true, None::<&str>)?;
+    #[cfg(not(target_os = "linux"))]
+    let state = IconMenuItem::with_id(app, "state", label(Phase::Starting), true, Some(dot(Phase::Starting)), None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open OwnMCP", true, None::<&str>)?;
-    let restart = MenuItem::with_id(app, "restart", "Restart engine", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit OwnMCP", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&status, &open, &restart, &quit])?;
+    let quit = MenuItem::with_id(app, "quit", "Quit", true, cfg!(target_os = "macos").then_some("CmdOrCtrl+Q"))?;
+    let menu = Menu::with_items(
+        app,
+        &[&state, &PredefinedMenuItem::separator(app)?, &open, &PredefinedMenuItem::separator(app)?, &quit],
+    )?;
     let mut builder = TrayIconBuilder::with_id("main")
         .tooltip("OwnMCP")
         .menu(&menu)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            "state" => go_to(app, place(app.state::<Supervisor>().status().phase)),
             "open" => show(app),
-            "restart" => app.state::<Supervisor>().restart(),
             "quit" => app.exit(0),
             _ => {}
         });
@@ -217,8 +517,8 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
         builder = builder.icon(icon.clone());
     }
     builder.build(app)?;
-    let _ = status.set_text(label(app.state::<Supervisor>().status().phase));
-    app.manage(status);
+    app.manage(Tray(state));
+    apply(app);
     Ok(())
 }
 
@@ -288,13 +588,10 @@ fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
     };
     let handle = app.clone();
     let listener = Arc::new(move |status: &Status| {
-        if let Some(item) = handle.try_state::<MenuItem<Wry>>() {
-            let _ = item.set_text(label(status.phase));
-        }
+        let main = handle.clone();
+        let _ = handle.run_on_main_thread(move || apply(&main));
         if let Some(phases) = handle.try_state::<Phases>() {
-            for listener in phases.listeners().values() {
-                let _ = listener.send(phase_name(status.phase).into());
-            }
+            phases.observe(status);
         }
     });
     Supervisor::start(engine, Timing::PRODUCT, Arc::new(LoginItem(app.clone())), listener)
@@ -314,7 +611,7 @@ fn navigable(url: &tauri::Url) -> bool {
 }
 
 fn release(webview: &Webview) {
-    let phases = webview.state::<Phases>().listeners().drain().count();
+    let phases = webview.state::<Phases>().watched().listeners.drain().count();
     let connections = webview.state::<Bridge>().retire();
     let links = webview.state::<Links>().release();
     reported(phases, connections, links);
@@ -425,7 +722,6 @@ fn main() {
         .manage(Owner::default())
         .manage(Links::default())
         .manage(Shown::default())
-        .manage(Phases::default())
         .manage(Bridge::default())
         .manage(Background(AtomicBool::new(std::env::args().any(|argument| argument == BACKGROUND))))
         .invoke_handler(probed(admitting(with_commands!(handler))))
@@ -437,6 +733,8 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+            app.manage(Presence::default());
+            app.manage(Phases::new(app.package_info().version.to_string()));
             app.manage(supervise(app.handle())?);
             tray(app.handle())?;
             let handle = app.handle().clone();
@@ -468,7 +766,15 @@ fn main() {
     };
     app.run(|app, event| match event {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
-        RunEvent::Exit => app.state::<Supervisor>().shutdown(),
+        RunEvent::Exit => {
+            app.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst);
+            match app.state::<Supervisor>().shutdown() {
+                Retirement::Retired(Some(pid)) => eprintln!("engine retired {pid}"),
+                Retirement::Retired(None) => eprintln!("engine retired none"),
+                Retirement::NotRetired(pid) => eprintln!("engine not retired {pid:?}"),
+                Retirement::Unanswered => eprintln!("engine not retired unanswered"),
+            }
+        }
         _ => {}
     });
 }
@@ -686,5 +992,202 @@ mod tests {
         ];
         let reached: Vec<&str> = outside.into_iter().filter(|command| granted(command, crate::WINDOW, &Origin::Local)).collect();
         assert_eq!(reached, Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_focus_check_focuses_only_a_visible_window_that_is_not_minimized_within_its_attempt() {
+        use crate::{Attempt, Check, check};
+        let now = std::time::Instant::now();
+        let live = Attempt {
+            generation: 3,
+            deadline: now + std::time::Duration::from_secs(1),
+            done: false,
+        };
+        let cases = [
+            (Some(live), 3, 3, true, false, Check::Focus),
+            (Some(live), 3, 3, true, true, Check::Wait),
+            (Some(live), 3, 3, false, false, Check::Wait),
+            (Some(live), 3, 4, true, false, Check::Stop),
+            (Some(Attempt { generation: 4, ..live }), 3, 4, true, false, Check::Stop),
+            (Some(Attempt { done: true, ..live }), 3, 3, true, false, Check::Stop),
+            (Some(Attempt { deadline: now, ..live }), 3, 3, true, false, Check::Stop),
+            (None, 3, 3, true, false, Check::Stop),
+        ];
+        for (attempt, started, current, visible, minimized, expected) in cases {
+            assert_eq!(
+                check(attempt, started, current, now, visible, minimized),
+                expected,
+                "{attempt:?} started {started} current {current} visible {visible} minimized {minimized}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_a_stopped_engine_opens_the_settings() {
+        use crate::{Phase, Place, place};
+        let phases = [
+            Phase::Starting,
+            Phase::Running,
+            Phase::Restarting,
+            Phase::Stopped,
+            Phase::Paused,
+            Phase::ShuttingDown,
+            Phase::Ended,
+        ];
+        assert_eq!(
+            phases.map(place),
+            [
+                Place::Default,
+                Place::Default,
+                Place::Default,
+                Place::Settings,
+                Place::Default,
+                Place::Default,
+                Place::Default
+            ]
+        );
+    }
+
+    fn status(phase: crate::Phase, stops: u32) -> ownmcp_supervisor::Status {
+        ownmcp_supervisor::Status {
+            phase,
+            engine: None,
+            endpoint: None,
+            retiring: None,
+            spawns: 0,
+            crashes: 0,
+            refused_restarts: 0,
+            failed_stops: 0,
+            stops,
+        }
+    }
+
+    fn recording() -> (tauri::ipc::Channel<crate::Snapshot>, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let channel = tauri::ipc::Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                let value = serde_json::from_str(&text).expect("a snapshot");
+                record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(value);
+            }
+            Ok(())
+        });
+        (channel, seen)
+    }
+
+    #[test]
+    fn a_subscription_after_a_stop_gets_the_stop_with_its_time() {
+        let phases = crate::Phases::new("1.2.3".into());
+        phases.observe(&status(crate::Phase::Stopped, 1));
+        let stopped_at = phases.watched().snapshot.since;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (channel, seen) = recording();
+        phases.subscribe(channel);
+        let seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        assert_eq!(
+            seen,
+            [serde_json::json!({ "phase": "stopped", "since": stopped_at, "episode": 1, "version": "1.2.3" })]
+        );
+    }
+
+    #[test]
+    fn a_subscription_racing_transitions_gets_every_snapshot_from_its_first_one_on_in_order() {
+        let phases = std::sync::Arc::new(crate::Phases::new("1.2.3".into()));
+        let publisher = phases.clone();
+        let publishing = std::thread::spawn(move || {
+            for stops in 1..=200 {
+                publisher.observe(&status(crate::Phase::Stopped, stops));
+                publisher.observe(&status(crate::Phase::Starting, stops));
+            }
+        });
+        let subscriptions: Vec<_> = (0..50)
+            .map(|_| {
+                let (channel, seen) = recording();
+                phases.subscribe(channel);
+                seen
+            })
+            .collect();
+        publishing.join().expect("the publisher ends");
+        let order = |value: &serde_json::Value| {
+            let episode = value["episode"].as_u64().expect("an episode");
+            match value["phase"].as_str() {
+                Some("stopped") => 2 * episode - 1,
+                Some("starting") => 2 * episode,
+                other => panic!("another phase {other:?}"),
+            }
+        };
+        for seen in subscriptions {
+            let seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let orders: Vec<u64> = seen.iter().map(order).collect();
+            let first = orders[0];
+            assert_eq!(orders, (first..=400).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_full_queue_brings_a_rendered_window_forward_and_leaves_a_cold_one_to_its_first_view() {
+        let cases = [(true, true), (true, false), (false, true), (false, false)];
+        assert_eq!(
+            cases.map(|(queued, rendered)| crate::presents_without_the_place(queued, rendered)),
+            [false, false, true, false]
+        );
+    }
+
+    #[test]
+    fn a_snapshot_keeps_its_start_time_until_the_phase_name_changes() {
+        use crate::{Phase, Snapshot};
+        let running = Snapshot {
+            phase: "running",
+            since: 10,
+            episode: 0,
+            version: "1.2.3".into(),
+        };
+        let still = running.advanced(Phase::Running, 0, 20);
+        let stopped = still.advanced(Phase::Stopped, 1, 30);
+        let again = stopped.advanced(Phase::Stopped, 1, 40);
+        let ending = again.advanced(Phase::ShuttingDown, 1, 50).advanced(Phase::Ended, 1, 60);
+        assert_eq!((still.since, stopped.since, again.since, ending.since), (10, 30, 30, 50));
+        assert_eq!(
+            again,
+            Snapshot {
+                phase: "stopped",
+                since: 30,
+                episode: 1,
+                version: "1.2.3".into()
+            }
+        );
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn the_state_entry_shows_a_green_red_or_grey_dot_of_one_size() {
+        use crate::Phase;
+        let (size, diameter) = if cfg!(target_os = "macos") { (36, 12) } else { (16, 6) };
+        let green = [0x00, 0x82, 0x36];
+        let red = [0xE7, 0x00, 0x0B];
+        let grey = [0x6E, 0x6D, 0x78];
+        let phases = [
+            (Phase::Starting, grey),
+            (Phase::Running, green),
+            (Phase::Restarting, grey),
+            (Phase::Stopped, red),
+            (Phase::Paused, grey),
+            (Phase::ShuttingDown, grey),
+            (Phase::Ended, grey),
+        ];
+        for (phase, colour) in phases {
+            let image = crate::dot(phase);
+            let pixel = |x: u32, y: u32| {
+                let at = ((y * image.width() + x) * 4) as usize;
+                image.rgba()[at..at + 4].to_vec()
+            };
+            let middle = size / 2;
+            let covered = (0..size).filter(|x| pixel(*x, middle)[3] >= 128).count();
+            assert_eq!(
+                (image.width(), pixel(middle, middle)[..3].to_vec(), covered),
+                (size, colour.to_vec(), diameter),
+                "{phase:?}"
+            );
+        }
     }
 }

@@ -35,7 +35,7 @@
   const report = () => tick().then(() => shown(document.querySelector<HTMLElement>("[data-location]")?.dataset.location ?? ""));
 
   onMount(() => {
-    void followLinks(listenForLinks, { open, committed: tick, applied: linksApplied, report });
+    void followLinks(listenForLinks, { open, go: (path, replace) => go(path, { replace }), committed: tick, applied: linksApplied, report });
   });
 </script>
 
