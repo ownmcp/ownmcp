@@ -216,12 +216,16 @@ describe("client profiles", () => {
       unknownGroupTarget: pathsOf((await cli(env, ["client", "group", "--id", "nobody", "--desktopControl", "false"])).output),
       flagOutsideItsType: pathsOf((await cli(env, ["client", "group", "--id", "default", "--desktopControl", "maybe"])).output),
       unknownAction: metaPaths(await within(client.callTool({ name: "ownmcp_schema", arguments: { action: "nothing" } }))),
+      malformedStdin: pathsOf((await cli(env, ["client", "group", "--input", "-"], "{")).output),
+      mixedForms: pathsOf((await cli(env, ["client", "group", "--input", "-", "--id", "default"], "{}")).output),
     }).toEqual({
       unknownProfile: ["/effectiveFor/profile"],
       ownProfileOnly: ["/effectiveFor/profile"],
       unknownGroupTarget: ["/id"],
       flagOutsideItsType: ["/desktopControl"],
       unknownAction: ["/action"],
+      malformedStdin: [],
+      mixedForms: [],
     });
   });
 

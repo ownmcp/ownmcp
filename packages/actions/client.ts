@@ -88,7 +88,7 @@ const makeCaller = (group: RpcGroup.RpcGroup<Wire>) =>
   makeMethods(group),
   (methods): Caller =>
     (name, input) =>
-      methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }] }),
+      methods.get(name)?.(input) ?? Effect.fail({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: [] }),
 );
 
 const built = <A>(group: RpcGroup.RpcGroup<Wire>, make: Effect.Effect<A, never, RpcClient.Protocol | Scope.Scope>) => (socket: Socket.Socket, methods: Methods) =>

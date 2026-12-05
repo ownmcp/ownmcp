@@ -38,7 +38,7 @@ const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> =
 };
 
 const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
-  new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }, ...input.map((text): Detail => ({ origin: "caller", text }))] } });
+  new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }, ...input.map((text): Detail => ({ origin: "caller", text }))], paths: [] } });
 
 const invalidField = (name: string, diagnostic: string) => new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }], paths: [pointerOf([name])] } });
 
