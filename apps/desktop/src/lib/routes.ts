@@ -65,7 +65,7 @@ export const noInstalledTools: InstalledTools = () => false;
 
 export const linkPath = (link: string, installed: InstalledTools) => {
   const url = URL.parse(link);
-  if (url === null || url.protocol !== "ownmcp:") return undefined;
+  if (url === null || url.protocol !== "ownmcp:" || url.host === "") return undefined;
   const destination = destinationOf(`/${url.host}${url.pathname}${url.search}`);
   if (destination.view === "section") return undefined;
   if (destination.view === "tool" && !installed(destination.integration, destination.name)) return undefined;
