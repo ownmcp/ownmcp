@@ -190,6 +190,28 @@ describe("carrier", () => {
     carrier.close(copy);
   });
 
+  test("two stores created with the same raw key get distinct random salts", () => {
+    const first = seeded("salt-a.db");
+    const second = seeded("salt-b.db");
+    expect(fs.readFileSync(first).subarray(0, 16).equals(fs.readFileSync(second).subarray(0, 16))).toBe(false);
+  });
+
+  const faultAddon = process.env.CARRIER_FAULT_ADDON;
+  test.skipIf(!faultAddon)("an OS entropy failure fails closed: no store is created and an existing one is not opened or changed", async () => {
+    const existing = seeded("entropy-existing.db");
+    const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "entropy-child.ts"), file("entropy-new.db"), existing], {
+      stdout: "pipe",
+      stderr: "inherit",
+      env: { ...process.env, CARRIER_ADDON: faultAddon ?? "", CARRIER_ENTROPY_FAULT: "1" },
+    });
+    const report = JSON.parse(await new Response(child.stdout).text());
+    expect(await child.exited).toBe(0);
+    expect(report.create).not.toBe("opened");
+    expect(report.createdExists).toBe(false);
+    expect(report.open).not.toBe("opened");
+    expect(report.existingUnchanged).toBe(true);
+  });
+
   const fixtures = process.env.CARRIER_FIXTURES;
   test.skipIf(!fixtures)("cross-open: files written by SQLCipher 4 with OpenSSL and by @signalapp/sqlcipher 4.1.0", () => {
     for (const name of ["openssl.db", "signal.db"]) {

@@ -65,6 +65,7 @@ jobs:
         env:
           CARRIER_ADDON: ${{ runner.temp }}/cw/carrier.node
           CARRIER_FIXTURES: ${{ runner.temp }}/amalgamation/fixtures
+          CARRIER_FAULT_ADDON: ${{ runner.temp }}/cw/carrier-fault.node
         run: |
           probe="$GITHUB_WORKSPACE/scripts/probes/carrier"
           mkdir -p "$RUNNER_TEMP/elsewhere" && cd "$RUNNER_TEMP/elsewhere"

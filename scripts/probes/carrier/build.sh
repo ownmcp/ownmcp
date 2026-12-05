@@ -21,17 +21,25 @@ defines=(-DSQLITE_HAS_CODEC -DSQLCIPHER_CRYPTO_LIBTOMCRYPT -DSQLITE_EXTRA_INIT=s
 ltc=(-DLTC_SOURCE -DLTC_NO_TEST -DLTC_NO_FILE -Ilibtomcrypt/src/headers)
 objects=()
 mkdir -p obj
-for source in $(find libtomcrypt/src -name '*.c' -not -path '*/pk/*' -not -path '*/math/*'); do
+for source in $(find libtomcrypt/src -name '*.c' -not -path '*/pk/*' -not -path '*/math/*' -not -name rng_get_bytes.c | LC_ALL=C sort); do
   object="obj/$(echo "$source" | tr '/' '_' ).o"
   [ -f "$object" ] || "$cc" -O2 $pic "${ltc[@]}" -c "$source" -o "$object"
   objects+=("$object")
 done
 [ -f obj/sqlite3.o ] || "$cc" -O2 $pic "${defines[@]}" -Ilibtomcrypt/src/headers -c sqlcipher/sqlite3.c -o obj/sqlite3.o
 "$cc" -O2 $pic "${defines[@]}" -Isqlcipher -Inode-api-headers/include -DNODE_GYP_MODULE_NAME=carrier -c "$here/carrier.c" -o obj/carrier.o
-case "$(uname)" in
-  Darwin) "$cc" -shared -undefined dynamic_lookup -o carrier.node obj/carrier.o obj/sqlite3.o "${objects[@]}" ;;
-  MINGW*|MSYS*) llvm-dlltool -d node-api-headers/def/node_api.def -l node.lib -m i386:x86-64 && "$cc" -shared -o carrier.node obj/carrier.o obj/sqlite3.o "${objects[@]}" node.lib delayimp.lib -Wl,/DELAYLOAD:node.exe ;;
-  *) "$cc" -shared -o carrier.node obj/carrier.o obj/sqlite3.o "${objects[@]}" -lpthread -lm ;;
-esac
-digest carrier.node > carrier.sha256
+link() {
+  local output="$1"; shift
+  case "$(uname)" in
+    Darwin) "$cc" -shared -undefined dynamic_lookup -o "$output" obj/carrier.o obj/sqlite3.o "$@" "${objects[@]}" ;;
+    MINGW*|MSYS*) [ -f node.lib ] || llvm-dlltool -d node-api-headers/def/node_api.def -l node.lib -m i386:x86-64
+      "$cc" -shared -o "$output" obj/carrier.o obj/sqlite3.o "$@" "${objects[@]}" node.lib -ldelayimp -lbcrypt -Wl,/DELAYLOAD:node.exe ;;
+    *) "$cc" -shared -o "$output" obj/carrier.o obj/sqlite3.o "$@" "${objects[@]}" -lpthread -lm ;;
+  esac
+}
+"$cc" -O2 $pic -c "$here/entropy.c" -o obj/entropy.o
+"$cc" -O2 $pic -DCARRIER_ENTROPY_FAULT_SWITCH -c "$here/entropy.c" -o obj/entropy-fault.o
+link carrier.node obj/entropy.o
+link carrier-fault.node obj/entropy-fault.o
+digest carrier.node carrier-fault.node > carrier.sha256
 cat carrier.sha256
