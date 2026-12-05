@@ -41,6 +41,6 @@ describe("an ownmcp link", () => {
   });
 
   test("opens nothing for another scheme, a section or an unknown destination", () => {
-    for (const link of ["https://tool/mail/send", "ownmcp://settings", "ownmcp://call/mail/send", "ownmcp://tool/mail", "not a link"]) expect(linkPath(link, () => true)).toBeUndefined();
+    for (const link of ["https://tool/mail/send", "ownmcp://settings", "ownmcp://call/mail/send", "ownmcp://tool/mail", "ownmcp:///", "ownmcp:////integration/mail", "not a link"]) expect(linkPath(link, () => true)).toBeUndefined();
   });
 });
