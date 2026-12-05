@@ -97,6 +97,9 @@
       <Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
       <span class="min-w-0 truncate pl-2 text-sm" data-tauri-drag-region={mac ? "" : undefined}>{title}</span>
     </header>
+    {#if mac}
+      <div data-slot="overlay" class="fixed inset-0 z-50"></div>
+    {/if}
     <Separator />
     <main class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6" data-location={location}>
       {#key location}
