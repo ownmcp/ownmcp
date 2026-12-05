@@ -75,7 +75,9 @@ export const Task = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Task = typeof Task.Type;
 
-const Tool = Schema.Struct({ description: Schema.NonEmptyString, task: Task });
+const Tool = Schema.Struct({ description: Schema.NonEmptyString, task: Task, inputDependent: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)) });
+
+export const resultOperationOf = (task: Task) => (task.kind === "single" ? task.operation : task.kind === "lookupThenRead" ? task.read : undefined);
 
 const Entity = Schema.Struct({
   schema: Schema.Json,
@@ -399,8 +401,14 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
-  for (const [tool, { task }] of Object.entries(document.tools)) {
+  for (const [tool, { task, inputDependent = [] }] of Object.entries(document.tools)) {
     const roles = rolesOf(task);
+    const result = own(document.operations, resultOperationOf(task) ?? "");
+    inputDependent.forEach((field, index) => {
+      const at: Path = ["tools", tool, "inputDependent", index];
+      if (result === undefined) refuse(at, "an input-dependent field belongs to the result of a single or lookupThenRead tool");
+      else if (!Object.hasOwn(propertiesOf(result.output.schema), field)) refuse(at, `the result of ${tool} declares no field ${field}`);
+    });
     const inputs = new Map<string, Array<{ readonly at: Path; readonly schema: Json; readonly definitions: JsonObject }>>();
     roles.forEach(([role, id], position) => {
       const at: Path = ["tools", tool, "task", role];

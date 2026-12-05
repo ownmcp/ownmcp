@@ -14,7 +14,8 @@ export type CaseFailure =
   | { readonly kind: "mismatch"; readonly occurrence: number; readonly expected: string; readonly observed: string }
   | { readonly kind: "extraAttempt"; readonly occurrence: number; readonly observed: string }
   | { readonly kind: "unusedExchange"; readonly occurrence: number; readonly expected: string }
-  | { readonly kind: "outcome"; readonly expected: string; readonly observed: string };
+  | { readonly kind: "outcome"; readonly expected: string; readonly observed: string }
+  | { readonly kind: "unsupported"; readonly reason: string };
 
 export interface CaseVerdict {
   readonly tool: string;
@@ -33,7 +34,7 @@ interface Ledger {
 
 type Claim = { readonly _tag: "Claimed"; readonly reply: RecordedReply } | { readonly _tag: "Missed"; readonly failure: CaseFailure };
 
-type Halt = { readonly _tag: "Refused"; readonly error: ErrorTag } | Extract<Claim, { readonly _tag: "Missed" }>;
+type Halt = { readonly _tag: "Refused"; readonly error: ErrorTag } | { readonly _tag: "Unsupported"; readonly reason: string } | Extract<Claim, { readonly _tag: "Missed" }>;
 
 interface Called {
   readonly value: Json;
@@ -140,6 +141,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           return (yield* call(task.read, roles)).value;
         }
         case "listPaged": {
+          const paging = recipe.operations.get(task.list)?.declaration.paging;
+          if (paging !== undefined && paging.kind !== "cursor") {
+            return yield* Effect.fail<Halt>({ _tag: "Unsupported", reason: `the replay executor builds the cursor paging kind alone; ${paging.kind} is built with the first recipe that binds it` });
+          }
           const cursor = cursorOf(task.list, replayCase.continuation);
           if (Result.isFailure(cursor)) return yield* refused(cursor.failure);
           const page = yield* call(task.list, roles, cursor.success);
@@ -170,6 +175,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         ? { _tag: "error", error: settled.failure.error }
         : undefined;
     if (Result.isFailure(settled) && settled.failure._tag === "Missed") failures.push(settled.failure.failure);
+    if (Result.isFailure(settled) && settled.failure._tag === "Unsupported") failures.push({ kind: "unsupported", reason: settled.failure.reason });
     if (outcome !== undefined) {
       const expected = replayCase.expect;
       const met = "result" in expected ? outcome._tag === "result" && sameJson(expected.result, outcome.value) : outcome._tag === "error" && outcome.error === expected.error;

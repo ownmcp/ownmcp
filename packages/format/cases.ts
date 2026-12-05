@@ -2,7 +2,8 @@ import { catalog, pointerOf } from "@ownmcp/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
 import type { CompiledRecipe, Refusals } from "./document.ts";
 import type { Refusal } from "./profile.ts";
-import { checkSource } from "./source.ts";
+import { sameJson } from "./request.ts";
+import { checkSource, type Json } from "./source.ts";
 
 export const casesFormat = "ownmcp.cases";
 export const casesVersion = 1;
@@ -54,6 +55,7 @@ export const ReplayCases = Schema.Struct({
 export type ReplayCases = typeof ReplayCases.Type;
 
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
+const isObject = (value: Json): value is { readonly [name: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
 const decode = Schema.decodeUnknownResult(ReplayCases);
 
 const refusalAt = (path: ReadonlyArray<string | number>, reason: string): Refusal => ({
@@ -84,5 +86,18 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
       if (reply.json !== undefined && reply.text !== undefined) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "reply"], "a reply holds json or text, not both"));
     });
   });
+  for (const [tool, { inputDependent = [] }] of Object.entries(recipe.document.tools)) {
+    const results = decoded.success.cases.flatMap((replayCase) => (replayCase.tool === tool && "result" in replayCase.expect ? [{ input: replayCase.input, result: replayCase.expect.result }] : []));
+    for (const field of inputDependent) {
+      const fieldOf = (result: Json) => (isObject(result) && Object.hasOwn(result, field) ? result[field] : undefined);
+      const evidenced = results.some((left, index) =>
+        results.slice(index + 1).some((right) => {
+          const [one, other] = [fieldOf(left.result), fieldOf(right.result)];
+          return one !== undefined && other !== undefined && !sameJson(left.input, right.input) && !sameJson(one, other);
+        }),
+      );
+      if (!evidenced) refusals.push({ declaration: `tools.${tool}`, field, pointer: "/cases", reason: `${field} of ${tool} depends on the input, so two cases with distinct inputs expect different values of it` });
+    }
+  }
   return refusals.length === 0 ? Result.succeed(decoded.success) : failed(refusals);
 };

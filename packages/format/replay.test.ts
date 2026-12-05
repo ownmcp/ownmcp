@@ -138,6 +138,14 @@ describe("runCase", () => {
     expect({ ...summary(verdict), outcome: verdict.outcome }).toEqual({ passed: false, attempts: 1, claims: 1, failures: ["outcome", "unusedExchange", "unusedExchange"], outcome: { _tag: "error", error: "UpstreamChanged" } });
   });
 
+  test("fails a case whose paging kind the executor does not build, with the reason and no attempt", async () => {
+    const document = JSON.parse(recipeSource.toString()) as Node;
+    at(document, "operations", "listConversations").paging = { kind: "pageNumber", page: "cursor", first: 1 };
+    const paged = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+    const verdict = await run(caseOf("first-page"), paged);
+    expect({ ...summary(verdict), reasons: verdict.failures.map((failure) => (failure.kind === "unsupported" ? failure.reason.includes("pageNumber") : false)) }).toEqual({ passed: false, attempts: 0, claims: 0, failures: ["unsupported"], reasons: [true] });
+  });
+
   test("fails an unused required exchange", async () => {
     const verdict = await run(caseOf("signed-in", (replayCase) => void (at(replayCase, "exchanges") as unknown as Array<unknown>).push(at(caseOf("signed-in") as unknown as Node, "exchanges", 0))));
     expect(summary(verdict)).toEqual({ passed: false, attempts: 1, claims: 1, failures: ["unusedExchange"] });

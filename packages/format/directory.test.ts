@@ -77,6 +77,20 @@ describe("checkDirectory", () => {
     ]);
   });
 
+  test("refuses an input-dependent field without two cases of distinct inputs that expect different values of it", async () => {
+    const declared = (tool: string, field: string) =>
+      edited(recipe, (document) => void ((document.tools as { [name: string]: { [name: string]: unknown } })[tool] = { ...(document.tools as { [name: string]: { [name: string]: unknown } })[tool], inputDependent: [field] }));
+    const dependent = { ...complete, "recipe.json": declared("read_conversation", "title") };
+    const caseNamed = (document: { [name: string]: unknown }, id: string) => (document.cases as Array<{ [name: string]: unknown }>).find((replayCase) => replayCase["id"] === id) ?? {};
+    const sameTitle = edited(cases, (document) => void (caseNamed(document, "bob").expect = { result: { id: "c2", title: "Ada" } }));
+    const sameInput = edited(cases, (document) => void (caseNamed(document, "bob").input = { with: "ada" }));
+    const evidence = { file: "cases.json", pointer: "/cases" };
+    expect([await refusalsOf(dependent), await refusalsOf({ ...dependent, "cases.json": sameTitle }), await refusalsOf({ ...dependent, "cases.json": sameInput })]).toEqual([[], [evidence], [evidence]]);
+    expect(await refusalsOf({ ...complete, "recipe.json": declared("read_conversation", "subject") })).toEqual([{ file: "recipe.json", pointer: "/tools/read_conversation/inputDependent/0" }]);
+    const listed = (await checked({ ...complete, "recipe.json": declared("list_conversations", "items") })).refusals;
+    expect(listed.map(({ pointer, reason }) => ({ pointer, kind: reason.includes("single or lookupThenRead") }))).toEqual([{ pointer: "/tools/list_conversations/inputDependent/0", kind: true }]);
+  });
+
   test("refuses a logo outside the one-colour form by its file and issue", async () => {
     const result = await checked({ ...complete, "icon.svg": icon.replace("<path", '<path fill="red"') });
     expect(result.refusals.map(({ file, field }) => ({ file, field }))).toEqual([{ file: "icon.svg", field: "attribute" }]);
