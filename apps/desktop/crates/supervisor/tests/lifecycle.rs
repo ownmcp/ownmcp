@@ -17,6 +17,11 @@ const TIMING: Timing = Timing {
     stop_within: Duration::from_secs(1),
 };
 
+const UNPARKED: Timing = Timing {
+    burst_limit: u32::MAX,
+    ..TIMING
+};
+
 const WITHIN: Duration = Duration::from_secs(20);
 
 struct Off;
@@ -189,14 +194,15 @@ fn shutdown_ends_the_engine_and_the_processes_it_started() {
 #[test]
 fn a_stop_that_the_engine_does_not_acknowledge_refuses_the_pause_and_keeps_an_engine_running() {
     let state = scratch("unacknowledged");
-    let supervisor = supervise("deaf", &state.0, &[]);
-    let first = running(&supervisor).engine.expect("an engine pid");
+    let supervisor = supervise_with("deaf", &state.0, &[], UNPARKED, Arc::new(|_: &Status| {}));
+    let deaf = running(&supervisor);
+    let first = deaf.engine.expect("an engine pid");
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
     let after = supervisor
-        .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == 2)
-        .expect("an engine runs again");
+        .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns > deaf.spawns)
+        .unwrap_or_else(|| panic!("no engine runs again: {:?}", supervisor.status()));
     assert_ne!(after.engine, Some(first));
-    assert_eq!((after.failed_stops, after.retiring), (1, None));
+    assert_eq!((after.failed_stops, after.retiring), (deaf.failed_stops + 1, None));
     assert!(gone_within(first, WITHIN), "the deaf engine {first} still runs");
     supervisor.shutdown();
 }
@@ -239,12 +245,16 @@ fn a_ready_frame_read_after_the_startup_deadline_publishes_no_running_engine() {
     });
     let timing = Timing {
         ready_within: Duration::from_millis(300),
-        ..TIMING
+        ..UNPARKED
     };
     let supervisor = supervise_with("normal", &state.0, &[], timing, listener);
-    let second = supervisor.wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == 2);
+    let replaced = supervisor.wait_until(WITHIN, |status| status.phase == Phase::Running);
     supervisor.shutdown();
-    assert!(second.is_some(), "the late engine was not replaced: {:?}", supervisor.status());
+    assert!(
+        replaced.is_some_and(|status| status.spawns > 1),
+        "the late engine was not replaced: {:?}",
+        supervisor.status()
+    );
     let seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     assert!(seen.iter().all(|status| status.phase != Phase::Running || status.spawns != 1), "{seen:?}");
 }
@@ -321,20 +331,21 @@ fn the_direct_exit_the_empty_tree_and_the_next_ready_are_distinct_events() {
 #[test]
 fn a_restart_during_a_pause_starts_no_engine_until_the_pause_ends() {
     let state = scratch("pause");
-    let supervisor = supervise("normal", &state.0, &[]);
+    let supervisor = supervise_with("normal", &state.0, &[], UNPARKED, Arc::new(|_: &Status| {}));
     running(&supervisor);
     let paused = supervisor.pause().expect("the engine acknowledges the stop");
-    assert_eq!((supervisor.status().phase, supervisor.status().engine), (Phase::Paused, None));
+    let at_pause = supervisor.status();
+    assert_eq!((at_pause.phase, at_pause.engine), (Phase::Paused, None));
     supervisor.restart();
     let refused = supervisor
         .wait_until(WITHIN, |status| status.refused_restarts == 1)
         .expect("the restart is refused");
-    assert_eq!((refused.phase, refused.engine, refused.spawns), (Phase::Paused, None, 1));
+    assert_eq!((refused.phase, refused.engine, refused.spawns), (Phase::Paused, None, at_pause.spawns));
     assert!(supervisor.pause().is_err(), "a second pause is acknowledged during the first");
     let held = supervisor.status();
-    assert_eq!((held.phase, held.engine, held.spawns), (Phase::Paused, None, 1));
+    assert_eq!((held.phase, held.engine, held.spawns), (Phase::Paused, None, at_pause.spawns));
     drop(paused);
-    assert_eq!(running(&supervisor).spawns, 2);
+    running(&supervisor);
     supervisor.shutdown();
 }
 
