@@ -69,17 +69,26 @@ fn fixture() -> (String, Receiver<String>) {
     (format!("http://{address}/"), outcomes)
 }
 
-fn start(remote: &str) -> (Shell, Arc<Mutex<Vec<String>>>, PathBuf) {
-    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
-    let home = base.join(format!("ownmcp-grants-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&home);
-    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
-    let mut child = Command::new(SHELL)
-        .env("HOME", &home)
+static ONE_SHELL: Mutex<()> = Mutex::new(());
+
+fn shell(home: &std::path::Path) -> Command {
+    let mut command = Command::new(SHELL);
+    command
+        .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
         .env("XDG_CONFIG_HOME", home.join("config"))
-        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("XDG_CACHE_HOME", home.join("cache"));
+    command
+}
+
+fn start(remote: &str, mode: &str) -> (Shell, Arc<Mutex<Vec<String>>>, PathBuf) {
+    let base = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
+    let home = base.join(format!("ownmcp-grants-{mode}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&home);
+    std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
+    let mut child = shell(&home)
         .env("OWNMCP_PROBE_REMOTE", remote)
+        .env("OWNMCP_PROBE_MODE", mode)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -131,8 +140,9 @@ fn private_data(_: &std::path::Path) {}
 
 #[test]
 fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reaches_none() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
-    let (_shell, lines, home) = start(&remote);
+    let (_shell, lines, home) = start(&remote, "commands");
     let deadline = std::time::Instant::now() + COLD_START;
     while !lines
         .lock()
@@ -201,5 +211,71 @@ fn the_main_view_reaches_exactly_its_eight_commands_and_a_remote_document_reache
             .iter()
             .all(|(_, outcome)| *outcome == "absent" || (outcome.starts_with("refused") && outcome.contains("not allowed"))),
         "the remote document reached a command: {reported}"
+    );
+}
+
+fn until(lines: &Mutex<Vec<String>>, within: Duration, what: &str, found: impl Fn(&[String]) -> bool) -> Vec<String> {
+    let deadline = std::time::Instant::now() + within;
+    loop {
+        let seen = lines.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+        if found(&seen) {
+            return seen;
+        }
+        assert!(std::time::Instant::now() < deadline, "no {what} within {within:?}: {seen:#?}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+#[test]
+fn a_link_pending_across_a_reload_of_the_main_view_is_shown_and_retired_once() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (_shell, lines, home) = start("", "pending");
+    until(&lines, COLD_START, "listening probe", |seen| {
+        seen.iter().any(|line| line == "shown probe listening")
+    });
+    let mut forwarding = shell(&home)
+        .arg("ownmcp://integration/pending")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap_or_else(|error| panic!("the second shell does not start: {error}"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let forwarded = loop {
+        if let Some(status) = forwarding
+            .try_wait()
+            .unwrap_or_else(|error| panic!("the second shell cannot be awaited: {error}"))
+        {
+            break status;
+        }
+        if std::time::Instant::now() > deadline {
+            let _ = forwarding.kill();
+            let _ = forwarding.wait();
+            panic!("the second shell ran longer than 60 s");
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert!(forwarded.success(), "the second shell ended with {forwarded}");
+    let shown = |line: &str, path: &str| {
+        line.strip_prefix("shown ")
+            .is_some_and(|rest| rest == path || rest.starts_with(&format!("{path} ")))
+    };
+    let seen = until(&lines, Duration::from_secs(60), "neutral view after the pending link", |seen| {
+        seen.iter()
+            .position(|line| shown(line, "/integration/pending"))
+            .is_some_and(|at| seen[at..].iter().any(|line| shown(line, "/")))
+    });
+    let received = position(&seen, 0, |line| line == "shown probe received");
+    let reload = position(&seen, received, |line| released(line).is_some());
+    position(&seen, reload, |line| shown(line, "/integration/pending"));
+    let counted = |prefix: &str| seen.iter().filter(|line| line.starts_with(prefix)).cloned().collect::<Vec<_>>();
+    assert_eq!(
+        (
+            counted("admitted "),
+            counted("retired "),
+            seen.iter().filter(|line| shown(line, "/integration/pending")).count()
+        ),
+        (vec!["admitted 1".to_owned()], vec!["retired 1".to_owned()], 1),
+        "the pending link was not shown and retired exactly once: {seen:#?}"
     );
 }

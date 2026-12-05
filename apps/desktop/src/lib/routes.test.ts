@@ -40,6 +40,40 @@ describe("an ownmcp link", () => {
     expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example", noInstalledTools)).toBeUndefined();
   });
 
+  test("opens nothing for a link it cannot read exactly as written or a destination that takes no query", () => {
+    const installed = () => true;
+    for (const link of [
+      "ownmcp://integration/%GG/../github",
+      "ownmcp://integration/%GG\\..\\github",
+      "ownmcp://integration/%FF\\..\\github",
+      "ownmcp://integration/x/./../github",
+      "ownmcp://integration/github#%GG",
+      "ownmcp://integration/git hub",
+      "ownmcp://integration/github?x=%GG",
+      "ownmcp://integration/github?x=%FF",
+      "ownmcp://integration/github?x=1",
+      "ownmcp://tool/mail/send?to=%GG",
+      "ownmcp://tool/mail/send?to=%FF",
+      "ownmcp://tool/mail/send?%E0%A4%A=1",
+      "ownmcp://tool/mail/send?=1",
+    ])
+      expect(linkPath(link, installed)).toBeUndefined();
+  });
+
+  test("keeps repeated fields, a plus as a space and an escaped plus", () => {
+    expect(linkPath("ownmcp://tool/mail/send?tag=a&tag=b+c&sum=1%2B1", () => true)).toBe("/tool/mail/send?tag=a&tag=b+c&sum=1%2B1");
+    expect(destinationOf("/tool/mail/send?tag=a&tag=b+c&sum=1%2B1")).toEqual({
+      view: "tool",
+      integration: "mail",
+      name: "send",
+      inputs: [
+        ["tag", "a"],
+        ["tag", "b c"],
+        ["sum", "1+1"],
+      ],
+    });
+  });
+
   test("opens nothing for another scheme, a section or an unknown destination", () => {
     for (const link of ["https://tool/mail/send", "ownmcp://settings", "ownmcp://call/mail/send", "ownmcp://tool/mail", "ownmcp:///", "ownmcp:///example/integration/mail", "ownmcp:////example/integration/mail", "not a link"]) expect(linkPath(link, () => true)).toBeUndefined();
   });
