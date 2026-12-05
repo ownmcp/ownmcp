@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
+  import { Separator } from "$lib/components/ui/separator/index.js";
   import * as Sidebar from "$lib/components/ui/sidebar/index.js";
   import ActivityIcon from "@lucide/svelte/icons/activity";
   import PlugIcon from "@lucide/svelte/icons/plug";
@@ -20,6 +21,18 @@
 
   let location = $derived(currentLocation());
   let destination = $derived(destinationOf(location));
+  let title = $derived.by(() => {
+    switch (destination.view) {
+      case "section":
+        return sections[destination.section];
+      case "assistant":
+        return sections.assistants;
+      case "integration":
+        return destination.id;
+      case "tool":
+        return destination.name;
+    }
+  });
 
   const open = (link: string, replace: boolean) => {
     const path = linkPath(link, noInstalledTools);
@@ -72,7 +85,13 @@
     </Sidebar.Content>
   </Sidebar.Root>
   <Sidebar.Inset>
-    <main class="flex flex-1 flex-col gap-6 p-8" data-location={location}>
+    <header class="flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]">
+      <Sidebar.Trigger />
+      <Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
+      <span class="min-w-0 truncate pl-2 text-sm">{title}</span>
+    </header>
+    <Separator />
+    <main class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6" data-location={location}>
       {#key location}
         {#if destination.view === "section" && destination.section === "activity"}
           <Activity />
