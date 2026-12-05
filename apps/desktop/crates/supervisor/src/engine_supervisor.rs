@@ -645,28 +645,30 @@ impl Worker {
 
 #[cfg(test)]
 mod tests {
-    use super::{Engine, Msg, Status, Timing, Worker, deliver};
-    use crate::tree::Tree;
-    use ownmcp_control::Autostart;
-    use std::process::Command;
-    use std::sync::Arc;
+    use super::{Msg, deliver};
     use std::sync::mpsc::{self, TryRecvError};
-
-    struct Off;
-
-    impl Autostart for Off {
-        fn enabled(&self) -> Result<bool, String> {
-            Ok(false)
-        }
-
-        fn set(&self, _enabled: bool) -> Result<(), String> {
-            Ok(())
-        }
-    }
 
     #[cfg(unix)]
     #[test]
     fn a_pause_queued_while_the_last_cleanup_attempt_ends_the_tree_is_kept_for_the_resume() {
+        use super::{Engine, Status, Timing, Worker};
+        use crate::tree::Tree;
+        use ownmcp_control::Autostart;
+        use std::process::Command;
+        use std::sync::Arc;
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
         let engine = Engine {
             program: "true".into(),
             args: Vec::new(),

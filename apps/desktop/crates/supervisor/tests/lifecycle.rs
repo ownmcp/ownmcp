@@ -2,7 +2,9 @@ use ownmcp_control::Autostart;
 use ownmcp_supervisor::{Engine, Phase, Status, StopNotAcknowledged, Supervisor, Timing, Tree};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, Barrier, Mutex};
+#[cfg(unix)]
+use std::sync::Barrier;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TIMING: Timing = Timing {
