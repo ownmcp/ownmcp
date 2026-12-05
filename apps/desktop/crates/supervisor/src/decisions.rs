@@ -76,9 +76,10 @@ impl Heartbeat {
 #[cfg(test)]
 mod tests {
     use super::{Beat, Crashes, Heartbeat};
+    use crate::Timing;
     use std::time::{Duration, Instant};
 
-    const WINDOW: Duration = Duration::from_secs(60);
+    const PRODUCT: Timing = Timing::PRODUCT;
 
     fn at(start: Instant, seconds: u64) -> Instant {
         start + Duration::from_secs(seconds)
@@ -86,7 +87,7 @@ mod tests {
 
     fn parks(crashes_at: &[u64]) -> Vec<bool> {
         let start = Instant::now();
-        let mut crashes = Crashes::new(WINDOW, 5);
+        let mut crashes = Crashes::new(PRODUCT.burst_window, PRODUCT.burst_limit);
         crashes_at.iter().map(|seconds| crashes.record(at(start, *seconds))).collect()
     }
 
@@ -106,9 +107,19 @@ mod tests {
     }
 
     #[test]
+    fn a_crash_just_over_one_window_old_no_longer_counts() {
+        let start = Instant::now();
+        let mut crashes = Crashes::new(PRODUCT.burst_window, PRODUCT.burst_limit);
+        let parked: Vec<bool> = [0, 15_000, 30_000, 45_000, 60_001]
+            .map(|millis| crashes.record(start + Duration::from_millis(millis)))
+            .into();
+        assert_eq!(parked, [false; 5]);
+    }
+
+    #[test]
     fn a_cleared_count_starts_again() {
         let start = Instant::now();
-        let mut crashes = Crashes::new(WINDOW, 5);
+        let mut crashes = Crashes::new(PRODUCT.burst_window, PRODUCT.burst_limit);
         for seconds in 0..4 {
             crashes.record(at(start, seconds));
         }
@@ -119,7 +130,7 @@ mod tests {
     #[test]
     fn the_engine_is_pinged_once_per_interval_and_hangs_after_the_bound_without_an_answer() {
         let start = Instant::now();
-        let mut heartbeat = Heartbeat::new(Duration::from_secs(1), Duration::from_secs(15), start);
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after, start);
         let beats: Vec<Beat> = [0, 500, 1000, 1500, 14_999, 15_000]
             .map(|millis| heartbeat.beat(start + Duration::from_millis(millis)))
             .into();
@@ -129,7 +140,7 @@ mod tests {
     #[test]
     fn an_answer_moves_the_hang_bound() {
         let start = Instant::now();
-        let mut heartbeat = Heartbeat::new(Duration::from_secs(1), Duration::from_secs(15), start);
+        let mut heartbeat = Heartbeat::new(PRODUCT.ping_every, PRODUCT.hang_after, start);
         heartbeat.answer(at(start, 10));
         assert_eq!([heartbeat.beat(at(start, 24)), heartbeat.beat(at(start, 25))], [Beat::Ping, Beat::Hung]);
     }
