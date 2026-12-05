@@ -89,7 +89,7 @@ function makeJob() {
 function jobCounts(job: number) {
   const accounting = view(48);
   check(kernel.QueryInformationJobObject(job, 1, ptr(accounting), 48, null), "QueryInformationJobObject");
-  return { total: accounting.getUint32(32, true), active: accounting.getUint32(40, true), terminated: accounting.getUint32(44, true) };
+  return { total: accounting.getUint32(36, true), active: accounting.getUint32(40, true), terminated: accounting.getUint32(44, true) };
 }
 
 function wide(argument: string) {

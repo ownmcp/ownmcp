@@ -1,9 +1,9 @@
 import { ChildProcess as NodeChild, spawn } from "node:child_process";
 import { once } from "node:events";
 import type { Duplex } from "node:stream";
-import { Effect, Exit, Queue, Scope, Stream } from "effect";
-import { ChildProcess } from "effect/process";
-import { BunServices } from "@effect/platform-bun";
+import { Effect, Exit, Queue, Scope, Stream } from "../../../apps/engine/node_modules/effect/dist/index.js";
+import { ChildProcess } from "../../../apps/engine/node_modules/effect/dist/process/index.js";
+import { BunServices } from "../../../apps/engine/node_modules/@effect/platform-bun/dist/index.js";
 
 type Pair = "both" | "request";
 export type Adapter = "effect" | "direct" | "native";

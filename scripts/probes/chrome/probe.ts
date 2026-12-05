@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { arch, platform, release, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, profileMembers, ps, windows, type Adapter, type Owner } from "./process.ts";
@@ -666,9 +667,9 @@ async function shimCase(trial: number) {
 }
 
 async function shimMain(marker: string) {
-  const { Effect } = await import("effect");
-  const { ChildProcess } = await import("effect/process");
-  const { BunServices } = await import("@effect/platform-bun");
+  const { Effect } = await import("../../../apps/engine/node_modules/effect/dist/index.js");
+  const { ChildProcess } = await import("../../../apps/engine/node_modules/effect/dist/process/index.js");
+  const { BunServices } = await import("../../../apps/engine/node_modules/@effect/platform-bun/dist/index.js");
   await Effect.runPromise(Effect.scoped(Effect.gen(function*() {
     const worker = yield* ChildProcess.make(process.execPath, [import.meta.path, "--shell", marker], {
       detached: true, stdin: "ignore", stdout: "ignore", stderr: "ignore",
@@ -785,8 +786,11 @@ if (process.argv[2] === "--owner") {
   writeFileSync(process.argv[3], "shell survived shim exit");
 } else {
   rmSync(result, { force: true });
-  for (const name of ["effect", "@effect/platform-bun", "@effect/platform-node-shared"]) {
-    assert.equal((await import(`${name}/package.json`)).default.version, "4.2.0");
+  const engineRequire = createRequire(new URL("../../../apps/engine/package.json", import.meta.url));
+  const bunPackage = engineRequire.resolve("@effect/platform-bun/package.json");
+  const sharedRequire = createRequire(bunPackage);
+  for (const metadata of [engineRequire.resolve("effect/package.json"), bunPackage, sharedRequire.resolve("@effect/platform-node-shared/package.json")]) {
+    assert.equal(JSON.parse(readFileSync(metadata, "utf8")).version, "4.2.0");
   }
   emit({ case: "environment", platform: platform(), arch: arch(), osRelease: release(), runnerImage: process.env.ImageVersion,
     chrome, product: "Google Chrome", version: installed, channel: "Stable", bun: Bun.version, effect: "4.2.0",
