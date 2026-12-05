@@ -90,6 +90,10 @@ describe("checkBoundaries", () => {
     expect(await check({ "docs/LICENSE": apache.replaceAll("\n", "\r\n") })).toEqual([]);
   });
 
+  test("passes changelog fragments, which carry no LICENSE", async () => {
+    expect(await check({ "changelog.d/desktop/1.feat.md": "Add a thing\n" })).toEqual([]);
+  });
+
   test("skips directories that git ignores", async () => {
     expect(await check({ ".gitignore": "node_modules/\nbuild/\n", "build/out.ts": "export const out = 1;\n" })).toEqual([]);
   });

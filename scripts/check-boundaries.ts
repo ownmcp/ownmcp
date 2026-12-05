@@ -4,6 +4,7 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "typescript";
+import { fragmentRoot } from "./changelog.ts";
 
 const stockLicences = [
   { id: "Apache-2.0", sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
@@ -86,7 +87,7 @@ const isTestFile = (file: string) => testFile.test(file) || file.split("/").slic
 
 const unitOf = (repositoryPath: string): string | undefined => {
   const [top, name] = repositoryPath.split("/");
-  if (top === undefined || top === "." || top === "..") return undefined;
+  if (top === undefined || top === "." || top === ".." || top === fragmentRoot) return undefined;
   if (!packageRoots.has(top)) return top;
   return name === undefined ? undefined : `${top}/${name}`;
 };
