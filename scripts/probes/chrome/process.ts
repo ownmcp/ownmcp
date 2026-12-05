@@ -78,7 +78,7 @@ function watchNode(child: NodeChild, adapter: "effect" | "direct", pair: Pair) {
     markEof: () => { eof = true; },
     owner: {
       pid,
-      refMode: adapter === "effect" ? "scope" : "referenced",
+      refMode: adapter === "effect" ? "scope" as const : "referenced" as const,
       creation: {
         groupAtCreation: windows ? null : ps().find((entry) => entry.pid === pid)?.group ?? null,
         windowsJobAtCreation: false,
@@ -206,9 +206,8 @@ export async function launch(
           if (typeof encodingOrCallback === "function") encodingOrCallback(error);
           else callback?.(error);
         };
-        return typeof encodingOrCallback === "string"
-          ? rawWrite.call(this, data, encodingOrCallback, complete)
-          : rawWrite.call(this, data, complete);
+        const encoding = typeof encodingOrCallback === "string" ? encodingOrCallback : "utf8";
+        return rawWrite.call(this, data, encoding, complete);
       } as typeof input.write;
     }
     let reader: AbortController | undefined;

@@ -782,23 +782,37 @@ async function desktopChecks() {
         ? readdirSync(location, { recursive: true, encoding: "utf8" }).filter((path) => /\.(dmp|ips|crash|core)$/i.test(path))
         : [];
       const initial = locations.map(list);
+      const marker = `p22-crash-${crypto.randomUUID()}`;
       try {
         await withBrowser(adapter, fields, async (owner, cdp) => {
           fields.version = await version(cdp);
-          await page(cdp, "data:text/plain,p22-synthetic-crash-marker");
+          await page(cdp, `data:text/plain,${marker}`);
           fields.openPages = 1;
           void cdp.request("Browser.crash").catch(() => {});
-          fields.leaderExitMs = await until(() => owner.alive() ? undefined : "exited", 10000);
+          const dispatched = now();
+          fields.leaderExitMs = await until(() => owner.alive() ? undefined : elapsed(dispatched), 10000);
           fields.leaderExitStatus = owner.status();
-          assert.equal(fields.leaderExitMs, "exited");
+          assert.notEqual(fields.leaderExitMs, undefined);
           await sleep(3000);
-          fields.dumps = locations.map((location, index) => ({
-            location, newlySeen: list(location).filter((path) => !initial[index].includes(path)),
+          const dumps = await Promise.all(locations.map(async (location, index) => {
+            const newest = list(location).filter((path) => !initial[index].includes(path));
+            const newlySeen = await Promise.all(newest.map(async (path) => {
+              try {
+                const file = Bun.file(join(location, path));
+                const bytes = Buffer.from(await file.slice(0, 16 * 1024 * 1024).arrayBuffer());
+                return { path, fileBytes: file.size, checkedBytes: bytes.length, markerInRawBytes: bytes.includes(marker) };
+              } catch (error) {
+                return { path, readError: describe(error) };
+              }
+            }));
+            return { location, kind: index === 0 ? "everyday-Chrome" : index === 1 ? "OS-managed" : "probe", newlySeen };
           }));
-          fields.osCrashDestinationStatus = "Observation window 3 s, OS report delivery and upload unverified";
+          fields.dumps = dumps;
+          fields.osCrashDestinationStatus = "3 s observation window, report delivery and uploads unverified";
           fields.profileExit = exitState(directory);
-          assert((fields.dumps as { newlySeen: string[] }[]).filter((_, index) => index !== 1).every(({ newlySeen }) => newlySeen.length === 0));
-        }, { directory });
+          assert(dumps.filter(({ kind }) => kind !== "OS-managed").every(({ newlySeen }) => newlySeen.length === 0),
+            "A dump appeared in the everyday Chrome or probe destination");
+        }, { directory, extra: [`--ownmcp-p22-crash-marker=${marker}`] });
       } finally {
         rmSync(directory, { recursive: true, force: true });
       }

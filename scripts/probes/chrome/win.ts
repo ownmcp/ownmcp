@@ -56,10 +56,10 @@ function view(size: number) {
 }
 
 function handle(buffer: DataView, offset = 0) {
-  return Number(buffer.getBigUint64(offset, true));
+  return buffer.getBigUint64(offset, true);
 }
 
-function close(value: number | null) {
+function close(value: bigint | null) {
   if (value) check(kernel.CloseHandle(value), "CloseHandle");
 }
 
@@ -74,7 +74,7 @@ function makePipe() {
 }
 
 function makeJob() {
-  const job = check(kernel.CreateJobObjectW(null, null), "CreateJobObjectW");
+  const job = BigInt(check(kernel.CreateJobObjectW(null, null), "CreateJobObjectW"));
   const limits = view(144);
   limits.setUint32(16, KILL_ON_JOB_CLOSE, true);
   try {
@@ -86,17 +86,17 @@ function makeJob() {
   return job;
 }
 
-function jobCounts(job: number) {
+function jobCounts(job: bigint) {
   const accounting = view(48);
   check(kernel.QueryInformationJobObject(job, 1, ptr(accounting), 48, null), "QueryInformationJobObject");
   return { total: accounting.getUint32(36, true), active: accounting.getUint32(40, true), terminated: accounting.getUint32(44, true) };
 }
 
-function jobPids(job: number) {
+function jobPids(job: bigint) {
   const pids = view(8 + 4096 * 8);
   check(kernel.QueryInformationJobObject(job, 3, ptr(pids), pids.byteLength, null), "QueryInformationJobObject process list");
   const count = pids.getUint32(4, true);
-  return Array.from({ length: count }, (_, index) => handle(pids, 8 + index * 8));
+  return Array.from({ length: count }, (_, index) => Number(handle(pids, 8 + index * 8)));
 }
 
 function wide(argument: string) {
@@ -107,7 +107,7 @@ function quote(argument: string) {
   return `"${argument.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, "$&$&")}"`;
 }
 
-function inspectInherited(process: number, value: number) {
+function inspectInherited(process: bigint, value: bigint) {
   const copy = view(8);
   const duplicated = kernel.DuplicateHandle(process, value, currentProcess, ptr(copy), 0, 0, 2);
   if (!duplicated) return { present: false, error: kernel.GetLastError() };
@@ -123,12 +123,12 @@ export function launchWindows(
   args: string[],
   options: { oneEnd?: boolean; suspended?: boolean; assignment?: "invalid" | "incompatible" } = {},
 ) {
-  const owned = new Set<number>();
-  function own(value: number) {
+  const owned = new Set<bigint>();
+  function own(value: bigint) {
     owned.add(value);
     return value;
   }
-  function release(value: number) {
+  function release(value: bigint) {
     if (owned.delete(value)) close(value);
   }
   const job = own(makeJob());
@@ -143,20 +143,20 @@ export function launchWindows(
     const security = view(24);
     security.setUint32(0, 24, true);
     security.setUint32(16, 1, true);
-    const sentinel = own(check(kernel.CreateEventW(ptr(security), 1, 0, null), "CreateEventW"));
-    const handles = BigUint64Array.from((options.oneEnd ? [readRequest] : [readRequest, writeReply]).map(BigInt));
+    const sentinel = own(BigInt(check(kernel.CreateEventW(ptr(security), 1, 0, null), "CreateEventW")));
+    const handles = BigUint64Array.from(options.oneEnd ? [readRequest] : [readRequest, writeReply]);
     let jobs = [job];
-    if (options.assignment === "invalid") jobs = [0];
+    if (options.assignment === "invalid") jobs = [0n];
     if (options.assignment === "incompatible") {
       const outer = own(makeJob());
       const ui = Uint32Array.of(1);
       check(kernel.SetInformationJobObject(outer, 4, ptr(ui), 4), "SetInformationJobObject UI restrictions");
       jobs = [outer, job];
     }
-    const jobList = BigUint64Array.from(jobs.map(BigInt));
+    const jobList = BigUint64Array.from(jobs);
     const size = view(8);
     kernel.InitializeProcThreadAttributeList(null, 2, 0, ptr(size));
-    const attributes = Buffer.alloc(handle(size));
+    const attributes = Buffer.alloc(Number(handle(size)));
     check(kernel.InitializeProcThreadAttributeList(ptr(attributes), 2, 0, ptr(size)), "InitializeProcThreadAttributeList");
     const info = view(24);
     const startup = view(112);
@@ -266,7 +266,7 @@ export function processAliveWindows(pid: number) {
   try {
     return kernel.WaitForSingleObject(opened, 0) === WAIT_TIMEOUT;
   } finally {
-    close(opened);
+    close(BigInt(opened));
   }
 }
 
@@ -277,5 +277,5 @@ export function foregroundWindows() {
   if (!session[0] || !user.GetShellWindow() || !foreground) return null;
   const pid = Uint32Array.of(0);
   user.GetWindowThreadProcessId(foreground, ptr(pid));
-  return { session: session[0], window: foreground, pid: pid[0] };
+  return { session: session[0], window: Number(foreground), pid: pid[0] };
 }
