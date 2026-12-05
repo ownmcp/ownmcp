@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { Clock, Duration, Effect, Exit, Fiber, Layer } from "effect";
+import { Clock, Duration, Effect, Exit, Fiber, Layer, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { socketIn } from "./endpoint.ts";
 import { EndpointForeign, EndpointUnavailable, type EngineError, PipeBusy } from "./errors.ts";
-import { knownProfile } from "./cli.ts";
 import { DesktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
-import { reach } from "./shim.ts";
+import { knownProfile, reach, start } from "./shim.ts";
 import { Transport } from "./transport.ts";
 
 const target = socketIn("/nonexistent/ownmcp-start-test");
@@ -111,7 +110,7 @@ describe("the profile check of an explicit stdio launch", () => {
     let attempts = 0;
     let launches = 0;
     const exit = await Effect.runPromise(
-      Effect.exit(knownProfile("work")).pipe(
+      Effect.exit(knownProfile("work")(target)).pipe(
         Effect.provide(
           Layer.mergeAll(
             Layer.succeed(Transport)({ attempt: () =>
@@ -128,32 +127,48 @@ describe("the profile check of an explicit stdio launch", () => {
   });
 
   test("ends a continuously busy pipe at 2 s with EndpointUnavailable and starts no desktop app", async () => {
-    const seen = await started(() => Effect.fail(new PipeBusy({ endpoint: target.path, reason: "CreateFileW failed with error 231" })), knownProfile("work"));
+    const seen = await started(() => Effect.fail(new PipeBusy({ endpoint: target.path, reason: "CreateFileW failed with error 231" })), knownProfile("work")(target));
     expect({ outcome: seen.outcome, at: seen.at, launches: seen.launches }).toEqual({ outcome: "EndpointUnavailable", at: 2_000, launches: 0 });
   });
 
   test("ends at the first attempt with EndpointForeign on an endpoint of another user", async () => {
-    const seen = await started(() => Effect.fail(new EndpointForeign({ endpoint: target.path })), knownProfile("work"));
+    const seen = await started(() => Effect.fail(new EndpointForeign({ endpoint: target.path })), knownProfile("work")(target));
     expect(seen).toEqual({ outcome: "EndpointForeign", at: 0, attempts: [0], launches: 0 });
   });
 });
 
+const liveServices = (firstAttempt: number) => {
+  let attempts = 0;
+  return Layer.mergeAll(
+    Layer.succeed(Transport)({
+      attempt: () =>
+        Effect.sync(() => {
+          if (attempts++ === 0) Bun.sleepSync(firstAttempt);
+          return "absent" as const;
+        }),
+      listen: () => Effect.die(new Error("The start opens no listener.")),
+    }),
+    Layer.succeed(DesktopApp)({ start: Effect.void }),
+  );
+};
+
+const timed = async (run: Effect.Effect<unknown, { readonly _tag: string }, Transport | DesktopApp | Scope.Scope>, firstAttempt = 0) => {
+  const begun = performance.now();
+  const exit = await Effect.runPromiseExit(Effect.scoped(run).pipe(Effect.provide(liveServices(firstAttempt))));
+  const elapsed = performance.now() - begun;
+  return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", inBound: elapsed >= 290 && elapsed < 450 };
+};
+
 describe("the start window on the live clock", () => {
   test("ends at its bound when a discovery holds the thread for two thirds of it", async () => {
-    const services = Layer.mergeAll(
-      Layer.succeed(Transport)({ attempt: () => Effect.succeed("absent"), listen: () => Effect.die(new Error("The start opens no listener.")) }),
-      Layer.succeed(DesktopApp)({ start: Effect.void }),
-    );
     const blocking = Effect.sync(() => {
       Bun.sleepSync(200);
       return target;
     });
-    const begun = performance.now();
-    const exit = await Effect.runPromiseExit(Effect.scoped(reach(blocking, Duration.millis(300))).pipe(Effect.provide(services)));
-    const elapsed = performance.now() - begun;
-    expect({ failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", inBound: elapsed >= 290 && elapsed < 450 }).toEqual({
-      failed: "DesktopAppNotRunning",
-      inBound: true,
-    });
+    expect(await timed(reach(blocking, Duration.millis(300)))).toEqual({ failed: "DesktopAppNotRunning", inBound: true });
+  });
+
+  test("ends at its bound when the check of a selected client profile holds the thread for two thirds of it", async () => {
+    expect(await timed(start(Effect.succeed(target), "work", Duration.millis(300)), 200)).toEqual({ failed: "DesktopAppNotRunning", inBound: true });
   });
 });

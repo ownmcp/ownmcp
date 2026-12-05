@@ -1,8 +1,10 @@
+import { actions } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
+import { ClientProfileUnknown, DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
+import { callerOver } from "./rpc.ts";
 import { type Duplex, endMarker, paced, type Sleep, sleepOn } from "./session.ts";
 import { dial } from "./transport.ts";
 import { stdoutPipe } from "./windows/pipe.ts";
@@ -24,7 +26,7 @@ const connected = (target: Endpoint) =>
     Effect.map((duplex): Reached => ({ target, duplex })),
   );
 
-export const reach = <E>(resolved: Effect.Effect<Endpoint, E>, window: Duration.Duration = startWindow) =>
+export const reach = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow) =>
   Effect.gen(function* () {
     const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
     const target = yield* resolved;
@@ -32,6 +34,24 @@ export const reach = <E>(resolved: Effect.Effect<Endpoint, E>, window: Duration.
     if (left <= 0n) return yield* notRunning();
     return yield* Effect.timeoutOrElse(connected(target), { duration: Duration.nanos(left), orElse: notRunning });
   }).pipe(Effect.timeoutOrElse({ duration: window, orElse: notRunning }));
+
+const isListed = Schema.is(Schema.Struct({ profiles: Schema.Array(Schema.Struct({ id: Schema.String })) }));
+
+export const knownProfile = (profile: string) => (target: Endpoint) =>
+  Effect.scoped(
+    Effect.flatMap(Effect.acquireRelease(dial(target), (opened) => Effect.sync(opened.destroy)), (duplex) =>
+      Effect.orElseSucceed(
+        Effect.flatMap(callerOver(duplex, actions), (call) => call("client list", {})),
+        () => undefined,
+      ),
+    ),
+  ).pipe(
+    Effect.catchIf(isAbsent, () => Effect.succeed(undefined)),
+    Effect.flatMap((listed) => (isListed(listed) && !listed.profiles.some(({ id }) => id === profile) ? Effect.fail(new ClientProfileUnknown({ profile })) : Effect.void)),
+  );
+
+export const start = <E, R>(resolved: Effect.Effect<Endpoint, E, R>, profile?: string, window?: Duration.Duration) =>
+  reach(profile === undefined ? resolved : Effect.tap(resolved, knownProfile(profile)), window);
 
 type Write = (bytes: Uint8Array) => Promise<void>;
 
@@ -65,7 +85,7 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
 };
 
 export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string) {
-  const { target, duplex } = yield* Effect.acquireRelease(reach(endpoint), (reached) => Effect.sync(reached.duplex.destroy));
+  const { target, duplex } = yield* Effect.acquireRelease(start(endpoint, profile), (reached) => Effect.sync(reached.duplex.destroy));
   forwardInput(duplex, profile).catch(() => undefined);
   const sleep = sleepOn(yield* Effect.context<never>());
   const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));
