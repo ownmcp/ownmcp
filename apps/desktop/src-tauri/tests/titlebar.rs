@@ -433,6 +433,7 @@ impl Shell {
         );
         let before = self.clicks().len();
         click(window.point(target));
+        let _ = std::process::Command::new("open").args(["-a", "Finder"]).status();
         let deadline = Instant::now() + DELIVERY;
         loop {
             let inputs = self.clicks();
