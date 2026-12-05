@@ -11,7 +11,7 @@
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
     "@ownmcp/core": "workspace:*",
-    "effect": "4.1.5"
+    "effect": "4.2.0"
   },
   "devDependencies": {
     "@modelcontextprotocol/client": "2.4.0"
