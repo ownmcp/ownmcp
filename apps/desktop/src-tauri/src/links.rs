@@ -16,6 +16,7 @@ struct Queue {
 }
 
 impl Links {
+    #[cfg(test)]
     pub fn starting_with(urls: impl IntoIterator<Item = String>) -> Links {
         let links = Links::default();
         links.receive(urls);
@@ -36,6 +37,7 @@ impl Links {
         if fresh.is_empty() {
             return false;
         }
+        fresh.iter().for_each(|(_, url)| eprintln!("admitted {url}"));
         queue.kept.extend(fresh);
         if let Some(listener) = &queue.listener {
             let _ = listener.send(queue.kept.clone());

@@ -43,5 +43,9 @@ name = "runtime"
 required-features = ["custom-protocol"]
 
 [[test]]
+name = "owner"
+required-features = ["custom-protocol"]
+
+[[test]]
 name = "grants"
 required-features = ["custom-protocol", "webview-probe"]

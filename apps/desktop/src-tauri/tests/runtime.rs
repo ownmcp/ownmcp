@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::io::{BufRead, BufReader};
 use std::path::PathBuf;
 use std::process::{Child, Command, ExitStatus, Stdio};
@@ -11,6 +12,7 @@ const WAIT: Duration = Duration::from_secs(90);
 struct Shell {
     child: Child,
     lines: Receiver<String>,
+    seen: RefCell<Vec<String>>,
 }
 
 impl Drop for Shell {
@@ -29,8 +31,12 @@ impl Shell {
         let deadline = Instant::now() + wait;
         loop {
             match self.lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
-                Ok(line) if line == "started" || line.starts_with("link ") || line.starts_with("shown ") => return line,
-                Ok(_) => {}
+                Ok(line) => {
+                    self.seen.borrow_mut().push(line.clone());
+                    if line == "started" || line.starts_with("link ") || line.starts_with("shown ") {
+                        return line;
+                    }
+                }
                 Err(RecvTimeoutError::Timeout) => panic!("the shell wrote no line within {wait:?}"),
                 Err(RecvTimeoutError::Disconnected) => panic!("the shell ended before its next line"),
             }
@@ -88,7 +94,11 @@ fn start(args: &[&str]) -> Shell {
             }
         }
     });
-    Shell { child, lines }
+    Shell {
+        child,
+        lines,
+        seen: RefCell::new(Vec::new()),
+    }
 }
 
 fn second(args: &[&str]) -> ExitStatus {
@@ -132,5 +142,19 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
     assert_eq!(
         links(&first.until_shown(Some("notion"))),
         ["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]
+    );
+    let seen = first.seen.borrow();
+    let unadmitted: Vec<&String> = seen
+        .iter()
+        .enumerate()
+        .filter(|(index, line)| {
+            line.strip_prefix("link ")
+                .is_some_and(|url| !seen[..*index].contains(&format!("admitted {url}")))
+        })
+        .map(|(_, line)| line)
+        .collect();
+    assert!(
+        unadmitted.is_empty(),
+        "links reached the view before the queue admitted them: {unadmitted:?} in {seen:?}"
     );
 }
