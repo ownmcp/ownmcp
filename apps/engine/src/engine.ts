@@ -5,7 +5,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
-import { callEngine, knownProfile } from "./cli.ts";
+import { callEngine } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { profilesFile } from "./endpoint.ts";
 import { doctor } from "./doctor.ts";
@@ -63,7 +63,7 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
         ),
       ),
       Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
-        Effect.scoped(Option.match(profile, { onNone: () => stdio(grace), onSome: (selected) => Effect.andThen(knownProfile(selected), stdio(grace, selected)) })),
+        Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
       ),
       Command.make("doctor", {}, () => doctor),
       Command.make("cli").pipe(Command.withSubcommands(commands)),
