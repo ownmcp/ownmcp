@@ -306,14 +306,14 @@ const readEvent = () => {
   if (!file) throw new ChangelogError("GITHUB_EVENT_PATH names no pull request event.");
   const event: unknown = JSON.parse(readFileSync(file, "utf8"));
   const pull = typeof event === "object" && event !== null && "pull_request" in event ? event.pull_request : undefined;
-  if (typeof pull !== "object" || pull === null || !("number" in pull) || !("title" in pull) || !("base" in pull)) throw new ChangelogError("The event holds no pull request.");
-  const base = typeof pull.base === "object" && pull.base !== null && "sha" in pull.base ? pull.base.sha : undefined;
-  if (typeof pull.number !== "number" || typeof pull.title !== "string" || typeof base !== "string") throw new ChangelogError("The event holds no pull request number, title and base.");
-  return { number: pull.number, title: pull.title, base };
+  if (typeof pull !== "object" || pull === null || !("number" in pull) || !("title" in pull)) throw new ChangelogError("The event holds no pull request.");
+  if (typeof pull.number !== "number" || typeof pull.title !== "string") throw new ChangelogError("The event holds no pull request number and title.");
+  return { number: pull.number, title: pull.title };
 };
 
 const checkCommand = (root: string) => {
-  const { number, title, base } = readEvent();
+  const { number, title } = readEvent();
+  const base = "HEAD^1";
   const files = changedFiles(root, base, "HEAD");
   const bumped = bumps(root, base);
   const changelogs = packageNames.map((name) => packages[name].changelog).filter((file) => existsSync(path.join(root, file)));

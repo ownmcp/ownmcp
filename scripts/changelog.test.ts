@@ -246,12 +246,11 @@ const runCheck = async (name: string, title: string, change: (directory: string)
   setup?.(directory);
   git(directory, "add", ".");
   git(directory, "commit", "-q", "-m", "base");
-  const base = git(directory, "rev-parse", "HEAD");
   change(directory);
   git(directory, "add", ".");
   if (executable) git(directory, "update-index", "--chmod=+x", executable);
   git(directory, "commit", "-q", "-m", "change");
-  write(directory, "event.json", JSON.stringify({ pull_request: { number: 80, title, base: { sha: base } } }));
+  write(directory, "event.json", JSON.stringify({ pull_request: { number: 80, title, base: { sha: "0".repeat(40) } } }));
   const child = Bun.spawnSync([process.execPath, script, "check"], { cwd: directory, env: { ...process.env, GITHUB_EVENT_PATH: path.join(directory, "event.json") } });
   return { exitCode: child.exitCode, output: `${child.stdout.toString()}${child.stderr.toString()}` };
 };
