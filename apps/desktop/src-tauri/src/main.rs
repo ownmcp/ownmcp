@@ -21,7 +21,7 @@ use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -205,7 +205,27 @@ fn private(directory: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[derive(Default)]
-struct Owner(OnceLock<std::fs::File>);
+struct Owner(Mutex<Option<std::fs::File>>);
+
+fn own(app: &AppHandle) -> std::io::Result<()> {
+    let owner = app.state::<Owner>();
+    let mut held = owner.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if held.is_some() {
+        return Ok(());
+    }
+    match claim(&app.path().app_data_dir().map_err(std::io::Error::other)?) {
+        Ok(lock) => {
+            app.state::<Links>().receive(std::env::args().skip(1));
+            *held = Some(lock);
+            Ok(())
+        }
+        Err(Claim::Held) => {
+            eprintln!("OwnerHeld: OwnMCP already runs for this user.");
+            std::process::exit(3)
+        }
+        Err(Claim::Failed(error)) => Err(error),
+    }
+}
 
 #[derive(Debug)]
 enum Claim {
@@ -325,25 +345,13 @@ fn main() {
     let builder = builder.plugin(probe::plugin());
     let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
-            app.state::<Owner>().0.wait();
+            if let Err(error) = own(app) {
+                eprintln!("the desktop app cannot start: {error}");
+                std::process::exit(1)
+            }
             receive(app, args.into_iter().skip(1));
         }))
-        .plugin(
-            tauri::plugin::Builder::<Wry, ()>::new("owner")
-                .setup(|app, _| match claim(&app.path().app_data_dir()?) {
-                    Ok(lock) => {
-                        app.state::<Links>().receive(std::env::args().skip(1));
-                        let _ = app.state::<Owner>().0.set(lock);
-                        Ok(())
-                    }
-                    Err(Claim::Held) => {
-                        eprintln!("OwnerHeld: OwnMCP already runs for this user.");
-                        std::process::exit(3)
-                    }
-                    Err(Claim::Failed(error)) => Err(error.into()),
-                })
-                .build(),
-        )
+        .plugin(tauri::plugin::Builder::<Wry, ()>::new("owner").setup(|app, _| Ok(own(app)?)).build())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(
