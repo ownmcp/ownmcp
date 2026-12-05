@@ -85,8 +85,13 @@
     const box = element?.getBoundingClientRect();
     return box === undefined ? null : { x: box.x, y: box.y, width: box.width, height: box.height };
   };
-  const pointers = [];
-  window.addEventListener("mousedown", (event) => pointers.push({ x: event.clientX, y: event.clientY, slot: event.target.closest?.("[data-slot]")?.dataset.slot ?? null }), true);
+  const clicks = [];
+  const named = (target) => (target instanceof Element && target.matches("[data-location]") ? "content" : target instanceof Element ? (target.closest("[data-slot]")?.dataset.slot ?? target.localName) : null);
+  window.addEventListener(
+    "click",
+    (event) => clicks.push({ target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() }),
+    true,
+  );
   window.__OWNMCP_PROBE__ = {
     header: () => {
       const header = document.querySelector('[data-slot="sidebar-panel"] header');
@@ -96,12 +101,13 @@
         settled: document.getAnimations().length === 0,
         viewport: { width: innerWidth, height: innerHeight },
         header: rect(header),
+        content: rect(document.querySelector("[data-location]")),
         sidebar: rect(document.querySelector('[data-slot="sidebar-inner"]')),
         expanded: document.querySelector('[data-sidebar="trigger"]')?.getAttribute("aria-expanded") ?? null,
         controls: rendered.map((element) => ({ opener: element.dataset.sidebar === "trigger", ...rect(element) })),
       };
     },
-    pointer: () => pointers,
+    clicks: () => clicks,
   };
 
   window.addEventListener("load", () =>

@@ -1,7 +1,7 @@
 #![cfg(target_os = "macos")]
 
 use objc2_core_foundation::CGPoint;
-use objc2_core_graphics::{CGEvent, CGEventTapLocation, CGEventType, CGMouseButton, CGPreflightPostEventAccess};
+use objc2_core_graphics::{CGEvent, CGEventField, CGEventTapLocation, CGEventType, CGMouseButton, CGPreflightPostEventAccess};
 use serde::Deserialize;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
@@ -14,10 +14,15 @@ const COLD_START: Duration = Duration::from_secs(600);
 const WITHIN: Duration = Duration::from_secs(10);
 const DELIVERY: Duration = Duration::from_secs(3);
 const DESIGN: [Rect; 3] = [Rect::button(17.0), Rect::button(40.0), Rect::button(63.0)];
+const WIDE: (f64, f64) = (1120.0, 720.0);
+const NARROW: f64 = 720.0;
+const DOCKED: f64 = 768.0;
+const MARGIN: f64 = 24.0;
+const DRAG: (f64, f64) = (40.0, 30.0);
 
 static ONE_SHELL: Mutex<()> = Mutex::new(());
 
-#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]
 struct Rect {
     x: f64,
     y: f64,
@@ -55,6 +60,14 @@ impl Rect {
     fn centre(self) -> (f64, f64) {
         (self.x + self.width / 2.0, self.y + self.height / 2.0)
     }
+
+    fn holds(self, (x, y): (f64, f64)) -> bool {
+        self.x <= x && x < self.x + self.width && self.y <= y && y < self.y + self.height
+    }
+
+    fn encloses(self, other: Rect) -> bool {
+        self.x <= other.x && self.y <= other.y && other.x + other.width <= self.x + self.width && other.y + other.height <= self.y + self.height
+    }
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -63,11 +76,13 @@ struct Window {
     miniaturized: bool,
     zoomed: bool,
     fullscreen: bool,
+    key: bool,
     x: f64,
     y: f64,
     width: f64,
     height: f64,
     buttons: Vec<Rect>,
+    screens: Vec<Rect>,
 }
 
 impl Window {
@@ -82,6 +97,10 @@ impl Window {
 
     fn at_rest(&self, frame: Rect) -> bool {
         self.visible && !self.miniaturized && !self.zoomed && !self.fullscreen && self.frame() == frame
+    }
+
+    fn poised(&self, frame: Rect) -> bool {
+        self.at_rest(frame) && self.key && self.buttons == DESIGN
     }
 
     fn point(&self, (x, y): (f64, f64)) -> CGPoint {
@@ -109,19 +128,103 @@ impl Control {
     }
 }
 
+#[derive(Clone, Copy, Debug, Deserialize)]
+struct Viewport {
+    width: f64,
+    height: f64,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 struct Header {
     settled: bool,
+    viewport: Viewport,
     header: Option<Rect>,
+    content: Option<Rect>,
     sidebar: Option<Rect>,
     expanded: Option<String>,
     controls: Vec<Control>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
-struct Pointer {
+impl Header {
+    fn fills(&self, window: &Window) -> bool {
+        self.settled && self.viewport.width == window.width && self.viewport.height == window.height
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+struct Click {
+    target: Option<String>,
     x: f64,
     y: f64,
+    button: i64,
+    detail: i64,
+    trusted: bool,
+    focused: bool,
+}
+
+impl Click {
+    fn single_left_on(&self, target: &str, (x, y): (f64, f64)) -> bool {
+        self.target.as_deref() == Some(target) && self.button == 0 && self.detail == 1 && self.trusted && (self.x - x).abs() <= 1.0 && (self.y - y).abs() <= 1.0
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Fit {
+    screen: Rect,
+    at: (f64, f64),
+    height: f64,
+    width: f64,
+}
+
+impl Fit {
+    fn on(screens: &[Rect]) -> Fit {
+        let asked = requested();
+        let screen = asked
+            .and_then(|at| screens.iter().copied().find(|screen| screen.holds(at)))
+            .or_else(|| screens.first().copied())
+            .unwrap_or_else(|| panic!("no screen holds the test window: asked {asked:?}, screens {screens:?}"));
+        let at = asked.unwrap_or((screen.x + MARGIN, screen.y + MARGIN));
+        let room = (
+            screen.x + screen.width - at.0 - DRAG.0 - MARGIN,
+            screen.y + screen.height - at.1 - DRAG.1 - MARGIN,
+        );
+        let fit = Fit {
+            screen,
+            at,
+            width: WIDE.0.min(room.0).floor(),
+            height: WIDE.1.min(room.1).floor(),
+        };
+        assert!(
+            fit.width >= DOCKED && fit.height >= 480.0,
+            "the screen {screen:?} leaves {room:?} at {at:?}, too little for a docked sidebar and both drags"
+        );
+        fit
+    }
+
+    fn frame(self, width: f64) -> Rect {
+        Rect {
+            x: self.at.0,
+            y: self.at.1,
+            width,
+            height: self.height,
+        }
+    }
+
+    fn wide(self) -> Rect {
+        self.frame(self.width)
+    }
+
+    fn narrow(self) -> Rect {
+        self.frame(NARROW)
+    }
+
+    fn holds(self, frame: Rect) -> bool {
+        self.screen.encloses(Rect {
+            width: frame.width + DRAG.0,
+            height: frame.height + DRAG.1,
+            ..frame
+        })
+    }
 }
 
 struct Shell {
@@ -129,6 +232,7 @@ struct Shell {
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
     home: PathBuf,
+    fit: Fit,
 }
 
 impl Drop for Shell {
@@ -139,14 +243,11 @@ impl Drop for Shell {
     }
 }
 
-fn place() -> (i32, i32) {
-    std::env::var("OWNMCP_TEST_WINDOW_AT")
-        .ok()
-        .and_then(|at| {
-            let (x, y) = at.split_once(',')?;
-            Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
-        })
-        .unwrap_or((80, 80))
+fn requested() -> Option<(f64, f64)> {
+    std::env::var("OWNMCP_TEST_WINDOW_AT").ok().and_then(|at| {
+        let (x, y) = at.split_once(',')?;
+        Some((x.trim().parse().ok()?, y.trim().parse().ok()?))
+    })
 }
 
 impl Shell {
@@ -172,17 +273,38 @@ impl Shell {
                 written.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(line);
             }
         });
-        let mut shell = Shell { child, input, lines, home };
+        let mut shell = Shell {
+            child,
+            input,
+            lines,
+            home,
+            fit: Fit::default(),
+        };
         shell.wait_for(COLD_START, "a rendered first view", |seen| seen.iter().any(|line| line.starts_with("shown ")));
-        let (x, y) = place();
-        shell.send(&format!("move {x} {y}"));
-        shell.send("size wide");
+        shell.fit = Fit::on(&shell.state().screens);
+        let frame = shell.fit.wide();
+        shell.place(frame);
         shell.send("show");
-        let shown = shell.until("a visible window at 1120x720", |window| {
-            window.visible && window.width == 1120.0 && window.height == 720.0
-        });
+        let shown = shell.until(&format!("a visible window placed at {frame:?}"), |window| window.at_rest(frame));
+        assert!(
+            shell.fit.holds(shown.frame()),
+            "the window {shown:?} and its drag room leave the screen {:?}",
+            shell.fit.screen
+        );
         assert_eq!(shown.buttons.len(), 3, "the window has no three buttons: {shown:?}");
         shell
+    }
+
+    fn place(&mut self, frame: Rect) {
+        self.send(&format!("move {} {}", frame.x, frame.y));
+        self.send(&format!("size {} {}", frame.width, frame.height));
+    }
+
+    fn narrow(&mut self) -> Rect {
+        let frame = self.fit.narrow();
+        self.place(frame);
+        self.until(&format!("a narrow window at {frame:?}"), |window| window.at_rest(frame));
+        frame
     }
 
     fn seen(&self) -> Vec<String> {
@@ -250,6 +372,59 @@ impl Shell {
         matches!(self.child.try_wait(), Ok(None))
     }
 
+    fn clicks(&mut self) -> Vec<Click> {
+        self.answer("clicks", "clicks")
+    }
+
+    fn poised(&mut self, frame: Rect, what: &str, wanted: impl Fn(&Header) -> bool) -> (Window, Header) {
+        let deadline = Instant::now() + WITHIN;
+        loop {
+            let window = self.state();
+            if window.poised(frame) {
+                let header = self.header();
+                let fresh = self.state();
+                if header.fills(&fresh) && wanted(&header) && fresh.poised(frame) {
+                    return (fresh, header);
+                }
+                assert!(Instant::now() < deadline, "no {what} within {WITHIN:?}, last {fresh:?} {header:?}");
+            } else {
+                assert!(Instant::now() < deadline, "no {what} within {WITHIN:?}, last {window:?}");
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn gate(&mut self, frame: Rect) -> Result<(), String> {
+        let (window, header) = self.poised(frame, "a key window at rest with its design buttons and a settled page", |header| {
+            header.content.is_some()
+        });
+        let content = header.content.unwrap_or_else(|| panic!("no content: {header:?}"));
+        let target = (content.x + content.width / 2.0, content.y + 12.0);
+        let before = self.clicks().len();
+        click(window.point(target));
+        let deadline = Instant::now() + DELIVERY;
+        loop {
+            let clicks = self.clicks();
+            let fresh = &clicks[before.min(clicks.len())..];
+            if fresh.len() == 1 && fresh[0].single_left_on("content", target) && fresh[0].focused {
+                return Ok(());
+            }
+            if Instant::now() > deadline {
+                let after = self.state();
+                return Err(format!(
+                    "a posted single left click at window point {target:?} on the content of the key window {window:?} reached the page as {fresh:?} within {DELIVERY:?}, window after {after:?}"
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn regate(&mut self, frame: Rect) {
+        if let Err(evidence) = self.gate(frame) {
+            panic!("the window lost the delivery it had: {evidence}");
+        }
+    }
+
     fn reset(&mut self, frame: Rect) -> Window {
         self.send("restore");
         self.until("a restored window", |window| !window.miniaturized && !window.fullscreen && !window.zoomed);
@@ -271,6 +446,10 @@ fn expect_design(shell: &mut Shell, state: &str) -> Window {
     shell.until(&format!("buttons at their design place {state}"), |window| window.buttons == DESIGN)
 }
 
+fn hides(seen: &[String]) -> usize {
+    seen.iter().filter(|line| line.as_str() == "window hidden").count()
+}
+
 fn expanded(header: &Header) -> Option<&str> {
     header.expanded.as_deref()
 }
@@ -284,8 +463,7 @@ fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     shell.send("click sidebar");
     shell.until_header("the closed sidebar", |header| expanded(header) == Some("false"));
     expect_design(&mut shell, "with the sidebar closed");
-    shell.send("size narrow");
-    shell.until("a 720 px window", |window| window.width == 720.0);
+    shell.narrow();
     shell.send("click sidebar");
     let floating = shell.until_header("the floating sidebar", |header| expanded(header) == Some("true"));
     assert_eq!(
@@ -303,14 +481,11 @@ fn each_window_button_answers_a_programmatic_press() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
     let frame = shell.state().frame();
+    let hidden = hides(&shell.seen());
     shell.send("press close");
     shell.until("a hidden window after close", |window| !window.visible);
     assert!(shell.alive(), "the close ended the process");
-    assert!(
-        shell.seen().iter().any(|line| line == "window hidden"),
-        "the close did not run the close-to-hide path: {:#?}",
-        shell.seen()
-    );
+    shell.wait_for(WITHIN, "a new window hidden marker after the close", |seen| hides(seen) > hidden);
     shell.send("show");
     shell.until("the window shown again", |window| window.at_rest(frame));
     shell.send("press minimize");
@@ -323,8 +498,7 @@ fn each_window_button_answers_a_programmatic_press() {
 fn at_720_px_closed_every_header_control_clears_the_three_buttons() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
-    shell.send("size narrow");
-    shell.until("a 720x720 window", |window| window.width == 720.0 && window.height == 720.0);
+    shell.narrow();
     let header = shell.until_header("the closed sidebar at 720 px", |header| expanded(header) == Some("false"));
     let window = expect_design(&mut shell, "at 720 px with the sidebar closed");
     let union = Rect::union(&window.buttons);
@@ -341,6 +515,7 @@ fn at_720_px_closed_every_header_control_clears_the_three_buttons() {
 
 fn post(kind: CGEventType, at: CGPoint) {
     let event = CGEvent::new_mouse_event(None, kind, at, CGMouseButton::Left).unwrap_or_else(|| panic!("no mouse event at {at:?}"));
+    CGEvent::set_integer_value_field(Some(&event), CGEventField::MouseEventClickState, 1);
     CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
     std::thread::sleep(Duration::from_millis(30));
 }
@@ -361,32 +536,16 @@ fn drag(from: CGPoint, by: (f64, f64)) {
     post(CGEventType::LeftMouseUp, CGPoint::new(from.x + by.0, from.y + by.1));
 }
 
-fn delivered(shell: &mut Shell, target: (f64, f64)) -> bool {
-    let deadline = Instant::now() + DELIVERY;
-    loop {
-        let pointers: Vec<Pointer> = shell.answer("pointer", "pointer");
-        if pointers
-            .iter()
-            .any(|pointer| (pointer.x - target.0).abs() <= 1.0 && (pointer.y - target.1).abs() <= 1.0)
-        {
-            return true;
-        }
-        if Instant::now() > deadline {
-            eprintln!("OPEN-RUNNER: a posted click at window point {target:?} reached no page handler within {DELIVERY:?}; the page saw {pointers:?}");
-            return false;
-        }
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
-
-fn moved(shell: &mut Shell, from: (f64, f64), what: &str) {
+fn moved(shell: &mut Shell, frame: Rect, from: (f64, f64), what: &str) {
     let before = shell.state();
-    drag(before.point(from), (40.0, 30.0));
+    drag(before.point(from), DRAG);
     let after = shell.until(what, |window| window.x != before.x || window.y != before.y);
     assert!(
-        (after.x - before.x - 40.0).abs() <= 2.0 && (after.y - before.y - 30.0).abs() <= 2.0,
+        (after.x - before.x - DRAG.0).abs() <= 2.0 && (after.y - before.y - DRAG.1).abs() <= 2.0,
         "{what} moved the window from {before:?} to {after:?}"
     );
+    shell.place(frame);
+    shell.until(&format!("the window back at {frame:?}"), |window| window.at_rest(frame));
 }
 
 #[test]
@@ -397,47 +556,49 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
         return;
     }
     let mut shell = Shell::start();
+    let frame = shell.fit.wide();
     shell.send("focus");
-    let window = shell.until("a visible window", |window| window.visible);
-    let target = (window.width / 2.0, window.height / 2.0);
-    click(window.point(target));
-    if !delivered(&mut shell, target) {
+    if let Err(evidence) = shell.gate(frame) {
+        eprintln!("OPEN-RUNNER: {evidence}");
         return;
     }
-    let frame = window.frame();
 
+    let (window, _) = shell.poised(frame, "the window before a click on close", |_| true);
     click(window.point(window.buttons[0].centre()));
     shell.until("a hidden window after a click on close", |window| !window.visible);
     assert!(shell.alive(), "the click on close ended the process");
     shell.send("show");
     shell.send("focus");
-    shell.until("the window shown again", |window| window.at_rest(frame));
+    shell.regate(frame);
 
-    let window = shell.state();
+    let (window, _) = shell.poised(frame, "the window before a click on minimize", |_| true);
     click(window.point(window.buttons[1].centre()));
     shell.until("a minimized window after a click on minimize", |window| window.miniaturized);
     shell.reset(frame);
     shell.send("focus");
+    shell.regate(frame);
 
-    let window = shell.state();
+    let (window, _) = shell.poised(frame, "the window before a click on zoom", |_| true);
     shell.zoom_and_restore(|_| click(window.point(window.buttons[2].centre())));
     shell.send("focus");
+    shell.regate(frame);
 
-    let header = shell.until_header("the docked open sidebar", |header| expanded(header) == Some("true"));
+    let (_, header) = shell.poised(frame, "the docked open sidebar before a drag", |header| expanded(header) == Some("true"));
     let sidebar = header.sidebar.unwrap_or_else(|| panic!("no sidebar: {header:?}"));
-    moved(&mut shell, (sidebar.x + sidebar.width / 2.0, 20.0), "a drag on the sidebar's top bar");
+    moved(&mut shell, frame, (sidebar.x + sidebar.width / 2.0, 20.0), "a drag on the sidebar's top bar");
+    let (_, header) = shell.poised(frame, "the docked open sidebar before a drag on the header", |header| {
+        expanded(header) == Some("true")
+    });
     let bar = header.header.unwrap_or_else(|| panic!("no header: {header:?}"));
-    moved(&mut shell, (bar.x + bar.width - 12.0, bar.y + 24.0), "a drag on the header's empty area");
+    moved(&mut shell, frame, (bar.x + bar.width - 12.0, bar.y + 24.0), "a drag on the header's empty area");
 
-    shell.send("size narrow");
-    shell.until("a 720 px window", |window| window.width == 720.0);
-    let closed = shell.until_header("the closed sidebar at 720 px", |header| expanded(header) == Some("false"));
+    let narrow = shell.narrow();
+    let (before, closed) = shell.poised(narrow, "the closed sidebar at 720 px", |header| expanded(header) == Some("false"));
     let opener = closed
         .controls
         .iter()
         .find(|control| control.opener)
         .unwrap_or_else(|| panic!("no opener: {closed:?}"));
-    let before = shell.state();
     click(before.point(opener.rect().centre()));
     shell.until_header("the sidebar opened by a click on the opener", |header| expanded(header) == Some("true"));
     let after = shell.state();

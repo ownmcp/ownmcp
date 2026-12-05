@@ -52,12 +52,11 @@ enum Step {
     Focus,
     Minimize,
     Restore,
-    Wide,
-    Narrow,
+    Size(u32, u32),
     Move(i32, i32),
     Click(Target),
     Header,
-    Pointer,
+    Clicks,
     State,
     Press(Button),
 }
@@ -91,17 +90,19 @@ fn step(line: &[u8]) -> Option<Step> {
         b"focus" => Some(Step::Focus),
         b"minimize" => Some(Step::Minimize),
         b"restore" => Some(Step::Restore),
-        b"size wide" => Some(Step::Wide),
-        b"size narrow" => Some(Step::Narrow),
         b"click restart-engine" => Some(Step::Click(Target::Restart)),
         b"click sidebar" => Some(Step::Click(Target::Sidebar)),
         b"header" => Some(Step::Header),
-        b"pointer" => Some(Step::Pointer),
+        b"clicks" => Some(Step::Clicks),
         b"state" => Some(Step::State),
         b"press close" => Some(Step::Press(Button::Close)),
         b"press minimize" => Some(Step::Press(Button::Minimize)),
         b"press zoom" => Some(Step::Press(Button::Zoom)),
         _ => {
+            if let Some(size) = line.strip_prefix(b"size ") {
+                let (width, height) = std::str::from_utf8(size).ok()?.split_once(' ')?;
+                return Some(Step::Size(width.parse().ok()?, height.parse().ok()?));
+            }
             let (x, y) = std::str::from_utf8(line.strip_prefix(b"move ")?).ok()?.split_once(' ')?;
             Some(Step::Move(x.parse().ok()?, y.parse().ok()?))
         }
@@ -135,8 +136,7 @@ fn run(app: &AppHandle, step: Step) {
         Step::Focus => crate::present(app, true),
         Step::Minimize => on_window(app, |window| drop(window.minimize())),
         Step::Restore => on_window(app, restore),
-        Step::Wide => on_window(app, |window| drop(window.set_size(LogicalSize::new(1120.0, 720.0)))),
-        Step::Narrow => on_window(app, |window| drop(window.set_size(LogicalSize::new(720.0, 720.0)))),
+        Step::Size(width, height) => on_window(app, move |window| drop(window.set_size(LogicalSize::new(width, height)))),
         Step::Move(x, y) => on_window(app, move |window| drop(window.set_position(LogicalPosition::new(x, y)))),
         Step::Click(target) => {
             if let Some(window) = app.get_webview_window(crate::WINDOW)
@@ -146,7 +146,7 @@ fn run(app: &AppHandle, step: Step) {
             }
         }
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
-        Step::Pointer => evaluate(app, "pointer", "JSON.stringify(window.__OWNMCP_PROBE__.pointer())"),
+        Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
         Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),
         Step::Press(button) => on_window(app, move |window| press(window, button)),
     }
@@ -175,7 +175,20 @@ fn state(window: &WebviewWindow) -> serde_json::Value {
         return serde_json::Value::Null;
     };
     let frame = ns.frame();
-    let primary = NSScreen::screens(main).firstObject().map_or(0.0, |screen| screen.frame().size.height);
+    let screens = NSScreen::screens(main);
+    let primary = screens.firstObject().map_or(0.0, |screen| screen.frame().size.height);
+    let visible: Vec<serde_json::Value> = screens
+        .iter()
+        .map(|screen| {
+            let area = screen.visibleFrame();
+            serde_json::json!({
+                "x": area.origin.x,
+                "y": primary - area.origin.y - area.size.height,
+                "width": area.size.width,
+                "height": area.size.height,
+            })
+        })
+        .collect();
     let buttons: Vec<serde_json::Value> = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
         .into_iter()
         .map(|kind| {
@@ -196,11 +209,13 @@ fn state(window: &WebviewWindow) -> serde_json::Value {
         "miniaturized": ns.isMiniaturized(),
         "zoomed": ns.isZoomed(),
         "fullscreen": ns.styleMask().contains(NSWindowStyleMask::FullScreen),
+        "key": ns.isKeyWindow(),
         "x": frame.origin.x,
         "y": primary - frame.origin.y - frame.size.height,
         "width": frame.size.width,
         "height": frame.size.height,
         "buttons": buttons,
+        "screens": visible,
     })
 }
 
