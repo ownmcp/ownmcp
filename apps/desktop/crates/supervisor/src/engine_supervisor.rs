@@ -688,6 +688,7 @@ mod tests {
     fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
         use super::{End, Engine, Phase, Status, Timing, Worker};
         use ownmcp_control::Autostart;
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
         use std::sync::{Arc, Mutex};
         use std::time::{Duration, Instant};
 
@@ -723,24 +724,30 @@ mod tests {
             Arc::new(Off),
             Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.phase)),
         );
+        worker.generation = 6;
         let mut running = worker.spawn().expect("the engine starts");
         let earlier = running.generation - 1;
-        let tx = worker.tx.clone();
+        assert_eq!(earlier, 6);
+        for line in ["ready /earlier", "pong"] {
+            worker.tx.send(Msg::Line(earlier, line.into())).expect("the queue takes the line");
+        }
+        let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let (stop, count) = (done.clone(), sent.clone());
         let feeding = std::thread::spawn(move || {
-            for _ in 0..60 {
-                if tx.send(Msg::Line(earlier, "ready /earlier".into())).is_err() || tx.send(Msg::Line(earlier, "pong".into())).is_err() {
-                    return;
-                }
+            while !stop.load(Ordering::SeqCst) && tx.send(Msg::Line(earlier, "pong".into())).is_ok() {
+                count.fetch_add(1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(50));
             }
         });
         let started = Instant::now();
         let end = worker.supervise(&mut running);
         let ended = started.elapsed();
+        let pongs = sent.load(Ordering::SeqCst);
+        done.store(true, Ordering::SeqCst);
+        feeding.join().expect("the feeder ends");
         worker.stop(running, &end);
-        drop(worker);
-        let _ = feeding.join();
         let phases = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(pongs >= 5, "only {pongs} earlier pongs were sent before the end");
         assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
         assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
     }

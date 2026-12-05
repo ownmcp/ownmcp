@@ -210,18 +210,18 @@ fn a_value_in_the_data_root_keeps_its_bytes_across_a_restart_a_kill_and_a_burst(
     kill(engine);
     engine = running_as(&desktop, 3);
     kept.push(("kill", std::fs::read(&canary).ok()));
-    for spawns in 4.. {
+    for spawns in 4..=6 {
         kill(engine);
-        let Some(status) = desktop.supervisor.wait_until(Duration::from_secs(30), |status| {
-            status.phase == Phase::Stopped || (status.phase == Phase::Running && status.spawns == spawns)
-        }) else {
-            panic!("no engine and no stop after a kill: {:?}", desktop.supervisor.status());
-        };
-        if status.phase == Phase::Stopped {
-            break;
-        }
-        engine = status.engine.expect("a running engine");
+        engine = running_as(&desktop, spawns);
     }
+    kill(engine);
+    let parked = desktop
+        .supervisor
+        .wait_until(Duration::from_secs(30), |status| {
+            status.phase == Phase::Stopped && status.crashes == 5 && status.retiring.is_none()
+        })
+        .unwrap_or_else(|| panic!("the burst did not park the engine: {:?}", desktop.supervisor.status()));
+    assert_eq!((parked.spawns, parked.crashes, parked.engine), (6, 5, None));
     kept.push(("burst", std::fs::read(&canary).ok()));
     assert_eq!(
         kept,
