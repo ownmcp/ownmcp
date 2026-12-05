@@ -8,6 +8,7 @@ import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
+import { ShellControl, SupervisorChannel, supervisorChannelOver } from "./supervised.ts";
 import { engineTool, makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
@@ -71,6 +72,22 @@ const running = async () => {
   const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
+};
+
+const supervised = async () => {
+  const target = await testEndpoint();
+  const called = Promise.withResolvers<void>();
+  const stdin = new TransformStream<Uint8Array, Uint8Array>();
+  const toolbox = makeToolbox({ tools: [slowTool(called.resolve)], resources: [] });
+  const engine = Effect.scoped(
+    Effect.gen(function* () {
+      const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
+      yield* daemon(toolbox, target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
+    }),
+  );
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions))));
+  cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  return { target, fiber, called: called.promise, endInput: () => stdin.writable.close() };
 };
 
 const read = async (duplex: Duplex) => {
@@ -192,6 +209,26 @@ describe("a connection to the daemon", () => {
     process.emit("SIGTERM");
     expect(await messages).toContainEqual(expect.objectContaining({ id: 2, result: expect.objectContaining({ structuredContent: { done: true } }) }));
     expect(await within(Effect.runPromise(Fiber.await(fiber)))).toMatchObject({ _tag: "Success" });
+  });
+
+  test("returns the result of a call in flight when the supervisor input ends, before the daemon stops", async () => {
+    const { target, fiber, called, endInput } = await supervised();
+    const duplex = await connected(target);
+    for (const chunk of [...opening, slowRequest]) await duplex.write(chunk);
+    const seen: string[] = [];
+    const messages = within(received(duplex)).then((answer) => {
+      seen.push("reply");
+      return answer;
+    });
+    const stopped = within(Effect.runPromise(Fiber.await(fiber))).then((exit) => {
+      seen.push("stop");
+      return exit;
+    });
+    await within(called);
+    await endInput();
+    expect(await messages).toContainEqual(expect.objectContaining({ id: 2, result: expect.objectContaining({ structuredContent: { done: true } }) }));
+    expect(await stopped).toMatchObject({ _tag: "Success" });
+    expect(seen).toEqual(["reply", "stop"]);
   });
 
   test(`gives every byte of a 2 MiB last response to a client that waits ${grace / 3} ms before it reads`, async () => {
