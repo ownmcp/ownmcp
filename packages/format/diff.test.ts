@@ -313,6 +313,32 @@ describe("diffRecipes", () => {
     });
   });
 
+  test("bounds the expanded gap paths of a shared definition chain and keeps the major", () => {
+    const chain = (values: ReadonlyArray<string>) => (document: Node) => {
+      const definitions = Object.fromEntries(Array.from({ length: 14 }, (_, level) => [`D${level}`, { type: "object", properties: { a: { $ref: `#/$defs/D${level + 1}` }, b: { $ref: `#/$defs/D${level + 1}` } } }]));
+      at(document, "operations", "session").input = { type: "object", properties: { tree: { $ref: "#/$defs/D0" } }, $defs: { ...definitions, D14: { type: "string", enum: values } } };
+    };
+    const diff = compare(chain(["x", "y"]), chain(["x"]));
+    expect({
+      level: diff.level,
+      bounded: diff.changes.length <= 300,
+      witnessed: diff.changes.some(({ level, witness }) => level === "major" && witness !== undefined),
+      omitted: diff.notes.some(({ reason }) => reason.startsWith("the comparison omits")),
+    }).toEqual({ level: "major", bounded: true, witnessed: true, omitted: true });
+  });
+
+  test("requires an inconclusive major when the candidate cannot replay a released case", () => {
+    const paged = compare(unchanged, (document) => void (at(document, "operations", "listConversations").paging = { kind: "pageNumber", page: "cursor", first: 1 }));
+    expect({ level: paged.level, callers: paged.changes.filter(({ direction }) => direction === "caller").map(({ witness, inconclusive }) => ({ witness, inconclusive })), notes: paged.notes }).toEqual({
+      level: "major",
+      callers: [
+        { witness: "first-page", inconclusive: true },
+        { witness: "second-page", inconclusive: true },
+      ],
+      notes: [],
+    });
+  });
+
   test("requires a major when a retained paging tool switches its continuation identity", () => {
     const copy = (document: Node) => void (at(document, "operations").listConversationsV2 = structuredClone(at(document, "operations", "listConversations")));
     const switched = compare(copy, (document) => void (at(document, "tools", "list_conversations", "task").list = "listConversationsV2"), none);
@@ -386,6 +412,8 @@ describe("diffRecipes", () => {
       at(document, "operations", "conversationDetail").input = { type: "object", additionalProperties: { type: "string" } };
     };
     const relabelled = compare(dictionaries, (document) => void (at(document, "tools", "list_conversation_details").description = "Lists conversations with all details."), none);
+    const narrowed = compare(dictionaries, (document) => void (at(document, "operations", "conversationDetail", "output", "schema", "properties").title = { type: "string", enum: ["Ada", "Bob"] }), none);
+    expect({ level: narrowed.level, inconclusive: narrowed.changes.filter(({ inconclusive }) => inconclusive === true).length }).toEqual({ level: "minor", inconclusive: 0 });
     const annotated = compare(dictionaries, (document) => void (at(document, "operations", "listConversations", "input").description = "Extra numeric filters."), none);
     const form = "the tool changes in prose or form, not in meaning";
     expect([classified(compare(dictionaries, unchanged, none)), classified(relabelled), classified(annotated)]).toEqual([

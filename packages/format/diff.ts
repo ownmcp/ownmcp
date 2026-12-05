@@ -1,7 +1,7 @@
 import { Effect, JsonPatch, JsonPointer, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
 import type { ReplayCase } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, rolesOf, type Task } from "./document.ts";
-import { type Gap, type Located, within } from "./inclusion.ts";
+import { type Gap, type GapBudget, gapBudget, type Located, within } from "./inclusion.ts";
 import { continuationOf, runCase } from "./replay.ts";
 import { sameJson } from "./request.ts";
 import type { Json } from "./source.ts";
@@ -25,7 +25,7 @@ export interface Change {
 
 export interface Note {
   readonly path: string;
-  readonly case: string;
+  readonly case?: string;
   readonly reason: string;
 }
 
@@ -184,9 +184,9 @@ const pointer = (path: ReadonlyArray<string>) => path.map((token) => `/${JsonPoi
 
 const levels: ReadonlyArray<Level> = ["patch", "minor", "major"];
 
-const gapChanges = (at: string, segment: string, direction: "input" | "result", outer: Located, inner: Located, level: Level, checkDefaults: boolean, reason: string): ReadonlyArray<Change> => {
+const gapChanges = (budget: GapBudget, at: string, segment: string, direction: "input" | "result", outer: Located, inner: Located, level: Level, checkDefaults: boolean, reason: string): ReadonlyArray<Change> => {
   const [admitted, refused] = [codecOf(inner), codecOf(outer)];
-  return within(inner, outer, checkDefaults).map((gap: Gap): Change => {
+  return within(inner, outer, checkDefaults, budget).map((gap: Gap): Change => {
     const codecs: CodecCheck =
       gap.witness === undefined || admitted === undefined || refused === undefined || gap.omission === true ? "unavailable" : accepts(admitted, gap.witness) && !accepts(refused, gap.witness) ? "confirmed" : "refuted";
     const inconclusive = gap.inconclusive === true || codecs === "refuted";
@@ -202,21 +202,24 @@ const gapChanges = (at: string, segment: string, direction: "input" | "result", 
   });
 };
 
-const sideChanges = (at: string, released: Sides, candidate: Sides, resultSegment: string): ReadonlyArray<Change> => [
-  ...gapChanges(at, "input", "input", candidate.input, released.input, "major", true, "a request the released contract accepts changes"),
-  ...gapChanges(at, resultSegment, "result", released.result, candidate.result, "major", false, "a result the candidate can return leaves the released contract"),
-  ...gapChanges(at, "input", "input", released.input, candidate.input, "minor", false, "the candidate accepts more requests"),
-  ...gapChanges(at, resultSegment, "result", candidate.result, released.result, "minor", false, "the candidate returns fewer results"),
+const sideChanges = (budget: GapBudget, at: string, released: Sides, candidate: Sides, resultSegment: string, compared = { input: true, result: true }): ReadonlyArray<Change> => [
+  ...(compared.input ? gapChanges(budget, at, "input", "input", candidate.input, released.input, "major", true, "a request the released contract accepts changes") : []),
+  ...(compared.result ? gapChanges(budget, at, resultSegment, "result", released.result, candidate.result, "major", false, "a result the candidate can return leaves the released contract") : []),
+  ...(compared.input ? gapChanges(budget, at, "input", "input", released.input, candidate.input, "minor", false, "the candidate accepts more requests") : []),
+  ...(compared.result ? gapChanges(budget, at, resultSegment, "result", candidate.result, released.result, "minor", false, "the candidate returns fewer results") : []),
 ];
 
-const contractChanges = (tool: string, released: Contract, candidate: Contract): ReadonlyArray<Change> => {
+const contractChanges = (budget: GapBudget, tool: string, released: Contract, candidate: Contract): ReadonlyArray<Change> => {
   const at = toolPath(tool);
   const form: ReadonlyArray<Change> = [{ level: "patch", direction: "tool", path: at, reason: "the tool changes in prose or form, not in meaning" }];
   const identical = sameJson(released.parts.map(normalLocated), candidate.parts.map(normalLocated)) && sameLocated(released.result, candidate.result);
   if (identical) return released.description === candidate.description ? [] : form;
-  if (sameJson(released.parts.map(meaningOf), candidate.parts.map(meaningOf)) && sameJson(meaningOf(released.result), meaningOf(candidate.result))) return form;
-  const unsupported = [...released.unsupported, ...candidate.unsupported].map((reason): Change => ({ level: "major", direction: "input", path: `${at}/input`, reason: `${reason}; the comparison is inconclusive`, inconclusive: true }));
-  const all = [...unsupported, ...sideChanges(at, released, candidate, "result")];
+  const compared = { input: !sameJson(released.parts.map(meaningOf), candidate.parts.map(meaningOf)), result: !sameJson(meaningOf(released.result), meaningOf(candidate.result)) };
+  if (!compared.input && !compared.result) return form;
+  const unsupported = compared.input
+    ? [...released.unsupported, ...candidate.unsupported].map((reason): Change => ({ level: "major", direction: "input", path: `${at}/input`, reason: `${reason}; the comparison is inconclusive`, inconclusive: true }))
+    : [];
+  const all = [...unsupported, ...sideChanges(budget, at, released, candidate, "result", compared)];
   return all.length > 0 ? all : form;
 };
 
@@ -283,7 +286,11 @@ const callerObservations = (tool: string, released: CompiledRecipe, candidate: C
       const { passed, failures } = Effect.runSync(runCase(candidate, replayCase));
       if (passed) return [];
       const at = toolPath(tool);
-      const unrecorded = failures.find(({ kind }) => kind === "mismatch" || kind === "extraAttempt" || kind === "unsupported");
+      const unsupported = failures.find((failure) => failure.kind === "unsupported");
+      if (unsupported?.kind === "unsupported") {
+        return [{ _tag: "Change", change: { level: "major", direction: "caller", path: at, reason: `the candidate cannot replay the released case ${replayCase.id}: ${unsupported.reason}; the comparison is inconclusive`, witness: replayCase.id, inconclusive: true } }];
+      }
+      const unrecorded = failures.find(({ kind }) => kind === "mismatch" || kind === "extraAttempt");
       if (unrecorded !== undefined) return [{ _tag: "Note", note: { path: at, case: replayCase.id, reason: `the candidate sends a request the released case ${replayCase.id} has no recording for (${unrecorded.kind}), so its behaviour is not established` } }];
       const outcome = failures.find((failure) => failure.kind === "outcome");
       const observed = outcome?.kind === "outcome" ? `expected ${outcome.expected}, observed ${outcome.observed}` : "the candidate leaves recorded exchanges unused";
@@ -302,7 +309,7 @@ const sidesOf = ({ input, output }: CompiledOperation): Sides => ({ input: reloc
 
 const pagedBy = (recipe: CompiledRecipe, id: string) => Object.values(recipe.document.tools).some(({ task }) => task.kind === "listPaged" && task.list === id);
 
-const operationChanges = (released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> =>
+const operationChanges = (budget: GapBudget, released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> =>
   [...new Set([...released.operations.keys(), ...candidate.operations.keys()])].toSorted().flatMap((id): ReadonlyArray<Change> => {
     const [left, right] = [released.operations.get(id), candidate.operations.get(id)];
     const at = `/operations/${JsonPointer.escapeToken(id)}`;
@@ -317,11 +324,12 @@ const operationChanges = (released: CompiledRecipe, candidate: CompiledRecipe, c
       ...origin,
       ...effectChange(at, "operation", left.declaration.effect, right.declaration.effect),
       ...delta("grant", at, new Set(grantsOf(released, left)), new Set(grantsOf(candidate, right)), "the operation newly sends", "the operation no longer sends"),
-      ...(sameSides(leftSides, rightSides) ? [] : sideChanges(at, leftSides, rightSides, "output")),
+      ...(sameSides(leftSides, rightSides) ? [] : sideChanges(budget, at, leftSides, rightSides, "output")),
     ];
   });
 
 export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase> = []): RecipeDiff => {
+  const budget = gapBudget();
   const [before, after] = [contractsOf(released), contractsOf(candidate)];
   const tools = [...new Set([...before.keys(), ...after.keys()])].toSorted();
   const observed = tools.flatMap((tool): ReadonlyArray<Observation> => {
@@ -336,11 +344,12 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     }
     const [leftTask, rightTask] = [released.document.tools[tool]?.task, candidate.document.tools[tool]?.task];
     const tasks = leftTask === undefined || rightTask === undefined ? [] : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask)];
-    return [...changed(contractChanges(tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
+    return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const notes = observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : []));
-  const changes = [...toolChanges, ...operationChanges(released, candidate, cases)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases)];
+  const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
+  const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];
   const document = outside.map(({ op, path }): Change => ({ level: "patch", direction: "document", path, reason: `the document ${op === "add" ? "adds" : op === "remove" ? "removes" : "replaces"} a value outside the tool contracts` }));
   const all = [...changes, ...document];

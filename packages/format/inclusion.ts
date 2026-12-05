@@ -41,6 +41,15 @@ const open = (schema: Json): Json => (isObject(schema) && Object.keys(schema).ev
 
 export const witnessBudget = 4096;
 
+export interface GapBudget {
+  left: number;
+  omitted: number;
+}
+
+export const gapBudget = (): GapBudget => ({ left: 256, omitted: 0 });
+
+const rank = ({ inconclusive, witness }: Gap) => (inconclusive === true ? 0 : 2) + (witness === undefined ? 1 : 0);
+
 const targetOf = (reference: string, definitions: JsonObject): Json => own(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))) ?? false;
 
 const resolve = (schema: Json, definitions: JsonObject): Json => {
@@ -180,12 +189,18 @@ const candidatesOf = (schema: JsonObject, definitions: JsonObject, base: Base): 
   return { values: value === undefined ? [] : [value], exhaustive: false };
 };
 
-export const within = (sub: Located, sup: Located, checkDefaults: boolean): ReadonlyArray<Gap> => {
+export const within = (sub: Located, sup: Located, checkDefaults: boolean, budget: GapBudget = gapBudget()): ReadonlyArray<Gap> => {
   const memo = new WeakMap<object, WeakMap<object, ReadonlyArray<Gap>>>();
   const inSub = (schema: Json, value: Json) => admits(schema, sub.definitions, value);
   const inSup = (schema: Json, value: Json) => admits(schema, sup.definitions, value);
+  const spend = (gaps: ReadonlyArray<Gap>) => {
+    const kept = budget.left >= gaps.length ? gaps : gaps.toSorted((left, right) => rank(left) - rank(right)).slice(0, Math.max(1, budget.left));
+    budget.omitted += gaps.length - kept.length;
+    budget.left = Math.max(0, budget.left - kept.length);
+    return kept;
+  };
   const nested = (gaps: ReadonlyArray<Gap>, path: ReadonlyArray<string>, wrap: (witness: Json) => Json | undefined, owner: Json): ReadonlyArray<Gap> =>
-    gaps.map(({ witness, ...gap }) => {
+    spend(gaps).map(({ witness, ...gap }) => {
       const wrapped = witness === undefined ? undefined : wrap(witness);
       return { ...gap, path: [...path, ...gap.path], ...(wrapped !== undefined && fits(wrapped) && inSub(owner, wrapped) ? { witness: wrapped } : {}) };
     });
