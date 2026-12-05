@@ -752,7 +752,7 @@ mod tests {
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
                     .iter()
                     .copied()
-                    .filter(|at| *at <= started + ended),
+                    .filter(|at| (started..=started + ended).contains(at)),
             )
             .chain(std::iter::once(started + ended))
             .collect::<Vec<_>>();
