@@ -8,6 +8,7 @@
   import { currentLocation, go } from "$lib/history.svelte.ts";
   import { followLinks } from "$lib/links.ts";
   import { destinationOf, linkPath, noInstalledTools, sectionPath, sections, type Section } from "$lib/routes.ts";
+  import { mac } from "$lib/platform.ts";
   import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
   import Activity from "./views/Activity.svelte";
   import Assistant from "./views/Assistant.svelte";
@@ -54,6 +55,9 @@
 
 <Sidebar.Provider>
   <Sidebar.Root>
+    {#if mac}
+      <div data-slot="sidebar-titlebar" data-tauri-drag-region class="h-10 shrink-0"></div>
+    {/if}
     <Sidebar.Header>
       <span class="px-2 text-sm font-semibold">OwnMCP</span>
     </Sidebar.Header>
@@ -85,10 +89,13 @@
     </Sidebar.Content>
   </Sidebar.Root>
   <Sidebar.Inset>
-    <header class="flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]">
+    <header class={["flex h-12 shrink-0 items-center gap-2 pr-6", mac ? "pl-[17px]" : "pl-[18px]"]} data-tauri-drag-region={mac ? "" : undefined}>
+      {#if mac}
+        <Sidebar.WindowControls />
+      {/if}
       <Sidebar.Trigger />
       <Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
-      <span class="min-w-0 truncate pl-2 text-sm">{title}</span>
+      <span class="min-w-0 truncate pl-2 text-sm" data-tauri-drag-region={mac ? "" : undefined}>{title}</span>
     </header>
     <Separator />
     <main class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6" data-location={location}>

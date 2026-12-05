@@ -795,6 +795,7 @@ mod tests {
     }
 
     const COMMANDS: &[&str] = with_commands!(names);
+    const DRAG: &str = "plugin:window|start_dragging";
 
     fn webview(app: &App<MockRuntime>, label: &str) -> WebviewWindow<MockRuntime> {
         app.get_webview_window(label)
@@ -924,12 +925,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_bundled_main_webview_reaches_the_registered_commands() {
+    fn only_the_bundled_main_webview_reaches_the_registered_commands_and_the_drag() {
         let remote = Origin::Remote {
             url: "https://example.com".parse().expect("a URL"),
         };
         let reach: Vec<(&str, bool, bool, bool)> = COMMANDS
             .iter()
+            .chain([&DRAG])
             .map(|command| {
                 (
                     *command,
@@ -939,7 +941,7 @@ mod tests {
                 )
             })
             .collect();
-        let expected: Vec<(&str, bool, bool, bool)> = COMMANDS.iter().map(|command| (*command, true, false, false)).collect();
+        let expected: Vec<(&str, bool, bool, bool)> = COMMANDS.iter().chain([&DRAG]).map(|command| (*command, true, false, false)).collect();
         assert_eq!(reach, expected);
     }
 
@@ -967,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    fn the_capability_grants_exactly_the_registered_commands() {
+    fn the_capability_grants_exactly_the_registered_commands_and_the_drag() {
         let capability: serde_json::Value = serde_json::from_str(include_str!("../capabilities/main.json")).expect("the capability");
         let mut granted: Vec<String> = capability["permissions"]
             .as_array()
@@ -975,7 +977,11 @@ mod tests {
             .iter()
             .map(|permission| permission.as_str().map_or_else(|| permission.to_string(), str::to_string))
             .collect();
-        let mut registered: Vec<String> = COMMANDS.iter().map(|command| format!("allow-{}", command.replace('_', "-"))).collect();
+        let mut registered: Vec<String> = COMMANDS
+            .iter()
+            .map(|command| format!("allow-{}", command.replace('_', "-")))
+            .chain(["core:window:allow-start-dragging".to_owned()])
+            .collect();
         granted.sort();
         registered.sort();
         assert_eq!(granted, registered);
@@ -985,6 +991,13 @@ mod tests {
     fn the_main_webview_reaches_no_command_outside_the_inventory() {
         let outside = [
             "plugin:window|show",
+            "plugin:window|internal_toggle_maximize",
+            "plugin:window|toggle_maximize",
+            "plugin:window|start_resize_dragging",
+            "plugin:window|set_position",
+            "plugin:window|set_size",
+            "plugin:window|minimize",
+            "plugin:window|close",
             "plugin:event|listen",
             "plugin:deep-link|get_current",
             "plugin:autostart|enable",

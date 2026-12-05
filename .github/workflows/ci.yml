@@ -223,6 +223,10 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants
+      - name: Check the macOS title bar over the app
+        if: runner.os == 'macOS'
+        working-directory: apps/desktop
+        run: cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test titlebar -- --nocapture
       - name: Drive the tray and the window under a window manager
         if: runner.os == 'Linux'
         working-directory: apps/desktop
