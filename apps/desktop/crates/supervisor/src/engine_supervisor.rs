@@ -683,6 +683,68 @@ mod tests {
         assert!(deferred.pause.is_some());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
+        use super::{End, Engine, Phase, Status, Timing, Worker};
+        use ownmcp_control::Autostart;
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let phases = Arc::new(Mutex::new(Vec::new()));
+        let record = phases.clone();
+        let timing = Timing {
+            ready_within: Duration::from_secs(10),
+            ping_every: Duration::from_millis(100),
+            hang_after: Duration::from_millis(500),
+            ..Timing::PRODUCT
+        };
+        let engine = Engine {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            envs: Vec::new(),
+            log: None,
+        };
+        let mut worker = Worker::new(
+            engine,
+            timing,
+            Arc::new(Off),
+            Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.phase)),
+        );
+        let mut running = worker.spawn().expect("the engine starts");
+        let earlier = running.generation - 1;
+        let tx = worker.tx.clone();
+        let feeding = std::thread::spawn(move || {
+            for _ in 0..60 {
+                if tx.send(Msg::Line(earlier, "ready /earlier".into())).is_err() || tx.send(Msg::Line(earlier, "pong".into())).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let started = Instant::now();
+        let end = worker.supervise(&mut running);
+        let ended = started.elapsed();
+        worker.stop(running, &end);
+        drop(worker);
+        let _ = feeding.join();
+        let phases = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
+        assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
+    }
+
     #[test]
     fn a_pause_handed_over_but_never_read_resumes_the_engine() {
         let (tx, rx) = mpsc::channel();
