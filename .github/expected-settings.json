@@ -65,21 +65,11 @@
           "checks": [
             {
               "app_id": 15368,
-              "context": "macos-latest"
-            },
-            {
-              "app_id": 15368,
-              "context": "ubuntu-latest"
-            },
-            {
-              "app_id": 15368,
-              "context": "windows-latest"
+              "context": "required"
             }
           ],
           "contexts": [
-            "macos-latest",
-            "ubuntu-latest",
-            "windows-latest"
+            "required"
           ],
           "strict": false
         }
