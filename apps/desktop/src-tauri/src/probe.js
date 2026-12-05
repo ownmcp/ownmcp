@@ -3,7 +3,7 @@
   const remote = window.__OWNMCP_PROBE_REMOTE__;
   const internals = () => window.__TAURI_INTERNALS__;
   const channel = () => `__CHANNEL__:${internals().transformCallback(() => undefined)}`;
-  const report = (line) => internals().invoke("shown", { heading: `probe ${line}` });
+  const report = (line) => internals().invoke("shown", { destination: `probe ${line}` });
   const settle = (call) =>
     Promise.race([
       call.then(
@@ -15,8 +15,8 @@
   const invoke = (command, args, options) => internals().invoke(command, args, options);
   const calls = (phase, connection) => [
     ["links", () => invoke("links", { listener: channel() })],
-    ["links_applied", () => invoke("links_applied", { number: 0 })],
-    ["shown", () => invoke("shown", { heading: "probe call" })],
+    ["links_applied", () => invoke("links_applied", { subscription: 0, number: 0 })],
+    ["shown", () => invoke("shown", { destination: "probe call" })],
     ["phases", () => invoke("phases", { listener: channel() })],
     ["phases_close", () => invoke("phases_close", { id: phase })],
     ["rpc_open", () => invoke("rpc_open", { incoming: channel() })],
