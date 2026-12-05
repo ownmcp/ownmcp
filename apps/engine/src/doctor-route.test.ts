@@ -1,71 +1,65 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
-import net from "node:net";
 import path from "node:path";
+import { Effect } from "effect";
 import { engineEndpoint, run } from "../test/harness.ts";
+import { socketIn } from "./endpoint.ts";
+import type { Duplex } from "./session.ts";
+import { listenSocket } from "./socket.ts";
 import { version } from "./version.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
 
-type Peer = (connection: net.Socket, request: { readonly id: number } | undefined) => void;
+type Peer = (duplex: Duplex, requestId: number) => void;
 
-const cleanups: (() => Promise<void> | void)[] = [];
+const cleanups: (() => void)[] = [];
 
-afterEach(async () => {
-  for (const cleanup of cleanups.splice(0).reverse()) await cleanup();
+afterEach(() => {
+  for (const cleanup of cleanups.splice(0).reverse()) cleanup();
 });
 
-const exitFrame = (requestId: number, value: unknown) => `${JSON.stringify({ _tag: "Exit", requestId, exit: { _tag: "Success", value } })}\n`;
+const exitFrame = (requestId: number, value: unknown) => new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId, exit: { _tag: "Success", value } })}\n`);
 
-const serve = async (socket: string, peer: Peer) => {
-  const connections = new Set<net.Socket>();
-  const server = net.createServer((connection) => {
-    connections.add(connection);
-    let seen = "";
-    let answered = false;
-    peer(connection, undefined);
-    connection.on("data", (chunk) => {
-      seen += chunk.toString("utf8");
-      const id = seen.match(/"_tag":"Request","id":(\d+)/)?.[1];
-      if (id === undefined || answered) return;
-      answered = true;
-      peer(connection, { id: Number(id) });
-    });
-    connection.on("error", () => undefined);
-  });
-  let bound: number | undefined;
-  let stopped = false;
-  const stop = async () => {
-    if (stopped) return;
-    stopped = true;
-    for (const connection of connections) connection.destroy();
-    await new Promise((closed) => server.close(closed));
-    if (bound !== undefined && fs.lstatSync(socket, { throwIfNoEntry: false })?.ino === bound) fs.rmSync(socket);
-  };
-  cleanups.push(stop);
-  await new Promise<void>((listening, failed) => {
-    server.once("error", failed);
-    server.listen(socket, listening);
-  });
-  bound = fs.lstatSync(socket).ino;
-  fs.chmodSync(socket, 0o600);
-  return stop;
+const answered = async (duplex: Duplex, peer: Peer) => {
+  const decoder = new TextDecoder();
+  let seen = "";
+  for await (const chunk of duplex.readable) {
+    seen += decoder.decode(chunk, { stream: true });
+    const id = seen.match(/"_tag":"Request","id":(\d+)/)?.[1];
+    if (id !== undefined) return peer(duplex, Number(id));
+  }
 };
 
-const answer = (frame: (id: number) => string): Peer => (connection, request) => {
-  if (request !== undefined) connection.write(frame(request.id));
-};
+const answer = (frame: (id: number) => Uint8Array): Peer => (duplex, id) => void duplex.write(frame(id)).catch(() => undefined);
 
-const peers: { readonly [name: string]: Peer } = {
+const peers: { readonly [name: string]: Peer | "end" } = {
   "a valid reply": answer((id) => exitFrame(id, { version })),
-  "an immediate end of input": (connection, request) => {
-    if (request === undefined) connection.end();
-  },
+  "an immediate end of input": "end",
   silence: () => undefined,
-  "a corrupt reply": answer(() => "\u0000not a frame\n"),
+  "a corrupt reply": answer(() => new TextEncoder().encode("\u0000not a frame\n")),
   "a wrong correlation": answer((id) => exitFrame(id + 1, { version })),
   "an invalid release": answer((id) => exitFrame(id, { version: "01.0.0" })),
   "a reply without a release": answer((id) => exitFrame(id, {})),
+};
+
+const serve = async (socket: string, peer: Peer | "end") => {
+  const duplexes = new Set<Duplex>();
+  const listener = await Effect.runPromise(
+    listenSocket(socketIn(path.dirname(socket)), (duplex) => {
+      duplexes.add(duplex);
+      if (peer === "end") return duplex.destroy();
+      void answered(duplex, peer).catch(() => undefined);
+    }),
+  );
+  let stopped = false;
+  const stop = () => {
+    if (stopped) return;
+    stopped = true;
+    for (const duplex of duplexes) duplex.destroy();
+    listener.close();
+  };
+  cleanups.push(stop);
+  return stop;
 };
 
 const support = (engine: string, engineVersion: string | null) =>
@@ -77,14 +71,12 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = { PATH: process.env.PATH ?? "", HOME: home };
     const socket = await engineEndpoint(env);
-    if (fs.existsSync(socket)) throw new Error(`An engine endpoint exists at ${socket}; stop the engine of this user before the test.`);
-    fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
       const stop = await serve(socket, peer);
       const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 8_000 });
       seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, inBound: doctor.ms < 6_000 };
-      await stop();
+      stop();
     }
     const quiet = (engine: string, engineVersion: string | null, exitCode: number) => ({ exitCode, stdout: support(engine, engineVersion), stderr: "", inBound: true });
     expect(seen).toEqual({
