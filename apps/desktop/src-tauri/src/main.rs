@@ -399,7 +399,7 @@ mod tests {
             .as_array()
             .expect("the permissions")
             .iter()
-            .filter_map(|permission| permission.as_str().map(str::to_string))
+            .map(|permission| permission.as_str().map_or_else(|| permission.to_string(), str::to_string))
             .collect();
         let mut registered: Vec<String> = COMMANDS.iter().map(|command| format!("allow-{}", command.replace('_', "-"))).collect();
         granted.sort();
