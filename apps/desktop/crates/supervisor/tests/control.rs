@@ -1,5 +1,5 @@
 use ownmcp_control::Autostart;
-use ownmcp_supervisor::{Engine, Phase, Supervisor, Timing};
+use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -58,10 +58,29 @@ fn main_ts() -> PathBuf {
 }
 
 fn environment(home: &Path) -> Vec<(String, PathBuf)> {
-    vec![("HOME".into(), home.into()), ("XDG_DATA_HOME".into(), home.join(".local/share"))]
+    vec![
+        ("HOME".into(), home.into()),
+        ("XDG_DATA_HOME".into(), home.join(".local/share")),
+        ("LOCALAPPDATA".into(), home.join("AppData/Local")),
+    ]
+}
+
+fn data_root(home: &Path) -> PathBuf {
+    let identifier = "dev.ownmcp.desktop";
+    if cfg!(target_os = "macos") {
+        home.join("Library/Application Support").join(identifier)
+    } else if cfg!(windows) {
+        home.join("AppData/Local").join(identifier)
+    } else {
+        home.join(".local/share").join(identifier)
+    }
 }
 
 fn desktop(name: &str, refusal: Option<&str>) -> Desktop {
+    desktop_with(name, refusal, Arc::new(|_| {}))
+}
+
+fn desktop_with(name: &str, refusal: Option<&str>, listener: Arc<dyn Fn(&Status) + Send + Sync>) -> Desktop {
     let one = ONE_ENGINE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let root = if cfg!(windows) { std::env::temp_dir() } else { PathBuf::from("/tmp") };
     let home = root.join(format!("ownmcp-control-{name}-{}", std::process::id()));
@@ -77,7 +96,7 @@ fn desktop(name: &str, refusal: Option<&str>) -> Desktop {
         envs: environment(&home).into_iter().map(|(key, value)| (key.into(), value.into())).collect(),
         log: None,
     };
-    let supervisor = Supervisor::start(engine, TIMING, entry.clone(), Arc::new(|_| {})).expect("the supervisor starts");
+    let supervisor = Supervisor::start(engine, TIMING, entry.clone(), listener).expect("the supervisor starts");
     supervisor
         .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.endpoint.is_some())
         .unwrap_or_else(|| panic!("the engine is not ready: {:?}", supervisor.status()));
@@ -129,4 +148,83 @@ fn a_refusal_of_the_shell_reaches_the_command_line_as_setting_refused() {
         )
     );
     assert!(desktop.entry.writes.lock().expect("the entry").is_empty());
+}
+
+#[cfg(unix)]
+fn attach(endpoint: &str) -> std::io::Result<()> {
+    std::os::unix::net::UnixStream::connect(endpoint).map(drop)
+}
+
+#[cfg(windows)]
+fn attach(endpoint: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().read(true).write(true).open(endpoint).map(drop)
+}
+
+#[test]
+fn a_client_attaches_without_retry_at_the_first_observed_running() {
+    let attached = Arc::new(Mutex::new(Vec::new()));
+    let record = attached.clone();
+    let desktop = desktop_with(
+        "attach",
+        None,
+        Arc::new(move |status: &Status| {
+            let mut attached = record.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let (Phase::Running, Some(endpoint), true) = (status.phase, &status.endpoint, attached.is_empty()) {
+                attached.push(attach(endpoint).map_err(|error| error.to_string()));
+            }
+        }),
+    );
+    drop(desktop);
+    assert_eq!(*attached.lock().unwrap_or_else(std::sync::PoisonError::into_inner), vec![Ok(())]);
+}
+
+fn kill(pid: u32) {
+    let status = if cfg!(windows) {
+        Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).status()
+    } else {
+        Command::new("kill").args(["-9", &pid.to_string()]).status()
+    };
+    assert!(status.is_ok_and(|status| status.success()), "the engine {pid} is not killed");
+}
+
+fn running_as(desktop: &Desktop, spawns: u32) -> u32 {
+    desktop
+        .supervisor
+        .wait_until(Duration::from_secs(30), |status| status.phase == Phase::Running && status.spawns == spawns)
+        .and_then(|status| status.engine)
+        .unwrap_or_else(|| panic!("engine {spawns} does not run: {:?}", desktop.supervisor.status()))
+}
+
+#[test]
+fn a_value_in_the_data_root_keeps_its_bytes_across_a_restart_a_kill_and_a_burst() {
+    let desktop = desktop("canary", None);
+    let root = data_root(&desktop.home);
+    std::fs::create_dir_all(&root).expect("the data root");
+    let canary = root.join("ownmcp-canary");
+    let bytes = format!("recognizable value {}", std::process::id()).into_bytes();
+    std::fs::write(&canary, &bytes).expect("the canary");
+    let mut kept = Vec::new();
+    desktop.supervisor.restart();
+    let mut engine = running_as(&desktop, 2);
+    kept.push(("restart", std::fs::read(&canary).ok()));
+    kill(engine);
+    engine = running_as(&desktop, 3);
+    kept.push(("kill", std::fs::read(&canary).ok()));
+    for spawns in 4..=6 {
+        kill(engine);
+        engine = running_as(&desktop, spawns);
+    }
+    kill(engine);
+    let parked = desktop
+        .supervisor
+        .wait_until(Duration::from_secs(30), |status| {
+            status.phase == Phase::Stopped && status.crashes == 5 && status.retiring.is_none()
+        })
+        .unwrap_or_else(|| panic!("the burst did not park the engine: {:?}", desktop.supervisor.status()));
+    assert_eq!((parked.spawns, parked.crashes, parked.engine), (6, 5, None));
+    kept.push(("burst", std::fs::read(&canary).ok()));
+    assert_eq!(
+        kept,
+        vec![("restart", Some(bytes.clone())), ("kill", Some(bytes.clone())), ("burst", Some(bytes))]
+    );
 }

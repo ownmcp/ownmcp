@@ -683,6 +683,90 @@ mod tests {
         assert!(deferred.pause.is_some());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn lines_of_an_earlier_generation_neither_publish_running_nor_answer_the_heartbeat() {
+        use super::{End, Engine, Phase, Status, Timing, Worker};
+        use ownmcp_control::Autostart;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let phases = Arc::new(Mutex::new(Vec::new()));
+        let record = phases.clone();
+        let hang_after = Duration::from_millis(500);
+        let timing = Timing {
+            ready_within: Duration::from_secs(10),
+            ping_every: Duration::from_millis(100),
+            hang_after,
+            ..Timing::PRODUCT
+        };
+        let engine = Engine {
+            program: "sleep".into(),
+            args: vec!["30".into()],
+            envs: Vec::new(),
+            log: None,
+        };
+        let mut worker = Worker::new(
+            engine,
+            timing,
+            Arc::new(Off),
+            Arc::new(move |status: &Status| record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(status.phase)),
+        );
+        worker.generation = 6;
+        let mut running = worker.spawn().expect("the engine starts");
+        let earlier = running.generation - 1;
+        assert_eq!(earlier, 6);
+        for line in ["ready /earlier", "pong"] {
+            worker.tx.send(Msg::Line(earlier, line.into())).expect("the queue takes the line");
+        }
+        let (tx, done, sent) = (worker.tx.clone(), Arc::new(AtomicBool::new(false)), Arc::new(Mutex::new(Vec::new())));
+        let (stop, sends) = (done.clone(), sent.clone());
+        let feeding = std::thread::spawn(move || {
+            while !stop.load(Ordering::SeqCst) && tx.send(Msg::Line(earlier, "pong".into())).is_ok() {
+                sends.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(Instant::now());
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let end = worker.supervise(&mut running);
+        let ended = started.elapsed();
+        done.store(true, Ordering::SeqCst);
+        feeding.join().expect("the feeder ends");
+        worker.stop(running, &end);
+        let marks = std::iter::once(started)
+            .chain(
+                sent.lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .iter()
+                    .copied()
+                    .filter(|at| (started..=started + ended).contains(at)),
+            )
+            .chain(std::iter::once(started + ended))
+            .collect::<Vec<_>>();
+        let widest = marks
+            .windows(2)
+            .map(|pair| pair[1].saturating_duration_since(pair[0]))
+            .max()
+            .unwrap_or_default();
+        let phases = phases.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        assert!(widest < hang_after, "the earlier pongs left a gap of {widest:?}");
+        assert!(matches!(end, End::Hung) && ended < Duration::from_secs(2), "ended after {ended:?}");
+        assert!(!phases.contains(&Phase::Running), "phases {phases:?}");
+    }
+
     #[test]
     fn a_pause_handed_over_but_never_read_resumes_the_engine() {
         let (tx, rx) = mpsc::channel();
