@@ -71,7 +71,7 @@ jobs:
           fi
       - name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
@@ -138,6 +138,9 @@ jobs:
               echo "| $(git rev-parse HEAD) | $TRIPLE | $file | $(wc -c < "$file" | tr -d ' ') | $(digest "$file") |"
             done
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Install, remove and reinstall the package in the stage 1 cases
+        timeout-minutes: 20
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
 
   package_windows:
     name: package windows-latest

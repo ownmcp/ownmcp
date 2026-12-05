@@ -16,6 +16,7 @@
     "check:boundaries": "bun scripts/check-boundaries.ts",
     "e2e:development": "bun apps/engine/test/development.ts",
     "e2e:front": "bun apps/engine/test/front.ts",
+    "e2e:installed": "bun apps/engine/test/installed.ts",
     "e2e:local-boundary": "bun apps/engine/test/local-boundary.ts",
     "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
     "guardrails:verify": "bun scripts/guardrails-verify.ts",
