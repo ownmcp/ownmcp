@@ -149,7 +149,8 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
     [{ _tag: "Cooldown", until, untilOrigin: "integration" }, waitUntil("The integration supplied this time.")],
     [{ _tag: "Cooldown", until, untilOrigin: "unknown" }, waitUntil("The source of this time is unknown.")],
   ])("gives %o only the approved step and names no other path", (error, advice) => {
-    expect(lines(error).filter((line) => line.startsWith("Engine advice: "))).toEqual([`Engine advice: ${advice}`]);
+    const text = toToolResult(error).content[0].text;
+    expect({ labels: text.split("Engine advice: ").length - 1, advice: text.slice(text.indexOf("Engine advice: ")) }).toEqual({ labels: 1, advice: `Engine advice: ${advice}` });
   });
 });
 
