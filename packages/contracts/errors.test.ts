@@ -131,6 +131,25 @@ describe("the mapping to tool results", () => {
   });
 });
 
+describe("the advice of a refusal by grant, scope, pause or limit", () => {
+  const namesAnotherPath = /`|\bownmcp\b|\b[a-z][a-z0-9]*_[a-z0-9_]+\b|\b(?:tools?|commands?|faces?|cli)\b|\b(?:another|other|different|second) account\b|\b[a-z]+ (?:show|set|list|group|add|remove|grant|revoke)\b/iu;
+
+  test.each<ToolResultError>([
+    { _tag: "GrantDenied" },
+    { _tag: "CapabilityNotGranted" },
+    { _tag: "RecordingOff" },
+    { _tag: "AccountPaused" },
+    { _tag: "IntegrationDisabled" },
+    { _tag: "RateLimited", until, untilOrigin: "provider" },
+    { _tag: "Cooldown", until, untilOrigin: "integration" },
+    { _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } },
+    { _tag: "OutsideSchedule" },
+  ])("names a step for the user and no tool, command, face or account for %o", (error) => {
+    const advice = lines(error).find((line) => line.startsWith("Engine advice: ")) ?? "";
+    expect({ advice: advice !== "", other: advice.match(namesAnotherPath)?.[0] }).toEqual({ advice: true, other: undefined });
+  });
+});
+
 describe("the error metadata", () => {
   const codes = Object.values(catalog).map(({ code }) => code);
   const pairs = Object.keys(catalog).flatMap((errorClass) =>
