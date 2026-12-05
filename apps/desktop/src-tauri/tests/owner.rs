@@ -282,7 +282,13 @@ fn answering(home: &Path) -> bool {
         .is_ok_and(|status| status.success())
 }
 
-fn owner_of(home: &Path, owner: &Child, rivals: &[u32]) -> u32 {
+#[derive(Clone, Copy, PartialEq)]
+enum Overlap {
+    Refused,
+    Retiring,
+}
+
+fn owner_of(home: &Path, owner: &Child, rivals: &[u32], overlap: Overlap) -> u32 {
     let deadline = Instant::now() + WAIT;
     loop {
         let found = engines(home);
@@ -290,6 +296,7 @@ fn owner_of(home: &Path, owner: &Child, rivals: &[u32]) -> u32 {
             !found.iter().any(|(_, parent)| rivals.contains(parent)),
             "an engine of another shell {rivals:?}: {found:?}"
         );
+        assert!(overlap == Overlap::Retiring || found.len() <= 1, "two engines at once: {found:?}");
         if let [(engine, parent)] = found.as_slice()
             && *parent == owner.id()
             && serves(*engine)
@@ -358,7 +365,9 @@ fn shells_started_together_leave_one_owner_with_one_answering_engine() {
         let mut seen = Vec::new();
         let deadline = Instant::now() + COLD_START;
         let ended = loop {
-            seen.extend(engines(&home));
+            let sample = engines(&home);
+            assert!(sample.len() <= 1, "round {round}: two engines at once: {sample:?}");
+            seen.extend(sample);
             let ended = shells
                 .iter_mut()
                 .map(|(shell, _)| shell.0.try_wait().unwrap_or_else(|error| panic!("a shell cannot be awaited: {error}")))
@@ -385,7 +394,7 @@ fn shells_started_together_leave_one_owner_with_one_answering_engine() {
         );
         let (owner, lines) = &shells[1 - loser];
         assert!(started(lines, WAIT), "round {round}: the remaining shell wrote no started line");
-        owner_of(&home, &owner.0, &[shells[loser].0.0.id()]);
+        owner_of(&home, &owner.0, &[shells[loser].0.0.id()], Overlap::Refused);
         seen.extend(engines(&home));
         assert!(
             seen.iter().all(|(_, parent)| *parent == owner.0.id()),
@@ -400,13 +409,13 @@ fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
     let home = home("successor");
     let (mut first, lines_of_first) = launched(shell(&home));
     assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
-    let before = owner_of(&home, &first.0, &[]);
+    let before = owner_of(&home, &first.0, &[], Overlap::Retiring);
     first.0.kill().unwrap_or_else(|error| panic!("the first shell cannot be killed: {error}"));
     first.0.wait().unwrap_or_else(|error| panic!("the first shell cannot be awaited: {error}"));
 
     let (successor, lines_of_successor) = launched(shell(&home));
     assert!(started(&lines_of_successor, COLD_START), "the next shell wrote no started line");
-    let after = owner_of(&home, &successor.0, &[]);
+    let after = owner_of(&home, &successor.0, &[], Overlap::Retiring);
 
     assert_ne!(after, before, "the engine of the killed shell still answers");
 }
@@ -440,7 +449,7 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
     };
     let (mut first, lines_of_first) = launched(on_bus(Some(&address)));
     assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
-    let before = owner_of(&home, &first.0, &[]);
+    let before = owner_of(&home, &first.0, &[], Overlap::Retiring);
     drop(daemon);
     let deadline = Instant::now() + WAIT;
     let status = loop {
@@ -454,7 +463,7 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
 
     let (next, lines_of_next) = launched(on_bus(Some(&address)));
     assert!(started(&lines_of_next, COLD_START), "the next shell wrote no started line");
-    let after = owner_of(&home, &next.0, &[]);
+    let after = owner_of(&home, &next.0, &[], Overlap::Retiring);
     assert_ne!(after, before, "the engine of the ended shell still answers");
 
     let mut others = Vec::new();
@@ -465,5 +474,5 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
         assert_eq!(status.code(), Some(3), "the shell on bus {bus:?} ended with {status:?}: {stderr}");
         assert!(!stderr.lines().any(|line| line == "started"), "the shell on bus {bus:?} started: {stderr}");
     }
-    assert_eq!(owner_of(&home, &next.0, &others), after, "the engine changed after more launches");
+    assert_eq!(owner_of(&home, &next.0, &others, Overlap::Retiring), after, "the engine changed after more launches");
 }
