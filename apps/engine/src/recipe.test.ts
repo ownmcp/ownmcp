@@ -68,8 +68,31 @@ describe("ownmcp-engine cli recipe", () => {
 
   test("test passes every fixture case", async () => {
     const seen = await engine(["test", await recipeDirectory(), "--json"]);
-    const report = JSON.parse(seen.stdout) as { passed: number; failed: number; cases: Array<{ passed: boolean }> };
-    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, every: report.cases.every(({ passed }) => passed) }).toEqual({ exitCode: 0, passed: 9, failed: 0, every: true });
+    const report = JSON.parse(seen.stdout) as { passed: number; failed: number; cases: Array<{ passed: boolean; attempts: number; claims: number }> };
+    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, cases: report.cases.length }).toEqual({ exitCode: 0, passed: 9, failed: 0, cases: 9 });
+    expect(report.cases.filter(({ passed, attempts, claims }) => !passed || attempts < 1 || attempts !== claims)).toEqual([]);
+  });
+
+  test("test bounds an observed value of a failed case in its JSON report", async () => {
+    const long = "x".repeat(2048);
+    const directory = await recipeDirectory((files) => {
+      const document = JSON.parse(files.get("cases.json") ?? "{}") as { cases: Array<{ id: string; exchanges: Array<{ reply: { json: Node } }> }> };
+      const reply = document.cases.find(({ id }) => id === "signed-in")?.exchanges[0]?.reply;
+      if (reply === undefined) throw new Error("the fixture lacks the case signed-in");
+      reply.json = { ...reply.json, id: long };
+      files.set("cases.json", JSON.stringify(document));
+    });
+    const seen = await engine(["test", directory, "--json"]);
+    const { error } = JSON.parse(seen.stdout) as { error: { cases: Array<{ id: string; attempts: number; claims: number; failures: Array<{ kind: string; observed: string }> }> } };
+    const failedCase = error.cases.find(({ id }) => id === "signed-in");
+    expect({ exitCode: seen.exitCode, attempts: failedCase?.attempts, claims: failedCase?.claims, kinds: failedCase?.failures.map(({ kind }) => kind), bounded: failedCase?.failures.every(({ observed }) => observed.length <= 512), whole: seen.stdout.includes(long) }).toEqual({
+      exitCode: 1,
+      attempts: 1,
+      claims: 1,
+      kinds: ["outcome"],
+      bounded: true,
+      whole: false,
+    });
   });
 
   test("test fails two cases with swapped replies by their case ids and exit code 1", async () => {

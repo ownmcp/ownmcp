@@ -55,7 +55,8 @@ const test = Command.make("test", { directory, json }, ({ directory, json }) =>
     const verdicts = yield* runCases(recipe, cases);
     const failed = verdicts.filter(({ passed }) => !passed);
     if (json) {
-      const report = { passed: verdicts.length - failed.length, failed: failed.length, cases: verdicts };
+      const cases = verdicts.map(({ tool, id, passed, attempts, claims, failures }) => ({ tool, id, passed, attempts, claims, failures }));
+      const report = { passed: verdicts.length - failed.length, failed: failed.length, cases };
       yield* Console.log(JSON.stringify(failed.length === 0 ? report : { error: { _tag: "CasesFailed", ...report } }));
     } else {
       yield* Effect.forEach(verdicts, (verdict) => (verdict.passed ? Console.log(`pass ${nameOf(verdict)}`) : Console.error([`fail ${nameOf(verdict)}`, ...verdict.failures.map((failure) => `  ${failureLine(failure)}`)].join("\n"))), { discard: true });
