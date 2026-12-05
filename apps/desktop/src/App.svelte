@@ -56,7 +56,7 @@
 <Sidebar.Provider>
   <Sidebar.Root>
     {#if mac}
-      <div data-slot="sidebar-titlebar" data-tauri-drag-region class="h-10 shrink-0"></div>
+      <div data-slot="sidebar-titlebar" class="h-10 shrink-0"></div>
     {/if}
     <Sidebar.Header>
       <span class="px-2 text-sm font-semibold">OwnMCP</span>
