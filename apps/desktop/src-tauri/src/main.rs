@@ -22,7 +22,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::ipc::{Channel, InvokeBody, InvokeResponseBody, Request};
+use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::webview::PageLoadEvent;
@@ -250,13 +250,31 @@ macro_rules! handler {
     };
 }
 
+fn opening(command: &str, payload: &InvokeBody) -> Option<u32> {
+    let InvokeBody::Json(payload) = payload else {
+        return None;
+    };
+    (command == "rpc_open")
+        .then(|| payload.get("incoming")?.as_str()?.strip_prefix("__CHANNEL__:")?.parse().ok())
+        .flatten()
+}
+
+fn admitting<R: tauri::Runtime>(handler: impl Fn(Invoke<R>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<R>) -> bool + Send + Sync + 'static {
+    move |invoke| {
+        if let Some(channel) = opening(invoke.message.command(), invoke.message.payload()) {
+            invoke.message.webview_ref().state::<Bridge>().admit(channel);
+        }
+        handler(invoke)
+    }
+}
+
 #[cfg(feature = "webview-probe")]
-fn probed(handler: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
+fn probed(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     probe::counted(handler)
 }
 
 #[cfg(not(feature = "webview-probe"))]
-fn probed(handler: impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(tauri::ipc::Invoke<Wry>) -> bool + Send + Sync + 'static {
+fn probed(handler: impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static) -> impl Fn(Invoke<Wry>) -> bool + Send + Sync + 'static {
     handler
 }
 
@@ -288,7 +306,7 @@ fn main() {
         .manage(Phases::default())
         .manage(Bridge::default())
         .manage(Activity::default())
-        .invoke_handler(probed(with_commands!(handler)))
+        .invoke_handler(probed(admitting(with_commands!(handler))))
         .on_page_load(|webview, payload| {
             if webview.label() == WINDOW && payload.event() == PageLoadEvent::Started {
                 release(webview);
@@ -360,6 +378,41 @@ mod tests {
             invoke_key: INVOKE_KEY.into(),
         };
         get_ipc_response(webview, request).is_ok()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_rpc_open_admission_before_a_page_load_leaves_no_connection() {
+        let path = std::env::temp_dir().join(format!("ownmcp-admission-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let _listener = std::os::unix::net::UnixListener::bind(&path).expect("a listener");
+        let app = mock_builder()
+            .manage(crate::Bridge::default())
+            .invoke_handler(crate::admitting(|invoke| {
+                invoke.resolver.resolve(());
+                true
+            }))
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        let main = webview(&app, crate::WINDOW);
+        let request = InvokeRequest {
+            cmd: "rpc_open".into(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: LOCAL.parse().expect("a URL"),
+            body: InvokeBody::Json(serde_json::json!({ "incoming": "__CHANNEL__:7" })),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.into(),
+        };
+        assert!(get_ipc_response(&main, request).is_ok());
+        let bridge = app.state::<crate::Bridge>();
+        bridge.retire();
+        let incoming = "__CHANNEL__:7"
+            .parse::<tauri::ipc::JavaScriptChannelId>()
+            .expect("a channel id")
+            .channel_on(main.as_ref().clone());
+        let opened = tauri::async_runtime::block_on(bridge.connect(&path.to_string_lossy(), incoming));
+        assert_eq!(opened.map_err(|error| error.kind()), Err(std::io::ErrorKind::ConnectionAborted));
     }
 
     #[test]

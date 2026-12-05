@@ -19,6 +19,7 @@ struct Connection {
 #[derive(Default)]
 struct Open {
     page: u64,
+    admitted: HashMap<u32, u64>,
     connections: HashMap<u32, Connection>,
 }
 
@@ -60,8 +61,18 @@ impl Bridge {
         self.open.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub fn admit(&self, channel: u32) {
+        let mut open = self.open();
+        let page = open.page;
+        open.admitted.insert(channel, page);
+    }
+
     pub async fn connect(&self, endpoint: &str, incoming: Channel<InvokeResponseBody>) -> std::io::Result<u32> {
-        let page = self.open().page;
+        let page = {
+            let mut open = self.open();
+            let current = open.page;
+            open.admitted.remove(&incoming.id()).unwrap_or(current)
+        };
         let mut stream = dial(endpoint).await?;
         stream.write_all(PREFACE).await?;
         let (mut reader, writer) = tokio::io::split(stream);
@@ -104,6 +115,45 @@ impl Bridge {
 
     pub fn close(&self, id: u32) {
         self.open().connections.remove(&id);
+    }
+}
+
+#[cfg(all(test, unix))]
+mod admission {
+    use super::Bridge;
+    use std::os::unix::net::UnixListener;
+    use tauri::ipc::Channel;
+
+    fn engine(name: &str) -> (String, UnixListener) {
+        let path = std::env::temp_dir().join(format!("ownmcp-bridge-{}-{name}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap_or_else(|error| panic!("the test cannot listen: {error}"));
+        (path.to_string_lossy().into_owned(), listener)
+    }
+
+    #[test]
+    fn an_open_admitted_before_a_page_load_gets_no_connection() {
+        let (endpoint, _listener) = engine("retired");
+        let bridge = Bridge::default();
+        let incoming = Channel::new(|_| Ok(()));
+        bridge.admit(incoming.id());
+        bridge.retire();
+        let opened = tauri::async_runtime::block_on(bridge.connect(&endpoint, incoming));
+        assert_eq!(
+            (opened.map_err(|error| error.kind()), bridge.retire()),
+            (Err(std::io::ErrorKind::ConnectionAborted), 0)
+        );
+    }
+
+    #[test]
+    fn an_open_admitted_on_the_current_page_connects() {
+        let (endpoint, _listener) = engine("current");
+        let bridge = Bridge::default();
+        let incoming = Channel::new(|_| Ok(()));
+        bridge.admit(incoming.id());
+        let opened = tauri::async_runtime::block_on(bridge.connect(&endpoint, incoming)).unwrap_or_else(|error| panic!("the open failed: {error}"));
+        assert!(bridge.send(opened, vec![1]));
+        assert_eq!(bridge.retire(), 1);
     }
 }
 
