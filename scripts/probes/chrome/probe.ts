@@ -296,6 +296,43 @@ async function routeFixture(cdp: Cdp, fields: Record<string, unknown>) {
   }
 }
 
+async function breakBlockedWrite(owner: Owner, fields: Record<string, unknown>) {
+  const request = Buffer.from(JSON.stringify({ id: 9001, method: "Browser.getVersion", params: { fixture: "a".repeat(1048576) } }) + "\0");
+  process.kill(owner.pid, "SIGSTOP");
+  const stopped = await until(() => ps().find(({ pid, stat }) => pid === owner.pid && stat.startsWith("T")), 5000);
+  assert(stopped, "Chrome did not stop before writing to fd 3");
+  fields.peerStopped = true;
+  assert.equal(owner.fd3PendingBytes(), 0);
+  fields.pendingAtPeerDeath = false;
+
+  for (let attempt = 1; attempt <= 16; attempt++) {
+    const write = owner.write(request);
+    let settled = false;
+    void write.then(() => { settled = true; }, () => { settled = true; });
+    fields.bytesOffered = attempt * request.length;
+    const boundary = await until(() => {
+      if (settled) return "settled";
+      const bytes = owner.fd3PendingBytes();
+      if (!bytes) return undefined;
+      fields.fd3PendingBytesAtPeerDeath = bytes;
+      fields.pendingAtPeerDeath = true;
+      owner.force("SIGKILL");
+      return "blocked";
+    }, 5000);
+    assert(boundary, "Write did not reach Chrome fd 3");
+    if (boundary === "settled") {
+      await write;
+      continue;
+    }
+    const outcome = await Promise.race([write.then(() => "success", describe), sleep(5000).then(() => "timeout")]);
+    fields.writeError = outcome;
+    assert.notEqual(outcome, "success");
+    assert.notEqual(outcome, "timeout");
+    return;
+  }
+  assert.fail("Chrome fd 3 did not backpressure within 16 writes");
+}
+
 async function mainCases(adapter: Adapter, trial: number) {
   await runCase(adapter, trial, "open-page-stop", async (fields) => {
     const directory = profile();
@@ -346,20 +383,7 @@ async function mainCases(adapter: Adapter, trial: number) {
     await withBrowser(adapter, fields, async (owner, cdp) => {
       fields.version = await version(cdp);
       if (!windows) {
-        const request = Buffer.from(JSON.stringify({ id: 9001, method: "Browser.getVersion", params: { fixture: "a".repeat(1048576) } }) + "\0");
-        process.kill(owner.pid, "SIGSTOP");
-        let settled = false;
-        const write = owner.write(request).finally(() => { settled = true; });
-        void write.catch(() => {});
-        await sleep(100);
-        fields.bytesOffered = request.length;
-        fields.pendingAtPeerDeath = !settled;
-        owner.force("SIGKILL");
-        assert.equal(fields.pendingAtPeerDeath, true);
-        const outcome = await Promise.race([write.then(() => "success", describe), sleep(5000).then(() => "timeout")]);
-        fields.writeError = outcome;
-        assert.notEqual(outcome, "success");
-        assert.notEqual(outcome, "timeout");
+        await breakBlockedWrite(owner, fields);
       } else {
         owner.force("SIGKILL");
         assert(await until(() => owner.alive() ? undefined : true, 5000));

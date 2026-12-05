@@ -16,6 +16,7 @@ export interface Owner {
   alive(): boolean;
   status(): unknown;
   write(bytes: Uint8Array): Promise<void>;
+  fd3PendingBytes(): number | null;
   startReader(onData: (data: Uint8Array) => void, onEnd: (error?: unknown) => void): void;
   closeInput(): void;
   closePipes(): void;
@@ -40,7 +41,7 @@ export function ps() {
   if (result.exitCode !== 0) throw new Error(`ps exited ${result.exitCode}`);
   return result.stdout.toString().split("\n").flatMap((line) => {
     const match = /^\s*(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(line);
-    return match && !match[3].startsWith("Z") ? [{ pid: +match[1], group: +match[2], command: match[4] }] : [];
+    return match && !match[3].startsWith("Z") ? [{ pid: +match[1], group: +match[2], stat: match[3], command: match[4] }] : [];
   });
 }
 
@@ -86,6 +87,7 @@ function watchNode(child: NodeChild, adapter: "effect" | "direct", pair: Pair) {
       },
       alive: () => child.exitCode === null && child.signalCode === null,
       status: () => ({ code: child.exitCode, signal: child.signalCode }),
+      fd3PendingBytes: () => input?.writableLength ?? null,
       closeInput,
       closePipes,
       pipeState: () => ({ fd3Closed: input?.closed ?? null, fd4Closed: output?.closed ?? null, eof }),
@@ -131,6 +133,7 @@ export async function launch(
         parentInJob: native.parentInJob,
       },
       write: async (data) => { native.write(data); },
+      fd3PendingBytes: () => null,
       startReader: (onData, onEnd) => {
         timer = setInterval(() => {
           try {

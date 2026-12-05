@@ -25,6 +25,7 @@ const kernel = dlopen("kernel32.dll", {
   SetHandleInformation: { args: [T.ptr, T.u32, T.u32], returns: T.i32 },
   SetInformationJobObject: { args: [T.ptr, T.u32, T.ptr, T.u32], returns: T.i32 },
   TerminateJobObject: { args: [T.ptr, T.u32], returns: T.i32 },
+  TerminateProcess: { args: [T.ptr, T.u32], returns: T.i32 },
   UpdateProcThreadAttribute: {
     args: [T.ptr, T.u32, T.u64, T.ptr, T.u64, T.ptr, T.ptr],
     returns: T.i32,
@@ -118,11 +119,41 @@ function inspectInherited(process: bigint, value: bigint) {
   }
 }
 
+type JobCounts = ReturnType<typeof jobCounts>;
+
+type WindowsLaunch = {
+  kind: "rejected";
+  rejection: string;
+  accounting: JobCounts;
+  nestedControl?: Record<string, unknown>;
+  parentInJob: boolean;
+} | {
+  kind: "process";
+  pid: number;
+  job: bigint;
+  belongsTo(job: bigint): boolean;
+  membershipAtCreation: boolean;
+  accountingAtCreation: JobCounts;
+  parentInJob: boolean;
+  inherited: Record<string, ReturnType<typeof inspectInherited>>;
+  counts(): JobCounts;
+  memberPids(): number[];
+  alive(): boolean;
+  status(): number;
+  write(data: Uint8Array): void;
+  read(): Uint8Array | null | undefined;
+  closePipes(): void;
+  closeInput(): void;
+  pipeState(): { fd3Closed: boolean; fd4Closed: boolean; eof: boolean };
+  force(): number;
+  dispose(): void;
+};
+
 export function launchWindows(
   executable: string,
   args: string[],
   options: { oneEnd?: boolean; suspended?: boolean; assignment?: "invalid" | "incompatible" } = {},
-) {
+): WindowsLaunch {
   const owned = new Set<bigint>();
   const fixtures: Array<() => void> = [];
   function own(value: bigint) {
@@ -190,6 +221,7 @@ export function launchWindows(
     }
     if (rejection) {
       const accounting = jobCounts(job);
+      if (nestedControl) nestedControl.after = jobs.map(jobCounts);
       for (const value of owned) release(value);
       return { kind: "rejected" as const, rejection, accounting, nestedControl, parentInJob: parentJob.getUint32(0, true) === 1 };
     }
@@ -204,7 +236,7 @@ export function launchWindows(
     const membershipAtCreation = belongsTo(job);
     if (nestedControl) {
       nestedControl.newProcessMemberships = jobs.map(belongsTo);
-      check(kernel.TerminateJobObject(jobs[0], 204), "Terminate accepted control");
+      check(kernel.TerminateProcess(process, 204), "Terminate suspended control");
       throw new Error(`CreateProcessW accepted incompatible sibling jobs ${JSON.stringify(nestedControl)}`);
     }
     const accountingAtCreation = jobCounts(job);
