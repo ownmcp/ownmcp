@@ -5,7 +5,8 @@
   "packageManager": "bun@1.4.5",
   "workspaces": [
     "apps/*",
-    "packages/*"
+    "packages/*",
+    "fixtures/site"
   ],
   "scripts": {
     "check": "bun run lint && bun run check:desktop && bun run check:platform",

@@ -1,0 +1,317 @@
+import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
+import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
+import { Cookies, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
+import {
+  type AccountId,
+  accounts,
+  type Counts,
+  type Hold,
+  type Message,
+  makeState,
+  type Operation,
+  otherAccount,
+  type Outcome,
+  type Reply,
+  type Side,
+  type State,
+  type WriteOperation,
+} from "./state.ts";
+
+export type { AccountId, Counts, Hold, Message, Operation, Reply, Side, WriteOperation } from "./state.ts";
+export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
+
+export const sessionCookie = "sid";
+export const csrfCookie = "csrf";
+export const csrfHeader = "x-csrf-token";
+export const idempotencyHeader = "idempotency-key";
+export const pageSize = 2;
+
+export class FixtureSite extends Context.Service<
+  FixtureSite,
+  {
+    readonly origin: string;
+    readonly secondOrigin: string;
+    readonly count: (operation: Operation) => Effect.Effect<Counts>;
+    readonly secondOriginRequests: Effect.Effect<number>;
+    readonly hold: (operation: WriteOperation, side: Side) => Effect.Effect<Hold>;
+    readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
+    readonly misdirect: (requests: number) => Effect.Effect<void>;
+    readonly dropReply: Effect.Effect<void>;
+    readonly messages: (conversationId: string) => Effect.Effect<readonly Message[]>;
+  }
+>()("@ownmcp/fixture-site/FixtureSite") {}
+
+const loopback = { hostname: "127.0.0.1", port: 0, disablePreemptiveShutdown: true } as const;
+const quiet = { disableLogger: true, disableListenLog: true } as const;
+const cacheable = { "cache-control": "private, max-age=600" };
+
+const failure = (status: number, error: string) => HttpServerResponse.jsonUnsafe({ error }, { status });
+
+const document = (title: string, body: string) =>
+  HttpServerResponse.html(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${title}</title></head><body>${body}</body></html>`);
+
+const workerScript = `self.addEventListener("install", (event) => event.waitUntil(self.skipWaiting()));
+self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+self.addEventListener("fetch", (event) => {
+  const url = new URL(event.request.url);
+  if (event.request.method !== "GET" || !url.pathname.startsWith("/api/")) return;
+  event.respondWith(new Response(JSON.stringify({ servedBy: "service-worker", path: url.pathname }), { headers: { "content-type": "application/json", "x-served-by": "service-worker" } }));
+});
+`;
+
+const SignIn = Schema.fromJsonString(Schema.Struct({ account: Schema.Literals(["a", "b"]) }));
+const WriteBody = Schema.fromJsonString(Schema.Struct({ text: Schema.String }));
+const decodeSignIn = Schema.decodeUnknownOption(SignIn);
+const decodeWrite = Schema.decodeUnknownOption(WriteBody);
+
+const located = (request: HttpServerRequest.HttpServerRequest) =>
+  Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, `http://${loopback.hostname}`));
+
+const withCursor = (url: URL, cursor: number) => {
+  const next = new URL(url);
+  next.searchParams.set("cursor", String(cursor));
+  return next.href;
+};
+
+const paged = <A>(url: URL, items: readonly A[]) => {
+  const cursor = Number(url.searchParams.get("cursor") ?? "0");
+  const start = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
+  const end = start + pageSize;
+  const next = end < items.length ? withCursor(url, end) : null;
+  return HttpServerResponse.jsonUnsafe({ items: items.slice(start, end), next }, { headers: next === null ? cacheable : { ...cacheable, link: `<${next}>; rel="next"` } });
+};
+
+const applies = (reply: Reply) => reply !== "refusal" && reply !== "duplicate";
+
+const outcomeResponse = (origin: string, outcome: Outcome) => {
+  switch (outcome.reply) {
+    case "receipt":
+      return HttpServerResponse.jsonUnsafe(outcome.receipt, { status: 201 });
+    case "accepted": {
+      const location = `${origin}/api/receipts/${outcome.receipt.messageId}`;
+      return HttpServerResponse.jsonUnsafe({ status: "accepted", receipt: location }, { status: 202, headers: { location } });
+    }
+    case "bare-error":
+      return HttpServerResponse.empty({ status: 500 });
+    case "refusal":
+      return HttpServerResponse.jsonUnsafe({ error: "refused", applied: false }, { status: 409 });
+    case "partial":
+      return HttpServerResponse.jsonUnsafe({ conversationId: outcome.receipt.conversationId }, { status: 200 });
+    case "duplicate":
+      return HttpServerResponse.jsonUnsafe(outcome.receipt, { status: 200 });
+    case "other-account":
+      return HttpServerResponse.jsonUnsafe({ ...outcome.receipt, account: otherAccount(outcome.receipt.account) }, { status: 201 });
+  }
+};
+
+type WriteInput = {
+  readonly origin: string;
+  readonly cookies: Readonly<Record<string, string>>;
+  readonly csrf: string | undefined;
+  readonly conversationId: string;
+  readonly body: string;
+};
+
+const write = (state: State, operation: WriteOperation, input: WriteInput) =>
+  Effect.gen(function* () {
+    const session = yield* state.session(input.cookies[sessionCookie]);
+    if (Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
+    if (input.csrf !== session.value.csrf) return { response: failure(403, "csrf"), applied: false };
+    const conversation = yield* state.conversation(session.value.account, input.conversationId);
+    if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
+    const body = decodeWrite(input.body);
+    if (Option.isNone(body)) return { response: failure(400, "invalid-body"), applied: false };
+    const outcome = yield* state.write(operation, session.value.account, conversation.value, body.value.text);
+    return { response: outcomeResponse(input.origin, outcome), applied: applies(outcome.reply) };
+  });
+
+const signedIn = <A>(state: State, request: HttpServerRequest.HttpServerRequest, use: (account: AccountId) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, A>) =>
+  Effect.flatMap(state.session(request.cookies[sessionCookie]), (session) => (Option.isNone(session) ? Effect.succeed(failure(401, "signed-out")) : use(session.value.account)));
+
+const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
+  (request: HttpServerRequest.HttpServerRequest) => Effect.andThen(state.request(operation), handler(request));
+
+const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? "");
+
+const pathId = pathParam("id");
+
+const routes = (state: State, secondOrigin: string) =>
+  HttpRouter.addAll([
+    HttpRouter.route("GET", "/", counted(state, "page", () => Effect.succeed(document("Fixture site", "<h1>Fixture site</h1>")))),
+    HttpRouter.route(
+      "POST",
+      "/session",
+      counted(state, "session", (request) =>
+        Effect.gen(function* () {
+          const body = decodeSignIn(yield* Effect.orElseSucceed(request.text, () => ""));
+          if (Option.isNone(body)) return failure(400, "unknown-account");
+          const { id, session } = yield* state.signIn(body.value.account);
+          return HttpServerResponse.jsonUnsafe({ account: { id: session.account, name: accounts[session.account] } }).pipe(
+            HttpServerResponse.setCookieUnsafe(sessionCookie, id, { httpOnly: true, sameSite: "lax", path: "/" }),
+            HttpServerResponse.setCookieUnsafe(csrfCookie, session.csrf, { sameSite: "lax", path: "/" }),
+          );
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/session",
+      counted(state, "session", (request) => signedIn(state, request, (account) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account, name: accounts[account] } })))),
+    ),
+    HttpRouter.route(
+      "DELETE",
+      "/session",
+      counted(state, "session", (request) =>
+        Effect.as(
+          state.signOut(request.cookies[sessionCookie]),
+          HttpServerResponse.empty().pipe(HttpServerResponse.expireCookieUnsafe(sessionCookie, { path: "/" }), HttpServerResponse.expireCookieUnsafe(csrfCookie, { path: "/" })),
+        ),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/conversations",
+      counted(state, "conversations", (request) =>
+        signedIn(state, request, (account) =>
+          Effect.map(state.conversations(account), (found) =>
+            paged(
+              located(request),
+              found.map(({ id, title }) => ({ id, title })),
+            ),
+          ),
+        ),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/conversations/:id/messages",
+      counted(state, "messages", (request) =>
+        signedIn(state, request, (account) =>
+          Effect.gen(function* () {
+            const conversation = yield* state.conversation(account, yield* pathId);
+            return Option.isNone(conversation) ? failure(404, "not-found") : paged(located(request), conversation.value.messages);
+          }),
+        ),
+      ),
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/conversations/:id/messages",
+      counted(state, "send", (request) =>
+        Effect.gen(function* () {
+          yield* state.handoff("send", request.headers[idempotencyHeader]);
+          const written = yield* write(state, "send", {
+            origin: located(request).origin,
+            cookies: request.cookies,
+            csrf: request.headers[csrfHeader],
+            conversationId: yield* pathId,
+            body: yield* Effect.orElseSucceed(request.text, () => ""),
+          });
+          return written.response;
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/receipts/:id",
+      counted(state, "receipt", () =>
+        Effect.map(Effect.flatMap(pathId, state.receipt), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value))),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/limited/:form",
+      counted(state, "limited", () =>
+        Effect.gen(function* () {
+          const form = yield* pathParam("form");
+          if (!isRetryAfterForm(form)) return failure(404, "not-found");
+          const now = yield* Clock.currentTimeMillis;
+          return failure(429, "rate-limited").pipe(HttpServerResponse.setHeader("retry-after", retryAfter(form, now)));
+        }),
+      ),
+    ),
+    HttpRouter.route("*", "/redirect/302", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 })))),
+    HttpRouter.route("*", "/redirect/307", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
+    HttpRouter.route("*", "/redirect/chain", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/redirect/chain/next", { status: 302 })))),
+    HttpRouter.route("*", "/redirect/chain/next", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
+    HttpRouter.route(
+      "GET",
+      "/worker",
+      counted(state, "worker", () => Effect.succeed(document("Worker", `<script>navigator.serviceWorker.register("/sw.js", { scope: "/" });</script>`))),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/sw.js",
+      counted(state, "worker", () =>
+        Effect.succeed(HttpServerResponse.text(workerScript, { contentType: "text/javascript", headers: { "service-worker-allowed": "/", "cache-control": "no-store" } })),
+      ),
+    ),
+  ]);
+
+const secondOriginRoutes = (state: State) => HttpRouter.add("*", "/*", Effect.as(state.secondOriginRequest, HttpServerResponse.text("second origin")));
+
+type Connections = Pick<Bun.Server<undefined>, "requestIP" | "timeout">;
+
+const connectionOf = (request: Request, server: Connections) => {
+  const peer = server.requestIP(request);
+  return peer === null ? undefined : `${peer.address}:${peer.port}`;
+};
+
+const transportPage = (state: State, request: Request, server: Connections) =>
+  Effect.gen(function* () {
+    yield* state.request("page");
+    yield* state.connection(connectionOf(request, server));
+    return HttpServerResponse.toWeb(document("Transport", "<h1>Transport</h1>"));
+  });
+
+const transportWrite = (state: State, request: Bun.BunRequest<"/transport/:id">, server: Connections) =>
+  Effect.gen(function* () {
+    yield* state.request("transport");
+    yield* state.handoff("transport", request.headers.get(idempotencyHeader) ?? undefined);
+    const reused = yield* state.connection(connectionOf(request, server));
+    if (reused && (yield* state.takeMisdirection("transport"))) return new Response(null, { status: 421 });
+    const written = yield* write(state, "transport", {
+      origin: new URL(request.url).origin,
+      cookies: Cookies.parseHeader(request.headers.get("cookie") ?? ""),
+      csrf: request.headers.get(csrfHeader) ?? undefined,
+      conversationId: request.params.id,
+      body: yield* Effect.promise(() => request.text()),
+    });
+    if (!written.applied || !(yield* state.takeDrop)) return HttpServerResponse.toWeb(written.response);
+    server.timeout(request, 1);
+    return yield* Effect.callback<Response>((resume) => {
+      request.signal.addEventListener("abort", () => resume(Effect.succeed(new Response(null, { status: 499 }))), { once: true });
+    });
+  });
+
+const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
+  Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
+
+export const make = Effect.gen(function* () {
+  const state = yield* makeState;
+  const secondOrigin = yield* serveOn(secondOriginRoutes(state), BunHttpServer.layer(loopback));
+  const origin = yield* serveOn(
+    routes(state, secondOrigin),
+    BunHttpServer.layer({
+      ...loopback,
+      routes: {
+        "/transport": { GET: (request, server) => Effect.runPromise(transportPage(state, request, server)) },
+        "/transport/:id": { POST: (request, server) => Effect.runPromise(transportWrite(state, request, server)) },
+      },
+    }),
+  );
+  return FixtureSite.of({
+    origin,
+    secondOrigin,
+    count: state.count,
+    secondOriginRequests: state.secondOriginRequests,
+    hold: state.hold,
+    reply: state.reply,
+    misdirect: state.misdirect,
+    dropReply: state.dropReply,
+    messages: state.messages,
+  });
+});
+
+export const layer = Layer.effect(FixtureSite)(make);

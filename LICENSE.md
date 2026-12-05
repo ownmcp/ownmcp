@@ -7,6 +7,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `.github/` | Apache-2.0 |
 | `apps/desktop/` | Elastic-2.0 |
 | `apps/engine/` | Elastic-2.0 |
+| `fixtures/` | Apache-2.0 |
 | `packages/actions/` | Elastic-2.0 |
 | `packages/contracts/` | Apache-2.0 |
 | `packages/core/` | Elastic-2.0 |
