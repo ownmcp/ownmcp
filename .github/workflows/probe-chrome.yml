@@ -1,0 +1,47 @@
+name: P2.2 Chrome pipe and process owner
+
+on:
+  push:
+    branches: [probe/chrome]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    if: github.ref == 'refs/heads/probe/chrome'
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+        shell: bash
+      - if: runner.os != 'Windows'
+        run: bash scripts/probes/chrome/install.sh
+        shell: bash
+      - if: runner.os == 'Windows'
+        run: ./scripts/probes/chrome/install.ps1
+        shell: pwsh
+      - if: runner.os == 'Linux'
+        run: |
+          xvfb-run -a bash -c 'openbox >/tmp/p22-openbox.log 2>&1 & exec bun scripts/probes/chrome/probe.ts'
+        shell: bash
+      - if: runner.os != 'Linux'
+        run: bun scripts/probes/chrome/probe.ts
+        shell: bash
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: chrome-${{ runner.os }}-${{ runner.arch }}
+          path: probe-chrome.jsonl
+          if-no-files-found: warn
