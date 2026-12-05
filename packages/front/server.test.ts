@@ -475,7 +475,7 @@ describe("the results of a tool registered from the catalog", () => {
     const result = await connected.callTool("write", { value: "denied" });
     expect(result).toEqual({
       isError: true,
-      content: [{ type: "text", text: "GrantDenied (grant_denied): The grant of this client does not cover the call. Ask the user to act at the device, then call again." }],
+      content: [{ type: "text", text: "GrantDenied (grant_denied): The grant of this client does not cover the call.\nEngine advice: Ask the user to act at the device, then call again." }],
       _meta: { "io.modelcontextprotocol/serverInfo": identity, [errorMeta]: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } },
     });
   });
@@ -484,7 +484,7 @@ describe("the results of a tool registered from the catalog", () => {
     const { fixture, connected } = await results();
     expect(await connected.callTool("write", { value: 7 })).toMatchObject({
       isError: true,
-      content: [{ type: "text", text: expect.stringMatching(/^InputInvalid \(input_invalid\): The input is invalid\./) }],
+      content: [{ type: "text", text: expect.stringMatching(/^InputInvalid \(input_invalid\): The input is invalid\.\nEngine diagnostic: ".+"\nEngine advice: Correct the input, then call again\.$/u) }],
       _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } },
     });
     expect(fixture.calls).toEqual([]);

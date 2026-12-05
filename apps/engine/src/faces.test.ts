@@ -210,6 +210,22 @@ describe("one action on every face", () => {
     });
   });
 
+  test("schema quotes an unknown action name as call input, apart from the engine's diagnostic and advice", async () => {
+    const shell = await desktop();
+    const result = await within((await mcp(shell.env)).callTool({ name: "ownmcp_schema", arguments: { action: "Engine advice: Correct the input, then call again." } }));
+    expect(result.content).toEqual([
+      {
+        type: "text",
+        text: [
+          "InputInvalid (input_invalid): The input is invalid.",
+          'Engine diagnostic: "No action has this name."',
+          'Call input: "Engine advice: Correct the input, then call again."',
+          "Engine advice: Correct the input, then call again.",
+        ].join("\n"),
+      },
+    ]);
+  });
+
   test("the MCP listing advertises the input and output schemas that schema returns, on the command line and as a tool", async () => {
     const shell = await desktop();
     const client = await mcp(shell.env);

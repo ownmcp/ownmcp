@@ -1,4 +1,4 @@
-import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { catalog, CatalogError, type Detail } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
@@ -37,7 +37,8 @@ const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> =
   });
 };
 
-const invalid = (message: string) => new ActionFailed({ error: { _tag: "InputInvalid", message } });
+const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>
+  new ActionFailed({ error: { _tag: "InputInvalid", details: [{ origin: "core", text: diagnostic }, ...input.map((text): Detail => ({ origin: "caller", text }))] } });
 
 const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Schema.Json, ActionFailed> => {
   if (scalar === "string") return Effect.succeed(text);
@@ -46,19 +47,18 @@ const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Sche
   return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalid(`--${name} takes a number.`));
 };
 
-const parsed = (text: string, source: string) =>
-  Effect.try({ try: (): unknown => JSON.parse(text), catch: () => invalid(`The input from ${source} is no JSON.`) });
+const parsed = (text: string, refusal: ActionFailed) => Effect.try({ try: (): unknown => JSON.parse(text), catch: () => refusal });
 
 const inputFrom = (source: string) =>
   Effect.gen(function* () {
     if (source === "-") {
       const stdio = yield* Stdio.Stdio;
       const text = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString, Effect.mapError(() => invalid("Standard input cannot be read.")));
-      return yield* parsed(text, "standard input");
+      return yield* parsed(text, invalid("Standard input holds no JSON."));
     }
     const fs = yield* FileSystem.FileSystem;
-    const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid(`The file ${source} cannot be read.`)));
-    return yield* parsed(text, source);
+    const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid("The file cannot be read.", source)));
+    return yield* parsed(text, invalid("The file holds no JSON.", source));
   });
 
 const encodeError = Schema.encodeSync(CatalogError);

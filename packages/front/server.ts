@@ -88,7 +88,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
       handle: (args: unknown) =>
         decode(args).pipe(
           Effect.flatMap(encode),
-          Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", message: issue.message })),
+          Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: issue.message }] })),
           Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
           Effect.flatMap(fitted),
           Effect.match({ onSuccess: succeeded, onFailure: failed }),
