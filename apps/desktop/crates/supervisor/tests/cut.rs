@@ -71,6 +71,7 @@ fn an_unfinished_request_at_the_end_of_the_engine_output_reaches_no_handler_and_
     while !closed.exists() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
+    let closed_in_time = closed.exists();
     std::thread::sleep(Duration::from_secs(2));
     let current = supervisor.status();
     supervisor.shutdown();
@@ -78,7 +79,7 @@ fn an_unfinished_request_at_the_end_of_the_engine_output_reaches_no_handler_and_
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok());
     assert_eq!(
-        (closed.exists(), current.spawns, current.engine),
+        (closed_in_time, current.spawns, current.engine),
         (true, 1, Some(first)),
         "the first engine did not stay current after it closed its output"
     );

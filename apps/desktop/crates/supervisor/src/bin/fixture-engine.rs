@@ -88,10 +88,8 @@ fn wander() {
 }
 
 #[cfg(unix)]
-fn close_stdout() {
-    if let Ok(null) = std::fs::File::open("/dev/null") {
-        let _ = rustix::stdio::dup2_stdout(&null);
-    }
+fn close_stdout() -> bool {
+    std::fs::File::open("/dev/null").is_ok_and(|null| rustix::stdio::dup2_stdout(&null).is_ok())
 }
 
 #[cfg(unix)]
@@ -116,10 +114,10 @@ fn pong_forever() -> ! {
 }
 
 #[cfg(windows)]
-fn close_stdout() {
+fn close_stdout() -> bool {
     use windows_sys::Win32::Foundation::CloseHandle;
     use windows_sys::Win32::System::Console::{GetStdHandle, STD_OUTPUT_HANDLE};
-    unsafe { CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE)) };
+    unsafe { CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE)) != 0 }
 }
 
 const REQUEST_AND_CUT_REQUEST: &str = concat!(
@@ -136,8 +134,9 @@ fn cut(state: &Path) {
     if let Some(reply) = lines.find(|line| line.starts_with('{')) {
         let _ = std::fs::write(state.join(format!("reply-{}", std::process::id())), reply);
     }
-    close_stdout();
-    let _ = std::fs::write(state.join(format!("closed-{}", std::process::id())), "");
+    if close_stdout() {
+        let _ = std::fs::write(state.join(format!("closed-{}", std::process::id())), "");
+    }
     lines.for_each(drop);
 }
 
