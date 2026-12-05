@@ -85,10 +85,7 @@ export const check = ({ number, title, files }: { readonly number: number; reado
   const errors: string[] = [];
   const surviving = files.filter((file): file is Exclude<ChangedFile, { status: "D" }> => file.status !== "D");
   for (const file of surviving) {
-    if (file.path === fragmentRoot || file.path === `${fragmentRoot}/README.md`) {
-      if (file.path === fragmentRoot) errors.push(`${fragmentRoot} must stay a directory.`);
-      continue;
-    }
+    if (file.path === fragmentRoot) errors.push(`${fragmentRoot} must stay a directory.`);
     if (!file.path.startsWith(`${fragmentRoot}/`)) continue;
     const error = fragmentPathError(file);
     if (error) errors.push(error);
@@ -227,7 +224,7 @@ const manifestVersion = (text: string): string | undefined => {
 
 const pendingFragments = (root: string, name: PackageName) => {
   const directory = path.join(root, fragmentRoot, name);
-  return existsSync(directory) ? readdirSync(directory).filter((file) => file !== "README.md" && file !== ".gitkeep") : [];
+  return existsSync(directory) ? readdirSync(directory) : [];
 };
 
 export const bumpErrors = (root: string, base: string): readonly string[] =>

@@ -8,4 +8,12 @@ Run the unit tests with `bun run test` from the repository root. The command giv
 
 ## Changelog fragments
 
-A pull request with a `feat`, `fix` or `perf` title, or a breaking one (`type!:`), adds `changelog.d/<package>/<PR number>.<type>.md` for each published package it changes. The fragment holds one line of at most 90 characters that says what changes for a user, without a PR link. [`changelog.d/README.md`](changelog.d/README.md) names the packages and their paths.
+The author of a pull request with a `feat`, `fix` or `perf` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.
+
+| Package | Paths | Fragment | Changelog |
+| --- | --- | --- | --- |
+| `desktop`, the desktop app with its engine | `apps/desktop/`, `apps/engine/`, `packages/` | `changelog.d/desktop/<PR number>.<type>.md` | [`apps/desktop/CHANGELOG.md`](apps/desktop/CHANGELOG.md) |
+
+`<type>` is the type of the title: `feat`, `fix`, `perf` or `breaking`. The fragment holds one line of at most 90 characters that says what changes for a user, and ends in a newline. It names no pull request, because the version bump adds the link and the author.
+
+In a version bump, run `bun scripts/changelog.ts fold <package> <version>` to fold the fragments into the changelog. `bun scripts/changelog.ts notes <package> <version>` prints the release notes of that version.
