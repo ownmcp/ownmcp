@@ -270,14 +270,21 @@ const delivered = async (shell: Shell, urls: readonly string[], spawn: () => Pro
     () => false,
   );
   await Bun.sleep(1_000);
-  const admitted = after(shell.lines, from, "admitted ").length;
-  return verdict(settledAll && admitted === urls.length, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted} admitted for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
+  const admitted = numbers(after(shell.lines, from, "admitted "), "admitted ");
+  const retired = numbers(after(shell.lines, from, "retired "), "retired ");
+  const once = admitted.length === urls.length && retired.length === urls.length && admitted.every((number) => retired.includes(number));
+  return verdict(settledAll && once, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted.length} admitted and ${retired.length} retired for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
 };
 
-const shells = async (target: Target) =>
-  (await run(["pgrep", "-x", path.basename(target.shell)])).stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
+const shells = async (target: Target) => {
+  const found = await run(["pgrep", "-x", path.basename(target.shell)]);
+  if (found.exitCode > 1) throw new Error(`The process lookup failed: ${shown(found)}`);
+  return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
+};
 
 const coldStart = async (target: Target, cold: (url: string, stderr: string) => readonly string[]) => {
+  const before = await shells(target);
+  if (before.length > 0) throw new Error(`Shells ${JSON.stringify(before)} ran before the cold link.`);
   const stderr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-cold-")), "stderr.log");
   const shell: Shell = {
     get lines() {
@@ -287,11 +294,9 @@ const coldStart = async (target: Target, cold: (url: string, stderr: string) => 
       for (const pid of await shells(target)) await stopPid(pid);
     },
   };
-  await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", async () => {
-    const before = await shells(target);
-    if (before.length > 0) return fail(`shells ${JSON.stringify(before)} ran before the link`);
-    return delivered(shell, [link], () => settled(within(Bun.spawn([...cold(link, stderr)], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited, 30_000, "The opener's exit")));
-  });
+  await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", () =>
+    delivered(shell, [link], () => settled(within(Bun.spawn([...cold(link, stderr)], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }).exited, 30_000, "The opener's exit"))),
+  );
   await shell.stop();
 };
 
