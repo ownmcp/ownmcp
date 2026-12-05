@@ -511,6 +511,11 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
         gather(&lines_of_first, &mut seen, COLD_START, shown),
         "the background shell reported no view: {seen:?}"
     );
+    assert_eq!(
+        seen.iter().find(|line| line.starts_with("shown /")).map(String::as_str),
+        Some("shown /"),
+        "the window was visible at the first view report: {seen:?}"
+    );
 
     let (status, stderr) = leave(
         shell(&home)
