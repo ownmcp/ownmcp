@@ -1,10 +1,10 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Mutex;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
@@ -12,6 +12,7 @@ const COLD_START: Duration = Duration::from_secs(600);
 const WAIT: Duration = Duration::from_secs(90);
 const START_WINDOW: Duration = Duration::from_secs(10);
 const BUS_NAME: &str = "dev.ownmcp.desktop.SingleInstance";
+const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/ownmcp-engine");
 static SESSION_BUS: Mutex<()> = Mutex::new(());
 
 struct Running(Child);
@@ -221,4 +222,263 @@ fn a_link_whose_bus_owner_never_answers_fails_within_the_start_window() {
         "the shell named no unanswered forward: {stderr}"
     );
     forwarded(&stderr);
+}
+
+fn engines(home: &Path) -> Vec<(u32, u32)> {
+    let data = format!("XDG_DATA_HOME={}", home.join("data").display());
+    let fields = |path: PathBuf| std::fs::read(path).map(|bytes| bytes.split(|byte| *byte == 0).map(<[u8]>::to_vec).collect::<Vec<_>>());
+    std::fs::read_dir("/proc")
+        .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
+        .filter_map(Result::ok)
+        .filter_map(|entry| {
+            let pid = entry.file_name().to_str()?.parse::<u32>().ok()?;
+            let supervised = fields(entry.path().join("cmdline")).ok()?.iter().any(|argument| argument == b"--supervised");
+            let ours = fields(entry.path().join("environ")).ok()?.iter().any(|variable| variable == data.as_bytes());
+            let stat = std::fs::read_to_string(entry.path().join("stat")).ok()?;
+            let parent = stat.rsplit_once(") ")?.1.split(' ').nth(1)?.parse::<u32>().ok()?;
+            (supervised && ours).then_some((pid, parent))
+        })
+        .collect()
+}
+
+fn listening_endpoints() -> Vec<u64> {
+    std::fs::read_to_string("/proc/net/unix")
+        .unwrap_or_else(|error| panic!("/proc/net/unix is unreadable: {error}"))
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let columns = line.split_whitespace().collect::<Vec<_>>();
+            let flags = u32::from_str_radix(columns.get(3)?, 16).ok()?;
+            let endpoint = columns.get(7)?.rsplit_once('/')?.0.ends_with("/dev.ownmcp.desktop");
+            (endpoint && flags & 0x0001_0000 != 0).then(|| columns.get(6)?.parse().ok()).flatten()
+        })
+        .collect()
+}
+
+fn serves(engine: u32) -> bool {
+    let sockets = std::fs::read_dir(format!("/proc/{engine}/fd"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+                .filter_map(|target| target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse::<u64>().ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    matches!(listening_endpoints().as_slice(), [inode] if sockets.contains(inode))
+}
+
+fn answering(home: &Path) -> bool {
+    Command::new(ENGINE)
+        .arg("doctor")
+        .env("HOME", home)
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .is_ok_and(|status| status.success())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Overlap {
+    Refused,
+    Retiring,
+}
+
+fn owner_of(home: &Path, owner: &Child, rivals: &[u32], overlap: Overlap) -> u32 {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let found = engines(home);
+        assert!(
+            !found.iter().any(|(_, parent)| rivals.contains(parent)),
+            "an engine of another shell {rivals:?}: {found:?}"
+        );
+        assert!(overlap == Overlap::Retiring || found.len() <= 1, "two engines at once: {found:?}");
+        if let [(engine, parent)] = found.as_slice()
+            && *parent == owner.id()
+            && serves(*engine)
+            && answering(home)
+        {
+            std::thread::sleep(Duration::from_secs(2));
+            let again = engines(home);
+            assert_eq!(again, found, "the engines changed while settling");
+            assert!(serves(*engine) && answering(home), "engine {engine} stopped answering while settling");
+            return *engine;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no single answering engine of shell {} within {WAIT:?}: {found:?}",
+            owner.id()
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn launched(mut command: Command) -> (Running, Receiver<String>) {
+    let mut shell = Running(command.spawn().unwrap_or_else(|error| panic!("a shell does not start: {error}")));
+    let lines = shell.0.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
+    (shell, lines)
+}
+
+fn started(lines: &Receiver<String>, within: Duration) -> bool {
+    let deadline = Instant::now() + within;
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) if line == "started" => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+    }
+}
+
+fn rest(lines: &Receiver<String>) -> Vec<String> {
+    let deadline = Instant::now() + WAIT;
+    let mut rest = Vec::new();
+    loop {
+        match lines.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok(line) => rest.push(line),
+            Err(RecvTimeoutError::Disconnected) => return rest,
+            Err(RecvTimeoutError::Timeout) => panic!("the stderr of an ended shell stayed open for {WAIT:?}"),
+        }
+    }
+}
+
+#[test]
+fn shells_started_together_leave_one_owner_with_one_answering_engine() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    for (round, bus) in [Some("disabled:"), None, Some("disabled:"), None, Some("disabled:"), None]
+        .into_iter()
+        .enumerate()
+    {
+        let home = home(&format!("together-{round}"));
+        let launch = || {
+            let mut command = shell(&home);
+            if let Some(address) = bus {
+                command.env("DBUS_SESSION_BUS_ADDRESS", address);
+            }
+            launched(command)
+        };
+        let mut shells = [launch(), launch()];
+        let mut seen = Vec::new();
+        let deadline = Instant::now() + COLD_START;
+        let ended = loop {
+            let sample = engines(&home);
+            assert!(sample.len() <= 1, "round {round}: two engines at once: {sample:?}");
+            seen.extend(sample);
+            let ended = shells
+                .iter_mut()
+                .map(|(shell, _)| shell.0.try_wait().unwrap_or_else(|error| panic!("a shell cannot be awaited: {error}")))
+                .collect::<Vec<_>>();
+            if ended.iter().any(Option::is_some) {
+                break ended;
+            }
+            assert!(Instant::now() < deadline, "round {round}: neither shell ended within {COLD_START:?}");
+            std::thread::sleep(Duration::from_millis(50));
+        };
+        let (status, loser) = match ended.as_slice() {
+            [None, Some(status)] => (status, 1),
+            [Some(status), None] => (status, 0),
+            _ => panic!("round {round}: both shells ended: {ended:?}"),
+        };
+        let expected = if bus.is_some() { Some(3) } else { Some(0) };
+        assert_eq!(status.code(), expected, "round {round}: the later shell ended with {status:?}");
+        let said = rest(&shells[loser].1);
+        assert!(!said.iter().any(|line| line == "started"), "round {round}: the later shell started: {said:?}");
+        assert_eq!(
+            said.iter().any(|line| line.starts_with("OwnerHeld: ")),
+            bus.is_some(),
+            "round {round}: the later shell said {said:?}"
+        );
+        let (owner, lines) = &shells[1 - loser];
+        assert!(started(lines, WAIT), "round {round}: the remaining shell wrote no started line");
+        let engine = owner_of(&home, &owner.0, &[shells[loser].0.0.id()], Overlap::Refused);
+        let last = engines(&home);
+        assert_eq!(last, [(engine, owner.0.id())], "round {round}: the engines changed after they settled");
+        seen.extend(last);
+        assert!(
+            seen.iter().all(|(_, parent)| *parent == owner.0.id()),
+            "round {round}: an engine of the later shell appeared: {seen:?}"
+        );
+    }
+}
+
+#[test]
+fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("successor");
+    let (mut first, lines_of_first) = launched(shell(&home));
+    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
+    let before = owner_of(&home, &first.0, &[], Overlap::Retiring);
+    first.0.kill().unwrap_or_else(|error| panic!("the first shell cannot be killed: {error}"));
+    first.0.wait().unwrap_or_else(|error| panic!("the first shell cannot be awaited: {error}"));
+
+    let (successor, lines_of_successor) = launched(shell(&home));
+    assert!(started(&lines_of_successor, COLD_START), "the next shell wrote no started line");
+    let after = owner_of(&home, &successor.0, &[], Overlap::Retiring);
+
+    assert_ne!(after, before, "the engine of the killed shell still answers");
+}
+
+#[test]
+fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("bus-lost");
+    let mut daemon = Running(
+        tool("dbus-daemon", &["--session", "--nofork", "--print-address=1"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap_or_else(|error| panic!("dbus-daemon does not start: {error}")),
+    );
+    let address = daemon
+        .0
+        .stdout
+        .take()
+        .map(lines)
+        .unwrap_or_else(|| panic!("dbus-daemon has no stdout"))
+        .recv_timeout(WAIT)
+        .unwrap_or_else(|error| panic!("dbus-daemon printed no address: {error}"));
+    let on_bus = |bus: Option<&str>| {
+        let mut launch = shell(&home);
+        if let Some(address) = bus {
+            launch.env("DBUS_SESSION_BUS_ADDRESS", address);
+        }
+        launch
+    };
+    let (mut first, lines_of_first) = launched(on_bus(Some(&address)));
+    assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
+    let before = owner_of(&home, &first.0, &[], Overlap::Retiring);
+    drop(daemon);
+    let deadline = Instant::now() + WAIT;
+    let status = loop {
+        if let Some(status) = first.0.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}")) {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the first shell still ran {WAIT:?} after its bus left");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.signal(), Some(15), "the first shell ended with {status:?} after its bus left");
+
+    let (next, lines_of_next) = launched(on_bus(Some(&address)));
+    assert!(started(&lines_of_next, COLD_START), "the next shell wrote no started line");
+    let after = owner_of(&home, &next.0, &[], Overlap::Retiring);
+    assert_ne!(after, before, "the engine of the ended shell still answers");
+
+    let mut others = Vec::new();
+    for bus in [Some(address.as_str()), None] {
+        let other = on_bus(bus).spawn().unwrap_or_else(|error| panic!("another shell does not start: {error}"));
+        others.push(other.id());
+        let (status, stderr) = leave(other);
+        assert_eq!(status.code(), Some(3), "the shell on bus {bus:?} ended with {status:?}: {stderr}");
+        assert!(!stderr.lines().any(|line| line == "started"), "the shell on bus {bus:?} started: {stderr}");
+    }
+    assert_eq!(
+        owner_of(&home, &next.0, &others, Overlap::Retiring),
+        after,
+        "the engine changed after more launches"
+    );
 }
