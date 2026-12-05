@@ -180,7 +180,8 @@ const loginItemCase = async (target: Target) => {
   await row("login item: the engine's settings command writes a per-user login entry that names the installed shell", async () => {
     const set = await run([target.engine, "cli", "settings", "set", "--autostart", "true", "--json"], { timeoutMs: 30_000 });
     const entry = await target.loginItem();
-    return verdict(set.exitCode === 0 && entry.includes(path.basename(target.shell)), `settings ${shown(set)} ${set.stdout.trim()}, entry ${JSON.stringify(entry.trim())}`);
+    const hive = process.platform === "win32" ? ", an elevated process writes HKLM and the unelevated app writes HKCU" : "";
+    return verdict(set.exitCode === 0 && entry.includes(path.basename(target.shell)), `settings ${shown(set)} ${set.stdout.trim()}, entry ${JSON.stringify(entry.trim())}${hive}`);
   });
   await row("login item: a login starts the shell in the background", async () => open("a hosted runner offers no fresh login session"));
   await shell.stop();
@@ -217,20 +218,39 @@ const deepLinkCase = async (target: Target) => {
   ]);
 };
 
-const heldShimCase = async (target: Target) => {
-  const shell = await launch(target);
-  const seeded = seed(target);
-  const shim = Bun.spawn([target.engine, "stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
+const hold = async (engine: string) => {
+  const shim = Bun.spawn([engine, "stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   tracked(shim.pid);
   void shim.stdin.write(requestLines(["server/discover"]));
   void shim.stdin.flush();
-  const reply = await settled(within(shim.stdout.getReader().read(), 15_000, "The discovery reply of the held shim"));
+  const reply = await settled(within(shim.stdout.getReader().read(), 15_000, `The discovery reply of ${engine}`));
+  return { shim, reply };
+};
+
+const outsideCopy = (engine: string) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-outside-"));
+  const copy = path.join(directory, path.basename(engine));
+  fs.copyFileSync(engine, copy);
+  return copy;
+};
+
+const heldShimCase = async (target: Target) => {
+  const shell = await launch(target);
+  const seeded = seed(target);
+  const { shim, reply } = await hold(target.engine);
+  const outside = process.platform === "win32" ? await hold(outsideCopy(target.engine)) : undefined;
   await row("held shim: the installed stdio command answers a client that keeps it open", async () => {
     if (reply instanceof Error) return fail(reply.message);
     const text = new TextDecoder().decode(reply.value);
     return verdict(text.includes('"id":1'), JSON.stringify(text.slice(0, 200)));
   });
   await removal("held shim", target, seeded, process.platform === "darwin" ? shell.stop().then(() => target.remove()) : target.remove());
+  if (outside !== undefined) {
+    await row("held shim: a same-named engine outside the install directory still runs after the removal", async () =>
+      verdict(!(outside.reply instanceof Error) && outside.shim.exitCode === null, `reply ${outside.reply instanceof Error ? outside.reply.message : "received"}, exit ${outside.shim.exitCode}`),
+    );
+    void outside.shim.stdin.end();
+  }
   void shim.stdin.end();
   await shell.stop();
 };
