@@ -146,7 +146,7 @@ const takeLock = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
   return yield* failure;
 });
 
-const bind = (endpoint: SocketEndpoint, server: net.Server) =>
+const bind = (endpoint: SocketEndpoint, file: string, server: net.Server) =>
   Effect.callback<void, EngineAlreadyRunning | EndpointUnavailable>((resume) => {
     const previous = process.umask(0o177);
     server.once("error", (error: NodeJS.ErrnoException) => {
@@ -157,22 +157,31 @@ const bind = (endpoint: SocketEndpoint, server: net.Server) =>
         ),
       );
     });
-    server.listen(endpoint.path, () => {
+    server.listen(file, () => {
       process.umask(previous);
       resume(Effect.void);
     });
   });
+
+const fileStep = <A>(endpoint: SocketEndpoint, step: () => A) => Effect.try({ try: step, catch: (error) => new EndpointUnavailable({ endpoint: endpoint.path, reason: reasonOf(error) }) });
 
 export const listenSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint, accept: (duplex: Duplex) => void) {
   yield* checkLength(endpoint);
   yield* prepareDirectory(endpoint);
   const lock = yield* takeLock(endpoint);
   const served = Effect.gen(function* () {
-    if ((yield* checkSocket(endpoint.path)) !== "absent") yield* Effect.sync(() => fs.rmSync(endpoint.path, { force: true }));
+    yield* checkSocket(endpoint.path);
+    const staged = path.join(endpoint.directory, "engine.new");
+    yield* fileStep(endpoint, () => fs.rmSync(staged, { force: true }));
     const server = net.createServer({ allowHalfOpen: true }, (socket) => accept(socketDuplex(socket)));
-    yield* bind(endpoint, server);
-    yield* Effect.sync(() => fs.chmodSync(endpoint.path, 0o600));
-    const inode = yield* checkSocket(endpoint.path);
+    yield* bind(endpoint, staged, server);
+    const inode = yield* fileStep(endpoint, () => {
+      fs.chmodSync(staged, 0o600);
+      fs.renameSync(staged, endpoint.path);
+    }).pipe(
+      Effect.andThen(checkSocket(endpoint.path)),
+      Effect.onError(() => Effect.sync(() => server.close())),
+    );
     const listener: Listener = {
       close: () => {
         server.close();
