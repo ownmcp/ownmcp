@@ -118,8 +118,9 @@ const dial = (endpoint: SocketEndpoint) =>
 
 export const connectSocket = Effect.fnUntraced(function* (endpoint: SocketEndpoint) {
   yield* checkLength(endpoint);
-  if ((yield* checkSocket(endpoint.path)) === "absent") return "absent" as const;
+  if ((yield* statOf(endpoint.directory)) === undefined) return "absent" as const;
   yield* checkDirectory(endpoint.directory);
+  if ((yield* checkSocket(endpoint.path)) === "absent") return "absent" as const;
   const socket = yield* dial(endpoint);
   return socket === "absent" ? socket : socketDuplex(socket);
 });

@@ -5,10 +5,10 @@ import { dial } from "./transport.ts";
 import { version } from "./version.ts";
 
 export const doctor = Effect.gen(function* () {
-  const target = yield* endpoint;
   yield* Console.log(`version: ${version}`);
-  yield* Console.log(`endpoint: ${target.path}`);
-  const answering = yield* dial(target).pipe(
+  const answering = yield* endpoint.pipe(
+    Effect.tap((target) => Console.log(`endpoint: ${target.path}`)),
+    Effect.flatMap(dial),
     Effect.map((duplex) => {
       duplex.destroy();
       return "answering";

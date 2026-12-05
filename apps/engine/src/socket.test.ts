@@ -70,6 +70,17 @@ describe.skipIf(process.platform === "win32")("the engine socket", () => {
     expect(modeOf(endpoint.directory)).toBe(0o755);
   });
 
+  test("is refused to a caller in a directory with mode 755 that holds no socket", async () => {
+    const endpoint = await endpointIn(0o755);
+    expect(failure(await Effect.runPromiseExit(connectSocket(endpoint)))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: endpoint.directory, reason: "has mode 755, not 700" })]);
+  });
+
+  test("is absent to a caller while its directory does not exist", async () => {
+    const endpoint = await endpointIn();
+    fs.rmdirSync(endpoint.directory);
+    expect(await Effect.runPromise(connectSocket(endpoint))).toBe("absent");
+  });
+
   test("is refused where a regular file holds its path, and the file stays", async () => {
     const endpoint = await endpointIn();
     fs.writeFileSync(endpoint.path, "kept", { mode: 0o600 });

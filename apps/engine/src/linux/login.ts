@@ -5,7 +5,10 @@ const { i8, i32, u64, ptr } = FFIType;
 
 const openSystemd = () =>
   dlopen("libsystemd.so.0", {
-    sd_bus_open_system: { args: [ptr], returns: i32 },
+    sd_bus_new: { args: [ptr], returns: i32 },
+    sd_bus_set_address: { args: [u64, ptr], returns: i32 },
+    sd_bus_set_bus_client: { args: [u64, i32], returns: i32 },
+    sd_bus_start: { args: [u64], returns: i32 },
     sd_bus_set_method_call_timeout: { args: [u64, u64], returns: i32 },
     sd_bus_message_new_method_call: { args: [u64, ptr, ptr, ptr, ptr, ptr], returns: i32 },
     sd_bus_message_append_basic: { args: [u64, i8, ptr], returns: i32 },
@@ -74,21 +77,28 @@ const runtimePathOver = (systemd: ReturnType<typeof openSystemd>, bus: bigint, u
   }
 };
 
-export const loginRuntimePath = (uid: number): Lookup => {
+const systemBus = "unix:path=/run/dbus/system_bus_socket";
+
+export const loginRuntimePath = (uid: number, address = systemBus): Lookup => {
   try {
     systemdOpened ??= openSystemd();
   } catch (error) {
     return missing(`the library of the login manager is unavailable (${error instanceof Error ? error.message : String(error)})`);
   }
   const systemd = systemdOpened;
-  const bus = new BigUint64Array(1);
-  const connected = systemd.sd_bus_open_system(bus);
-  if (connected < 0) return missing(`the system bus is unavailable (${errnoName(-connected)})`);
+  const cell = new BigUint64Array(1);
+  const created = systemd.sd_bus_new(cell);
+  if (created < 0) return missing(`the system bus is unavailable (${errnoName(-created)})`);
+  const bus = first(cell);
   try {
-    systemd.sd_bus_set_method_call_timeout(first(bus), callTimeoutMicroseconds);
-    return runtimePathOver(systemd, first(bus), uid);
+    const steps = [() => systemd.sd_bus_set_address(bus, text(address)), () => systemd.sd_bus_set_bus_client(bus, 1), () => systemd.sd_bus_set_method_call_timeout(bus, callTimeoutMicroseconds), () => systemd.sd_bus_start(bus)];
+    for (const step of steps) {
+      const result = step();
+      if (result < 0) return missing(`the system bus at ${address} is unavailable (${errnoName(-result)})`);
+    }
+    return runtimePathOver(systemd, bus, uid);
   } finally {
-    systemd.sd_bus_flush_close_unref(first(bus));
+    systemd.sd_bus_flush_close_unref(bus);
   }
 };
 

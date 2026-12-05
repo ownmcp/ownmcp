@@ -5,7 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
-import { type Endpoint, socketIn } from "./endpoint.ts";
+import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
@@ -259,19 +259,13 @@ describe("the command line before it reaches the engine", () => {
     ]);
   });
 
-  test.skipIf(process.platform !== "darwin")("prints a connection failure before the call as JSON under its own exit code", async () => {
+  test.skipIf(process.platform === "win32")("prints an unsafe endpoint before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
-    const directory = path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop");
-    fs.mkdirSync(directory, { recursive: true });
+    const directory = process.platform === "darwin" ? path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop") : (await Effect.runPromise(endpointOn.linux)).directory;
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
     fs.chmodSync(directory, 0o000);
-    const output = await cli(env, ["settings", "show", "--json"]);
-    fs.chmodSync(directory, 0o700);
-    expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([7, { error: { _tag: "EndpointUnavailable" } }]);
-  });
-
-  test.skipIf(process.platform !== "linux")("prints an unreachable login manager as JSON under the exit code of an unavailable endpoint", async () => {
-    const output = await cli({ ...isolatedEnvironment(), DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" }, ["settings", "show", "--json"]);
-    expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([7, { error: { _tag: "EndpointUnavailable" } }]);
+    const output = await cli(env, ["settings", "show", "--json"]).finally(() => fs.chmodSync(directory, 0o700));
+    expect([output.exitCode, JSON.parse(output.stdout)]).toEqual([5, { error: { _tag: "EndpointUnsafe" } }]);
   });
 });
 

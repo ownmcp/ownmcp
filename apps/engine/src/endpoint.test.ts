@@ -3,8 +3,9 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ConfigProvider, Effect, Exit } from "effect";
-import { scratch } from "../test/harness.ts";
-import { endpointOn, profilesFileOn, runtimeEndpoint } from "./endpoint.ts";
+import { requestLines, scratch } from "../test/harness.ts";
+import { version } from "./version.ts";
+import { endpointOn, loginRuntimeDirectory, profilesFileOn, runtimeEndpoint } from "./endpoint.ts";
 
 const entry = path.join(import.meta.dir, "main.ts");
 
@@ -47,8 +48,8 @@ const outcome = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? e
 
 const loginctl = () => Bun.spawnSync(["loginctl", "show-user", String(process.getuid?.()), "--property", "RuntimePath", "--value"]).stdout.toString().trim();
 
-const run = async (args: readonly string[], env: Record<string, string>) => {
-  const child = Bun.spawn([process.execPath, entry, ...args], { env, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+const run = async (args: readonly string[], env: Record<string, string>, input?: string) => {
+  const child = Bun.spawn([process.execPath, entry, ...args], { env, stdin: input === undefined ? "ignore" : new TextEncoder().encode(input), stdout: "pipe", stderr: "pipe" });
   children.push(child);
   const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   return { stdout, stderr, exitCode };
@@ -95,7 +96,7 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     expect(outcome(await resolved(runtime))).toEqual([expect.objectContaining({ _tag: "EndpointUnsafe", path: runtime, reason: expect.stringMatching(/^lies on a file system of type 0x[0-9a-f]+, not on a tmpfs$/) })]);
   });
 
-  test("brings a daemon with its own data and runtime variables and a command from a stripped environment to one live socket, and the data stays where the daemon put it", async () => {
+  test("brings a daemon with its own data and runtime variables, and a stdio shim and a command from stripped environments, to one live socket, and the data stays where the daemon put it", async () => {
     const data = scratch("rendezvous-data");
     const daemon = Bun.spawn([process.execPath, entry, "daemon"], {
       env: { PATH: process.env.PATH ?? "", HOME: scratch("rendezvous-home"), XDG_DATA_HOME: data, XDG_RUNTIME_DIR: "/nonexistent/daemon" },
@@ -104,26 +105,43 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
       stderr: "pipe",
     });
     children.push(daemon);
-    const stripped = {};
-    let doctor = await run(["doctor"], stripped);
-    for (const deadline = Date.now() + 10_000; doctor.exitCode !== 0 && Date.now() < deadline; await Bun.sleep(100)) doctor = await run(["doctor"], stripped);
-    const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
+    const logged = daemon.stderr.pipeThrough(new TextDecoderStream()).getReader();
+    let log = "";
+    for (const deadline = Date.now() + 10_000; !log.includes("listening on ") && Date.now() < deadline; ) log += (await logged.read()).value ?? "";
+    const foreignBus = { DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" };
+    const doctor = await run(["doctor"], {});
+    const shim = await run(["stdio"], foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
+    const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
+    const socket = path.join(loginctl(), "dev.ownmcp.desktop", "engine.sock");
     expect({
+      daemon: log.includes(`listening on ${socket}`),
       doctor: [doctor.exitCode, endpointLine(doctor.stdout), doctor.stdout.includes("engine: answering")],
+      shim: [shim.exitCode, shim.stdout.includes(JSON.stringify({ structuredContent: { version } }).slice(1, -1))],
       group: group.exitCode,
       stored: fs.existsSync(path.join(data, "dev.ownmcp.desktop", "profiles.json")),
-    }).toEqual({ doctor: [0, `endpoint: ${path.join(loginctl(), "dev.ownmcp.desktop", "engine.sock")}`, true], group: 0, stored: true });
+    }).toEqual({ daemon: true, doctor: [0, `endpoint: ${socket}`, true], shim: [0, true], group: 0, stored: true });
   });
 
-  test("ends the stdio shim and the daemon with EndpointUnavailable while the login manager is unreachable, before the shim starts the desktop app", async () => {
-    const unreachable = { PATH: process.env.PATH ?? "", HOME: scratch("unreachable-home"), DBUS_SYSTEM_BUS_ADDRESS: "unix:path=/nonexistent/system_bus_socket" };
+  test("reports the login manager unavailable behind an unreachable system bus", async () => {
+    expect(outcome(await Effect.runPromiseExit(runtimeEndpoint(loginRuntimeDirectory("unix:path=/nonexistent/system_bus_socket"))))).toEqual([
+      expect.objectContaining({ _tag: "EndpointUnavailable", reason: expect.stringContaining("the system bus at unix:path=/nonexistent/system_bus_socket is unavailable") }),
+    ]);
+  });
+
+  test("ends the stdio shim and the daemon with EndpointUnsafe on a private directory with mode 755, before the shim starts the desktop app", async () => {
+    const directory = path.join(loginctl(), "dev.ownmcp.desktop");
+    const before = await run(["doctor"], {});
+    if (!before.stdout.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before.stdout}`);
+    fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+    fs.chmodSync(directory, 0o755);
     const started = performance.now();
-    const shim = await run(["stdio"], unreachable);
+    const shim = await run(["stdio"], { HOME: scratch("unsafe-home") }, requestLines(["server/discover"])).finally(() => fs.chmodSync(directory, 0o700));
     const elapsed = performance.now() - started;
-    const daemon = await run(["daemon"], unreachable);
+    fs.chmodSync(directory, 0o755);
+    const daemon = await run(["daemon"], {}).finally(() => fs.chmodSync(directory, 0o700));
     expect({
-      shim: [shim.exitCode, shim.stderr.includes("EndpointUnavailable: the runtime directory of user"), shim.stderr.includes("starting the desktop app"), elapsed < 5_000],
-      daemon: [daemon.exitCode, daemon.stderr.includes("EndpointUnavailable"), daemon.stderr.includes("listening")],
-    }).toEqual({ shim: [7, true, false, true], daemon: [7, true, false] });
+      shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("starting the desktop app"), elapsed < 5_000],
+      daemon: [daemon.exitCode, daemon.stderr.includes("EndpointUnsafe"), daemon.stderr.includes("listening")],
+    }).toEqual({ shim: [5, "", true, false, true], daemon: [5, true, false] });
   });
 });

@@ -29,17 +29,18 @@ export const runtimeEndpoint = (runtimeDirectory: Effect.Effect<string, Endpoint
     return socketIn(path.join(runtime, identifier));
   });
 
-const loginRuntimeDirectory = Effect.suspend(() => {
-  const uid = process.getuid?.() ?? -1;
-  const lookup = loginRuntimePath(uid);
-  return lookup.found ? Effect.succeed(lookup.path) : Effect.fail(new EndpointUnavailable({ endpoint: `the runtime directory of user ${uid}`, reason: lookup.reason }));
-});
+export const loginRuntimeDirectory = (busAddress?: string) =>
+  Effect.suspend(() => {
+    const uid = process.getuid?.() ?? -1;
+    const lookup = loginRuntimePath(uid, busAddress);
+    return lookup.found ? Effect.succeed(lookup.path) : Effect.fail(new EndpointUnavailable({ endpoint: `the runtime directory of user ${uid}`, reason: lookup.reason }));
+  });
 
 const applicationSupport = () => path.join(os.homedir(), "Library", "Application Support", identifier);
 
 export const endpointOn: { readonly [S in System]: Effect.Effect<Endpoint, EndpointUnavailable | EndpointUnsafe> } = {
   darwin: Effect.sync(() => socketIn(applicationSupport())),
-  linux: runtimeEndpoint(loginRuntimeDirectory),
+  linux: runtimeEndpoint(loginRuntimeDirectory()),
   win32: Effect.sync(() => pipeOf(identifier, currentUserSid())),
 };
 
