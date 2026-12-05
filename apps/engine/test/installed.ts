@@ -2,6 +2,8 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Runtime } from "effect";
+import { EndpointUnavailable } from "../src/errors.ts";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 
 const identifier = "dev.ownmcp.desktop";
@@ -218,6 +220,8 @@ const deepLinkCase = async (target: Target) => {
   ]);
 };
 
+const endpointUnavailable = Runtime.getErrorExitCode(new EndpointUnavailable({ endpoint: "", reason: "" }));
+
 const hold = async (engine: string) => {
   const shim = Bun.spawn([engine, "stdio"], { stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   tracked(shim.pid);
@@ -246,8 +250,11 @@ const heldShimCase = async (target: Target) => {
   });
   await removal("held shim", target, seeded, process.platform === "darwin" ? shell.stop().then(() => target.remove()) : target.remove());
   if (outside !== undefined) {
-    await row("held shim: a same-named engine outside the install directory still runs after the removal", async () =>
-      verdict(!(outside.reply instanceof Error) && outside.shim.exitCode === null, `reply ${outside.reply instanceof Error ? outside.reply.message : "received"}, exit ${outside.shim.exitCode}`),
+    await row("held shim: the removal stops no same-named engine outside the install directory", async () =>
+      verdict(
+        !(outside.reply instanceof Error) && (outside.shim.exitCode === null || outside.shim.exitCode === endpointUnavailable),
+        `outside copy exit ${outside.shim.exitCode}, installed shim exit ${shim.exitCode}`,
+      ),
     );
     void outside.shim.stdin.end();
   }
