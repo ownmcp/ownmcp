@@ -85,14 +85,13 @@ fn gone_within(pid: u32, within: Duration) -> bool {
 fn recorded(state: &Path, name: &str) -> u32 {
     let file = state.join(name);
     let deadline = Instant::now() + WITHIN;
-    while !file.exists() && Instant::now() < deadline {
+    loop {
+        if let Some(pid) = std::fs::read_to_string(&file).ok().and_then(|text| text.trim().parse().ok()) {
+            return pid;
+        }
+        assert!(Instant::now() < deadline, "no pid in {} within {WITHIN:?}", file.display());
         std::thread::sleep(Duration::from_millis(20));
     }
-    std::fs::read_to_string(&file)
-        .unwrap_or_else(|error| panic!("no pid in {}: {error}", file.display()))
-        .trim()
-        .parse()
-        .expect("a pid")
 }
 
 #[cfg(unix)]
