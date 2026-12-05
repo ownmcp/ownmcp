@@ -16,8 +16,7 @@ export const callEngine =
   (...[name, input]: Parameters<Caller>) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const target = yield* endpoint;
-      const duplex = yield* Effect.acquireRelease(reach(target), (opened) => Effect.sync(opened.destroy)).pipe(Effect.catchTag("DesktopAppNotRunning", () => Effect.fail(notRunning)));
+      const { duplex } = yield* Effect.acquireRelease(reach(endpoint), (reached) => Effect.sync(reached.duplex.destroy)).pipe(Effect.catchTag("DesktopAppNotRunning", () => Effect.fail(notRunning)));
       const call = yield* callerOver(duplex, group);
       return yield* call(name, input);
     }),
