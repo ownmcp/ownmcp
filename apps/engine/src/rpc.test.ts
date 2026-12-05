@@ -406,6 +406,7 @@ describe("the lines of the local RPC route", () => {
     ["a scalar split across two reads", [scalar.subarray(0, scalarAt + 1), scalar.subarray(scalarAt + 1)], ["界"]],
     ["a carriage return and its line feed in two reads", [`${ask(1, "a")}\r`, "\n"], ["a"]],
     ["two frames in one read", [`${ask(1, "a")}\n${ask(2, "b")}\n`], ["a", "b"]],
+    ["a frame whose successor starts in the same read and ends in the next", [`${ask(1, "a")}\n${ask(2, "b").slice(0, 20)}`, `${ask(2, "b").slice(20)}\n`], ["a", "b"]],
     ["two frames around empty lines", [`${ask(1, "a")}\n\n\r\n${ask(2, "b")}\n`], ["a", "b"]],
     ["a byte that is no UTF-8 as U+FFFD", [notUtf8], ["a\u{FFFD}b"]],
   ])("decodes and dispatches %s", async (_, reads, asked) => {
@@ -433,8 +434,9 @@ describe("the lines of the local RPC route", () => {
     ["refuses a line of 16,777,217 code units", 16_777_217, "", false],
     ["dispatches a line of 16,777,215 code units and a carriage return", 16_777_215, "\r", true],
     ["refuses a line of 16,777,216 code units and a carriage return", 16_777_216, "\r", false],
-  ])("%s in three-byte characters, and counts the carriage return against the limit", async (_, units, carriageReturn, dispatched) => {
-    const filler = "界".repeat(units - opening.length - closing.length);
+  ])("%s in surrogate pairs, and counts the carriage return against the limit", async (_, units, carriageReturn, dispatched) => {
+    const room = units - opening.length - closing.length;
+    const filler = `${"𝄞".repeat(Math.floor(room / 2))}${"a".repeat(room % 2)}`;
     const bytes = encoder.encode(`${opening}${filler}${closing}${carriageReturn}\n`);
     const route = await localRoute();
     for (let start = 0; start < bytes.length; start += 65_536) route.send(bytes.subarray(start, start + 65_536));
