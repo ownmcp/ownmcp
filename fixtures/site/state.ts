@@ -17,7 +17,6 @@ export type Reply = "receipt" | "accepted" | "bare-error" | "refusal" | "partial
 export type Counts = {
   readonly requests: number;
   readonly effects: number;
-  readonly handoffs: number;
   readonly misdirected: number;
 };
 
@@ -36,7 +35,7 @@ export interface Hold {
   readonly release: Effect.Effect<void>;
 }
 
-const zero: Counts = { requests: 0, effects: 0, handoffs: 0, misdirected: 0 };
+const zero: Counts = { requests: 0, effects: 0, misdirected: 0 };
 
 const conversationCounts: Record<AccountId, number> = { a: 5, b: 3 };
 
@@ -55,11 +54,10 @@ export const makeState = Effect.sync(() => {
   const conversations = seed();
   const sessions = new Map<string, Session>();
   const counts = new Map<Operation, Counts>();
-  const handoffKeys = new Map<WriteOperation, Set<string>>();
   const holds = new Map<`${WriteOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
-  const connections = new Set<string>();
+  const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
 
   const bump = (operation: Operation, field: keyof Counts) => {
@@ -103,14 +101,6 @@ export const makeState = Effect.sync(() => {
     secondOriginRequest: Effect.sync(() => {
       armed.secondOriginRequests += 1;
     }),
-    handoff: (operation: WriteOperation, key: string | undefined) =>
-      Effect.sync(() => {
-        const seen = handoffKeys.get(operation) ?? new Set<string>();
-        handoffKeys.set(operation, seen);
-        if (key !== undefined && seen.has(key)) return;
-        if (key !== undefined) seen.add(key);
-        bump(operation, "handoffs");
-      }),
     signIn: (account: AccountId) =>
       Effect.sync(() => {
         const id = crypto.randomUUID();
@@ -126,7 +116,7 @@ export const makeState = Effect.sync(() => {
     conversations: (account: AccountId) => Effect.sync(() => [...conversations.values()].filter((conversation) => conversation.owner === account)),
     conversation: (account: AccountId, id: string) =>
       Effect.sync(() => Option.filter(Option.fromNullishOr(conversations.get(id)), (conversation) => conversation.owner === account)),
-    receipt: (id: string) => Effect.sync(() => Option.fromNullishOr(receipts.get(id))),
+    receipt: (account: AccountId, id: string) => Effect.sync(() => Option.filter(Option.fromNullishOr(receipts.get(id)), (receipt) => receipt.account === account)),
     messages: (conversationId: string) => Effect.sync((): readonly Message[] => [...(conversations.get(conversationId)?.messages ?? [])]),
     write: (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string) =>
       pass(operation, "before").pipe(
@@ -145,11 +135,10 @@ export const makeState = Effect.sync(() => {
       Effect.sync(() => {
         scripted.set(operation, [...(scripted.get(operation) ?? []), ...replies]);
       }),
-    connection: (id: string | undefined) =>
+    connection: (socket: object) =>
       Effect.sync(() => {
-        if (id === undefined) return false;
-        const reused = connections.has(id);
-        connections.add(id);
+        const reused = connections.has(socket);
+        connections.add(socket);
         return reused;
       }),
     misdirect: (requests: number) =>

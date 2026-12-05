@@ -12,45 +12,41 @@ afterEach(async () => {
   await fixture.close();
 });
 
-const send = (headers: Readonly<Record<string, string>>, text: string, key?: string) =>
-  fetch(`${fixture.site.origin}/api/conversations/a-1/messages`, {
-    method: "POST",
-    headers: key === undefined ? headers : { ...headers, "idempotency-key": key },
-    body: JSON.stringify({ text }),
-  });
+const send = (headers: Readonly<Record<string, string>>, text: string) =>
+  fetch(`${fixture.site.origin}/api/conversations/a-1/messages`, { method: "POST", headers, body: JSON.stringify({ text }) });
 
 const texts = async () => (await fixture.run(fixture.site.messages("a-1"))).map((message) => message.text);
 
 describe("fixture site write", () => {
-  test("applies a write once and counts its request, effect and handoff", async () => {
+  test("applies a write once and counts its request and effect", async () => {
     const ada = await signIn(fixture.site.origin, "a");
 
-    const response = await send(ada.headers, "hello", "k-1");
+    const response = await send(ada.headers, "hello");
 
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ account: "a", conversationId: "a-1", messageId: "a-1-m4" });
     expect(await texts()).toEqual(["Message 1", "Message 2", "Message 3", "hello"]);
-    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 1, handoffs: 1, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 1, misdirected: 0 });
   });
 
   test("refuses a write without the session's CSRF token and applies nothing", async () => {
     const ada = await signIn(fixture.site.origin, "a");
 
-    const response = await send({ cookie: ada.cookie }, "hello", "k-1");
+    const response = await send({ cookie: ada.cookie }, "hello");
 
     expect(response.status).toBe(403);
     expect(await texts()).toEqual(["Message 1", "Message 2", "Message 3"]);
-    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 0, handoffs: 1, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 0, misdirected: 0 });
   });
 
-  test("counts requests that repeat an idempotency key as one handoff", async () => {
+  test("applies and counts each repeat of the same authenticated request", async () => {
     const ada = await signIn(fixture.site.origin, "a");
 
-    await send(ada.headers, "first", "k-1");
-    await send(ada.headers, "again", "k-1");
-    await send(ada.headers, "other", "k-2");
+    expect((await send(ada.headers, "same")).status).toBe(201);
+    expect((await send(ada.headers, "same")).status).toBe(201);
 
-    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 3, effects: 3, handoffs: 2, misdirected: 0 });
+    expect(await texts()).toEqual(["Message 1", "Message 2", "Message 3", "same", "same"]);
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 2, effects: 2, misdirected: 0 });
   });
 
   test("holds a write at the barrier before its effect until released", async () => {
@@ -118,7 +114,22 @@ describe("fixture site write", () => {
     expect(response.status).toBe(202);
     expect(await response.json()).toEqual({ status: "accepted", receipt: location });
     expect(location).toBe(`${fixture.site.origin}/api/receipts/a-1-m4`);
-    expect(await (await fetch(location)).json()).toEqual({ account: "a", conversationId: "a-1", messageId: "a-1-m4" });
+    expect(await (await fetch(location, { headers: ada.headers })).json()).toEqual({ account: "a", conversationId: "a-1", messageId: "a-1-m4" });
     expect(await texts()).toEqual(["Message 1", "Message 2", "Message 3", "later"]);
+  });
+
+  test("answers a receipt only to a session of the account that wrote it", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const ben = await signIn(fixture.site.origin, "b");
+    await fixture.run(fixture.site.reply("send", ["accepted"]));
+    const location = (await send(ada.headers, "later")).headers.get("location") ?? "";
+
+    const own = await fetch(location, { headers: ada.headers });
+    const missing = await fetch(location);
+    const other = await fetch(location, { headers: ben.headers });
+
+    expect({ own: own.status, missing: missing.status, other: other.status }).toEqual({ own: 200, missing: 401, other: 404 });
+    expect(await own.json()).toEqual({ account: "a", conversationId: "a-1", messageId: "a-1-m4" });
+    expect(await other.json()).toEqual({ error: "not-found" });
   });
 });

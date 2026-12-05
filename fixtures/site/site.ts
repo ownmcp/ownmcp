@@ -1,6 +1,8 @@
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
-import { Clock, Context, Effect, Layer, Option, Schema } from "effect";
-import { Cookies, HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
+import { Clock, Context, Effect, Exit, FiberSet, Layer, Option, Schema } from "effect";
+import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
   type AccountId,
@@ -24,7 +26,6 @@ export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry
 export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
-export const idempotencyHeader = "idempotency-key";
 export const pageSize = 2;
 
 export class FixtureSite extends Context.Service<
@@ -32,6 +33,7 @@ export class FixtureSite extends Context.Service<
   {
     readonly origin: string;
     readonly secondOrigin: string;
+    readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly hold: (operation: WriteOperation, side: Side) => Effect.Effect<Hold>;
@@ -200,7 +202,6 @@ const routes = (state: State, secondOrigin: string) =>
       "/api/conversations/:id/messages",
       counted(state, "send", (request) =>
         Effect.gen(function* () {
-          yield* state.handoff("send", request.headers[idempotencyHeader]);
           const written = yield* write(state, "send", {
             origin: located(request).origin,
             cookies: request.cookies,
@@ -215,8 +216,13 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/api/receipts/:id",
-      counted(state, "receipt", () =>
-        Effect.map(Effect.flatMap(pathId, state.receipt), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value))),
+      counted(state, "receipt", (request) =>
+        signedIn(state, request, (account) =>
+          Effect.map(
+            Effect.flatMap(pathId, (id) => state.receipt(account, id)),
+            (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value)),
+          ),
+        ),
       ),
     ),
     HttpRouter.route(
@@ -251,38 +257,77 @@ const routes = (state: State, secondOrigin: string) =>
 
 const secondOriginRoutes = (state: State) => HttpRouter.add("*", "/*", Effect.as(state.secondOriginRequest, HttpServerResponse.text("second origin")));
 
-type Connections = Pick<Bun.Server<undefined>, "requestIP" | "timeout">;
+type TransportReply = { readonly response: Response; readonly drop: boolean };
 
-const connectionOf = (request: Request, server: Connections) => {
-  const peer = server.requestIP(request);
-  return peer === null ? undefined : `${peer.address}:${peer.port}`;
-};
+const kept = (response: Response): TransportReply => ({ response, drop: false });
 
-const transportPage = (state: State, request: Request, server: Connections) =>
-  Effect.gen(function* () {
-    yield* state.request("page");
-    yield* state.connection(connectionOf(request, server));
-    return HttpServerResponse.toWeb(document("Transport", "<h1>Transport</h1>"));
-  });
+const single = (value: string | readonly string[] | undefined) => (typeof value === "string" ? value : value?.[0]);
 
-const transportWrite = (state: State, request: Bun.BunRequest<"/transport/:id">, server: Connections) =>
+const transportWrite = (state: State, origin: string, request: IncomingMessage, conversationId: string, reused: boolean) =>
   Effect.gen(function* () {
     yield* state.request("transport");
-    yield* state.handoff("transport", request.headers.get(idempotencyHeader) ?? undefined);
-    const reused = yield* state.connection(connectionOf(request, server));
-    if (reused && (yield* state.takeMisdirection("transport"))) return new Response(null, { status: 421 });
+    if (reused && (yield* state.takeMisdirection("transport"))) return kept(new Response(null, { status: 421 }));
     const written = yield* write(state, "transport", {
-      origin: new URL(request.url).origin,
-      cookies: Cookies.parseHeader(request.headers.get("cookie") ?? ""),
-      csrf: request.headers.get(csrfHeader) ?? undefined,
-      conversationId: request.params.id,
-      body: yield* Effect.promise(() => request.text()),
+      origin,
+      cookies: Cookies.parseHeader(single(request.headers.cookie) ?? ""),
+      csrf: single(request.headers[csrfHeader]),
+      conversationId,
+      body: yield* Effect.promise(() => text(request)),
     });
-    if (!written.applied || !(yield* state.takeDrop)) return HttpServerResponse.toWeb(written.response);
-    server.timeout(request, 1);
-    return yield* Effect.callback<Response>((resume) => {
-      request.signal.addEventListener("abort", () => resume(Effect.succeed(new Response(null, { status: 499 }))), { once: true });
+    const response = HttpServerResponse.toWeb(written.response);
+    return written.applied && (yield* state.takeDrop) ? { response, drop: true } : kept(response);
+  });
+
+const transportRoute = (state: State, request: IncomingMessage) =>
+  Effect.gen(function* () {
+    const origin = `http://${request.headers.host ?? loopback.hostname}`;
+    const reused = yield* state.connection(request.socket);
+    const path = new URL(request.url ?? "/", origin).pathname;
+    const target = /^\/transport\/([^/]+)$/.exec(path)?.[1];
+    if (request.method === "GET" && path === "/transport") {
+      yield* state.request("page");
+      return kept(HttpServerResponse.toWeb(document("Transport", "<h1>Transport</h1>")));
+    }
+    if (request.method === "POST" && target !== undefined) return yield* transportWrite(state, origin, request, decodeURIComponent(target), reused);
+    return kept(HttpServerResponse.toWeb(failure(404, "not-found")));
+  });
+
+const deliver = async (reply: TransportReply, response: ServerResponse) => {
+  if (reply.drop) {
+    response.destroy();
+    return;
+  }
+  const body = Buffer.from(await reply.response.arrayBuffer());
+  response.writeHead(reply.response.status, { ...Object.fromEntries(reply.response.headers), "content-length": String(body.length) });
+  response.end(body);
+};
+
+const listen = (server: Server) =>
+  Effect.callback<string, HttpServerError.ServeError>((resume) => {
+    server.once("error", (cause) => resume(Effect.fail(new HttpServerError.ServeError({ cause }))));
+    server.listen(0, loopback.hostname, () => {
+      const address = server.address();
+      resume(typeof address === "object" && address !== null ? Effect.succeed(`http://${loopback.hostname}:${address.port}`) : Effect.die(address));
     });
+  });
+
+const close = (server: Server) =>
+  Effect.callback<void>((resume) => {
+    server.close(() => resume(Effect.void));
+    server.closeAllConnections();
+  });
+
+const serveTransport = (state: State) =>
+  Effect.gen(function* () {
+    const fibers = yield* FiberSet.make<TransportReply>();
+    const run = yield* FiberSet.runtime(fibers)();
+    const server = createServer((request, response) => {
+      run(transportRoute(state, request)).addObserver((exit) => {
+        if (Exit.isSuccess(exit)) void deliver(exit.value, response);
+        else response.destroy();
+      });
+    });
+    return yield* Effect.acquireRelease(listen(server), () => Effect.andThen(FiberSet.clear(fibers), close(server)));
   });
 
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
@@ -291,19 +336,12 @@ const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof 
 export const make = Effect.gen(function* () {
   const state = yield* makeState;
   const secondOrigin = yield* serveOn(secondOriginRoutes(state), BunHttpServer.layer(loopback));
-  const origin = yield* serveOn(
-    routes(state, secondOrigin),
-    BunHttpServer.layer({
-      ...loopback,
-      routes: {
-        "/transport": { GET: (request, server) => Effect.runPromise(transportPage(state, request, server)) },
-        "/transport/:id": { POST: (request, server) => Effect.runPromise(transportWrite(state, request, server)) },
-      },
-    }),
-  );
+  const origin = yield* serveOn(routes(state, secondOrigin), BunHttpServer.layer(loopback));
+  const transportOrigin = yield* serveTransport(state);
   return FixtureSite.of({
     origin,
     secondOrigin,
+    transportOrigin,
     count: state.count,
     secondOriginRequests: state.secondOriginRequests,
     hold: state.hold,

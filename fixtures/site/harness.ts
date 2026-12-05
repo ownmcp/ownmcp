@@ -23,9 +23,9 @@ export type RawResponse =
   | { readonly status: number; readonly headers: ReadonlyMap<string, string>; readonly body: string }
   | { readonly status: "closed"; readonly received: number };
 
-export const openConnection = async (origin: string) => {
+export const openConnection = async (origin: string, localPort?: number) => {
   const url = new URL(origin);
-  const socket = connect(Number(url.port), url.hostname);
+  const socket = connect({ port: Number(url.port), host: url.hostname, localPort });
   await new Promise<void>((resolve, reject) => {
     socket.once("connect", resolve);
     socket.once("error", reject);
@@ -33,6 +33,7 @@ export const openConnection = async (origin: string) => {
   let buffer = Buffer.alloc(0);
   let closed = false;
   let wake = () => {};
+  const ended = new Promise<void>((resolve) => socket.once("close", () => resolve()));
   socket.on("data", (chunk: Buffer) => {
     buffer = Buffer.concat([buffer, chunk]);
     wake();
@@ -64,6 +65,8 @@ export const openConnection = async (origin: string) => {
   };
 
   return {
+    localPort: socket.localPort,
+    ended,
     send: (method: string, path: string, options: { readonly headers?: Readonly<Record<string, string>>; readonly body?: string } = {}) => {
       const body = options.body ?? "";
       const headers = { host: url.host, "content-length": String(Buffer.byteLength(body)), ...options.headers };

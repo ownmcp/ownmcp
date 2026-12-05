@@ -49,7 +49,7 @@ describe("fixture site routes", () => {
       const at = parseRetryAfter(form, response.headers.get("retry-after") ?? "");
       expect({ form, status: response.status, inWindow: at >= earliest + 120_000 && at <= latest + 120_000 }).toEqual({ form, status: 429, inWindow: true });
     }
-    expect(await fixture.run(fixture.site.count("limited"))).toEqual({ requests: 4, effects: 0, handoffs: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("limited"))).toEqual({ requests: 4, effects: 0, misdirected: 0 });
   });
 
   test("redirects with 302, 307 and a chain to the second origin", async () => {
@@ -83,6 +83,6 @@ describe("fixture site routes", () => {
     expect(script.headers.get("service-worker-allowed")).toBe("/");
     expect(await script.text()).toContain(`addEventListener("fetch"`);
     expect(await page.text()).toContain(`navigator.serviceWorker.register("/sw.js", { scope: "/" })`);
-    expect(await fixture.run(fixture.site.count("worker"))).toEqual({ requests: 2, effects: 0, handoffs: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("worker"))).toEqual({ requests: 2, effects: 0, misdirected: 0 });
   });
 });

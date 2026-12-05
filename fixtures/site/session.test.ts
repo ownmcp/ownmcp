@@ -36,7 +36,7 @@ describe("fixture site session", () => {
     expect(await (await fetch(`${origin}/session`, { headers: { cookie: ada.cookie } })).json()).toEqual({ account: { id: "a", name: "Ada" } });
     expect(await (await fetch(`${origin}/session`, { headers: { cookie: ben.cookie } })).json()).toEqual({ account: { id: "b", name: "Ben" } });
     expect((await fetch(`${origin}/session`)).status).toBe(401);
-    expect(await fixture.run(fixture.site.count("session"))).toEqual({ requests: 5, effects: 0, handoffs: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("session"))).toEqual({ requests: 5, effects: 0, misdirected: 0 });
   });
 
   test("ends a session on sign-out", async () => {
@@ -60,7 +60,7 @@ describe("fixture site session", () => {
     expect(benPages.map((page) => page.ids)).toEqual([["b-1", "b-2"], ["b-3"]]);
     expect(adaPages.map((page) => page.link)).toEqual(adaPages.map((page) => (page.next === null ? null : `<${page.next}>; rel="next"`)));
     expect(adaPages.every((page) => page.cache === "private, max-age=600")).toBe(true);
-    expect(await fixture.run(fixture.site.count("conversations"))).toEqual({ requests: 5, effects: 0, handoffs: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("conversations"))).toEqual({ requests: 5, effects: 0, misdirected: 0 });
   });
 
   test("pages a conversation's messages and hides it from the other account", async () => {
@@ -72,6 +72,6 @@ describe("fixture site session", () => {
 
     expect(pages.map((page) => page.ids)).toEqual([["a-2-m1", "a-2-m2"], ["a-2-m3"]]);
     expect((await fetch(`${origin}/api/conversations/a-2/messages`, { headers: { cookie: ben.cookie } })).status).toBe(404);
-    expect(await fixture.run(fixture.site.count("messages"))).toEqual({ requests: 3, effects: 0, handoffs: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("messages"))).toEqual({ requests: 3, effects: 0, misdirected: 0 });
   });
 });
