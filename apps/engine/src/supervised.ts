@@ -42,37 +42,48 @@ const decoder = new TextDecoder("utf-8", { ignoreBOM: true });
 
 export const supervisorRecords = <E>(bytes: Stream.Stream<Uint8Array, E>) => Stream.map(lines(bytes, supervisorRecordBytes), (line) => decoder.decode(line).replace(/\r?\n$/u, ""));
 
-export const supervisorChannel = Effect.gen(function* () {
+export type SupervisorPipes = {
+  readonly input: () => ReadableStream<Uint8Array>;
+  readonly output: (bytes: string | Uint8Array) => Promise<void>;
+};
+
+export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
+  Effect.gen(function* () {
+    const say = (line: string) => Effect.promise(() => output(`${line}\n`));
+    const ended = yield* Deferred.make<void>();
+    const replies = new TransformStream<Uint8Array, Uint8Array>();
+    const forward = replies.writable.getWriter();
+    const encoder = new TextEncoder();
+    const records = supervisorRecords(Stream.fromReadableStream({ evaluate: input, onError: () => "stdin failed" }));
+    const route = (line: string) => (line === "ping" ? say("pong") : Effect.promise(() => forward.write(encoder.encode(`${line}\n`))));
+    yield* Effect.forkScoped(
+      Stream.runForEach(records, route).pipe(
+        Effect.ignore,
+        Effect.ensuring(Effect.promise(() => forward.close().catch(() => undefined))),
+        Effect.ensuring(Deferred.succeed(ended, undefined)),
+      ),
+    );
+    const requests = new WritableStream<Uint8Array>({ write: (chunk) => output(chunk) });
+    const socket = yield* Socket.fromTransformStream(Effect.succeed({ readable: replies.readable, writable: requests }));
+    const protocol = Layer.effect(RpcClient.Protocol)(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) })).pipe(
+      Layer.provide(RpcSerialization.layerNdJsonRpc()),
+      Layer.provide(Layer.succeed(Socket.Socket)(socket)),
+    );
+    const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
+    const shell: ShellControl = {
+      autostart: answered(client("autostart.show", {})),
+      setAutostart: (enabled) => answered(client("autostart.set", { enabled })),
+    };
+    return { channel: { announce: (endpoint) => say(`ready ${endpoint}`), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
+  });
+
+export const supervisorChannel = Effect.suspend(() => {
   const stdout = Bun.stdout.writer();
-  const write = (text: string | Uint8Array) =>
-    Effect.promise(async () => {
-      stdout.write(text);
+  return supervisorChannelOver({
+    input: () => Bun.stdin.stream(),
+    output: async (bytes) => {
+      stdout.write(bytes);
       await stdout.flush();
-    });
-  const say = (line: string) => write(`${line}\n`);
-  const ended = yield* Deferred.make<void>();
-  const replies = new TransformStream<Uint8Array, Uint8Array>();
-  const forward = replies.writable.getWriter();
-  const encoder = new TextEncoder();
-  const records = supervisorRecords(Stream.fromReadableStream({ evaluate: () => Bun.stdin.stream(), onError: () => "stdin failed" }));
-  const route = (line: string) => (line === "ping" ? say("pong") : Effect.promise(() => forward.write(encoder.encode(`${line}\n`))));
-  yield* Effect.forkScoped(
-    Stream.runForEach(records, route).pipe(
-      Effect.ignore,
-      Effect.ensuring(Effect.promise(() => forward.close().catch(() => undefined))),
-      Effect.ensuring(Deferred.succeed(ended, undefined)),
-    ),
-  );
-  const requests = new WritableStream<Uint8Array>({ write: (chunk) => Effect.runPromise(write(chunk)) });
-  const socket = yield* Socket.fromTransformStream(Effect.succeed({ readable: replies.readable, writable: requests }));
-  const protocol = Layer.effect(RpcClient.Protocol)(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) })).pipe(
-    Layer.provide(RpcSerialization.layerNdJsonRpc()),
-    Layer.provide(Layer.succeed(Socket.Socket)(socket)),
-  );
-  const client = yield* Effect.provide(RpcClient.make(control, { flatten: true }), yield* Layer.build(protocol));
-  const shell: ShellControl = {
-    autostart: answered(client("autostart.show", {})),
-    setAutostart: (enabled) => answered(client("autostart.set", { enabled })),
-  };
-  return { channel: { announce: (endpoint) => say(`ready ${endpoint}`), ended: Deferred.await(ended) } satisfies SupervisorChannel, shell };
+    },
+  });
 });
