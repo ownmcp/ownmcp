@@ -25,3 +25,6 @@ export const recoveryRow = (state: EngineState, restart: Restart, time: (since: 
 
 export const answered = (restart: Restart, episode: number, accepted: boolean): Restart =>
   restart.pending !== episode ? restart : accepted ? { pending: episode } : { refused: episode };
+
+export const observed = (restart: Restart, state: EngineState): Restart =>
+  restart.pending !== undefined && (state.phase !== "stopped" || state.episode !== restart.pending) ? {} : restart;

@@ -513,6 +513,7 @@ impl Worker {
             return Some(Deferred::default());
         };
         let mut deferred = Deferred::default();
+        let retiring = self.shared.lock().retiring;
         loop {
             let retired = tree.retire(Instant::now() + CLEANUP_ATTEMPT, || {}).is_ok();
             if retired {
@@ -526,9 +527,12 @@ impl Worker {
                     }
                     Ok(Msg::Pause(reply)) => deferred.pause = Some(reply),
                     Ok(Msg::Shutdown(reply)) => {
-                        let retiring = self.shared.lock().retiring;
                         self.shared.update(|status| status.phase = Phase::Ended);
-                        let _ = reply.send(Retirement::NotRetired(retiring));
+                        let _ = reply.send(if retired {
+                            Retirement::Retired(retiring)
+                        } else {
+                            Retirement::NotRetired(retiring)
+                        });
                         return None;
                     }
                     Ok(Msg::Line(..) | Msg::Resume) => {}
@@ -740,6 +744,42 @@ mod tests {
         worker.tx.send(Msg::Pause(reply)).expect("the queue takes the pause");
         let deferred = worker.cleanup(Some(tree)).expect("the cleanup reads no shutdown");
         assert!(deferred.pause.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_shutdown_queued_while_the_last_cleanup_attempt_ends_the_tree_reports_the_retired_engine() {
+        use super::{Engine, Retirement, Status, Timing, Worker};
+        use crate::tree::Tree;
+        use ownmcp_control::Autostart;
+        use std::process::Command;
+        use std::sync::Arc;
+
+        struct Off;
+
+        impl Autostart for Off {
+            fn enabled(&self) -> Result<bool, String> {
+                Ok(false)
+            }
+
+            fn set(&self, _enabled: bool) -> Result<(), String> {
+                Ok(())
+            }
+        }
+
+        let engine = Engine {
+            program: "true".into(),
+            args: Vec::new(),
+            envs: Vec::new(),
+            log: None,
+        };
+        let worker = Worker::new(engine, Timing::PRODUCT, Arc::new(Off), Arc::new(|_: &Status| {}));
+        worker.shared.update(|status| status.retiring = Some(4242));
+        let tree = Tree::spawn(&mut Command::new("true")).expect("the tree starts");
+        let (reply, answered) = mpsc::channel();
+        worker.tx.send(Msg::Shutdown(reply)).expect("the queue takes the shutdown");
+        assert!(worker.cleanup(Some(tree)).is_none());
+        assert_eq!(answered.try_recv(), Ok(Retirement::Retired(Some(4242))));
     }
 
     #[cfg(unix)]

@@ -7,7 +7,7 @@
   import { Label } from "$lib/components/ui/label/index.js";
   import { Switch } from "$lib/components/ui/switch/index.js";
   import { readings } from "$lib/setting.ts";
-  import { answered, recoveryRow, type Restart } from "$lib/recovery.ts";
+  import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
   import { engine, enginePhases, engineStates, restartEngine, type EngineState } from "$lib/shell.ts";
 
   let autostart = $state<boolean | undefined>(undefined);
@@ -57,7 +57,14 @@
         }),
       ),
     );
-    const following = Effect.runFork(Stream.runForEach(engineStates, (next) => Effect.sync(() => (current = next))));
+    const following = Effect.runFork(
+      Stream.runForEach(engineStates, (next) =>
+        Effect.sync(() => {
+          current = next;
+          restart = observed(restart, next);
+        }),
+      ),
+    );
     return () => {
       void Effect.runFork(Fiber.interrupt(watching));
       void Effect.runFork(Fiber.interrupt(following));

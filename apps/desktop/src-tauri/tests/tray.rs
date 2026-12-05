@@ -12,6 +12,7 @@ use zbus::names::BusName;
 use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
+const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/ownmcp-engine");
 const COLD_START: Duration = Duration::from_secs(600);
 const ITEM: &str = "/org/ayatana/NotificationItem/tray_icon_tray_app_main";
 const FOCUS: Duration = Duration::from_secs(10);
@@ -90,6 +91,53 @@ fn alive(generation: Generation) -> bool {
             Some(fields.first() != Some(&"Z") && fields.get(19)?.parse::<u64>().ok()? == generation.start)
         })
         .unwrap_or(false)
+}
+
+fn listening_endpoints() -> Vec<u64> {
+    std::fs::read_to_string("/proc/net/unix")
+        .unwrap_or_default()
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let columns = line.split_whitespace().collect::<Vec<_>>();
+            let flags = u32::from_str_radix(columns.get(3)?, 16).ok()?;
+            let endpoint = columns.get(7)?.rsplit_once('/')?.0.ends_with("/dev.ownmcp.desktop");
+            (endpoint && flags & 0x0001_0000 != 0).then(|| columns.get(6)?.parse().ok()).flatten()
+        })
+        .collect()
+}
+
+fn serves(engine: u32) -> bool {
+    let sockets = std::fs::read_dir(format!("/proc/{engine}/fd"))
+        .map(|entries| {
+            entries
+                .filter_map(Result::ok)
+                .filter_map(|entry| std::fs::read_link(entry.path()).ok())
+                .filter_map(|target| target.to_str()?.strip_prefix("socket:[")?.strip_suffix(']')?.parse::<u64>().ok())
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    matches!(listening_endpoints().as_slice(), [inode] if sockets.contains(inode))
+}
+
+fn qualified(home: &std::path::Path, generation: Generation) -> bool {
+    let data = format!("XDG_DATA_HOME={}", home.join("data").display());
+    let ours = std::fs::read(format!("/proc/{}/environ", generation.pid))
+        .is_ok_and(|environ| environ.split(|byte| *byte == 0).any(|variable| variable == data.as_bytes()));
+    ours && serves(generation.pid)
+        && Command::new("timeout")
+            .arg("5")
+            .arg(ENGINE)
+            .arg("doctor")
+            .env("HOME", home)
+            .env("XDG_DATA_HOME", home.join("data"))
+            .env("XDG_CONFIG_HOME", home.join("config"))
+            .env("XDG_CACHE_HOME", home.join("cache"))
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|status| status.success())
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -241,6 +289,7 @@ impl Tray {
 }
 
 struct Desk {
+    home: PathBuf,
     shell: Process,
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
@@ -380,6 +429,7 @@ fn desk() -> Desk {
         }
     });
     Desk {
+        home,
         shell: Process(child),
         input,
         lines,
@@ -426,9 +476,15 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     assert_eq!(rows, menu("Engine running"), "the menu has other entries");
     assert!(!tray.marked(), "the menu bar icon carries the stop mark while the engine runs");
 
+    assert!(!desk.viewable(), "the background start mapped the window");
     desk.yield_focus();
     tray.click(2);
     desk.forward("window in front after Open from hidden");
+
+    desk.yield_focus();
+    assert!(desk.viewable(), "the window left the screen when the competitor took focus");
+    tray.click(2);
+    desk.forward("window in front after Open while mapped behind");
 
     desk.drive("minimize");
     until(FOCUS, "minimized window", || (!desk.viewable()).then_some(()));
@@ -438,19 +494,23 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
 
     let started = Instant::now();
     let mut killed = Vec::new();
-    while tray.state() != "The engine stopped" {
-        assert!(killed.len() < 6, "the engine still restarts after {} kills: {killed:?}", killed.len());
-        let generation = until(Duration::from_secs(50), "engine generation", || {
-            generations(desk.pid()).into_iter().find(|generation| !killed.contains(generation))
+    for kill in 1..=5 {
+        let generation = until(Duration::from_secs(50), "answering engine generation", || {
+            generations(desk.pid())
+                .into_iter()
+                .find(|generation| !killed.contains(generation) && qualified(&desk.home, *generation))
+        });
+        until(FOCUS, &format!("running label before kill {kill}"), || {
+            (tray.state() == "Engine running").then_some(())
         });
         output("kill", &["-KILL", &generation.pid.to_string()]);
         until(Duration::from_secs(50), "end of the killed generation", || (!alive(generation)).then_some(()));
         killed.push(generation);
-        until(Duration::from_secs(50), "next generation or stop", || {
-            (tray.state() == "The engine stopped" || generations(desk.pid()).iter().any(|next| !killed.contains(next))).then_some(())
-        });
         assert!(started.elapsed() < Duration::from_secs(60), "the kills took longer than 60 s");
     }
+    until(Duration::from_secs(50), "stop after five kills", || {
+        (tray.state() == "The engine stopped").then_some(())
+    });
     let settle = Instant::now() + Duration::from_secs(3);
     while Instant::now() < settle {
         assert_eq!(generations(desk.pid()), Vec::new(), "an engine runs after the stop");

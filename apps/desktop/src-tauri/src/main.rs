@@ -109,6 +109,14 @@ impl Phases {
         self.watched.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn subscribe(&self, listener: Channel<Snapshot>) -> u32 {
+        let mut watched = self.watched();
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let _ = listener.send(watched.snapshot.clone());
+        watched.listeners.insert(id, listener);
+        id
+    }
+
     fn observe(&self, status: &Status) {
         let mut watched = self.watched();
         let next = watched.snapshot.advanced(status.phase, status.stops, now_millis());
@@ -141,9 +149,9 @@ enum Check {
     Stop,
 }
 
-fn check(attempt: Option<Attempt>, generation: u64, now: Instant, visible: bool, minimized: bool) -> Check {
+fn check(attempt: Option<Attempt>, started: u64, current: u64, now: Instant, visible: bool, minimized: bool) -> Check {
     match attempt {
-        Some(attempt) if attempt.generation == generation && !attempt.done && now < attempt.deadline => {
+        Some(attempt) if attempt.generation == started && started == current && !attempt.done && now < attempt.deadline => {
             if visible && !minimized {
                 Check::Focus
             } else {
@@ -233,7 +241,7 @@ fn focus(app: &AppHandle, generation: u64) {
         deadline: Instant::now() + FOCUS_WITHIN,
         done: false,
     });
-    if attempt_focus(app) != Check::Wait {
+    if attempt_focus(app, generation) != Check::Wait {
         return;
     }
     let handle = app.clone();
@@ -241,7 +249,7 @@ fn focus(app: &AppHandle, generation: u64) {
         loop {
             let (answer, answered) = channel();
             let main = handle.clone();
-            if handle.run_on_main_thread(move || drop(answer.send(attempt_focus(&main)))).is_err() {
+            if handle.run_on_main_thread(move || drop(answer.send(attempt_focus(&main, generation)))).is_err() {
                 return;
             }
             match answered.recv_timeout(Duration::from_millis(100)) {
@@ -252,19 +260,24 @@ fn focus(app: &AppHandle, generation: u64) {
     });
 }
 
-fn attempt_focus(app: &AppHandle) -> Check {
+fn attempt_focus(app: &AppHandle, started: u64) -> Check {
     let Some(window) = app.get_webview_window(WINDOW) else {
         return Check::Stop;
     };
     let presence = app.state::<Presence>();
     let mut attempt = presence.attempt();
+    let minimized = window.is_minimized().unwrap_or(false);
     let decision = check(
         *attempt,
+        started,
         presence.generation.load(Ordering::SeqCst),
         Instant::now(),
         window.is_visible().unwrap_or(false),
-        window.is_minimized().unwrap_or(false),
+        minimized,
     );
+    if decision == Check::Wait && minimized {
+        let _ = window.unminimize();
+    }
     if decision == Check::Focus {
         let _ = window.set_focus();
         if let Some(attempt) = attempt.as_mut() {
@@ -288,10 +301,14 @@ fn place(phase: Phase) -> Place {
     }
 }
 
+fn presents_without_the_place(queued: bool, rendered: bool) -> bool {
+    !queued && rendered
+}
+
 fn go_to(app: &AppHandle, place: Place) {
     app.state::<Background>().0.store(false, Ordering::SeqCst);
     let queued = app.state::<Links>().place(place);
-    if !queued && app.state::<Shown>().0.load(Ordering::SeqCst) {
+    if presents_without_the_place(queued, app.state::<Shown>().0.load(Ordering::SeqCst)) {
         present(app, true);
     }
 }
@@ -328,11 +345,7 @@ fn shown(destination: String, app: AppHandle) {
 
 #[tauri::command]
 fn phases(listener: Channel<Snapshot>, phases: State<'_, Phases>) -> u32 {
-    let mut watched = phases.watched();
-    let id = phases.next.fetch_add(1, Ordering::Relaxed);
-    let _ = listener.send(watched.snapshot.clone());
-    watched.listeners.insert(id, listener);
-    id
+    phases.subscribe(listener)
 }
 
 #[tauri::command]
@@ -991,19 +1004,20 @@ mod tests {
             done: false,
         };
         let cases = [
-            (Some(live), 3, true, false, Check::Focus),
-            (Some(live), 3, true, true, Check::Wait),
-            (Some(live), 3, false, false, Check::Wait),
-            (Some(live), 4, true, false, Check::Stop),
-            (Some(Attempt { done: true, ..live }), 3, true, false, Check::Stop),
-            (Some(Attempt { deadline: now, ..live }), 3, true, false, Check::Stop),
-            (None, 3, true, false, Check::Stop),
+            (Some(live), 3, 3, true, false, Check::Focus),
+            (Some(live), 3, 3, true, true, Check::Wait),
+            (Some(live), 3, 3, false, false, Check::Wait),
+            (Some(live), 3, 4, true, false, Check::Stop),
+            (Some(Attempt { generation: 4, ..live }), 3, 4, true, false, Check::Stop),
+            (Some(Attempt { done: true, ..live }), 3, 3, true, false, Check::Stop),
+            (Some(Attempt { deadline: now, ..live }), 3, 3, true, false, Check::Stop),
+            (None, 3, 3, true, false, Check::Stop),
         ];
-        for (attempt, generation, visible, minimized, expected) in cases {
+        for (attempt, started, current, visible, minimized, expected) in cases {
             assert_eq!(
-                check(attempt, generation, now, visible, minimized),
+                check(attempt, started, current, now, visible, minimized),
                 expected,
-                "{attempt:?} generation {generation} visible {visible} minimized {minimized}"
+                "{attempt:?} started {started} current {current} visible {visible} minimized {minimized}"
             );
         }
     }
@@ -1031,6 +1045,91 @@ mod tests {
                 Place::Default,
                 Place::Default
             ]
+        );
+    }
+
+    fn status(phase: crate::Phase, stops: u32) -> ownmcp_supervisor::Status {
+        ownmcp_supervisor::Status {
+            phase,
+            engine: None,
+            endpoint: None,
+            retiring: None,
+            spawns: 0,
+            crashes: 0,
+            refused_restarts: 0,
+            failed_stops: 0,
+            stops,
+        }
+    }
+
+    fn recording() -> (tauri::ipc::Channel<crate::Snapshot>, std::sync::Arc<std::sync::Mutex<Vec<serde_json::Value>>>) {
+        let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let record = seen.clone();
+        let channel = tauri::ipc::Channel::new(move |body| {
+            if let tauri::ipc::InvokeResponseBody::Json(text) = body {
+                let value = serde_json::from_str(&text).expect("a snapshot");
+                record.lock().unwrap_or_else(std::sync::PoisonError::into_inner).push(value);
+            }
+            Ok(())
+        });
+        (channel, seen)
+    }
+
+    #[test]
+    fn a_subscription_after_a_stop_gets_the_stop_with_its_time() {
+        let phases = crate::Phases::new("1.2.3".into());
+        phases.observe(&status(crate::Phase::Stopped, 1));
+        let stopped_at = phases.watched().snapshot.since;
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        let (channel, seen) = recording();
+        phases.subscribe(channel);
+        let seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        assert_eq!(
+            seen,
+            [serde_json::json!({ "phase": "stopped", "since": stopped_at, "episode": 1, "version": "1.2.3" })]
+        );
+    }
+
+    #[test]
+    fn a_subscription_racing_transitions_gets_every_snapshot_from_its_first_one_on_in_order() {
+        let phases = std::sync::Arc::new(crate::Phases::new("1.2.3".into()));
+        let publisher = phases.clone();
+        let publishing = std::thread::spawn(move || {
+            for stops in 1..=200 {
+                publisher.observe(&status(crate::Phase::Stopped, stops));
+                publisher.observe(&status(crate::Phase::Starting, stops));
+            }
+        });
+        let subscriptions: Vec<_> = (0..50)
+            .map(|_| {
+                let (channel, seen) = recording();
+                phases.subscribe(channel);
+                seen
+            })
+            .collect();
+        publishing.join().expect("the publisher ends");
+        let order = |value: &serde_json::Value| {
+            let episode = value["episode"].as_u64().expect("an episode");
+            match value["phase"].as_str() {
+                Some("stopped") => 2 * episode - 1,
+                Some("starting") => 2 * episode,
+                other => panic!("another phase {other:?}"),
+            }
+        };
+        for seen in subscriptions {
+            let seen = seen.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let orders: Vec<u64> = seen.iter().map(order).collect();
+            let first = orders[0];
+            assert_eq!(orders, (first..=400).collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn a_full_queue_brings_a_rendered_window_forward_and_leaves_a_cold_one_to_its_first_view() {
+        let cases = [(true, true), (true, false), (false, true), (false, false)];
+        assert_eq!(
+            cases.map(|(queued, rendered)| crate::presents_without_the_place(queued, rendered)),
+            [false, false, true, false]
         );
     }
 

@@ -548,7 +548,7 @@ fn a_tree_that_does_not_end_is_counted_and_shutdown_still_answers() {
     let supervisor = supervise("normal", &state.0, &[]);
     let ready = running(&supervisor);
     let _keeper = keep(&state.0, &ready);
-    supervisor.shutdown();
+    assert!(matches!(supervisor.shutdown(), Retirement::NotRetired(Some(_))));
     let ended = supervisor.status();
     assert_eq!((ended.phase, ended.engine, ended.failed_stops), (Phase::Ended, None, ready.failed_stops + 1));
 }
@@ -624,25 +624,21 @@ fn a_tree_dropped_without_its_end_leaves_no_fixture_process() {
 #[test]
 fn a_restart_for_a_stopped_engine_is_admitted_once_per_stop() {
     let state = scratch("episode");
-    let supervisor = supervise("crash", &state.0, &[]);
+    std::fs::write(state.0.join("burst"), "").expect("the burst mark");
+    let supervisor = supervise("burst", &state.0, &[]);
     let stopped = supervisor
         .wait_until(WITHIN, |status| status.phase == Phase::Stopped)
         .expect("the burst parks the engine");
-    assert_eq!(stopped.stops, 1);
+    assert_eq!((stopped.stops, stopped.spawns), (1, TIMING.burst_limit));
+    std::fs::remove_file(state.0.join("burst")).expect("the burst mark goes");
     let requests = [supervisor.clone(), supervisor.clone()].map(|supervisor| std::thread::spawn(move || supervisor.restart_stopped(1)));
     let mut answers = requests.map(|request| request.join().expect("the request returns"));
     answers.sort_by_key(Result::is_err);
     assert_eq!(answers, [Ok(()), Err(RestartRefused::NotStopped)]);
-    let again = supervisor
-        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.stops == 2)
-        .expect("the second burst parks the engine");
-    assert_eq!(again.spawns, 2 * TIMING.burst_limit);
+    let replaced = running(&supervisor);
+    assert_eq!((replaced.spawns, replaced.crashes, replaced.stops), (TIMING.burst_limit + 1, 0, 1));
     assert_eq!(supervisor.restart_stopped(1), Err(RestartRefused::NotStopped));
-    std::thread::sleep(Duration::from_millis(300));
-    assert_eq!(supervisor.status().spawns, 2 * TIMING.burst_limit);
-    assert_eq!(supervisor.restart_stopped(2), Ok(()));
-    assert!(supervisor.wait_until(WITHIN, |status| status.spawns > 2 * TIMING.burst_limit).is_some());
-    supervisor.shutdown();
+    assert!(matches!(supervisor.shutdown(), Retirement::Retired(Some(_))));
 }
 
 #[test]
@@ -673,7 +669,33 @@ fn an_admitted_restart_whose_engine_cannot_start_publishes_starting_and_a_new_st
     let starting = seen.iter().position(|&(phase, stops)| phase == Phase::Starting && stops == 1);
     assert!(starting.is_some(), "no Starting between the stops: {seen:?}");
     assert_eq!(supervisor.restart_stopped(1), Err(RestartRefused::NotStopped));
+    assert_eq!(supervisor.restart_stopped(2), Ok(()));
+    supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.stops == 3)
+        .expect("the restart for the new stop is admitted");
     assert_eq!(supervisor.shutdown(), Retirement::Retired(None));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_stop_whose_tree_still_retires_counts_once_and_admits_a_restart_only_after_the_tree_ends() {
+    let state = scratch("keeper-stop");
+    let timing = Timing { burst_limit: 1, ..TIMING };
+    let supervisor = supervise_with("normal", &state.0, &[], timing, Arc::new(|_: &Status| {}));
+    let ready = running(&supervisor);
+    let (keeper, _) = keep(&state.0, &ready);
+    std::fs::write(state.0.join("crash"), "").expect("the crash mark");
+    let stopped = supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Stopped && status.retiring.is_some())
+        .expect("the crash stops the engine while its tree still runs");
+    assert_eq!(stopped.stops, 1);
+    assert_eq!(supervisor.restart_stopped(1), Err(RestartRefused::NotStopped));
+    drop(keeper);
+    let retired = supervisor.wait_until(WITHIN, |status| status.retiring.is_none()).expect("the tree ends");
+    assert_eq!((retired.phase, retired.stops), (Phase::Stopped, 1));
+    assert_eq!(supervisor.restart_stopped(1), Ok(()));
+    running(&supervisor);
+    supervisor.shutdown();
 }
 
 #[test]
@@ -683,9 +705,10 @@ fn a_restart_for_a_running_or_paused_engine_is_refused() {
     running(&supervisor);
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
     let paused = supervisor.pause().expect("the engine acknowledges the stop");
+    let spawns = supervisor.status().spawns;
     assert_eq!(supervisor.restart_stopped(0), Err(RestartRefused::NotStopped));
-    assert_eq!(supervisor.status().spawns, 1);
+    assert_eq!(supervisor.status().spawns, spawns);
     drop(paused);
-    let pid = running(&supervisor).engine;
-    assert_eq!(supervisor.shutdown(), Retirement::Retired(pid));
+    running(&supervisor);
+    assert!(matches!(supervisor.shutdown(), Retirement::Retired(Some(_))));
 }
