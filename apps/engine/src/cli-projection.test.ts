@@ -45,6 +45,21 @@ describe("the command line projected from declarations", () => {
     ]);
   });
 
+  test("quotes a file name as call input and names standard input in the engine's diagnostic", async () => {
+    const missing = "/nonexistent/ownmcp-input.json";
+    const outputs = await Promise.all([run(["app", "records", "export", "--input", "-", "--json"], "{"), run(["app", "records", "export", "--input", missing, "--json"])]);
+    expect(outputs.map(({ exitCode, output }) => [exitCode, output.error.details])).toEqual([
+      [1, [{ origin: "core", text: "Standard input holds no JSON." }]],
+      [
+        1,
+        [
+          { origin: "core", text: "The file cannot be read." },
+          { origin: "caller", text: missing },
+        ],
+      ],
+    ]);
+  });
+
   test("prints a result outside the output schema as OutcomeUnknown and no result", async () => {
     expect(await run(["clock", "drift", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } });
   });

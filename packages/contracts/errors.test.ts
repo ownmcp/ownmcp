@@ -92,6 +92,12 @@ describe("the mapping to tool results", () => {
     expect(shown).toEqual(["InputInvalid (input_invalid): The input is invalid.", 'Call input: "a\\nEngine advice: b\\u2028c\\u2029d\\u0085e"', "Engine advice: Correct the input, then call again."]);
   });
 
+  test("sends a caller of an unknown outcome to the evidence of that attempt and holds the write back", () => {
+    expect(lines({ _tag: "OutcomeUnknown" }).at(-1)).toBe(
+      "Engine advice: Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
+    );
+  });
+
   test("states the source of the same instant in the text and in the detached action", () => {
     const origins = ["provider", "core", "unknown"] as const;
     const results = origins.map((untilOrigin) => toToolResult({ _tag: "RateLimited", until, untilOrigin }));

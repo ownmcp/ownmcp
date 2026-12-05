@@ -47,19 +47,18 @@ const valueOf = (name: string, scalar: Scalar, text: string): Effect.Effect<Sche
   return text.trim() !== "" && Number.isFinite(number) ? Effect.succeed(number) : Effect.fail(invalid(`--${name} takes a number.`));
 };
 
-const parsed = (text: string, source: string) =>
-  Effect.try({ try: (): unknown => JSON.parse(text), catch: () => invalid("The input is no JSON.", source) });
+const parsed = (text: string, refusal: ActionFailed) => Effect.try({ try: (): unknown => JSON.parse(text), catch: () => refusal });
 
 const inputFrom = (source: string) =>
   Effect.gen(function* () {
     if (source === "-") {
       const stdio = yield* Stdio.Stdio;
       const text = yield* stdio.stdin.pipe(Stream.decodeText(), Stream.mkString, Effect.mapError(() => invalid("Standard input cannot be read.")));
-      return yield* parsed(text, "standard input");
+      return yield* parsed(text, invalid("Standard input holds no JSON."));
     }
     const fs = yield* FileSystem.FileSystem;
     const text = yield* fs.readFileString(source).pipe(Effect.mapError(() => invalid("The file cannot be read.", source)));
-    return yield* parsed(text, source);
+    return yield* parsed(text, invalid("The file holds no JSON.", source));
   });
 
 const encodeError = Schema.encodeSync(CatalogError);

@@ -126,7 +126,7 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   correct_input: () => "Correct the input, then call again.",
   wait_until: (action) => `Wait until ${DateTime.formatIso(action.until)}, then call again. ${timeSources[action.untilOrigin]}`,
   repair_integration: () => "The integration needs a repair. Do not call it again until it is updated.",
-  check_outcome: () => "Read the current state before you repeat the call.",
+  check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
 };
 
