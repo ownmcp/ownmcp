@@ -2,11 +2,14 @@ import { builtinModules } from "node:module";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
+import { svelteScripts } from "./scripts/svelte-scripts.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
 const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
 const builtins = [...new Set(builtinModules.filter((name) => !name.includes(":")).map((name) => name.replace(/\/.*/, "")))];
 const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname", "__filename", "global", "globalThis"];
+
+const shellOnly = "Reach the engine through the generated client of apps/desktop/src/lib/shell.ts.";
 
 const registryOutput = ["apps/desktop/src/lib/components/ui/**", "apps/desktop/src/lib/hooks/**", "apps/desktop/src/lib/utils.ts"];
 
@@ -52,6 +55,19 @@ export default defineConfig(
         "error",
         { selector: "ImportExpression", message: portable },
         { selector: "MetaProperty", message: portable },
+      ],
+    },
+  },
+  { files: ["apps/desktop/src/**/*.svelte"], processor: svelteScripts },
+  {
+    files: ["apps/desktop/src/**"],
+    ignores: ["apps/desktop/src/lib/shell.ts"],
+    rules: {
+      "no-restricted-imports": ["error", { patterns: [{ group: ["@tauri-apps/*"], message: shellOnly }] }],
+      "no-restricted-syntax": [
+        "error",
+        { selector: "ImportExpression[source.type!='Literal']", message: shellOnly },
+        { selector: "ImportExpression[source.value=/^@tauri-apps\\//]", message: shellOnly },
       ],
     },
   },
