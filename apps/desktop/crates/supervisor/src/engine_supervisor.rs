@@ -7,7 +7,7 @@ use std::fs::File;
 use std::io::{BufReader, Write};
 use std::path::PathBuf;
 use std::process::{ChildStdin, Command, Stdio};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TryRecvError, TrySendError};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -30,10 +30,11 @@ pub struct Status {
     pub phase: Phase,
     pub engine: Option<u32>,
     pub endpoint: Option<String>,
+    pub retiring: Option<u32>,
     pub spawns: u32,
     pub crashes: u32,
     pub refused_restarts: u32,
-    pub unended_trees: u32,
+    pub failed_stops: u32,
 }
 
 pub struct Engine {
@@ -45,26 +46,24 @@ pub struct Engine {
 
 #[derive(Clone, Copy, Debug)]
 pub struct Timing {
+    pub ready_within: Duration,
     pub ping_every: Duration,
     pub hang_after: Duration,
     pub restart_delay: Duration,
     pub burst_limit: u32,
     pub burst_window: Duration,
-    pub stop_grace: Duration,
-    pub stop_acknowledged_within: Duration,
-    pub end_within: Duration,
+    pub stop_within: Duration,
 }
 
 impl Timing {
     pub const PRODUCT: Timing = Timing {
+        ready_within: Duration::from_secs(5),
         ping_every: Duration::from_secs(1),
         hang_after: Duration::from_secs(15),
         restart_delay: Duration::from_millis(500),
         burst_limit: 5,
         burst_window: Duration::from_secs(60),
-        stop_grace: Duration::from_secs(6),
-        stop_acknowledged_within: Duration::from_secs(10),
-        end_within: Duration::from_secs(5),
+        stop_within: Duration::from_secs(10),
     };
 }
 
@@ -130,10 +129,11 @@ impl Supervisor {
                 phase: Phase::Starting,
                 engine: None,
                 endpoint: None,
+                retiring: None,
                 spawns: 0,
                 crashes: 0,
                 refused_restarts: 0,
-                unended_trees: 0,
+                failed_stops: 0,
             }),
             changed: Condvar::new(),
             listener,
@@ -181,7 +181,7 @@ impl Supervisor {
     pub fn pause(&self) -> Result<Paused, StopNotAcknowledged> {
         let (reply, acknowledged) = mpsc::channel();
         self.tx.send(Msg::Pause(reply)).map_err(|_| StopNotAcknowledged)?;
-        match acknowledged.recv_timeout(self.timing.stop_acknowledged_within + self.timing.end_within + Duration::from_secs(1)) {
+        match acknowledged.recv_timeout(self.timing.stop_within + ANSWER_SLACK) {
             Ok(true) => Ok(Paused { tx: self.tx.clone() }),
             _ => Err(StopNotAcknowledged),
         }
@@ -190,7 +190,7 @@ impl Supervisor {
     pub fn shutdown(&self) {
         let (reply, done) = mpsc::channel();
         if self.tx.send(Msg::Shutdown(reply)).is_ok() {
-            let _ = done.recv_timeout(self.timing.stop_grace + self.timing.end_within + Duration::from_secs(1));
+            let _ = done.recv_timeout(self.timing.stop_within + ANSWER_SLACK);
         }
     }
 }
@@ -199,8 +199,14 @@ enum End {
     Exited,
     Hung,
     Requested,
-    Pause(Sender<bool>, bool),
+    Pause(Sender<bool>),
     Quit(Option<Sender<()>>),
+}
+
+impl End {
+    fn graceful(&self) -> bool {
+        matches!(self, End::Requested | End::Pause(_) | End::Quit(_))
+    }
 }
 
 enum Parked {
@@ -208,13 +214,49 @@ enum Parked {
     Quit,
 }
 
+enum Read {
+    Ready,
+    Stalled,
+    Other,
+}
+
+#[derive(Default)]
+struct Deferred {
+    restart: bool,
+    pause: Option<Sender<bool>>,
+}
+
 struct Running {
     tree: Tree,
-    stdin: Option<ChildStdin>,
+    input: Option<SyncSender<String>>,
     generation: u64,
+    pid: u32,
 }
 
 const TICK: Duration = Duration::from_millis(50);
+
+const ANSWER_SLACK: Duration = Duration::from_secs(1);
+
+const QUEUED_WRITES: usize = 64;
+
+const CLEANUP_ATTEMPT: Duration = Duration::from_millis(250);
+
+fn writer(mut stdin: ChildStdin) -> std::io::Result<SyncSender<String>> {
+    let (tx, rx) = mpsc::sync_channel::<String>(QUEUED_WRITES);
+    thread::Builder::new().name("engine-stdin".into()).spawn(move || {
+        for line in rx {
+            if stdin
+                .write_all(line.as_bytes())
+                .and_then(|()| stdin.write_all(b"\n"))
+                .and_then(|()| stdin.flush())
+                .is_err()
+            {
+                return;
+            }
+        }
+    })?;
+    Ok(tx)
+}
 
 struct Worker {
     engine: Engine,
@@ -243,7 +285,7 @@ impl Worker {
     }
 
     fn spawn(&mut self) -> std::io::Result<Running> {
-        let mut tree = Tree::spawn(&mut self.command()?, self.timing.end_within)?;
+        let mut tree = Tree::spawn(&mut self.command()?)?;
         self.generation += 1;
         let generation = self.generation;
         if let Some(stdout) = tree.stdout() {
@@ -256,6 +298,7 @@ impl Worker {
                 }
             })?;
         }
+        let input = tree.stdin().map(writer).transpose()?;
         let pid = tree.id();
         self.shared.update(|status| {
             status.phase = Phase::Starting;
@@ -263,65 +306,140 @@ impl Worker {
             status.endpoint = None;
             status.spawns += 1;
         });
-        Ok(Running {
-            stdin: tree.stdin(),
-            tree,
-            generation,
-        })
+        Ok(Running { tree, input, generation, pid })
     }
 
-    fn exited_within(running: &mut Running, within: Duration) -> bool {
-        let deadline = Instant::now() + within;
-        loop {
-            if running.tree.exited() {
-                return true;
-            }
-            if Instant::now() >= deadline {
-                return false;
-            }
-            thread::sleep(Duration::from_millis(20));
-        }
+    fn write(running: &Running, line: String) -> bool {
+        running
+            .input
+            .as_ref()
+            .is_none_or(|input| !matches!(input.try_send(line), Err(TrySendError::Full(_))))
     }
 
-    fn finish(running: Running) -> bool {
-        let Running { tree, stdin, .. } = running;
-        drop(stdin);
-        tree.end().is_ok()
-    }
-
-    fn close(&self, phase: Phase, ended: bool, change: impl FnOnce(&mut Status)) {
-        self.shared.update(|status| {
-            status.phase = phase;
-            status.engine = None;
-            status.endpoint = None;
-            status.unended_trees += u32::from(!ended);
-            change(status);
-        });
-    }
-
-    fn write(running: &mut Running, line: &str) {
-        if let Some(stdin) = running.stdin.as_mut() {
-            let _ = stdin
-                .write_all(line.as_bytes())
-                .and_then(|()| stdin.write_all(b"\n"))
-                .and_then(|()| stdin.flush());
-        }
-    }
-
-    fn read(&self, running: &mut Running, line: &str, heartbeat: &mut Heartbeat) {
+    fn read(&self, running: &Running, line: &str, heartbeat: &mut Heartbeat) -> Read {
         if line == "pong" {
             heartbeat.answer(Instant::now());
+            Read::Other
         } else if let Some(endpoint) = line.strip_prefix("ready ") {
             let endpoint = endpoint.to_owned();
             self.shared.update(|status| {
                 status.phase = Phase::Running;
                 status.endpoint = Some(endpoint);
             });
+            Read::Ready
         } else if line.starts_with('{')
             && let Some(reply) = answer(line, self.handler.as_ref())
+            && !Self::write(running, reply)
         {
-            Self::write(running, &reply);
+            Read::Stalled
+        } else {
+            Read::Other
         }
+    }
+
+    fn supervise(&self, running: &mut Running) -> End {
+        let started = Instant::now();
+        let mut ready = false;
+        let mut heartbeat = Heartbeat::new(self.timing.ping_every, self.timing.hang_after, started);
+        loop {
+            match self.rx.recv_timeout(TICK.min(self.timing.ping_every)) {
+                Ok(Msg::Line(generation, line)) if generation == running.generation => match self.read(running, &line, &mut heartbeat) {
+                    Read::Ready => ready = true,
+                    Read::Stalled => return End::Hung,
+                    Read::Other => {}
+                },
+                Ok(Msg::Pause(reply)) => return End::Pause(reply),
+                Ok(Msg::Restart) => return End::Requested,
+                Ok(Msg::Shutdown(reply)) => {
+                    self.shared.update(|status| {
+                        status.phase = Phase::ShuttingDown;
+                        status.endpoint = None;
+                    });
+                    return End::Quit(Some(reply));
+                }
+                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return End::Quit(None),
+            }
+            if running.tree.exited() {
+                return End::Exited;
+            }
+            let now = Instant::now();
+            if !ready && now.duration_since(started) >= self.timing.ready_within {
+                return End::Hung;
+            }
+            match heartbeat.beat(now) {
+                Beat::Ping if !Self::write(running, "ping".into()) => return End::Hung,
+                Beat::Hung => return End::Hung,
+                Beat::Ping | Beat::Quiet => {}
+            }
+        }
+    }
+
+    fn stop(&self, running: Running, graceful: bool) -> Result<(), Tree> {
+        let Running { mut tree, input, .. } = running;
+        let deadline = Instant::now() + self.timing.stop_within;
+        drop(input);
+        if graceful {
+            tree.exited_by(deadline);
+        }
+        tree.retire(deadline).map_err(|_| tree)
+    }
+
+    fn close(&self, phase: Phase, retiring: Option<u32>, change: impl FnOnce(&mut Status)) {
+        self.shared.update(|status| {
+            status.phase = phase;
+            status.engine = None;
+            status.endpoint = None;
+            status.retiring = retiring;
+            status.failed_stops += u32::from(retiring.is_some());
+            change(status);
+        });
+    }
+
+    fn cleanup(&self, stopped: Result<(), Tree>) -> Option<Deferred> {
+        let Err(mut tree) = stopped else {
+            return Some(Deferred::default());
+        };
+        let mut deferred = Deferred::default();
+        loop {
+            if tree.retire(Instant::now() + CLEANUP_ATTEMPT).is_ok() {
+                self.shared.update(|status| status.retiring = None);
+                return Some(deferred);
+            }
+            loop {
+                match self.rx.try_recv() {
+                    Ok(Msg::Restart) => deferred.restart = true,
+                    Ok(Msg::Pause(reply)) => {
+                        if let Some(earlier) = deferred.pause.replace(reply) {
+                            let _ = earlier.send(false);
+                        }
+                    }
+                    Ok(Msg::Shutdown(reply)) => {
+                        self.shared.update(|status| status.phase = Phase::Ended);
+                        let _ = reply.send(());
+                        return None;
+                    }
+                    Ok(Msg::Line(..) | Msg::Resume) => {}
+                    Err(TryRecvError::Empty) => break,
+                    Err(TryRecvError::Disconnected) => return None,
+                }
+            }
+        }
+    }
+
+    fn resume(&mut self, deferred: Deferred, otherwise: impl FnOnce(&mut Worker) -> Option<Parked>) -> Option<Parked> {
+        if let Some(reply) = deferred.pause
+            && reply.send(true).is_ok()
+        {
+            self.shared.update(|status| status.phase = Phase::Paused);
+            return Some(self.park(true, None));
+        }
+        if deferred.restart {
+            self.crashes.clear();
+            self.shared.update(|status| status.crashes = 0);
+            return None;
+        }
+        otherwise(self)
     }
 
     fn park(&mut self, paused: bool, until: Option<Instant>) -> Parked {
@@ -364,77 +482,46 @@ impl Worker {
         }
     }
 
-    fn supervise(&self, running: &mut Running) -> End {
-        let mut heartbeat = Heartbeat::new(self.timing.ping_every, self.timing.hang_after, Instant::now());
-        loop {
-            match self.rx.recv_timeout(TICK.min(self.timing.ping_every)) {
-                Ok(Msg::Line(generation, line)) if generation == running.generation => self.read(running, &line, &mut heartbeat),
-                Ok(Msg::Pause(reply)) => {
-                    running.stdin.take();
-                    let acknowledged = Self::exited_within(running, self.timing.stop_acknowledged_within);
-                    return End::Pause(reply, acknowledged);
-                }
-                Ok(Msg::Restart) => {
-                    running.stdin.take();
-                    Self::exited_within(running, self.timing.stop_grace);
-                    return End::Requested;
-                }
-                Ok(Msg::Shutdown(reply)) => {
-                    self.shared.update(|status| {
-                        status.phase = Phase::ShuttingDown;
-                        status.endpoint = None;
-                    });
-                    running.stdin.take();
-                    Self::exited_within(running, self.timing.stop_grace);
-                    return End::Quit(Some(reply));
-                }
-                Ok(_) | Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return End::Quit(None),
-            }
-            if running.tree.exited() {
-                return End::Exited;
-            }
-            match heartbeat.beat(Instant::now()) {
-                Beat::Ping => Self::write(running, "ping"),
-                Beat::Hung => return End::Hung,
-                Beat::Quiet => {}
-            }
-        }
-    }
-
-    fn after(&mut self, end: End, ended: bool) -> Option<Parked> {
+    fn after(&mut self, end: End, pid: u32, stopped: Result<(), Tree>) -> Option<Parked> {
+        let retiring = stopped.is_err().then_some(pid);
         match end {
             End::Quit(reply) => {
-                self.close(Phase::Ended, ended, |_| {});
+                self.close(Phase::Ended, retiring, |_| {});
                 if let Some(reply) = reply {
                     let _ = reply.send(());
                 }
+                drop(stopped);
                 Some(Parked::Quit)
             }
             End::Requested => {
                 self.crashes.clear();
-                self.close(Phase::Restarting, ended, |status| status.crashes = 0);
-                None
+                self.close(Phase::Restarting, retiring, |status| status.crashes = 0);
+                let deferred = self.cleanup(stopped)?;
+                self.resume(deferred, |_| None)
             }
-            End::Pause(reply, exited) if exited && ended => {
-                self.close(Phase::Paused, ended, |_| {});
+            End::Pause(reply) if retiring.is_none() => {
+                self.close(Phase::Paused, None, |_| {});
                 if reply.send(true).is_err() {
                     return None;
                 }
                 Some(self.park(true, None))
             }
-            End::Pause(reply, _) => {
-                self.close(Phase::Restarting, ended, |_| {});
+            End::Pause(reply) => {
+                self.close(Phase::Restarting, retiring, |_| {});
                 let _ = reply.send(false);
-                None
+                let deferred = self.cleanup(stopped)?;
+                self.resume(deferred, |_| None)
             }
             End::Exited | End::Hung => {
                 let park = self.crashes.record(Instant::now());
                 let crashes = self.crashes.count();
                 let phase = if park { Phase::Stopped } else { Phase::Restarting };
-                self.close(phase, ended, |status| status.crashes = crashes);
-                let until = (!park).then(|| Instant::now() + self.timing.restart_delay);
-                Some(self.park(false, until))
+                self.close(phase, retiring, |status| status.crashes = crashes);
+                let deferred = self.cleanup(stopped)?;
+                self.resume(deferred, |worker| {
+                    let until = (!park).then(|| Instant::now() + worker.timing.restart_delay);
+                    Some(worker.park(false, until))
+                })
             }
         }
     }
@@ -452,8 +539,17 @@ impl Worker {
                 }
             };
             let end = self.supervise(&mut running);
-            let ended = Self::finish(running);
-            if let Some(Parked::Quit) = self.after(end, ended) {
+            let pid = running.pid;
+            if matches!(end, End::Exited) {
+                self.shared.update(|status| {
+                    status.phase = Phase::Restarting;
+                    status.engine = None;
+                    status.endpoint = None;
+                    status.retiring = Some(pid);
+                });
+            }
+            let stopped = self.stop(running, end.graceful());
+            if let Some(Parked::Quit) = self.after(end, pid, stopped) {
                 return;
             }
         }

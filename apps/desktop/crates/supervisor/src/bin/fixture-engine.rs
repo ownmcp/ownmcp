@@ -26,6 +26,16 @@ fn serve(state: &Path, pong: bool) {
     }
 }
 
+fn flood() -> ! {
+    loop {
+        for _ in 0..100 {
+            say("{");
+        }
+        say("pong");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
 fn sleeper(state: &Path) {
     if let Ok(exe) = std::env::current_exe()
         && let Ok(child) = Command::new(exe).arg("sleeper").arg(state).stdin(Stdio::null()).stdout(Stdio::null()).spawn()
@@ -118,9 +128,12 @@ fn main() {
         }
     }
     record(&state);
-    say(&format!("ready {}", state.join("engine.sock").display()));
+    if mode != "unready" {
+        say(&format!("ready {}", state.join("engine.sock").display()));
+    }
     match mode.as_str() {
         "crash" => std::process::exit(3),
+        "flood" => flood(),
         "silent" => serve(&state, false),
         #[cfg(unix)]
         "wanderer" => {

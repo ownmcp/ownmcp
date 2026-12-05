@@ -6,14 +6,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const TIMING: Timing = Timing {
+    ready_within: Duration::from_secs(2),
     ping_every: Duration::from_millis(50),
     hang_after: Duration::from_secs(1),
     restart_delay: Duration::from_millis(50),
     burst_limit: 5,
     burst_window: Duration::from_secs(30),
-    stop_grace: Duration::from_millis(500),
-    stop_acknowledged_within: Duration::from_secs(1),
-    end_within: Duration::from_secs(2),
+    stop_within: Duration::from_secs(1),
 };
 
 const WITHIN: Duration = Duration::from_secs(20);
@@ -196,7 +195,68 @@ fn a_stop_that_the_engine_does_not_acknowledge_refuses_the_pause_and_keeps_an_en
         .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == 2)
         .expect("an engine runs again");
     assert_ne!(after.engine, Some(first));
+    assert_eq!((after.failed_stops, after.retiring), (1, None));
+    assert!(gone_within(first, WITHIN), "the deaf engine {first} still runs");
     supervisor.shutdown();
+}
+
+#[test]
+fn an_engine_that_answers_pings_but_never_says_ready_is_ended_at_its_startup_deadline() {
+    let state = scratch("unready");
+    let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(status.clone()));
+    let timing = Timing {
+        ready_within: Duration::from_millis(300),
+        ..TIMING
+    };
+    let supervisor = supervise_with("unready", &state.0, &[], timing, listener);
+    let first = supervisor
+        .wait_until(WITHIN, |status| status.engine.is_some())
+        .and_then(|status| status.engine)
+        .expect("an engine starts");
+    let second = supervisor
+        .wait_until(WITHIN, |status| status.spawns == 2 && status.engine.is_some())
+        .unwrap_or_else(|| panic!("the unready engine was not replaced: {:?}", supervisor.status()));
+    supervisor.shutdown();
+    assert_eq!(second.crashes, 1);
+    assert!(gone_within(first, WITHIN), "the unready engine {first} still runs");
+    let seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    assert!(seen.iter().all(|status| status.phase != Phase::Running), "{seen:?}");
+}
+
+#[test]
+fn an_engine_that_reads_no_control_reply_is_ended_and_shutdown_still_answers() {
+    let state = scratch("flood");
+    let supervisor = supervise("flood", &state.0, &[]);
+    let first = running(&supervisor).engine.expect("an engine pid");
+    let second = supervisor.wait_until(WITHIN, |status| status.spawns == 2 && status.engine.is_some());
+    supervisor.shutdown();
+    let ended = supervisor.status();
+    assert!(second.is_some(), "the engine that reads nothing was not replaced: {ended:?}");
+    assert_eq!(ended.phase, Phase::Ended);
+    assert!(gone_within(first, WITHIN), "the flooding engine {first} still runs");
+}
+
+#[test]
+fn the_direct_exit_the_empty_tree_and_the_next_ready_are_distinct_events() {
+    let state = scratch("events");
+    let seen: Arc<Mutex<Vec<Status>>> = Arc::new(Mutex::new(Vec::new()));
+    let record = seen.clone();
+    let listener = Arc::new(move |status: &Status| record.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).push(status.clone()));
+    let supervisor = supervise_with("orphan", &state.0, &[], TIMING, listener);
+    let next = supervisor
+        .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == 2)
+        .unwrap_or_else(|| panic!("no second engine is ready: {:?}", supervisor.status()));
+    supervisor.shutdown();
+    let seen = seen.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let first = seen.iter().find_map(|status| status.engine).expect("a first engine");
+    let at = |found: &dyn Fn(&Status) -> bool| seen.iter().position(found).unwrap_or_else(|| panic!("an event is missing: {seen:?}"));
+    let exited = at(&|status| status.engine.is_none() && status.retiring == Some(first));
+    let emptied = at(&|status| status.spawns == 1 && status.engine.is_none() && status.retiring.is_none() && status.phase == Phase::Restarting);
+    let ready = at(&|status| status.phase == Phase::Running && status.spawns == 2);
+    assert!(exited < emptied && emptied < ready, "{seen:?}");
+    assert_ne!(next.engine, Some(first));
 }
 
 #[test]
@@ -261,17 +321,26 @@ fn an_engine_that_exits_at_once_leaves_no_child_alive_when_the_next_one_is_ready
 
 #[cfg(unix)]
 #[test]
-fn a_pause_whose_tree_does_not_end_is_refused_and_the_status_counts_the_tree() {
+fn a_pause_whose_tree_does_not_end_is_refused_and_no_engine_replaces_it_until_the_tree_ends() {
     let state = scratch("keeper-pause");
     let supervisor = supervise("keeper", &state.0, &[]);
     running(&supervisor);
-    let _keeper = Kept(recorded(&state.0, "keeper"));
+    let keeper = Kept(recorded(&state.0, "keeper"));
     recorded(&state.0, "member");
     assert!(matches!(supervisor.pause(), Err(StopNotAcknowledged)));
+    let held = supervisor.status();
+    assert_eq!((held.engine, held.retiring.is_some(), held.failed_stops), (None, true, 1));
+    supervisor.restart();
+    assert!(
+        supervisor.wait_until(Duration::from_millis(1500), |status| status.spawns == 2).is_none(),
+        "a replacement started while the tree held a member: {:?}",
+        supervisor.status()
+    );
+    drop(keeper);
     let after = supervisor
         .wait_until(WITHIN, |status| status.phase == Phase::Running && status.spawns == 2)
-        .unwrap_or_else(|| panic!("no engine runs after the refused pause: {:?}", supervisor.status()));
-    assert_eq!(after.unended_trees, 1);
+        .unwrap_or_else(|| panic!("no engine runs after the tree ended: {:?}", supervisor.status()));
+    assert_eq!((after.retiring, after.failed_stops), (None, 1));
     supervisor.shutdown();
 }
 
@@ -285,7 +354,7 @@ fn a_tree_that_does_not_end_is_counted_and_shutdown_still_answers() {
     recorded(&state.0, "member");
     supervisor.shutdown();
     let ended = supervisor.status();
-    assert_eq!((ended.phase, ended.engine, ended.unended_trees), (Phase::Ended, None, 1));
+    assert_eq!((ended.phase, ended.engine, ended.failed_stops), (Phase::Ended, None, 1));
 }
 
 #[cfg(unix)]
@@ -340,7 +409,7 @@ fn a_tree_dropped_without_its_end_leaves_no_fixture_process() {
     let state = scratch("dropped");
     let mut command = Command::new(env!("CARGO_BIN_EXE_fixture-engine"));
     command.arg("family").arg(&state.0).stdin(Stdio::piped()).stdout(Stdio::null());
-    let tree = Tree::spawn(&mut command, TIMING.end_within).expect("the fixture starts");
+    let tree = Tree::spawn(&mut command).expect("the fixture starts");
     let engine = tree.id();
     let grandchild = recorded(&state.0, "grandchild");
     drop(tree);
