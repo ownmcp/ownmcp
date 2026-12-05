@@ -1,6 +1,6 @@
 import { actions } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
-import { Duration, Effect, Schedule, Schema } from "effect";
+import { Clock, Duration, Effect, Schedule, Schema } from "effect";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { ClientProfileUnknown, DesktopAppNotRunning, EndpointAbsent, EndpointUnavailable, OutputUnread } from "./errors.ts";
 import { DesktopApp } from "./launch.ts";
@@ -30,7 +30,14 @@ const within = <A, E, R>(work: Effect.Effect<A, E, R>, window: Duration.Duration
 
 export const reach = <E, R, F = never, Q = never>(resolved: Effect.Effect<Endpoint, E, R>, window: Duration.Duration = startWindow, check?: (target: Endpoint) => Effect.Effect<void, F, Q>) =>
   within(
-    Effect.flatMap(resolved, (target) => (check === undefined ? connected(target) : Effect.andThen(check(target), connected(target)))),
+    Effect.gen(function* () {
+      const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(window);
+      const inWindow = Effect.flatMap(Clock.monotonicTimeNanos, (now) => (now < end ? Effect.void : notRunning()));
+      const target = yield* resolved;
+      yield* inWindow;
+      if (check !== undefined) yield* Effect.andThen(check(target), inWindow);
+      return yield* connected(target);
+    }),
     window,
   );
 

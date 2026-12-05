@@ -165,6 +165,24 @@ describe("the start window on the live clock", () => {
     expect({ failed: seen.failed, inBound: seen.inBound, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", inBound: true, launches: 1 });
   });
 
+  test("tries no endpoint and starts no desktop app after a discovery that outlasts it", async () => {
+    const outlasting = Effect.sync(() => {
+      Bun.sleepSync(400);
+      return target;
+    });
+    const seen = await timed(reach(outlasting, Duration.millis(300)));
+    expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 0, launches: 0 });
+  });
+
+  test("starts no desktop app after a check of a selected client profile that outlasts it", async () => {
+    const outlasting = () => {
+      Bun.sleepSync(400);
+      return "absent" as const;
+    };
+    const seen = await timed(start(Effect.succeed(target), "work", Duration.millis(300)), outlasting);
+    expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 1, launches: 0 });
+  });
+
   test("ends at its bound when the check of a selected client profile holds the thread for two thirds of it", async () => {
     const held = () => {
       Bun.sleepSync(200);
