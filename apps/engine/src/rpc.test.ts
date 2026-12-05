@@ -44,8 +44,13 @@ const engine = Effect.gen(function* () {
   const writes = yield* Ref.make(0);
   const writing = yield* Deferred.make<void>();
   const release = yield* Deferred.make<void>();
+  const asked: string[] = [];
   const handlers = actions.toLayer({
-    schema: () => Effect.succeed({ names: [] }),
+    schema: ({ action }) =>
+      Effect.sync(() => {
+        if (action !== undefined) asked.push(action);
+        return { names: action === undefined ? [] : [action] };
+      }),
     "status show": () => Effect.succeed({ version }),
     "settings show": () => Ref.get(settings),
     "settings set": (input) =>
@@ -57,7 +62,7 @@ const engine = Effect.gen(function* () {
     "client list": () => Effect.succeed({ profiles: [] }),
     "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
   });
-  return { handlers: Layer.merge(handlers, layerRunningWrites), writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
+  return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });
 
 const listened = async (target: Endpoint) => {
@@ -70,12 +75,17 @@ const listened = async (target: Endpoint) => {
   throw new Error(`No engine answered on ${target.path}.`);
 };
 
-const running = async () => {
+const running = async (wrap: (duplex: Duplex) => Duplex = (duplex) => duplex) => {
   const target = await testEndpoint();
   const held = await Effect.runPromise(engine);
   const dialled: Duplex[] = [];
   const recording = Layer.succeed(Transport)({
-    attempt: (endpoint) => Effect.tap(Transport.use((native) => native.attempt(endpoint)).pipe(Effect.provide(Transport.layer)), (duplex) => Effect.sync(() => void (duplex === "absent" || dialled.push(duplex)))),
+    attempt: (endpoint) =>
+      Effect.map(Transport.use((native) => native.attempt(endpoint)).pipe(Effect.provide(Transport.layer)), (duplex) => {
+        if (duplex === "absent") return duplex;
+        dialled.push(duplex);
+        return wrap(duplex);
+      }),
     listen: (endpoint, accept, report) => Transport.use((native) => native.listen(endpoint, accept, report)).pipe(Effect.provide(Transport.layer)),
   });
   const services = Layer.mergeAll(recording, SessionTransport.native(60_000), held.handlers);
@@ -342,5 +352,151 @@ describe("a daemon that gets a stop signal while a write runs", () => {
       return { before, after, caller: yield* Effect.promise(() => within(Effect.runPromise(Fiber.join(write)))), writes: yield* held.writes };
     }).pipe(Effect.scoped, Effect.provide(TestClock.layer()), Effect.runPromise);
     expect(outcome).toEqual({ before: "running", after: "Success", caller: { _tag: "OutcomeUnknown" }, writes: 1 });
+  });
+});
+
+const until = async (done: () => boolean, what: string) => {
+  for (const deadline = Date.now() + 10_000; !done(); await Bun.sleep(5)) {
+    if (Date.now() > deadline) throw new Error(`${what} did not happen within 10 s.`);
+  }
+};
+
+const ask = (id: number, action: string) => JSON.stringify({ _tag: "Request", id: String(id), tag: "schema", payload: { action }, headers: [] });
+
+const localRoute = async () => {
+  const { held, fiber, accept } = await Effect.runPromise(stoppable);
+  cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
+  const feed = Promise.withResolvers<ReadableStreamDefaultController<Uint8Array>>();
+  const written: Uint8Array[] = [];
+  let destroyed = false;
+  accept({
+    readable: new ReadableStream<Uint8Array>({ start: (controller) => feed.resolve(controller) }),
+    write: async (chunk) => void written.push(chunk.slice()),
+    destroy: () => {
+      destroyed = true;
+    },
+  });
+  const controller = await feed.promise;
+  controller.enqueue(preface("rpc"));
+  const text = () => new TextDecoder().decode(Buffer.concat(written));
+  const frames = () =>
+    text()
+      .split("\n")
+      .filter((line) => line !== "")
+      .map((line) => JSON.parse(line) as { readonly _tag: string });
+  return {
+    asked: held.asked,
+    send: (...reads: readonly (string | Uint8Array)[]) => reads.forEach((read) => controller.enqueue(typeof read === "string" ? encoder.encode(read) : read)),
+    end: () => controller.close(),
+    text,
+    frames,
+    exits: () => frames().filter((frame) => frame._tag === "Exit").length,
+    destroyed: () => destroyed,
+  };
+};
+
+const scalar = encoder.encode(`${ask(1, "界")}\n`);
+const scalarAt = scalar.indexOf(0xe7);
+
+const notUtf8 = encoder.encode(`${ask(1, "a#b")}\n`);
+notUtf8[notUtf8.indexOf(0x23)] = 0xff;
+
+describe("the lines of the local RPC route", () => {
+  test.each([
+    ["a scalar split across two reads", [scalar.subarray(0, scalarAt + 1), scalar.subarray(scalarAt + 1)], ["界"]],
+    ["a carriage return and its line feed in two reads", [`${ask(1, "a")}\r`, "\n"], ["a"]],
+    ["two frames in one read", [`${ask(1, "a")}\n${ask(2, "b")}\n`], ["a", "b"]],
+    ["a frame whose successor starts in the same read and ends in the next", [`${ask(1, "a")}\n${ask(2, "b").slice(0, 20)}`, `${ask(2, "b").slice(20)}\n`], ["a", "b"]],
+    ["two frames around empty lines", [`${ask(1, "a")}\n\n\r\n${ask(2, "b")}\n`], ["a", "b"]],
+    ["a byte that is no UTF-8 as U+FFFD", [notUtf8], ["a\u{FFFD}b"]],
+  ])("decodes and dispatches %s", async (_, reads, asked) => {
+    const route = await localRoute();
+    route.send(...reads);
+    await until(() => route.exits() === asked.length, "The replies");
+    expect(route.asked()).toEqual(asked);
+  });
+
+  test("discards an unfinished request at the end of input and dispatches the complete one before it", async () => {
+    const route = await localRoute();
+    route.send(`${ask(1, "a")}\n${ask(2, "b")}`);
+    await until(() => route.exits() === 1, "The reply to the complete request");
+    route.end();
+    await until(route.destroyed, "The close after the end of input");
+    await within(Effect.runPromise(settle));
+    expect({ asked: route.asked(), exits: route.exits() }).toEqual({ asked: ["a"], exits: 1 });
+  });
+
+  const opening = '{"_tag":"Request","id":"1","tag":"schema","payload":{"action":"';
+  const closing = '"},"headers":[]}';
+
+  test.each([
+    ["dispatches a line of 16,777,216 code units", 16_777_216, "", true],
+    ["refuses a line of 16,777,217 code units", 16_777_217, "", false],
+    ["dispatches a line of 16,777,215 code units and a carriage return", 16_777_215, "\r", true],
+    ["refuses a line of 16,777,216 code units and a carriage return", 16_777_216, "\r", false],
+  ])("%s in surrogate pairs, and counts the carriage return against the limit", async (_, units, carriageReturn, dispatched) => {
+    const room = units - opening.length - closing.length;
+    const filler = `${"𝄞".repeat(Math.floor(room / 2))}${"a".repeat(room % 2)}`;
+    const bytes = encoder.encode(`${opening}${filler}${closing}${carriageReturn}\n`);
+    const route = await localRoute();
+    for (let start = 0; start < bytes.length; start += 65_536) route.send(bytes.subarray(start, start + 65_536));
+    await until(() => route.exits() === 1 || route.destroyed(), "The reply or the close");
+    expect({ asked: route.asked().map((action) => action.length), exits: route.exits(), closed: route.destroyed() }).toEqual({
+      asked: dispatched ? [filler.length] : [],
+      exits: dispatched ? 1 : 0,
+      closed: !dispatched,
+    });
+  });
+
+  test("answers Effect's ping with Effect's pong and a plain ping with a defect and no pong, and keeps the connection", async () => {
+    const route = await localRoute();
+    route.send('{"_tag":"Ping"}\n');
+    await until(() => route.frames().length === 1, "The pong");
+    route.send("ping\n");
+    await until(() => route.frames().length === 2, "The answer to the plain ping");
+    route.send(`${ask(1, "a")}\n`);
+    await until(() => route.exits() === 1, "The reply after the plain ping");
+    expect({ frames: route.frames().map((frame) => frame._tag), plainPong: route.text().split("\n").includes("pong"), asked: route.asked() }).toEqual({
+      frames: ["Pong", "Defect", "Exit"],
+      plainPong: false,
+      asked: ["a"],
+    });
+  });
+});
+
+const cutAtReply = (keepLineFeed: boolean) => (duplex: Duplex): Duplex => {
+  const reader = duplex.readable.getReader();
+  let seen = Buffer.alloc(0);
+  return {
+    ...duplex,
+    readable: new ReadableStream<Uint8Array>({
+      pull: async (controller) => {
+        for (;;) {
+          const next = await reader.read();
+          if (next.done) return controller.close();
+          seen = Buffer.concat([seen, next.value]);
+          const exit = seen.indexOf('"_tag":"Exit"');
+          const lineFeed = exit === -1 ? -1 : seen.indexOf(0x0a, exit);
+          if (lineFeed === -1) continue;
+          controller.enqueue(seen.subarray(0, keepLineFeed ? lineFeed + 1 : lineFeed));
+          controller.close();
+          duplex.destroy();
+          return;
+        }
+      },
+    }),
+  };
+};
+
+describe("a reply of the local RPC that the connection cuts after the write ran", () => {
+  test.each([
+    ["before its line feed", false, { _tag: "OutcomeUnknown" }],
+    ["after its line feed", true, { autostart: true }],
+  ])("settles the caller %s with the outcome it can know, and the handler ran once", async (_, keepLineFeed, outcome) => {
+    const { target, held, run } = await running(cutAtReply(keepLineFeed));
+    await Effect.runPromise(held.release);
+    const client = await within(run(connectRpc(target)));
+    const settled = await within(run(Effect.match(client["settings set"]({ autostart: true }), { onFailure: (error): unknown => error, onSuccess: (value): unknown => value })));
+    expect({ settled, writes: await Effect.runPromise(held.writes) }).toEqual({ settled: outcome, writes: 1 });
   });
 });
