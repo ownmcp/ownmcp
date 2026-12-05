@@ -122,6 +122,24 @@ fn close_stdout() {
     unsafe { CloseHandle(GetStdHandle(STD_OUTPUT_HANDLE)) };
 }
 
+const REQUEST_AND_CUT_REQUEST: &str = concat!(
+    r#"{"jsonrpc":"2.0","id":1,"method":"autostart.show","params":{}}"#,
+    "\n",
+    r#"{"jsonrpc":"2.0","id":2,"method":"autostart.set","params":{"enabled":true}}"#
+);
+
+fn cut(state: &Path) {
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(REQUEST_AND_CUT_REQUEST.as_bytes()).and_then(|()| stdout.flush());
+    drop(stdout);
+    let mut lines = std::io::stdin().lock().lines().map_while(Result::ok);
+    if let Some(reply) = lines.find(|line| line.starts_with('{')) {
+        let _ = std::fs::write(state.join("reply"), reply);
+    }
+    close_stdout();
+    lines.for_each(drop);
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mode = args.next().unwrap_or_default();
@@ -160,6 +178,10 @@ fn main() {
             pong_forever();
         }
         "silent" => serve(&state, false),
+        "cut" => {
+            cut(&state);
+            std::thread::sleep(Duration::from_secs(60));
+        }
         #[cfg(unix)]
         "wanderer" => {
             wander();
