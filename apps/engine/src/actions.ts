@@ -18,7 +18,7 @@ const documentOf = (schema: Schema.Top) => {
 
 const describe = (name: string) => {
   const rpc = actions.requests.get(name);
-  if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }] });
+  if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: ["/action"] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
@@ -34,12 +34,15 @@ const handlers: Handlers = {
       if (effectiveFor === undefined) return { autostart };
       const principal = yield* Principal;
       if (Option.isSome(principal) && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.value) {
-        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }] });
+        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
       }
+      const given = Option.isNone(principal) && effectiveFor.profile !== undefined;
       const id = Option.getOrElse(principal, () => effectiveFor.profile ?? defaultProfile);
       const profiles = yield* Profiles;
       const profile = yield* profiles.find(id);
-      if (Option.isNone(profile)) return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
+      if (Option.isNone(profile)) {
+        return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: given ? ["/effectiveFor/profile"] : [] });
+      }
       return { autostart, effective: profile.value.desktopControl ? { state: "available" as const } : { state: "blocked" as const, source: "group_off" as const } };
     }),
   "settings set": ({ autostart }) =>
@@ -55,7 +58,7 @@ const handlers: Handlers = {
   "client group": ({ id, desktopControl }) =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
-      return yield* profiles.setGroup(id, desktopControl);
+      return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
     }),
 };
 

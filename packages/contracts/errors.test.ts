@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime, Exit, Schema } from "effect";
-import { catalog, type CatalogError, ErrorMeta, errorMeta, type ToolResultError, toToolResult } from "./errors.ts";
+import { catalog, type CatalogError, ErrorMeta, errorMeta, invalidInput, type ToolResultError, toToolResult } from "./errors.ts";
 
 type Equals<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Holds<T extends true> = T;
@@ -61,6 +61,27 @@ describe("the mapping to tool results", () => {
     });
   });
 
+  test("reports each rejected input as an RFC 6901 path under details.paths and leaves the rejected values out", () => {
+    const Input = Schema.Struct({ "a/b": Schema.Number, "m~n": Schema.Number, list: Schema.Array(Schema.String), nested: Schema.Struct({ needed: Schema.String }), either: Schema.Union([Schema.Struct({ n: Schema.Number }), Schema.Struct({ n: Schema.String })]) });
+    const rejected = { "a/b": "secret-1", "m~n": "secret-3", list: ["x", 7], nested: { other: "secret-2" }, either: { n: null } };
+    const exit = Schema.decodeUnknownExit(Input, { onExcessProperty: "error", errors: "all" })(rejected);
+    const failure = Exit.isFailure(exit) ? exit.cause.reasons.flatMap((reason) => (reason._tag === "Fail" ? [reason.error] : [])) : [];
+    const meta = failure.map((error) => toToolResult(invalidInput(error))._meta[errorMeta]);
+    expect({ meta, values: JSON.stringify(meta).match(/secret|\b7\b/gu) }).toEqual({
+      meta: [{ class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/a~1b", "/m~0n", "/list/1", "/nested/other", "/nested/needed", "/either/n"] } }],
+      values: null,
+    });
+  });
+
+  test("reports an InputInvalid without a known field with empty paths", () => {
+    expect(toToolResult({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }] })._meta[errorMeta]).toEqual({
+      class: "InputInvalid",
+      code: "input_invalid",
+      nextAction: { kind: "correct_input" },
+      details: { paths: [] },
+    });
+  });
+
   test("names its fields under the key ownmcp/error and returns no structured content", () => {
     expect(Object.keys(toToolResult({ _tag: "SignedOut" }))).toEqual(["isError", "content", "_meta"]);
     expect(Object.keys(toToolResult({ _tag: "SignedOut" })._meta)).toEqual(["ownmcp/error"]);
@@ -112,7 +133,9 @@ describe("the mapping to tool results", () => {
 
 describe("the error metadata", () => {
   const codes = Object.values(catalog).map(({ code }) => code);
-  const pairs = Object.keys(catalog).flatMap((errorClass) => codes.map((code) => ({ class: errorClass, code, nextAction: { kind: "ask_the_user" } })));
+  const pairs = Object.keys(catalog).flatMap((errorClass) =>
+    codes.map((code) => ({ class: errorClass, code, nextAction: { kind: "ask_the_user" }, ...(errorClass === "InputInvalid" ? { details: { paths: [] } } : {}) })),
+  );
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
@@ -122,5 +145,14 @@ describe("the error metadata", () => {
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
         .map(([errorClass, { code }]) => [errorClass, code]),
     );
+  });
+
+  test("requires RFC 6901 paths on InputInvalid", () => {
+    const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
+    const paths = [[""], ["/a~1b/0"], ["a"], ["/a~2"], ["/~"]];
+    expect({ withoutDetails: accepted(invalid), paths: paths.map((each) => accepted({ ...invalid, details: { paths: each } })) }).toEqual({
+      withoutDetails: false,
+      paths: [true, true, false, false, false],
+    });
   });
 });

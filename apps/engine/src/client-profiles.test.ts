@@ -204,6 +204,31 @@ describe("client profiles", () => {
     });
   });
 
+  test("a refused profile, action or flag names the field of the input it came from", async () => {
+    const env = environment();
+    await daemon(env);
+    const client = await mcp(env, "pointing-assistant");
+    const pathsOf = (output: { readonly error?: { readonly paths?: unknown } } | undefined) => output?.error?.paths;
+    const metaPaths = (result: { readonly _meta?: unknown }) => (result._meta as { readonly "ownmcp/error"?: { readonly details?: { readonly paths?: unknown } } } | undefined)?.["ownmcp/error"]?.details?.paths;
+    expect({
+      unknownProfile: pathsOf((await cli(env, ["settings", "show", "--input", "-"], JSON.stringify({ effectiveFor: { _tag: "group", profile: "nobody" } }))).output),
+      ownProfileOnly: metaPaths(await within(client.callTool({ name: "ownmcp_settings_show", arguments: { effectiveFor: { _tag: "group", profile: "work" } } }))),
+      unknownGroupTarget: pathsOf((await cli(env, ["client", "group", "--id", "nobody", "--desktopControl", "false"])).output),
+      flagOutsideItsType: pathsOf((await cli(env, ["client", "group", "--id", "default", "--desktopControl", "maybe"])).output),
+      unknownAction: metaPaths(await within(client.callTool({ name: "ownmcp_schema", arguments: { action: "nothing" } }))),
+      malformedStdin: pathsOf((await cli(env, ["client", "group", "--input", "-"], "{")).output),
+      mixedForms: pathsOf((await cli(env, ["client", "group", "--input", "-", "--id", "default"], "{}")).output),
+    }).toEqual({
+      unknownProfile: ["/effectiveFor/profile"],
+      ownProfileOnly: ["/effectiveFor/profile"],
+      unknownGroupTarget: ["/id"],
+      flagOutsideItsType: ["/desktopControl"],
+      unknownAction: ["/action"],
+      malformedStdin: [],
+      mixedForms: [],
+    });
+  });
+
   test("a store that cannot be read starts every profile with desktop control off", async () => {
     const env = environment();
     const first = await daemon(env);

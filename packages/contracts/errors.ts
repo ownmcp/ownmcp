@@ -1,4 +1,4 @@
-import { DateTime, Record, Schema } from "effect";
+import { DateTime, Record, Schema, SchemaIssue } from "effect";
 
 const Instant = Schema.DateTimeUtcFromString;
 
@@ -9,6 +9,8 @@ export type Origin = typeof Origin.Type;
 export const Detail = Schema.Struct({ origin: Origin, text: Schema.String });
 
 export type Detail = typeof Detail.Type;
+
+export const JsonPointer = Schema.String.check(Schema.isPattern(/^(?:\/(?:[^~/]|~[01])*)*$/u)).annotate({ identifier: "JsonPointer" });
 
 const Deadline = { until: Instant, untilOrigin: Origin };
 
@@ -25,7 +27,7 @@ export type NextAction = typeof NextAction.Type;
 
 export const CatalogError = Schema.TaggedUnion({
   SignedOut: {},
-  InputInvalid: { details: Schema.NonEmptyArray(Detail) },
+  InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)) },
   RateLimited: Deadline,
   OutsideSchedule: { opensAt: Schema.optionalKey(Schema.Struct(Deadline)) },
   Cooldown: Deadline,
@@ -148,7 +150,12 @@ type ToolResultClass = ToolResultError["_tag"];
 
 const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass is ToolResultClass => errorClass !== "DesktopAppNotRunning");
 
-export const ErrorMeta = Schema.Union(toolResultClasses.map((errorClass) => Schema.Struct({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction })));
+const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
+
+export const ErrorMeta = Schema.Union([
+  Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer) }) }),
+  ...toolResultClasses.filter((errorClass): errorClass is Exclude<ToolResultClass, "InputInvalid"> => errorClass !== "InputInvalid").map((errorClass) => Schema.Struct(metaFields(errorClass))),
+]);
 
 export const errorMeta = "ownmcp/error";
 
@@ -167,6 +174,18 @@ export const toToolResult = (error: ToolResultError): ToolResult => {
   return {
     isError: true,
     content: [{ type: "text", text: lines.join("\n") }],
-    _meta: { [errorMeta]: encodeErrorMeta({ class: error._tag, code, nextAction }) },
+    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [] } } : { class: error._tag, code, nextAction }) },
   };
 };
+
+const token = (key: PropertyKey | { readonly key: PropertyKey }) => String(typeof key === "object" ? key.key : key).replaceAll("~", "~0").replaceAll("/", "~1");
+
+export const pointerOf = (path: ReadonlyArray<PropertyKey | { readonly key: PropertyKey }>) => path.map((key) => `/${token(key)}`).join("");
+
+const located = SchemaIssue.makeFormatterStandardSchemaV1();
+
+export const invalidInput = (error: Schema.SchemaError): Member<"InputInvalid"> => ({
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: error.message }],
+  paths: [...new Set(located(error.issue).issues.map(({ path = [] }) => pointerOf(path)))],
+});

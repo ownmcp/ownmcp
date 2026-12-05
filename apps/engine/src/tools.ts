@@ -1,4 +1,4 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
@@ -20,7 +20,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
     definition,
     run: (input) =>
       decode(input).pipe(
-        Effect.mapError((issue): ToolResultError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: issue.message }] })),
+        Effect.mapError(invalidInput),
         Effect.flatMap(handler),
         Effect.flatMap((output) => Effect.orDie(encode(output))),
       ),
