@@ -22,6 +22,7 @@ export interface Owner {
   pipeState(): { fd3Closed: boolean | null; fd4Closed: boolean | null; eof: boolean };
   force(signal: "SIGTERM" | "SIGKILL"): void;
   members(): number | null;
+  memberPids(): number[] | null;
   dispose(): Promise<void>;
 }
 
@@ -49,7 +50,7 @@ export async function profileMembers(profile: string): Promise<number[]> {
   if (!windows) return ps().filter(({ command }) => ownsProfile(command)).map(({ pid }) => pid);
   const proc = Bun.spawn([
     "pwsh.exe", "-NoProfile", "-NonInteractive", "-Command",
-    "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
+    "Get-CimInstance Win32_Process -Filter \"Name = 'chrome.exe' OR Name = 'bun.exe'\" | ForEach-Object { \"$($_.ProcessId) $($_.CommandLine)\" }",
   ], { stderr: "ignore" });
   const responses = (await new Response(proc.stdout).text()).split(/\r?\n/);
   if (await proc.exited !== 0) throw new Error("CIM profile process inventory unavailable");
@@ -102,6 +103,7 @@ function watchNode(child: NodeChild, adapter: "effect" | "direct", pair: Pair) {
         }
       },
       members: () => windows ? null : ps().filter((entry) => entry.group === pid).length,
+      memberPids: () => windows ? null : ps().filter((entry) => entry.group === pid).map((entry) => entry.pid),
       dispose: async () => {
         closePipes();
         observed.delete(pid);

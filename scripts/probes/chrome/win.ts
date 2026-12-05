@@ -10,13 +10,12 @@ const kernel = dlopen("kernel32.dll", {
     returns: T.i32,
   },
   DeleteProcThreadAttributeList: { args: [T.ptr], returns: T.void },
-  DuplicateHandle: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u32, T.i32, T.u32], returns: T.i32 },
-  GetCurrentProcess: { args: [], returns: T.ptr },
+  DuplicateHandle: { args: [T.i64, T.ptr, T.i64, T.ptr, T.u32, T.i32, T.u32], returns: T.i32 },
   GetExitCodeProcess: { args: [T.ptr, T.ptr], returns: T.i32 },
   GetFileType: { args: [T.ptr], returns: T.u32 },
   GetLastError: { args: [], returns: T.u32 },
   InitializeProcThreadAttributeList: { args: [T.ptr, T.u32, T.u32, T.ptr], returns: T.i32 },
-  IsProcessInJob: { args: [T.ptr, T.ptr, T.ptr], returns: T.i32 },
+  IsProcessInJob: { args: [T.i64, T.ptr, T.ptr], returns: T.i32 },
   OpenProcess: { args: [T.u32, T.i32, T.u32], returns: T.ptr },
   PeekNamedPipe: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr, T.ptr], returns: T.i32 },
   ProcessIdToSessionId: { args: [T.u32, T.ptr], returns: T.i32 },
@@ -44,6 +43,7 @@ const HANDLE_LIST = 0x00020002n;
 const JOB_LIST = 0x0002000dn;
 const KILL_ON_JOB_CLOSE = 0x00002000;
 const WAIT_TIMEOUT = 258;
+const currentProcess = -1n;
 const PIPE_ENDED = new Set([109, 232, 233]);
 
 function check<T>(value: T, operation: string): NonNullable<T> {
@@ -92,6 +92,13 @@ function jobCounts(job: number) {
   return { total: accounting.getUint32(36, true), active: accounting.getUint32(40, true), terminated: accounting.getUint32(44, true) };
 }
 
+function jobPids(job: number) {
+  const pids = view(8 + 4096 * 8);
+  check(kernel.QueryInformationJobObject(job, 3, ptr(pids), pids.byteLength, null), "QueryInformationJobObject process list");
+  const count = pids.getUint32(4, true);
+  return Array.from({ length: count }, (_, index) => handle(pids, 8 + index * 8));
+}
+
 function wide(argument: string) {
   return Buffer.from(argument + "\0", "utf16le");
 }
@@ -102,8 +109,7 @@ function quote(argument: string) {
 
 function inspectInherited(process: number, value: number) {
   const copy = view(8);
-  const current = kernel.GetCurrentProcess();
-  const duplicated = kernel.DuplicateHandle(process, value, current, ptr(copy), 0, 0, 2);
+  const duplicated = kernel.DuplicateHandle(process, value, currentProcess, ptr(copy), 0, 0, 2);
   if (!duplicated) return { present: false, error: kernel.GetLastError() };
   try {
     return { present: true, type: kernel.GetFileType(handle(copy)) };
@@ -129,7 +135,7 @@ export function launchWindows(
   const parentJob = view(4);
   let rejection: string | undefined;
   try {
-    check(kernel.IsProcessInJob(kernel.GetCurrentProcess(), null, ptr(parentJob)), "IsProcessInJob parent");
+    check(kernel.IsProcessInJob(currentProcess, null, ptr(parentJob)), "IsProcessInJob parent");
     const [readRequest, writeRequest] = makePipe().map(own);
     const [readReply, writeReply] = makePipe().map(own);
     check(kernel.SetHandleInformation(writeRequest, 1, 0), "non-inheritable request writer");
@@ -182,6 +188,7 @@ export function launchWindows(
     const membershipAtCreation = assigned.getUint32(0, true) === 1;
     const accountingAtCreation = jobCounts(job);
     const inherited = {
+      job: inspectInherited(process, job),
       fd3: inspectInherited(process, readRequest),
       fd4: inspectInherited(process, writeReply),
       parentWriter: inspectInherited(process, writeRequest),
@@ -204,6 +211,7 @@ export function launchWindows(
       parentInJob: parentJob.getUint32(0, true) === 1,
       inherited,
       counts: () => jobCounts(job),
+      memberPids: () => jobPids(job),
       alive: () => kernel.WaitForSingleObject(process, 0) === WAIT_TIMEOUT,
       status: () => {
         const code = Uint32Array.of(0);

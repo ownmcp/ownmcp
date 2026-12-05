@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { appendFileSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, fstatSync, closeSync, openSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { arch, platform, release, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -121,11 +121,12 @@ class Cdp {
 
 async function version(cdp: Cdp) {
   const started = now();
+  const before = cdp.bytes;
   const reply = await cdp.request("Browser.getVersion") as { product: string; protocolVersion: string; revision: string };
   assert.equal(reply.product, `Chrome/${installed}`);
   assert.equal(reply.protocolVersion, "1.3");
   assert.match(reply.revision, /^@[a-f\d]{40}$/);
-  return { ...reply, firstReplyMs: elapsed(started), responseBytes: cdp.bytes };
+  return { ...reply, firstReplyMs: elapsed(started), bytesUntilReply: cdp.bytes - before };
 }
 
 async function targets(cdp: Cdp) {
@@ -344,13 +345,29 @@ async function mainCases(adapter: Adapter, trial: number) {
   await runCase(adapter, trial, "broken-write", async (fields) => {
     await withBrowser(adapter, fields, async (owner, cdp) => {
       fields.version = await version(cdp);
-      owner.force("SIGKILL");
-      const leaderMs = await until(() => owner.alive() ? undefined : 1, 5000);
-      assert.equal(leaderMs, 1);
-      await assert.rejects(owner.write(Buffer.from('{"id":9001,"method":"Browser.getVersion"}\0')), (error: unknown) => {
-        fields.writeError = describe(error);
-        return true;
-      });
+      if (!windows) {
+        const request = Buffer.from(JSON.stringify({ id: 9001, method: "Browser.getVersion", params: { fixture: "a".repeat(1048576) } }) + "\0");
+        process.kill(owner.pid, "SIGSTOP");
+        let settled = false;
+        const write = owner.write(request).finally(() => { settled = true; });
+        void write.catch(() => {});
+        await sleep(100);
+        fields.bytesOffered = request.length;
+        fields.pendingAtPeerDeath = !settled;
+        owner.force("SIGKILL");
+        assert.equal(fields.pendingAtPeerDeath, true);
+        const outcome = await Promise.race([write.then(() => "success", describe), sleep(5000).then(() => "timeout")]);
+        fields.writeError = outcome;
+        assert.notEqual(outcome, "success");
+        assert.notEqual(outcome, "timeout");
+      } else {
+        owner.force("SIGKILL");
+        assert(await until(() => owner.alive() ? undefined : true, 5000));
+        await assert.rejects(owner.write(Buffer.from('{"id":9001,"method":"Browser.getVersion"}\0')), (error: unknown) => {
+          fields.writeError = describe(error);
+          return true;
+        });
+      }
       fields.stop = await stop(owner);
       assertStopped(fields.stop as Awaited<ReturnType<typeof stop>>);
     });
@@ -476,7 +493,21 @@ async function mainCases(adapter: Adapter, trial: number) {
           fields.blocked = blocked;
           assert.deepEqual([blocked.launches, blocked.terminations], [0, 0]);
           assert(owner.alive());
-          fields.occupiedStop = await stop(owner, cdp);
+          const witnessFile = join(directory, "held-writer");
+          const writer = Bun.spawn([process.execPath, import.meta.path, "--writer", witnessFile, `--user-data-dir=${directory}`], {
+            stdout: "ignore", stderr: "inherit", stdin: "ignore",
+          });
+          try {
+            assert(await until(() => existsSync(witnessFile) ? true : undefined, 5000));
+            fields.occupiedStop = await stop(owner, cdp);
+            const secondAttempt = await attempt({});
+            fields.afterLeaderExit = secondAttempt;
+            assert.deepEqual([secondAttempt.launches, secondAttempt.terminations], [0, 0]);
+            assert(secondAttempt.holders?.includes(writer.pid), "Writer fence did not identify the surviving fixture");
+          } finally {
+            writer.kill("SIGKILL");
+            fields.lastWriterExit = await writer.exited;
+          }
           fields.remainingWriters = await profileMembers(directory);
           assert.deepEqual(fields.remainingWriters, []);
           const successor: Record<string, unknown> = {};
@@ -501,7 +532,7 @@ async function abruptOwner(adapter: Adapter, trial: number, atCreation: boolean)
     const owner = Bun.spawn([process.execPath, import.meta.path, "--owner", adapter, directory, marker, String(atCreation)], {
       stdin: "ignore", stdout: "ignore", stderr: "inherit",
     });
-    let observed: { pid: number; creation: Record<string, unknown>; members: number | null } | undefined;
+    let observed: { pid: number; creation: Record<string, unknown>; members: number | null; memberPids: number[] | null } | undefined;
     try {
       observed = await until(() => {
         if (!existsSync(marker)) return undefined;
@@ -525,6 +556,11 @@ async function abruptOwner(adapter: Adapter, trial: number, atCreation: boolean)
       if (!windows) {
         fields.groupZeroMs = await until(() => ps().some((entry) => entry.group === chromePid) ? undefined : elapsed(started), 25000);
         assert.notEqual(fields.groupZeroMs, undefined);
+      }
+      if (observed.memberPids) {
+        const pids = observed.memberPids;
+        fields.initialMembersGoneMs = await until(() => pids.some(alive) ? undefined : elapsed(started), 25000);
+        assert.notEqual(fields.initialMembersGoneMs, undefined);
       }
       fields.writersAfter = await profileMembers(directory);
       fields.writerReleaseMs = elapsed(started);
@@ -556,7 +592,7 @@ async function ownerMain(adapter: Adapter, directory: string, marker: string, at
     await version(cdp);
     await page(cdp);
   }
-  writeFileSync(marker, JSON.stringify({ pid: owner.pid, creation: owner.creation, members: owner.members() }));
+  writeFileSync(marker, JSON.stringify({ pid: owner.pid, creation: owner.creation, members: owner.members(), memberPids: owner.memberPids() }));
   setInterval(() => {}, 1000);
 }
 
@@ -590,7 +626,7 @@ async function specialWindows(trial: number) {
       assert.equal(windowsJobAtCreation, true);
       assert.deepEqual([jobAtCreation.total, jobAtCreation.active], [1, 1]);
       assert.deepEqual([inherited.fd3.type, inherited.fd4.type], [3, 3]);
-      for (const name of ["parentWriter", "parentReader", "sentinel"]) assert.equal(inherited[name].present, false);
+      for (const name of ["parentWriter", "parentReader", "sentinel", "job"]) assert.equal(inherited[name].present, false);
       fields.stop = await stop(owner, cdp);
       assertStopped(fields.stop as Awaited<ReturnType<typeof stop>>);
     });
@@ -711,28 +747,23 @@ async function desktopChecks() {
       for (let index = 0; index < 20; index++) {
         const entry: Record<string, unknown> = { before: getForeground() };
         observations.push(entry);
-        await withBrowser(adapter, entry, async (owner, cdp) => {
-          let changed = false;
-          const observe = () => {
-            const observed = getForeground();
-            if (observed && JSON.stringify(observed) !== JSON.stringify(entry.before)) {
-              changed = true;
-              entry.changedTo ??= observed;
-            }
-          };
-          observe();
-          const observing = setInterval(observe, platform() === "darwin" ? 200 : 50);
-          try {
+        const observe = () => {
+          const observed = getForeground();
+          if (observed && JSON.stringify(observed) !== JSON.stringify(entry.before)) entry.changedTo ??= observed;
+        };
+        const observing = setInterval(observe, platform() === "darwin" ? 200 : 50);
+        try {
+          await withBrowser(adapter, entry, async (owner, cdp) => {
             entry.version = await version(cdp);
             starts++;
             observe();
             await sleep(100);
-            if (changed) focusTakes++;
+            if (entry.changedTo) focusTakes++;
             entry.stop = await stop(owner, cdp);
-          } finally {
-            clearInterval(observing);
-          }
-        });
+          });
+        } finally {
+          clearInterval(observing);
+        }
       }
       Object.assign(fields, { starts, focusTakes, display: process.env.DISPLAY, flags: "--no-startup-window" });
       assert.deepEqual([starts, focusTakes], [20, 0]);
@@ -781,6 +812,14 @@ if (process.argv[2] === "--owner") {
   await ownerMain(process.argv[3] as Adapter, process.argv[4], process.argv[5], process.argv[6] === "true");
 } else if (process.argv[2] === "--shim") {
   await shimMain(process.argv[3]);
+} else if (process.argv[2] === "--writer") {
+  const file = openSync(process.argv[3], "wx");
+  try {
+    setInterval(() => { fstatSync(file); }, 1000);
+    await new Promise(() => {});
+  } finally {
+    closeSync(file);
+  }
 } else if (process.argv[2] === "--shell") {
   await sleep(1500);
   writeFileSync(process.argv[3], "shell survived shim exit");
