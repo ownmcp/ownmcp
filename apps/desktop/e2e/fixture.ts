@@ -1,0 +1,34 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { fileURLToPath } from "node:url";
+import { build } from "vite";
+
+const mockedShell = async () => {
+  const result = await build({
+    configFile: false,
+    logLevel: "silent",
+    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
+  });
+  for (const output of Array.isArray(result) ? result : [result]) {
+    if (!("output" in output)) continue;
+    const chunk = output.output.find((file) => file.type === "chunk");
+    if (chunk !== undefined) return chunk.code;
+  }
+  throw new Error("Vite built no IPC mock.");
+};
+
+export const test = base.extend<object, { ipc: string }>({
+  ipc: [async ({}, use) => use(await mockedShell()), { scope: "worker" }],
+  page: async ({ page, ipc }, use) => {
+    await page.addInitScript({ content: ipc });
+    await page.goto("/");
+    await expect(page.locator("[data-location]")).toBeVisible();
+    await use(page);
+  },
+});
+
+export const settle = async (page: Page) => {
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  await page.waitForFunction(() => document.getAnimations().length === 0);
+};
+
+export { expect };

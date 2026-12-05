@@ -20,7 +20,15 @@ const COMMANDS: [&str; 9] = [
     "rpc_close",
 ];
 const REFUSED: [(&str, &str); 1] = [("restart", r#"refused {"refused":"not_stopped"}"#)];
-const OUTSIDERS: [&str; 2] = ["quit", "plugin:window|show"];
+const DRAG: &str = "plugin:window|start_dragging";
+const OUTSIDERS: [&str; 6] = [
+    "quit",
+    "plugin:window|show",
+    "plugin:window|internal_toggle_maximize",
+    "plugin:window|toggle_maximize",
+    "plugin:window|start_resize_dragging",
+    "plugin:window|set_position",
+];
 const BUNDLED: &str = if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" };
 
 struct Shell(Child);
@@ -150,7 +158,7 @@ fn private_data(home: &std::path::Path) {
 fn private_data(_: &std::path::Path) {}
 
 #[test]
-fn the_main_view_reaches_exactly_its_nine_commands_and_a_remote_document_reaches_none() {
+fn the_main_view_reaches_exactly_its_nine_commands_and_the_drag_and_a_remote_document_reaches_none() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let (remote, outcomes) = fixture();
     let (_shell, lines, home) = start(&remote, "commands");
@@ -177,6 +185,11 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_a_remote_document_reaches
         }
         assert!(lines.contains(&format!("entered {name}")), "the handler never received {name}: {lines:#?}");
     }
+    assert_eq!(
+        outcome(&lines, DRAG),
+        "refused window not found",
+        "the main view got another answer from {DRAG}: {lines:#?}"
+    );
     for name in OUTSIDERS {
         assert!(outcome(&lines, name).contains("not allowed"), "the main view reached {name}: {lines:#?}");
     }
@@ -192,7 +205,7 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_a_remote_document_reaches
     );
 
     let kept = outcome(&lines, "rpc_open").trim_start_matches("ok ").split(' ').next().unwrap_or_default();
-    let probed = position(&lines, 0, |line| line.starts_with("shown probe plugin:window|show "));
+    let probed = position(&lines, 0, |line| line.starts_with("shown probe plugin:window|set_position "));
     let reload = position(&lines, probed, |line| released(line).is_some());
     let [phases, connections, links] = released(&lines[reload]).unwrap_or_default();
     assert!(phases > 0 && connections > 0 && links == 1, "the reload released too little: {lines:#?}");
@@ -217,7 +230,7 @@ fn the_main_view_reaches_exactly_its_nine_commands_and_a_remote_document_reaches
     let remote: Vec<(&str, &str)> = reported.lines().filter_map(|line| line.split_once(' ')).collect();
     assert_eq!(
         remote.iter().map(|(name, _)| *name).collect::<Vec<_>>(),
-        COMMANDS,
+        [&COMMANDS[..], &[DRAG]].concat(),
         "the remote document reported other commands: {reported}"
     );
     assert!(

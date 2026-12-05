@@ -24,6 +24,7 @@
     ["rpc_open", () => invoke("rpc_open", { incoming: channel() })],
     ["rpc_send", () => invoke("rpc_send", new Uint8Array([10]), { headers: { "ownmcp-connection": String(connection) } })],
     ["rpc_close", () => invoke("rpc_close", { id: connection })],
+    ["plugin:window|start_dragging", () => invoke("plugin:window|start_dragging", { label: "absent" })],
   ];
 
   const running = () =>
@@ -39,6 +40,7 @@
     const outsiders = [
       ["quit", () => invoke("quit")],
       ["plugin:window|show", () => invoke("plugin:window|show", { label: "main" })],
+      ...["internal_toggle_maximize", "toggle_maximize", "start_resize_dragging", "set_position"].map((name) => [`plugin:window|${name}`, () => invoke(`plugin:window|${name}`, { label: "absent" })]),
     ];
     for (const [name, call] of [...calls(phase, connection), ...outsiders]) await report(`${name} ${await settle(call())}`);
     sessionStorage.setItem("ownmcp-probe", "reloaded");
@@ -77,6 +79,30 @@
       sessionStorage.setItem("ownmcp-probe", "neutral");
       location.href = "/";
     }, 3000);
+
+  const controls = ["button", "a[href]", "input", "select", "textarea", "[contenteditable]", ...["button", "link", "switch", "checkbox", "menuitem", "tab"].map((role) => `[role="${role}"]`), '[tabindex]:not([tabindex="-1"])'];
+  const rect = (element) => {
+    const box = element?.getBoundingClientRect();
+    return box === undefined ? null : { x: box.x, y: box.y, width: box.width, height: box.height };
+  };
+  const pointers = [];
+  window.addEventListener("mousedown", (event) => pointers.push({ x: event.clientX, y: event.clientY, slot: event.target.closest?.("[data-slot]")?.dataset.slot ?? null }), true);
+  window.__OWNMCP_PROBE__ = {
+    header: () => {
+      const header = document.querySelector('[data-slot="sidebar-panel"] header');
+      const found = new Set(controls.flatMap((selector) => [...(header?.querySelectorAll(selector) ?? [])]));
+      const rendered = [...found].filter((element) => element.getClientRects().length > 0 && getComputedStyle(element).visibility !== "hidden");
+      return {
+        settled: document.getAnimations().length === 0,
+        viewport: { width: innerWidth, height: innerHeight },
+        header: rect(header),
+        sidebar: rect(document.querySelector('[data-slot="sidebar-inner"]')),
+        expanded: document.querySelector('[data-sidebar="trigger"]')?.getAttribute("aria-expanded") ?? null,
+        controls: rendered.map((element) => ({ opener: element.dataset.sidebar === "trigger", ...rect(element) })),
+      };
+    },
+    pointer: () => pointers,
+  };
 
   window.addEventListener("load", () =>
     setTimeout(() => {

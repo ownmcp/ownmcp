@@ -26,10 +26,10 @@ libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["std", "NSButton", "NSControl", "NSImage", "NSResponder", "NSStatusBarButton", "NSStatusItem", "NSView", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSButton", "NSControl", "NSImage", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { workspace = true, features = ["std", "CGColor"] }
-objc2-foundation = { workspace = true, features = ["std", "NSProcessInfo", "NSString"] }
+objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSGeometry", "NSProcessInfo", "NSString"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [target.'cfg(windows)'.dependencies]
@@ -38,6 +38,9 @@ windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Securit
 [dev-dependencies]
 tauri = { workspace = true, features = ["test"] }
 tokio = { workspace = true, features = ["time"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 png = "=0.18.1"
@@ -64,4 +67,8 @@ required-features = ["custom-protocol", "webview-probe"]
 
 [[test]]
 name = "tray"
+required-features = ["custom-protocol", "webview-probe"]
+
+[[test]]
+name = "titlebar"
 required-features = ["custom-protocol", "webview-probe"]

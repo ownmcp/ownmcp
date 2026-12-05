@@ -1,7 +1,7 @@
 use std::io::{BufRead, Read};
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
-use tauri::{AppHandle, Manager, Url, Wry};
+use tauri::{AppHandle, LogicalPosition, LogicalSize, Manager, Url, WebviewWindow, Wry};
 
 const SCRIPT: &str = include_str!("probe.js");
 
@@ -48,39 +48,187 @@ const LINE: u64 = 64;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Step {
     Hide,
+    Show,
+    Focus,
     Minimize,
-    ClickRestart,
+    Restore,
+    Wide,
+    Narrow,
+    Move(i32, i32),
+    Click(Target),
+    Header,
+    Pointer,
+    State,
+    Press(Button),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Target {
+    Restart,
+    Sidebar,
+}
+
+impl Target {
+    const fn selector(self) -> &'static str {
+        match self {
+            Target::Restart => r#"[data-test="restart-engine"]"#,
+            Target::Sidebar => r#"[data-sidebar="trigger"]"#,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Button {
+    Close,
+    Minimize,
+    Zoom,
 }
 
 fn step(line: &[u8]) -> Option<Step> {
     match line {
         b"hide" => Some(Step::Hide),
+        b"show" => Some(Step::Show),
+        b"focus" => Some(Step::Focus),
         b"minimize" => Some(Step::Minimize),
-        b"click restart-engine" => Some(Step::ClickRestart),
-        _ => None,
+        b"restore" => Some(Step::Restore),
+        b"size wide" => Some(Step::Wide),
+        b"size narrow" => Some(Step::Narrow),
+        b"click restart-engine" => Some(Step::Click(Target::Restart)),
+        b"click sidebar" => Some(Step::Click(Target::Sidebar)),
+        b"header" => Some(Step::Header),
+        b"pointer" => Some(Step::Pointer),
+        b"state" => Some(Step::State),
+        b"press close" => Some(Step::Press(Button::Close)),
+        b"press minimize" => Some(Step::Press(Button::Minimize)),
+        b"press zoom" => Some(Step::Press(Button::Zoom)),
+        _ => {
+            let (x, y) = std::str::from_utf8(line.strip_prefix(b"move ")?).ok()?.split_once(' ')?;
+            Some(Step::Move(x.parse().ok()?, y.parse().ok()?))
+        }
+    }
+}
+
+fn on_window(app: &AppHandle, act: impl FnOnce(&WebviewWindow) + Send + 'static) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(crate::WINDOW) {
+            act(&window);
+        }
+    });
+}
+
+fn evaluate(app: &AppHandle, name: &'static str, script: &str) {
+    if let Some(window) = app.get_webview_window(crate::WINDOW)
+        && window.url().is_ok_and(|url| crate::bundled(&url))
+    {
+        let _ = window.eval_with_callback(script, move |raw| {
+            let value = serde_json::from_str::<String>(&raw).unwrap_or(raw);
+            eprintln!("driver {name} {value}");
+        });
     }
 }
 
 fn run(app: &AppHandle, step: Step) {
     match step {
         Step::Hide => crate::present(app, false),
-        Step::Minimize => {
-            let handle = app.clone();
-            let _ = app.run_on_main_thread(move || {
-                if let Some(window) = handle.get_webview_window(crate::WINDOW) {
-                    let _ = window.minimize();
-                }
-            });
-        }
-        Step::ClickRestart => {
+        Step::Show => on_window(app, |window| drop(window.show())),
+        Step::Focus => crate::present(app, true),
+        Step::Minimize => on_window(app, |window| drop(window.minimize())),
+        Step::Restore => on_window(app, restore),
+        Step::Wide => on_window(app, |window| drop(window.set_size(LogicalSize::new(1120.0, 720.0)))),
+        Step::Narrow => on_window(app, |window| drop(window.set_size(LogicalSize::new(720.0, 720.0)))),
+        Step::Move(x, y) => on_window(app, move |window| drop(window.set_position(LogicalPosition::new(x, y)))),
+        Step::Click(target) => {
             if let Some(window) = app.get_webview_window(crate::WINDOW)
                 && window.url().is_ok_and(|url| crate::bundled(&url))
             {
-                let _ = window.eval(r#"document.querySelector('[data-test="restart-engine"]')?.click()"#);
+                let _ = window.eval(format!("document.querySelector('{}')?.click()", target.selector()));
             }
         }
+        Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
+        Step::Pointer => evaluate(app, "pointer", "JSON.stringify(window.__OWNMCP_PROBE__.pointer())"),
+        Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),
+        Step::Press(button) => on_window(app, move |window| press(window, button)),
     }
 }
+
+fn restore(window: &WebviewWindow) {
+    if window.is_fullscreen().unwrap_or(false) {
+        let _ = window.set_fullscreen(false);
+    } else if window.is_minimized().unwrap_or(false) {
+        let _ = window.unminimize();
+    } else if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn native(window: &WebviewWindow) -> Option<&objc2_app_kit::NSWindow> {
+    let pointer = window.ns_window().ok()?.cast::<objc2_app_kit::NSWindow>();
+    unsafe { pointer.as_ref() }
+}
+
+#[cfg(target_os = "macos")]
+fn state(window: &WebviewWindow) -> serde_json::Value {
+    use objc2_app_kit::{NSScreen, NSWindowButton, NSWindowStyleMask};
+    let (Some(ns), Some(main)) = (native(window), objc2::MainThreadMarker::new()) else {
+        return serde_json::Value::Null;
+    };
+    let frame = ns.frame();
+    let primary = NSScreen::screens(main).firstObject().map_or(0.0, |screen| screen.frame().size.height);
+    let buttons: Vec<serde_json::Value> = [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton]
+        .into_iter()
+        .map(|kind| {
+            ns.standardWindowButton(kind).map_or(serde_json::Value::Null, |button| {
+                let rect = button.convertRect_toView(button.bounds(), None);
+                serde_json::json!({
+                    "x": rect.origin.x,
+                    "y": frame.size.height - rect.origin.y - rect.size.height,
+                    "width": rect.size.width,
+                    "height": rect.size.height,
+                    "enabled": button.isEnabled(),
+                })
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "visible": ns.isVisible(),
+        "miniaturized": ns.isMiniaturized(),
+        "zoomed": ns.isZoomed(),
+        "fullscreen": ns.styleMask().contains(NSWindowStyleMask::FullScreen),
+        "x": frame.origin.x,
+        "y": primary - frame.origin.y - frame.size.height,
+        "width": frame.size.width,
+        "height": frame.size.height,
+        "buttons": buttons,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
+fn state(window: &WebviewWindow) -> serde_json::Value {
+    serde_json::json!({
+        "visible": window.is_visible().unwrap_or(false),
+        "miniaturized": window.is_minimized().unwrap_or(false),
+        "zoomed": window.is_maximized().unwrap_or(false),
+        "fullscreen": window.is_fullscreen().unwrap_or(false),
+    })
+}
+
+#[cfg(target_os = "macos")]
+fn press(window: &WebviewWindow, button: Button) {
+    use objc2_app_kit::NSWindowButton;
+    let kind = match button {
+        Button::Close => NSWindowButton::CloseButton,
+        Button::Minimize => NSWindowButton::MiniaturizeButton,
+        Button::Zoom => NSWindowButton::ZoomButton,
+    };
+    if let Some(button) = native(window).and_then(|ns| ns.standardWindowButton(kind)) {
+        unsafe { button.performClick(None) };
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn press(_: &WebviewWindow, _: Button) {}
 
 fn drive(app: AppHandle) {
     std::thread::spawn(move || {

@@ -6,6 +6,7 @@
   import { Button } from "$lib/components/ui/button/index.js";
   import { Label } from "$lib/components/ui/label/index.js";
   import { Switch } from "$lib/components/ui/switch/index.js";
+  import { mac } from "$lib/platform.ts";
   import { readings } from "$lib/setting.ts";
   import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
   import { engine, enginePhases, engineStates, restartEngine, type EngineState } from "$lib/shell.ts";
@@ -17,7 +18,7 @@
   let current = $state<EngineState | undefined>(undefined);
   let restart = $state<Restart>({});
   const row = $derived(current === undefined ? undefined : recoveryRow(current, restart));
-  const waits = navigator.userAgent.includes("Mac") ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
+  const waits = mac ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
 
   const summary = (error: CatalogError) => catalog[error._tag].summary;
 

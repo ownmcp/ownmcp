@@ -11,6 +11,7 @@
     "allow-restart",
     "allow-rpc-open",
     "allow-rpc-send",
-    "allow-rpc-close"
+    "allow-rpc-close",
+    "core:window:allow-start-dragging"
   ]
 }
