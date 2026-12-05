@@ -196,12 +196,20 @@ fn tray(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+fn private(directory: &std::path::Path) -> std::io::Result<()> {
+    let mut builder = std::fs::DirBuilder::new();
+    builder.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.create(directory)
+}
+
 fn supervise(app: &AppHandle) -> std::io::Result<Supervisor> {
     let log = app
         .path()
         .app_log_dir()
         .ok()
-        .filter(|directory| std::fs::create_dir_all(directory).is_ok())
+        .filter(|directory| private(directory).is_ok())
         .map(|directory| directory.join("engine.log"));
     let engine = Engine {
         program: engine_program(),
@@ -296,6 +304,14 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             receive(app, args.into_iter().skip(1));
         }))
+        .plugin(
+            tauri::plugin::Builder::<Wry, ()>::new("private-data")
+                .setup(|app, _| {
+                    let _ = app.path().app_data_dir().map(|directory| private(&directory));
+                    Ok(())
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(
@@ -425,6 +441,23 @@ mod tests {
         let old = admitted("__CHANNEL__:9");
         bridge.retire();
         assert_eq!((old, admitted("__CHANNEL__:9"), opened("__CHANNEL__:9")), (true, false, reloaded));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_log_directory_and_each_directory_created_for_it_are_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = std::env::temp_dir().join(format!("ownmcp-private-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("a base directory");
+        let logs = base.join("data/dev.ownmcp.desktop/logs");
+        crate::private(&logs).expect("the log directory");
+        let modes: Vec<u32> = [base.join("data"), base.join("data/dev.ownmcp.desktop"), logs]
+            .iter()
+            .map(|directory| std::fs::metadata(directory).expect("a directory").permissions().mode() & 0o777)
+            .collect();
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(modes, [0o700, 0o700, 0o700]);
     }
 
     #[test]
