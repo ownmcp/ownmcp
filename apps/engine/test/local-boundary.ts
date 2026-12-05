@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { build, controlFlags, productionFlags } from "../build.ts";
 import { type System, system } from "../src/system.ts";
+import { version } from "../src/version.ts";
 import {
   buildEngine,
   engineEndpoint,
@@ -305,7 +306,7 @@ await script(async () => {
 
     await row("a second operating-system user cannot open the engine's socket or pipe, while the same user opens a control endpoint", async () => {
       const daemon = await startDaemon(engine, env);
-      const endpoint = await engineEndpoint(engine, env);
+      const endpoint = await engineEndpoint(env);
       const production = await account.open(endpoint, shared);
       await daemon.stop();
       const controlServer = await controlEndpoint(shared);
@@ -317,7 +318,7 @@ await script(async () => {
     if (process.platform !== "win32") return;
 
     const squatted = async (label: string, command: readonly string[], stdin: string | undefined) => {
-      const endpoint = await engineEndpoint(engine, env);
+      const endpoint = await engineEndpoint(env);
       const script = path.join(shared, "squatter.ps1");
       const out = path.join(shared, `squatter-${label}.json`);
       fs.writeFileSync(script, squatterServer);
@@ -380,11 +381,11 @@ await script(async () => {
 
   if (system === "linux" && onRunner) {
     await row("a stdio shim that cannot reach the login manager ends with EndpointUnavailable and exit 7, writes nothing and starts no desktop app", async () => {
-      const control = await inNamespace(undefined, ["doctor"]);
+      const control = await inNamespace(undefined, ["doctor", "--json"]);
       const shim = await inNamespace(hiddenBus, ["stdio"], discover);
       const observed = `control exit ${control.exitCode} "${control.stdout.trim()}", shim exit ${shim.exitCode} after ${shim.ms} ms, stdout "${shim.stdout}", stderr "${shim.stderr.trim()}"`;
       return verdict(
-        control.stdout.includes("endpoint: /") &&
+        control.stdout.includes('"engine":"not_answering"') &&
           shim.exitCode === 7 &&
           shim.stdout === "" &&
           shim.stderr.includes("EndpointUnavailable: the runtime directory of user") &&
@@ -393,19 +394,17 @@ await script(async () => {
       );
     });
 
-    await row("doctor that cannot reach the login manager reports the engine as unknown with exit 1", async () => {
-      const doctor = await inNamespace(hiddenBus, ["doctor"]);
-      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
-      return verdict(doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: unknown, EndpointUnavailable", `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}`);
+    const support = (engine: string) =>
+      `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: null, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+
+    await row("doctor --json that cannot reach the login manager reports the engine as unknown with exit 1 and empty stderr", async () => {
+      const doctor = await inNamespace(hiddenBus, ["doctor", "--json"]);
+      return verdict(doctor.exitCode === 1 && doctor.stdout === support("unknown") && doctor.stderr === "", `exit ${doctor.exitCode}, stdout ${JSON.stringify(doctor.stdout)}, stderr ${JSON.stringify(doctor.stderr)}`);
     });
 
-    await row("doctor on a runtime directory with mode 755 reports the engine as refused with exit 1", async () => {
-      const doctor = await inNamespace(openRuntime, ["doctor"]);
-      const lines = doctor.stdout.split("\n").filter((line) => line !== "");
-      return verdict(
-        doctor.exitCode === 1 && lines.length === 2 && lines[1] === "engine: refused, EndpointUnsafe" && doctor.stderr.includes("has mode 755, not 700"),
-        `exit ${doctor.exitCode}, stdout ${JSON.stringify(lines)}, stderr "${doctor.stderr.trim()}"`,
-      );
+    await row("doctor --json on a runtime directory with mode 755 reports the engine as refused with exit 1 and empty stderr", async () => {
+      const doctor = await inNamespace(openRuntime, ["doctor", "--json"]);
+      return verdict(doctor.exitCode === 1 && doctor.stdout === support("refused") && doctor.stderr === "", `exit ${doctor.exitCode}, stdout ${JSON.stringify(doctor.stdout)}, stderr ${JSON.stringify(doctor.stderr)}`);
     });
   } else {
     await row("the rows without a reachable login manager", async () => open("they hide the system bus in a mount namespace and run on the Linux CI runner alone"));

@@ -41,7 +41,7 @@ const applicationSupport = () => path.join(os.homedir(), "Library", "Application
 export const endpointOn: { readonly [S in System]: Effect.Effect<Endpoint, EndpointUnavailable | EndpointUnsafe> } = {
   darwin: Effect.sync(() => socketIn(applicationSupport())),
   linux: runtimeEndpoint(loginRuntimeDirectory()),
-  win32: Effect.sync(() => pipeOf(identifier, currentUserSid())),
+  win32: Effect.try({ try: () => pipeOf(identifier, currentUserSid()), catch: () => new EndpointUnavailable({ endpoint: "the pipe of the current user", reason: "the security identifier of the user is unreadable" }) }),
 };
 
 export const endpoint = endpointOn[system];

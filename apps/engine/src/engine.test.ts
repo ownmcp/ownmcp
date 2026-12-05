@@ -4,8 +4,10 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Runtime } from "effect";
+import { repair } from "./doctor.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
+import { engineEndpoint } from "../test/harness.ts";
 import { version } from "./version.ts";
 
 const main = path.join(import.meta.dir, "main.ts");
@@ -74,19 +76,53 @@ describe("the engine binary", () => {
     expect(seen.map((run) => ({ exitCode: run.exitCode, stdout: run.stdout, stderr: run.stderr }))).toEqual(seen.map(() => ({ exitCode: 0, stdout: `ownmcp-engine v${version}\n`, stderr: "" })));
   });
 
-  test.skipIf(process.platform === "win32")("leaves exit code 1 in the mode doctor on an unsafe endpoint, and writes its log lines to stderr alone", async () => {
+  test.skipIf(process.platform === "win32")("leaves exit code 1 in the mode doctor on an unsafe endpoint, prints the first repair without the endpoint path, and points to doctor --help on stderr", async () => {
     const env = environment(await home());
     const before = (await engine(["doctor"], env)).stdout;
-    const socket = before.match(/^endpoint: (.+)$/m)?.[1];
-    if (socket === undefined || !before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
+    if (!before.includes("engine: not answering")) throw new Error(`doctor found no free endpoint: ${before}`);
+    const socket = await engineEndpoint(env);
     fs.mkdirSync(path.dirname(socket), { recursive: true, mode: 0o700 });
     fs.rmSync(socket, { force: true });
     fs.writeFileSync(socket, "", { mode: 0o600, flag: "wx" });
     const seen = await engine(["doctor"], env).finally(() => fs.rmSync(socket));
-    expect({ exitCode: seen.exitCode, stdout: seen.stdout.split("\n").filter((line) => line !== ""), logged: logLine.test(seen.stderr) && seen.stderr.includes("EndpointUnsafe") }).toEqual({
+    expect({ exitCode: seen.exitCode, stdout: seen.stdout.split("\n").filter((line) => line !== ""), stderr: seen.stderr }).toEqual({
       exitCode: 1,
-      stdout: [`version: ${version}`, `endpoint: ${socket}`, "engine: refused, EndpointUnsafe"],
-      logged: true,
+      stdout: [`version: ${version}`, "engine: refused, EndpointUnsafe", `next: ${repair.refused}`],
+      stderr: "Run ownmcp-engine doctor --help for the first repair of each state.\n",
+    });
+  });
+
+  const support = (engine: string, engineVersion: string | null) =>
+    `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+
+  test("prints one ownmcp-support@1 line within 512 bytes and empty stderr for doctor --json, with exit 1 while no engine answers and exit 0 with the release of an answering engine", async () => {
+    const env = environment(await home());
+    const before = await engine(["doctor", "--json"], env);
+    const daemon = Bun.spawn([process.execPath, main, "daemon"], { env, stdin: "ignore", stdout: "ignore", stderr: "pipe" });
+    cleanups.push(async () => {
+      daemon.kill("SIGTERM");
+      await daemon.exited;
+    });
+    const logged = daemon.stderr.pipeThrough(new TextDecoderStream()).getReader();
+    for (let log = ""; !log.includes("listening on "); ) {
+      const read = await logged.read();
+      if (read.done) throw new Error(`The spawned daemon ended before it listened: ${log}`);
+      log += read.value;
+    }
+    const after = await engine(["doctor", "--json"], env);
+    expect([before, after].map((run) => ({ exitCode: run.exitCode, stdout: run.stdout, bytes: Buffer.byteLength(run.stdout) <= 512, stderr: run.stderr }))).toEqual([
+      { exitCode: 1, stdout: support("not_answering", null), bytes: true, stderr: "" },
+      { exitCode: 0, stdout: support("answering", version), bytes: true, stderr: "" },
+    ]);
+  });
+
+  test("prints the release and the first repair of each state on stdout for doctor --help, with exit 0", async () => {
+    const seen = await engine(["doctor", "--help"], environment(await home()));
+    expect({ exitCode: seen.exitCode, release: seen.stdout.includes(`ownmcp-engine ${version} reports`), repairs: Object.values(repair).every((text) => seen.stdout.includes(text)), stderr: seen.stderr }).toEqual({
+      exitCode: 0,
+      release: true,
+      repairs: true,
+      stderr: "",
     });
   });
 

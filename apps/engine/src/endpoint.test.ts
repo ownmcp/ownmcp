@@ -55,8 +55,6 @@ const run = async (args: readonly string[], env: Record<string, string>, input?:
   return { stdout, stderr, exitCode };
 };
 
-const endpointLine = (stdout: string) => stdout.split("\n").find((line) => line.startsWith("endpoint: "));
-
 describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", () => {
   test("lies in a private directory under the runtime directory that the login manager reports", async () => {
     const endpoint = await Effect.runPromise(endpointOn.linux);
@@ -119,11 +117,11 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     const shim = await run(["stdio"], foreignBus, requestLines(["server/discover"], ["tools/call", { name: "ownmcp_status_show", arguments: {} }]));
     const group = await run(["cli", "client", "group", "--id", "default", "--desktopControl", "false", "--json"], { ...foreignBus, XDG_DATA_HOME: "/nonexistent/caller", XDG_RUNTIME_DIR: "/nonexistent/caller" });
     expect({
-      doctor: [doctor.exitCode, endpointLine(doctor.stdout), doctor.stdout.includes("engine: answering")],
+      doctor: [doctor.exitCode, doctor.stdout.includes(`engine: answering, ${version}`), doctor.stdout.includes(socket)],
       shim: [shim.exitCode, shim.stdout.includes(JSON.stringify({ structuredContent: { version } }).slice(1, -1))],
       group: group.exitCode,
       stored: fs.existsSync(path.join(data, "dev.ownmcp.desktop", "profiles.json")),
-    }).toEqual({ doctor: [0, `endpoint: ${socket}`, true], shim: [0, true], group: 0, stored: true });
+    }).toEqual({ doctor: [0, true, false], shim: [0, true], group: 0, stored: true });
   });
 
   test("reports the login manager unavailable behind an unreachable system bus", async () => {

@@ -1,31 +1,123 @@
-import { Console, Effect, Schema } from "effect";
+import { actions } from "@ownmcp/actions/registry";
+import { Clock, Console, Duration, Effect, Schema } from "effect";
+import { Command, Flag } from "effect/cli";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { EndpointAbsent, EndpointForeign, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
+import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
+import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
 import { version } from "./version.ts";
 
+const Release = Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}$/));
+
+const Unobserved = Schema.Literal("unknown");
+
+const common = { format: Schema.Literal("ownmcp-support@1"), doctor_version: Release };
+
+const Support = Schema.Union([
+  Schema.Struct({
+    ...common,
+    engine: Schema.Literal("answering"),
+    engine_version: Release,
+    managed_registration: Schema.Literals(["valid", "invalid", "unknown"]),
+    provider_session: Schema.Literals(["signed_in", "signed_out", "unknown"]),
+    store: Schema.Literals(["ready", "locked", "key_missing", "unknown"]),
+    relay_link: Schema.Literals(["connected", "unreachable", "not_configured", "unknown"]),
+  }),
+  Schema.Struct({
+    ...common,
+    engine: Schema.Literals(["refused", "not_answering", "unknown"]),
+    engine_version: Schema.Null,
+    managed_registration: Unobserved,
+    provider_session: Unobserved,
+    store: Unobserved,
+    relay_link: Unobserved,
+  }),
+]);
+
+export const decodeSupport = Schema.decodeUnknownEffect(Support, { onExcessProperty: "error" });
+
+const encodeSupport = Schema.encodeEffect(Schema.fromJsonString(Support));
+
+type State = "answering" | "refused" | "not_answering" | "unknown";
+
+export type Observation = { readonly engine: "answering"; readonly release: string } | { readonly engine: Exclude<State, "answering">; readonly cause?: string };
+
+export const repair: { readonly [S in State]: string } = {
+  answering: "Retry your original client and check its read on this device.",
+  not_answering: "Check the phase of the OwnMCP shell, open OwnMCP in your desktop session, quit and reopen it if it was open, and run ownmcp-engine doctor again.",
+  refused: "Leave the endpoint in place and repair the local OwnMCP installation.",
+  unknown: "Run ownmcp-engine doctor again in your desktop session, and repair the local OwnMCP installation if the engine stays unknown.",
+};
+
+const deadline = Duration.seconds(5);
+
 const isRefusal = Schema.is(Schema.Union([EndpointUnsafe, EndpointForeign]));
 
-const reported = (state: string, error: Error & { readonly _tag: string }) => Effect.as(Effect.logWarning(error.message), `${state}, ${error._tag}`);
+const Reply = Schema.Struct({ version: Release });
 
-const dialed = (target: Endpoint) =>
-  dial(target).pipe(
-    Effect.map((duplex) => {
-      duplex.destroy();
-      return "answering";
+const silent: Observation = { engine: "not_answering" };
+
+const statusOf = (target: Endpoint) =>
+  Effect.scoped(Effect.flatMap(Effect.acquireRelease(dial(target), (duplex) => Effect.sync(duplex.destroy)), (duplex) => Effect.flatMap(callerOver(duplex, actions), (call) => call("status show", {}))));
+
+const lookupFailed = new EndpointUnavailable({ endpoint: "the engine endpoint", reason: "the lookup failed" });
+
+export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: Effect.Effect<Endpoint, E, R>, read: (target: Endpoint) => Effect.Effect<unknown, F, Q>, bound: Duration.Duration = deadline) =>
+  Effect.raceFirst(
+    Effect.as(Effect.sleep(bound), silent),
+    Effect.gen(function* () {
+      const end = (yield* Clock.monotonicTimeNanos) + Duration.toNanosUnsafe(bound);
+      const late = Effect.map(Clock.monotonicTimeNanos, (now) => now >= end);
+      const found = yield* Effect.result(Effect.catchDefect(resolved, () => Effect.fail(lookupFailed)));
+      if (yield* late) return silent;
+      if (found._tag === "Failure") return { engine: isRefusal(found.failure) ? "refused" : "unknown", cause: found.failure._tag } satisfies Observation;
+      const observed = yield* read(found.success).pipe(
+        Effect.flatMap(Schema.decodeUnknownEffect(Reply)),
+        Effect.map((reply): Observation => ({ engine: "answering", release: reply.version })),
+        Effect.catchIf(isRefusal, (error) => Effect.succeed<Observation>({ engine: "refused", cause: error._tag })),
+        Effect.orElseSucceed(() => silent),
+      );
+      return (yield* late) ? silent : observed;
     }),
-    Effect.catchIf(Schema.is(EndpointAbsent), () => Effect.succeed("not answering")),
-    Effect.catch((error) => reported("refused", error)),
   );
 
-export const doctor = Effect.gen(function* () {
-  yield* Console.log(`version: ${version}`);
-  const answering = yield* endpoint.pipe(
-    Effect.matchEffect({
-      onFailure: (error) => reported(isRefusal(error) ? "refused" : "unknown", error),
-      onSuccess: (target) => Effect.andThen(Console.log(`endpoint: ${target.path}`), dialed(target)),
-    }),
-  );
-  yield* Console.log(`engine: ${answering}`);
-  if (answering !== "answering") return yield* new EngineNotAnswering();
-});
+const supportOf = (observation: Observation) =>
+  decodeSupport({
+    format: "ownmcp-support@1",
+    doctor_version: version,
+    engine: observation.engine,
+    engine_version: observation.engine === "answering" ? observation.release : null,
+    managed_registration: "unknown",
+    provider_session: "unknown",
+    store: "unknown",
+    relay_link: "unknown",
+  });
+
+const plainState = (observation: Observation) => {
+  if (observation.engine === "answering") return `answering, ${observation.release}`;
+  const state = observation.engine === "not_answering" ? "not answering" : observation.engine;
+  return observation.cause === undefined ? state : `${state}, ${observation.cause}`;
+};
+
+const plain = (observation: Observation) =>
+  Effect.gen(function* () {
+    yield* Console.log(`version: ${version}`);
+    yield* Console.log(`engine: ${plainState(observation)}`);
+    yield* Console.log(`next: ${repair[observation.engine]}`);
+    if (observation.engine !== "answering") yield* Console.error("Run ownmcp-engine doctor --help for the first repair of each state.");
+  });
+
+const json = (observation: Observation) => Effect.flatMap(Effect.flatMap(supportOf(observation), encodeSupport), (line) => Console.log(line));
+
+const help = [
+  `ownmcp-engine ${version} reports whether the engine of the OwnMCP desktop app answers on this device, and the first repair.`,
+  ...Object.entries(repair).map(([state, text]) => `${state}: ${text}`),
+].join("\n  ");
+
+export const doctor = Command.make("doctor", { json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the ownmcp-support@1 document as one line of JSON.")) }, (flags) =>
+  Effect.gen(function* () {
+    const observation = yield* observe(endpoint, statusOf);
+    yield* (flags.json ? json : plain)(observation).pipe(Effect.orDie);
+    if (observation.engine !== "answering") return yield* new EngineNotAnswering();
+  }),
+).pipe(Command.withDescription(help));
