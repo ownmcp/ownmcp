@@ -379,7 +379,9 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
         }
         launch
     };
-    let mut first = on_bus(Some(&address)).spawn().unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let mut first = on_bus(Some(&address))
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
     let lines_of_first = first.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
     let mut first = Running(first);
     assert!(started(&lines_of_first, COLD_START), "the first shell wrote no started line");
@@ -395,7 +397,9 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
     };
     assert_eq!(status.signal(), Some(15), "the first shell ended with {status:?} after its bus left");
 
-    let mut next = on_bus(Some(&address)).spawn().unwrap_or_else(|error| panic!("the next shell does not start: {error}"));
+    let mut next = on_bus(Some(&address))
+        .spawn()
+        .unwrap_or_else(|error| panic!("the next shell does not start: {error}"));
     let lines_of_next = next.stderr.take().map(lines).unwrap_or_else(|| panic!("the shell has no stderr"));
     let next = Running(next);
     assert!(started(&lines_of_next, COLD_START), "the next shell wrote no started line");
