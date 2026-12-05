@@ -215,6 +215,16 @@ describe("validateRecipe", () => {
     expect(reasonsAt("/api/me/{id}")).toEqual(["/operations/session/path the placeholder {id} names no declared slot"]);
   });
 
+  test("accepts a slot in the first path segment, since a slot value stays one segment", () => {
+    expect(pointersOf(edited([["operations", "readConversation", "path"], "/{id}"]))).toEqual([]);
+  });
+
+  test("sends an auth slot only to the origin of the auth probe", () => {
+    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "HTTP://127.0.0.1:8787/"]))).toEqual([]);
+    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "https://evil.example"]))).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "http://127.0.0.1:8788"]))).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+  });
+
   test("refuses class and route names that Object.prototype carries unless limits declares them", () => {
     expect(pointersOf(edited([["operations", "session", "class"], "constructor"], [["operations", "session", "route"], "toString"]))).toEqual(["/operations/session/class", "/operations/session/route"]);
   });

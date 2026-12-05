@@ -8,6 +8,7 @@
     "./brand": "./brand.ts",
     "./document": "./document.ts",
     "./profile": "./profile.ts",
+    "./route": "./route.ts",
     "./selector": "./selector.ts",
     "./source": "./source.ts",
     "./summary": "./summary.ts"
