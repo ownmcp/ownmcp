@@ -59,7 +59,8 @@ const cursorIn = (text: string, fragment: string): Result.Result<string | undefi
   if (Result.isFailure(selected)) return Result.fail("UpstreamChanged");
   const value = selected.success;
   if (value === undefined || value === null) return Result.succeed(undefined);
-  return typeof value === "string" || typeof value === "number" ? Result.succeed(String(value)) : Result.fail("UpstreamChanged");
+  if (typeof value === "string") return value.isWellFormed() ? Result.succeed(value) : Result.fail("UpstreamChanged");
+  return typeof value === "number" ? Result.succeed(String(value)) : Result.fail("UpstreamChanged");
 };
 
 export const continuationOf = (operation: string, cursor: string) => `${operation}:${encodeURIComponent(cursor)}`;

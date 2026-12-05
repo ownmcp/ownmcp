@@ -208,6 +208,26 @@ describe("runCase", () => {
     expect(summary(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { extra: 1 }))))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
   });
 
+  test("validates the entries of a typed dictionary input, also beside a role with named fields", async () => {
+    const dictionary = { type: "object", additionalProperties: { type: "integer" } };
+    const single = compiled((document) => void (at(document, "operations", "session").input = dictionary));
+    const expectedRefusal = caseOf("signed-in", (replayCase) => Object.assign(replayCase, { input: { n: "not an integer" }, expect: { error: "InputInvalid" }, exchanges: [] }));
+    expect([
+      observed(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { n: 1 })), single)),
+      observed(await run(caseOf("signed-in", (replayCase) => void (replayCase.input = { n: "not an integer" })), single)),
+    ]).toEqual([
+      { attempts: 1, outcome: { _tag: "result", value: { id: "me" } } },
+      { attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
+    ]);
+    expect(summary(await run(expectedRefusal, single))).toEqual({ passed: true, attempts: 0, claims: 0, failures: [] });
+    const beside = compiled((document) => void (at(document, "operations", "readConversation").input = dictionary));
+    const ada = (n: unknown) => caseOf("ada", (replayCase) => void (replayCase.input = { with: "ada", n }));
+    expect([observed(await run(ada(1), beside)), observed(await run(ada("x"), beside))]).toEqual([
+      { attempts: 2, outcome: { _tag: "result", value: { id: "c1", title: "Ada" } } },
+      { attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
+    ]);
+  });
+
   test("refuses an empty leading path segment with InputInvalid before any claim", async () => {
     const segmented = segmentedAt("/{segment}/example.org");
     const left = await run(segmentCase("", "http://example.org/"), segmented);
@@ -241,6 +261,19 @@ describe("runCase", () => {
       { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
       { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
       { passed: true, attempts: 1, outcome: { _tag: "result", value: { items: [{ id: "c3" }] } } },
+    ]);
+  });
+
+  test("returns UpstreamChanged for a cursor with an unpaired surrogate and runs the following case", async () => {
+    const source = JSON.parse(casesSource.toString()) as { cases: Array<Node> };
+    const firstPage = structuredClone(source.cases.find((replayCase) => replayCase["id"] === "first-page") ?? {});
+    Object.assign(firstPage, { id: "surrogate", expect: { error: "UpstreamChanged" } });
+    at(firstPage, "exchanges", 0).reply = { status: 200, text: '{"items":[{"id":"c1"}],"next":"\\uD800"}' };
+    const decoded = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ ...source, cases: [firstPage, ...source.cases.filter((replayCase) => replayCase["id"] === "second-page")] })), recipe));
+    const verdicts = await Effect.runPromise(runCases(recipe, decoded.cases));
+    expect(verdicts.map((verdict) => ({ id: verdict.id, ...summary(verdict), outcome: verdict.outcome?._tag === "error" ? verdict.outcome.error : "result" }))).toEqual([
+      { id: "surrogate", passed: true, attempts: 1, claims: 1, failures: [], outcome: "UpstreamChanged" },
+      { id: "second-page", passed: true, attempts: 1, claims: 1, failures: [], outcome: "result" },
     ]);
   });
 
