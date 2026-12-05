@@ -144,17 +144,18 @@ fn links_reach_the_first_instance_once_and_in_order_and_the_window_shows_only_wh
         ["ownmcp://tool/github/search?query=ownmcp", "ownmcp://integration/notion"]
     );
     let seen = first.seen.borrow();
-    let unadmitted: Vec<&String> = seen
+    let admitted: Vec<&str> = seen.iter().filter_map(|line| line.strip_prefix("admitted ")).collect();
+    assert_eq!(admitted, ["1", "2", "3", "4", "5"], "the queue admitted other numbers: {seen:?}");
+    let early: Vec<&String> = seen
         .iter()
         .enumerate()
         .filter(|(index, line)| {
-            line.strip_prefix("link ")
-                .is_some_and(|url| !seen[..*index].contains(&format!("admitted {url}")))
+            line.starts_with("link ") && {
+                let before = &seen[..*index];
+                before.iter().filter(|line| line.starts_with("admitted ")).count() <= before.iter().filter(|line| line.starts_with("link ")).count()
+            }
         })
         .map(|(_, line)| line)
         .collect();
-    assert!(
-        unadmitted.is_empty(),
-        "links reached the view before the queue admitted them: {unadmitted:?} in {seen:?}"
-    );
+    assert!(early.is_empty(), "links reached the view before the queue admitted them: {early:?} in {seen:?}");
 }

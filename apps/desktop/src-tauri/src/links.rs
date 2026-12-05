@@ -37,7 +37,7 @@ impl Links {
         if fresh.is_empty() {
             return false;
         }
-        fresh.iter().for_each(|(_, url)| eprintln!("admitted {url}"));
+        fresh.iter().for_each(|(number, _)| eprintln!("admitted {number}"));
         queue.kept.extend(fresh);
         if let Some(listener) = &queue.listener {
             let _ = listener.send(queue.kept.clone());

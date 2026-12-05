@@ -21,7 +21,7 @@ use ownmcp_supervisor::{Engine, Phase, Status, Supervisor, Timing};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::ipc::{Channel, Invoke, InvokeBody, InvokeResponseBody, Request};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
@@ -204,9 +204,8 @@ fn private(directory: &std::path::Path) -> std::io::Result<()> {
     builder.create(directory)
 }
 
-struct Owner {
-    _lock: std::fs::File,
-}
+#[derive(Default)]
+struct Owner(OnceLock<std::fs::File>);
 
 #[derive(Debug)]
 enum Claim {
@@ -326,13 +325,15 @@ fn main() {
     let builder = builder.plugin(probe::plugin());
     let app = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
+            app.state::<Owner>().0.wait();
             receive(app, args.into_iter().skip(1));
         }))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("owner")
                 .setup(|app, _| match claim(&app.path().app_data_dir()?) {
                     Ok(lock) => {
-                        app.manage(Owner { _lock: lock });
+                        app.state::<Links>().receive(std::env::args().skip(1));
+                        let _ = app.state::<Owner>().0.set(lock);
                         Ok(())
                     }
                     Err(Claim::Held) => {
@@ -350,6 +351,7 @@ fn main() {
                 .on_navigation(|_, url| navigable(url))
                 .build(),
         )
+        .manage(Owner::default())
         .manage(Links::default())
         .manage(Shown::default())
         .manage(Phases::default())
@@ -364,7 +366,6 @@ fn main() {
         .setup(|app| {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            app.state::<Links>().receive(std::env::args().skip(1));
             app.manage(supervise(app.handle())?);
             tray(app.handle())?;
             let handle = app.handle().clone();
