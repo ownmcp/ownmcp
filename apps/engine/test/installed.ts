@@ -36,7 +36,7 @@ const linux = async (bundle: string): Promise<Target> => {
   const deb = only(path.join(bundle, "deb"), ".deb");
   const name = (await run(["dpkg-deb", "-f", deb, "Package"])).stdout.trim();
   const listing = (await run(["dpkg-deb", "-c", deb])).stdout;
-  const files = listing.split("\n").flatMap((line) => (line.startsWith("-") ? [line.slice(line.indexOf("./") + 1)] : []));
+  const files = listing.split("\n").flatMap((line) => (line.startsWith("-") ? [`/${(line.trim().split(/\s+/).at(-1) ?? "").replace(/^\.?\//, "")}`] : []));
   const home = os.homedir();
   return {
     install: () => run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", deb], { timeoutMs: long }),
@@ -48,10 +48,10 @@ const linux = async (bundle: string): Promise<Target> => {
     loginItem: async () => read(path.join(home, ".config", "autostart", "OwnMCP.desktop")),
     scheme: async () => {
       const entries = files.filter((file) => file.endsWith(".desktop"));
-      const handler = (await run(["xdg-mime", "query", "default", "x-scheme-handler/ownmcp"])).stdout.trim();
-      return `${entries.map((entry) => `${entry}:\n${read(entry)}`).join("\n")}\ndefault handler: ${handler}`;
+      const handlers = (await run(["gio", "mime", "x-scheme-handler/ownmcp"])).stdout.trim();
+      return `${entries.map(read).join("\n")}\n${handlers}`;
     },
-    opener: (url) => ["xdg-open", url],
+    opener: (url) => ["gio", "open", url],
   };
 };
 
@@ -187,10 +187,12 @@ const loginItemCase = async (target: Target) => {
   await removal("login item", target, seeded, target.remove());
 };
 
+const declared = /^MimeType=.*x-scheme-handler\/ownmcp/m;
+
 const deepLinkCase = async (target: Target) => {
   await row("deep link: the installed scheme registration names the installed shell and passes the URL", async () => {
     const scheme = await target.scheme();
-    const passes = process.platform === "linux" ? /^Exec=.*%[uU]/m.test(scheme) && scheme.includes("x-scheme-handler/ownmcp") : process.platform === "win32" ? scheme.includes("ownmcp.exe") && scheme.includes("%1") : scheme.includes('"ownmcp"');
+    const passes = process.platform === "linux" ? /^Exec=.*%[uU]/m.test(scheme) && declared.test(scheme) : process.platform === "win32" ? scheme.includes("ownmcp.exe") && scheme.includes("%1") : scheme.includes('"ownmcp"');
     return verdict(passes, JSON.stringify(scheme.trim()));
   });
   const shell = await launch(target);
@@ -210,7 +212,7 @@ const deepLinkCase = async (target: Target) => {
     "the scheme registration is gone after the removal",
     async () => {
       const scheme = await target.scheme();
-      return verdict(!scheme.includes(target.shell) && !scheme.includes("x-scheme-handler/ownmcp") && !scheme.includes('"ownmcp"'), JSON.stringify(scheme.trim()));
+      return verdict(!scheme.includes(target.shell) && !declared.test(scheme) && !scheme.includes("OwnMCP.desktop") && !scheme.includes('"ownmcp"'), JSON.stringify(scheme.trim()));
     },
   ]);
 };
