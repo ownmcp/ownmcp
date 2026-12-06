@@ -3,7 +3,7 @@ name: required
 on:
   workflow_run:
     workflows: [ci]
-    types: [requested, completed]
+    types: [requested, in_progress, completed]
 
 permissions: {}
 
@@ -34,6 +34,7 @@ jobs:
     concurrency:
       group: required-${{ needs.head.outputs.sha }}
       cancel-in-progress: false
+      queue: max
     permissions:
       actions: read
       contents: read
