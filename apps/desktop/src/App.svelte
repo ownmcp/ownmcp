@@ -6,7 +6,7 @@
   import PlugIcon from "@lucide/svelte/icons/plug";
   import SettingsIcon from "@lucide/svelte/icons/settings";
   import { currentLocation, go } from "$lib/history.svelte.ts";
-  import { followLinks } from "$lib/links.ts";
+  import { followLinks, pace } from "$lib/links.ts";
   import { destinationOf, linkPath, noInstalledTools, sectionPath, sections, type Section } from "$lib/routes.ts";
   import { mac } from "$lib/platform.ts";
   import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
@@ -35,11 +35,6 @@
     }
   });
 
-  const open = (link: string, replace: boolean) => {
-    const path = linkPath(link, noInstalledTools);
-    if (path !== undefined) go(path, { replace });
-  };
-
   const follow = (event: MouseEvent, path: string) => {
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
@@ -49,7 +44,14 @@
   const report = () => tick().then(() => shown(document.querySelector<HTMLElement>("[data-location]")?.dataset.location ?? ""));
 
   onMount(() => {
-    void followLinks(listenForLinks, { open, go: (path, replace) => go(path, { replace }), committed: tick, applied: linksApplied, report });
+    void followLinks(listenForLinks, {
+      path: (link) => linkPath(link, noInstalledTools),
+      go: (path, replace) => go(path, { replace }),
+      committed: tick,
+      applied: linksApplied,
+      report,
+      pause: (resume) => setTimeout(resume, pace),
+    });
   });
 </script>
 

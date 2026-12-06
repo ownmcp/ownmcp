@@ -11,30 +11,56 @@ export type Delivery = readonly [subscription: number, links: readonly Link[]];
 export type Listen = (onDelivery: (delivery: Delivery) => void) => Promise<unknown>;
 
 export type Follow = {
-  readonly open: (url: string, replace: boolean) => void;
+  readonly path: (url: string) => string | undefined;
   readonly go: (path: string, replace: boolean) => void;
   readonly committed: () => Promise<unknown>;
   readonly applied: (subscription: number, number: number) => Promise<unknown>;
   readonly report: () => unknown;
+  readonly pause: (resume: () => void) => unknown;
 };
+
+type Pending = { readonly subscription: number; readonly number: number; readonly destination: string | undefined };
+
+export const pace = 150;
 
 const places = { default: "/", settings: sectionPath("settings") } satisfies Record<Place, string>;
 
-export const followLinks = (listen: Listen, { open, go, committed, applied, report }: Follow) => {
+export const followLinks = (listen: Listen, { path, go, committed, applied, report, pause }: Follow) => {
   let first = true;
   let highest = 0;
-  return listen(([subscription, links]) => {
-    const fresh = links.filter(([number]) => number > highest);
-    fresh.forEach(([, entry], index) => (typeof entry === "string" ? open(entry, first && index === 0) : go(places[entry.place], first && index === 0)));
-    first = false;
-    if (fresh.length === 0) {
-      void report();
-      return;
+  let pending: Pending | undefined;
+  let paused = false;
+  const resume = () => {
+    paused = false;
+    apply();
+  };
+  const apply = () => {
+    if (pending === undefined || paused) return;
+    const { subscription, number, destination } = pending;
+    if (destination !== undefined) {
+      paused = true;
+      pause(resume);
+      try {
+        go(destination, first);
+      } catch {
+        return;
+      }
     }
-    highest = Math.max(highest, ...fresh.map(([number]) => number));
-    const number = highest;
+    first = false;
+    pending = undefined;
     void committed()
       .then(() => applied(subscription, number))
       .then(report, report);
+  };
+  return listen(([subscription, links]) => {
+    const fresh = links.filter(([number]) => number > highest);
+    if (fresh.length === 0) {
+      if (pending === undefined) void report();
+      return;
+    }
+    highest = Math.max(highest, ...fresh.map(([number]) => number));
+    const latest = fresh.map(([, entry]) => (typeof entry === "string" ? path(entry) : places[entry.place])).findLast((found) => found !== undefined);
+    pending = { subscription, number: highest, destination: latest ?? pending?.destination };
+    apply();
   });
 };
