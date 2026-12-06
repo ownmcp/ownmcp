@@ -55,7 +55,10 @@ export const followLinks = (listen: Listen, { path, go, committed, applied, repo
   return listen(([subscription, links]) => {
     const fresh = links.filter(([number]) => number > highest);
     if (fresh.length === 0) {
-      if (pending === undefined) void report();
+      if (pending === undefined) {
+        first = false;
+        void report();
+      }
       return;
     }
     highest = Math.max(highest, ...fresh.map(([number]) => number));

@@ -160,8 +160,10 @@ fn run(app: &AppHandle, step: Step) {
         Step::Hit(x, y) => evaluate(app, "hit", &format!("JSON.stringify(window.__OWNMCP_PROBE__.hit({x}, {y}))")),
         Step::Burst(count, gap) => {
             for number in 1..=count {
+                if number > 1 {
+                    std::thread::sleep(std::time::Duration::from_millis(gap));
+                }
                 crate::receive(app, [format!("{}integration/burst-{number:03}", crate::links::SCHEME)]);
-                std::thread::sleep(std::time::Duration::from_millis(gap));
             }
         }
         Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),

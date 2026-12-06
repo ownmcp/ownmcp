@@ -98,7 +98,7 @@ describe("links from the shell", () => {
       1,
       [
         [1, "ownmcp://integration/github"],
-        [2, "https://example.com"],
+        [2, "ownmcp://unknown/route"],
       ],
     ]);
     await settled();
@@ -166,6 +166,25 @@ describe("links from the shell", () => {
     desktop.reply();
     await following;
     expect(seen).toEqual(["report"]);
+  });
+
+  test("a link after a start without links adds a history entry instead of replacing the starting view", async () => {
+    const desktop = shell();
+    const { seen } = follow(desktop.listen);
+    desktop.send([1, []]);
+    desktop.send([1, [[1, "ownmcp://integration/github"]]]);
+    await settled();
+    expect(seen).toEqual(["report", "push /integration/github", "committed", "applied 1:1", "report"]);
+  });
+
+  test("a link after a first delivery without a route adds a history entry", async () => {
+    const desktop = shell();
+    const { seen } = follow(desktop.listen);
+    desktop.send([1, [[1, "ownmcp://unknown/route"]]]);
+    await settled();
+    desktop.send([1, [[2, "ownmcp://integration/github"]]]);
+    await settled();
+    expect(seen).toEqual(["committed", "applied 1:1", "report", "push /integration/github", "committed", "applied 1:2", "report"]);
   });
 
   test("a tray place that is the latest entry of a delivery is its destination and is acknowledged with the links", async () => {

@@ -72,3 +72,7 @@ required-features = ["custom-protocol", "webview-probe"]
 [[test]]
 name = "titlebar"
 required-features = ["custom-protocol", "webview-probe"]
+
+[[test]]
+name = "links"
+required-features = ["custom-protocol", "webview-probe"]
