@@ -227,6 +227,12 @@ jobs:
         if: runner.os == 'macOS'
         working-directory: apps/desktop
         run: cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test titlebar -- --nocapture
+      - name: Check the Windows and Linux window frames
+        if: runner.os != 'macOS'
+        working-directory: apps/desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test frames -- --nocapture
       - name: Drive the tray and the window under a window manager
         if: runner.os == 'Linux'
         working-directory: apps/desktop

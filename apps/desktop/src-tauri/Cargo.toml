@@ -76,3 +76,7 @@ required-features = ["custom-protocol", "webview-probe"]
 [[test]]
 name = "links"
 required-features = ["custom-protocol", "webview-probe"]
+
+[[test]]
+name = "frames"
+required-features = ["custom-protocol", "webview-probe"]

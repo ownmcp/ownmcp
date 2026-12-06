@@ -240,11 +240,27 @@ fn state(window: &WebviewWindow) -> serde_json::Value {
 
 #[cfg(not(target_os = "macos"))]
 fn state(window: &WebviewWindow) -> serde_json::Value {
+    use tauri::{PhysicalPosition, PhysicalSize};
+    let rect = |position: PhysicalPosition<i32>, size: PhysicalSize<u32>| serde_json::json!({ "x": position.x, "y": position.y, "width": size.width, "height": size.height });
+    let area = |position: tauri::Result<PhysicalPosition<i32>>, size: tauri::Result<PhysicalSize<u32>>| match (position, size) {
+        (Ok(position), Ok(size)) => rect(position, size),
+        _ => serde_json::Value::Null,
+    };
+    let screens: Vec<serde_json::Value> = window
+        .available_monitors()
+        .unwrap_or_default()
+        .iter()
+        .map(|monitor| rect(monitor.work_area().position, monitor.work_area().size))
+        .collect();
     serde_json::json!({
         "visible": window.is_visible().unwrap_or(false),
         "miniaturized": window.is_minimized().unwrap_or(false),
         "zoomed": window.is_maximized().unwrap_or(false),
         "fullscreen": window.is_fullscreen().unwrap_or(false),
+        "scale": window.scale_factor().unwrap_or(1.0),
+        "outer": area(window.outer_position(), window.outer_size()),
+        "inner": area(window.inner_position(), window.inner_size()),
+        "screens": screens,
     })
 }
 
