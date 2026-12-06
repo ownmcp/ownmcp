@@ -58,6 +58,7 @@ enum Step {
     Header,
     Clicks,
     Hit(i32, i32),
+    Burst(u32, u64),
     State,
     Press(Button),
 }
@@ -103,6 +104,10 @@ fn step(line: &[u8]) -> Option<Step> {
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
                 return Some(Step::Hit(x.parse().ok()?, y.parse().ok()?));
+            }
+            if let Some(burst) = line.strip_prefix(b"burst ") {
+                let (count, gap) = std::str::from_utf8(burst).ok()?.split_once(' ')?;
+                return Some(Step::Burst(count.parse().ok()?, gap.parse().ok()?));
             }
             if let Some(size) = line.strip_prefix(b"size ") {
                 let (width, height) = std::str::from_utf8(size).ok()?.split_once(' ')?;
@@ -153,6 +158,14 @@ fn run(app: &AppHandle, step: Step) {
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
         Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
         Step::Hit(x, y) => evaluate(app, "hit", &format!("JSON.stringify(window.__OWNMCP_PROBE__.hit({x}, {y}))")),
+        Step::Burst(count, gap) => {
+            for number in 1..=count {
+                if number > 1 {
+                    std::thread::sleep(std::time::Duration::from_millis(gap));
+                }
+                crate::receive(app, [format!("{}integration/burst-{number:03}", crate::links::SCHEME)]);
+            }
+        }
         Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),
         Step::Press(button) => on_window(app, move |window| press(window, button)),
     }
