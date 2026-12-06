@@ -3,7 +3,7 @@ name: required
 on:
   workflow_run:
     workflows: [ci]
-    types: [requested, in_progress, completed]
+    types: [requested, completed]
 
 permissions: {}
 
