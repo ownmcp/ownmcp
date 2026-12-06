@@ -82,6 +82,31 @@ jobs:
       - name: Lint
         if: runner.os == 'Linux'
         run: bun run lint
+      - name: Describe the inputs of the SQLCipher addon
+        id: sqlcipher
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
+          echo "key=sqlcipher-$(bun packages/sqlcipher/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: sqlcipher-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/sqlcipher/build
+          key: ${{ steps.sqlcipher.outputs.key }}
+      - name: Build or verify the SQLCipher addon
+        env:
+          HIT: ${{ steps.sqlcipher-cache.outputs.cache-hit }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
+          if [ "$HIT" = true ]; then
+            bun packages/sqlcipher/build.ts verify
+          else
+            bun packages/sqlcipher/build.ts build --repeat
+          fi
+      - if: github.event_name == 'push' && steps.sqlcipher-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/sqlcipher/build
+          key: ${{ steps.sqlcipher.outputs.key }}
       - run: bun run check:desktop
       - run: bun run check:platform
       - run: bun run e2e:skeleton
