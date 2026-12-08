@@ -549,6 +549,11 @@ static napi_value describe(napi_env env, napi_callback_info info) {
   set_flag(env, result, "codec", sqlite3_compileoption_used("HAS_CODEC"));
   set_flag(env, result, "fts5", sqlite3_compileoption_used("ENABLE_FTS5"));
   set_flag(env, result, "memoryTempStore", sqlite3_compileoption_used("TEMP_STORE=2"));
+#ifdef SQLITE_EXTRA_INIT_MUTEXED
+  set_flag(env, result, "initMutexed", 1);
+#else
+  set_flag(env, result, "initMutexed", 0);
+#endif
   uint32_t version_number = 0;
   napi_get_version(env, &version_number);
   napi_create_uint32(env, NAPI_VERSION, &built);

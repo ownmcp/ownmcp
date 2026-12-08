@@ -15,6 +15,8 @@ const fixtures = path.join(packageRoot, "test", "fixtures");
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
+const rollbackIterations = 100_000;
+
 const scratch = async <A>(use: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-test-"));
   try {
@@ -142,13 +144,13 @@ describe("built addon", () => {
     const described = await describeBuilt("usr/lib/ownmcp/ownmcp-sqlcipher.node");
     expect(described).toMatchObject({ ...(await readRecord()), member: "usr/lib/ownmcp/ownmcp-sqlcipher.node", cacheKey: await cacheKey() });
     expect(described.sha256).toBe(await digestOf(addonFile()));
-    expect(described.info).toMatchObject({ libVersion: "3.54.1", cipherVersion: "4.20.0 community", cipherProvider: "libtomcrypt", fts5: true, nodeApiBuilt: 8 });
+    expect(described.info).toMatchObject({ libVersion: "3.54.1", cipherVersion: `${(await readManifest()).sqlcipher.version} community`, cipherProvider: "libtomcrypt", fts5: true, nodeApiBuilt: 8 });
   });
 
-  test("reports the pinned SQLCipher source, provider, FTS5, memory temp store and Node-API version from the expected file", async () => {
+  test("reports the pinned SQLCipher source, provider, FTS5, memory temp store, mutexed init and Node-API version from the expected file", async () => {
     const manifest = await readManifest();
     const info = carrier.info();
-    expect(info).toMatchObject({ sourceId: manifest.sqlcipher.sourceId, libVersion: manifest.sqlcipher.sqlite, cipherProvider: "libtomcrypt", codec: true, fts5: true, memoryTempStore: true });
+    expect(info).toMatchObject({ sourceId: manifest.sqlcipher.sourceId, libVersion: manifest.sqlcipher.sqlite, cipherProvider: "libtomcrypt", codec: true, fts5: true, memoryTempStore: true, initMutexed: true });
     expect(info.cipherVersion.startsWith(`${manifest.sqlcipher.version} `)).toBe(true);
     expect(info.nodeApiRuntime).toBeGreaterThanOrEqual(info.nodeApiBuilt);
     expect(carrier.path).toBe(addonFile());
@@ -289,4 +291,45 @@ describe("compatibility fixtures", () => {
       expect(await digestOf(source)).toBe(before);
     });
   });
+});
+
+describe("SQLCipher 4.21.0 fixes", () => {
+  test("a savepoint rollback of a schema change in a rollback journal leaves the connection readable", async () => {
+    await scratch(async (directory) => {
+      const connection = carrier.create(path.join(directory, "store.db"), keyOf(11));
+      for (const sql of ["PRAGMA journal_mode = DELETE", "PRAGMA synchronous = OFF", "CREATE TABLE t1 (a)", "INSERT INTO t1 VALUES (1)", "CREATE TRIGGER d1 BEFORE DELETE ON t1 BEGIN SELECT RAISE(ABORT, 'd1'); END"]) query(connection, sql);
+      const failure = (() => {
+        for (let iteration = 0; iteration < rollbackIterations; iteration++) {
+          try {
+            for (const sql of ["SAVEPOINT s", "DROP TRIGGER d1", "ROLLBACK TO s", "RELEASE s"]) query(connection, sql);
+            query(connection, "SELECT a FROM t1");
+          } catch (cause) {
+            return { iteration, cause: cause instanceof Error ? cause.message : String(cause) };
+          }
+        }
+        return undefined;
+      })();
+      expect(failure).toBeUndefined();
+      expect(query(connection, "SELECT count(*) FROM sqlite_master WHERE type = 'trigger'")).toEqual([[1]]);
+      expect(query(connection, "PRAGMA integrity_check")).toEqual([["ok"]]);
+      carrier.close(connection);
+    });
+  }, 60_000);
+
+  test("eight workers that initialize the library at once each create a store that reopens with its own key and row", async () => {
+    await scratch(async (directory) => {
+      for (let trial = 0; trial < 5; trial++) {
+        const stores = path.join(directory, String(trial));
+        await mkdir(stores);
+        const child = Bun.spawn([process.execPath, path.join(packageRoot, "test", "concurrent-init.ts"), addonFile(), stores, "8"], { stdout: "pipe", stderr: "ignore" });
+        const [output, exitCode] = await Promise.all([child.stdout.text(), child.exited]);
+        expect({ trial, exitCode, reports: JSON.parse(output) }).toEqual({ trial, exitCode: 0, reports: Array.from({ length: 8 }, () => ({ ok: true })) });
+        for (let index = 0; index < 8; index++) {
+          const connection = carrier.openExisting(path.join(stores, `${index}.db`), new Uint8Array(32).fill(index + 1));
+          expect(query(connection, "SELECT v FROM t")).toEqual([[index + 1]]);
+          carrier.close(connection);
+        }
+      }
+    });
+  }, 60_000);
 });

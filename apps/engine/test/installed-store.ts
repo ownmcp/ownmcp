@@ -16,11 +16,12 @@ const Loaded = Schema.Struct({
   path: Schema.String,
   info: Schema.Struct({
     libVersion: Schema.Literal("3.54.1"),
-    cipherVersion: Schema.Literal("4.20.0 community"),
+    cipherVersion: Schema.Literal("4.21.0 community"),
     cipherProvider: Schema.Literal("libtomcrypt"),
     codec: Schema.Literal(true),
     fts5: Schema.Literal(true),
     memoryTempStore: Schema.Literal(true),
+    initMutexed: Schema.Literal(true),
     nodeApiBuilt: Schema.Literal(8),
   }),
 });
@@ -145,7 +146,7 @@ const checked = (bodies: readonly string[]) => ({
   transactions: [...bodies, "outer kept", "inner kept"],
 });
 
-const fixtureRead = { name: "fixture", mode: "read", rows: [[1, "one"], [2, "two"]], hits: [[2]], cipher: "4.20.0 community" };
+const fixtureRead = { name: "fixture", mode: "read", rows: [[1, "one"], [2, "two"]], hits: [[2]], cipher: "4.21.0 community" };
 
 const unpacked = (directory: string, name: string) => {
   const file = path.join(directory, `${name}.db`);
@@ -160,7 +161,7 @@ const positive = async (target: Target, record: string, output: string | undefin
     const digest = fs.existsSync(target.addon) ? digestOf(target.addon) : "absent";
     return verdict(found.length === 1 && same(found[0] ?? "", target.addon) && digest === sha256, `addons ${JSON.stringify(found)}, digest ${digest}, recorded ${sha256}`);
   });
-  await row("native: the installed engine loads that member with SQLCipher 4.20.0, SQLite 3.54.1, FTS5 and libtomcrypt", loaded(target, ["carrier"]));
+  await row("native: the installed engine loads that member with SQLCipher 4.21.0, SQLite 3.54.1, FTS5 and libtomcrypt", loaded(target, ["carrier"]));
   const decoy = scratch("decoy");
   const planted = path.join(decoy, path.basename(target.addon));
   fs.writeFileSync(planted, "not a shared library");

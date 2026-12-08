@@ -19,6 +19,7 @@ export interface Info {
   readonly codec: boolean;
   readonly fts5: boolean;
   readonly memoryTempStore: boolean;
+  readonly initMutexed: boolean;
   readonly nodeApiBuilt: number;
   readonly nodeApiRuntime: number;
 }
