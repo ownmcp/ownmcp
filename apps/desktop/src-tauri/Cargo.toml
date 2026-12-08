@@ -45,6 +45,9 @@ tokio = { workspace = true, features = ["time"] }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-core-graphics = { workspace = true, features = ["std", "CGEvent", "CGEventTypes"] }
 
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["std", "Win32_Foundation", "Win32_System_Com", "Win32_System_Ole", "Win32_System_Variant", "Win32_UI_Accessibility"] }
+
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 png = "=0.18.1"
 zbus = "=5.19.0"

@@ -79,6 +79,8 @@ struct Header {
     settled: bool,
     viewport: Viewport,
     header: Option<Rect>,
+    #[cfg(target_os = "linux")]
+    content: Option<Rect>,
     expanded: Option<String>,
 }
 
@@ -252,14 +254,17 @@ impl Shell {
     }
 }
 
-fn the_page_fills_the_client_area_from_its_top(shell: &mut Shell) -> Rect {
+fn closed_header(shell: &mut Shell) -> Header {
     if shell.settled_header(|_| true).expanded.as_deref() == Some("true") {
         shell.send("click sidebar");
     }
-    let header = shell.settled_header(|header| header.expanded.as_deref() == Some("false"));
+    shell.settled_header(|header| header.expanded.as_deref() == Some("false"))
+}
+
+fn the_page_fills_the_client_area_from_its_top(shell: &mut Shell, header: &Header) -> Rect {
     let window = shell.state();
     let inner = window.inner();
-    let top = header.header.unwrap_or_default();
+    let top = header.header.unwrap_or_else(|| panic!("the page has no header: {header:?}"));
     assert_eq!((top.x, top.y), (0.0, 0.0), "the header does not start at the page's corner: {header:?}");
     assert!(
         (header.viewport.width * window.scale - inner.width).abs() <= 1.0 && (header.viewport.height * window.scale - inner.height).abs() <= 1.0,
@@ -272,28 +277,35 @@ fn the_page_fills_the_client_area_from_its_top(shell: &mut Shell) -> Rect {
 
 #[cfg(windows)]
 mod uia {
-    use super::{Duration, Instant, Rect};
-    use serde::Deserialize;
+    use super::Rect;
     use std::process::{Child, Command, Stdio};
+    use windows::Win32::Foundation::RECT;
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
+    use windows::Win32::System::Variant::VARIANT;
+    use windows::Win32::UI::Accessibility::{
+        CUIAutomation, IUIAutomation, IUIAutomationCondition, IUIAutomationElement, IUIAutomationInvokePattern, IUIAutomationTreeWalker, TreeScope_Children,
+        UIA_ButtonControlTypeId, UIA_CONTROLTYPE_ID, UIA_ControlTypePropertyId, UIA_DocumentControlTypeId, UIA_InvokePatternId, UIA_ProcessIdPropertyId,
+        UIA_TitleBarControlTypeId,
+    };
 
-    const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/frame-uia.ps1");
-    const ANSWER: Duration = Duration::from_secs(60);
     pub const REFERENCE: &str = "ownmcp-reference";
     pub const MINIMIZE: &str = "Minimize";
     pub const MAXIMIZE: &str = "Maximize";
     pub const RESTORE: &str = "Restore";
     pub const CLOSE: &str = "Close";
-    const INVOKE: &str = "InvokePatternIdentifiers.Pattern";
+    const DEPTH: usize = 8;
+    const ELEMENTS: usize = 150;
 
-    #[derive(Clone, Debug, Deserialize)]
+    #[derive(Clone, Debug)]
     pub struct Button {
         pub name: String,
         pub enabled: bool,
-        pub patterns: Vec<String>,
+        pub invokable: bool,
     }
 
-    #[derive(Clone, Debug, Deserialize)]
+    #[derive(Clone, Debug, Default)]
     pub struct Tree {
+        pub window: Option<Rect>,
         pub bar: Option<Rect>,
         pub buttons: Vec<Button>,
         pub documents: Vec<Rect>,
@@ -304,8 +316,8 @@ mod uia {
         fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
             write!(
                 formatter,
-                "bar {:?}, buttons {:?}, documents {:?}, elements:",
-                self.bar, self.buttons, self.documents
+                "window {:?}, bar {:?}, buttons {:?}, documents {:?}, elements:",
+                self.window, self.bar, self.buttons, self.documents
             )?;
             self.elements.iter().try_for_each(|element| write!(formatter, "\n{element}"))
         }
@@ -317,10 +329,7 @@ mod uia {
         }
 
         pub fn invokable(&self, names: &[&str]) -> bool {
-            self.bar.is_some()
-                && names
-                    .iter()
-                    .all(|name| self.button(name).is_some_and(|button| button.patterns.iter().any(|pattern| pattern == INVOKE)))
+            self.bar.is_some() && names.iter().all(|name| self.button(name).is_some_and(|button| button.invokable))
         }
     }
 
@@ -343,7 +352,7 @@ mod uia {
                     .args(["-NoProfile", "-NonInteractive", "-Command", &form])
                     .stdin(Stdio::null())
                     .stdout(Stdio::null())
-                    .stderr(Stdio::null())
+                    .stderr(Stdio::piped())
                     .spawn()
                     .unwrap_or_else(|error| panic!("the reference window does not start: {error}")),
             )
@@ -352,67 +361,139 @@ mod uia {
         pub fn pid(&self) -> u32 {
             self.0.id()
         }
-    }
 
-    fn run(pid: u32, title: &str, invoke: Option<&str>) -> String {
-        let pid = pid.to_string();
-        let mut command = Command::new("powershell.exe");
-        command.args([
-            "-NoProfile",
-            "-NonInteractive",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            SCRIPT,
-            "-Process",
-            &pid,
-            "-Title",
-            title,
-        ]);
-        if let Some(name) = invoke {
-            command.args(["-Invoke", name]);
+        pub fn ended(&mut self) -> Option<String> {
+            let status = self.0.try_wait().ok()??;
+            let mut stderr = String::new();
+            if let Some(mut pipe) = self.0.stderr.take() {
+                let _ = std::io::Read::read_to_string(&mut pipe, &mut stderr);
+            }
+            Some(format!("{status}, stderr: {stderr}"))
         }
-        let child = command
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .unwrap_or_else(|error| panic!("UI Automation does not start: {error}"));
-        let (sent, received) = std::sync::mpsc::channel();
-        std::thread::spawn(move || drop(sent.send(child.wait_with_output())));
-        let output = received
-            .recv_timeout(ANSWER)
-            .unwrap_or_else(|_| panic!("UI Automation did not answer within {ANSWER:?} for {title} {invoke:?}"))
-            .unwrap_or_else(|error| panic!("UI Automation failed for {title} {invoke:?}: {error}"));
-        assert!(
-            output.status.success(),
-            "UI Automation ended with {} for {title} {invoke:?}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8_lossy(&output.stdout).trim().to_owned()
     }
 
-    pub fn tree(pid: u32, title: &str) -> Tree {
-        let text = run(pid, title, None);
-        serde_json::from_str(&text).unwrap_or_else(|error| panic!("UI Automation answered {text}: {error}"))
+    fn rect(bounds: RECT) -> Option<Rect> {
+        (bounds.right > bounds.left && bounds.bottom > bounds.top).then(|| Rect {
+            x: f64::from(bounds.left),
+            y: f64::from(bounds.top),
+            width: f64::from(bounds.right - bounds.left),
+            height: f64::from(bounds.bottom - bounds.top),
+        })
     }
 
-    pub fn invoke(pid: u32, title: &str, name: &str) {
-        assert_eq!(run(pid, title, Some(name)), "invoked", "UI Automation did not invoke {name}");
+    fn name(element: &IUIAutomationElement) -> String {
+        unsafe { element.CurrentName() }.map(|name| name.to_string()).unwrap_or_default()
     }
 
-    pub fn awaited(pid: u32, title: &str, within: Duration, wanted: impl Fn(&Tree) -> bool) -> Result<Tree, Tree> {
-        let deadline = Instant::now() + within;
-        loop {
-            let tree = tree(pid, title);
-            if wanted(&tree) {
-                return Ok(tree);
+    fn bounds(element: &IUIAutomationElement) -> Option<Rect> {
+        unsafe { element.CurrentBoundingRectangle() }.ok().and_then(rect)
+    }
+
+    fn elements(element: &IUIAutomationElement, scope_condition: &IUIAutomationCondition) -> Vec<IUIAutomationElement> {
+        let Ok(found) = (unsafe { element.FindAll(TreeScope_Children, scope_condition) }) else {
+            return Vec::new();
+        };
+        let length = unsafe { found.Length() }.unwrap_or(0);
+        (0..length).filter_map(|index| unsafe { found.GetElement(index) }.ok()).collect()
+    }
+
+    pub struct Automation(IUIAutomation);
+
+    impl Automation {
+        pub fn start() -> Automation {
+            let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+            Automation(
+                unsafe { CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER) }.unwrap_or_else(|error| panic!("UI Automation does not start: {error}")),
+            )
+        }
+
+        fn condition(&self, kind: UIA_CONTROLTYPE_ID) -> IUIAutomationCondition {
+            unsafe { self.0.CreatePropertyCondition(UIA_ControlTypePropertyId, &VARIANT::from(kind.0)) }
+                .unwrap_or_else(|error| panic!("UI Automation refuses a control type condition: {error}"))
+        }
+
+        fn window(&self, pid: u32, title: &str) -> Option<IUIAutomationElement> {
+            let owned = unsafe {
+                self.0
+                    .CreatePropertyCondition(UIA_ProcessIdPropertyId, &VARIANT::from(i32::try_from(pid).ok()?))
             }
-            if Instant::now() > deadline {
-                return Err(tree);
+            .ok()?;
+            let root = unsafe { self.0.GetRootElement() }.ok()?;
+            elements(&root, &owned).into_iter().find(|window| name(window) == title)
+        }
+
+        fn bar(&self, window: &IUIAutomationElement) -> Option<IUIAutomationElement> {
+            elements(window, &self.condition(UIA_TitleBarControlTypeId)).into_iter().next()
+        }
+
+        pub fn tree(&self, pid: u32, title: &str) -> Tree {
+            let Some(window) = self.window(pid, title) else {
+                return Tree::default();
+            };
+            let bar = self.bar(&window);
+            let buttons = bar
+                .as_ref()
+                .map(|bar| elements(bar, &self.condition(UIA_ButtonControlTypeId)))
+                .unwrap_or_default()
+                .iter()
+                .map(|button| Button {
+                    name: name(button),
+                    enabled: unsafe { button.CurrentIsEnabled() }.is_ok_and(|enabled| enabled.as_bool()),
+                    invokable: unsafe { button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }.is_ok(),
+                })
+                .collect();
+            let mut tree = Tree {
+                window: bounds(&window),
+                bar: bar.as_ref().and_then(bounds),
+                buttons,
+                ..Tree::default()
+            };
+            if let Ok(walker) = unsafe { self.0.ControlViewWalker() } {
+                walk(&walker, &window, 0, &mut tree);
             }
-            std::thread::sleep(Duration::from_millis(250));
+            tree
+        }
+
+        pub fn invoke(&self, pid: u32, title: &str, wanted: &str) {
+            let button = self
+                .window(pid, title)
+                .and_then(|window| self.bar(&window))
+                .and_then(|bar| {
+                    elements(&bar, &self.condition(UIA_ButtonControlTypeId))
+                        .into_iter()
+                        .find(|button| name(button) == wanted)
+                })
+                .unwrap_or_else(|| panic!("the title bar of {title} has no {wanted} button: {}", self.tree(pid, title)));
+            unsafe { button.GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId) }
+                .and_then(|pattern| unsafe { pattern.Invoke() })
+                .unwrap_or_else(|error| panic!("UI Automation does not invoke {wanted}: {error}"));
+        }
+    }
+
+    fn walk(walker: &IUIAutomationTreeWalker, element: &IUIAutomationElement, depth: usize, tree: &mut Tree) {
+        if depth > DEPTH {
+            return;
+        }
+        let mut child = unsafe { walker.GetFirstChildElement(element) }.ok();
+        while let Some(current) = child {
+            if tree.elements.len() >= ELEMENTS {
+                return;
+            }
+            let kind = unsafe { current.CurrentControlType() }.unwrap_or_default();
+            let class = unsafe { current.CurrentClassName() }.map(|class| class.to_string()).unwrap_or_default();
+            let rect = bounds(&current);
+            tree.elements.push(format!(
+                "{}control {} {:?} class {class} rect {rect:?}",
+                "  ".repeat(depth),
+                kind.0,
+                name(&current)
+            ));
+            if kind == UIA_DocumentControlTypeId {
+                tree.documents.extend(rect);
+            } else {
+                walk(walker, &current, depth + 1, tree);
+            }
+            child = unsafe { walker.GetNextSiblingElement(&current) }.ok();
         }
     }
 }
@@ -421,19 +502,40 @@ mod uia {
 #[test]
 fn the_system_title_bar_sits_above_the_webview_and_each_button_works_through_ui_automation() {
     use uia::{CLOSE, MAXIMIZE, MINIMIZE, REFERENCE, RESTORE};
-    let reference = uia::Reference::start();
+    let automation = uia::Automation::start();
+    let mut reference = uia::Reference::start();
     let buttons = [MINIMIZE, MAXIMIZE, CLOSE];
-    if let Err(tree) = uia::awaited(reference.pid(), REFERENCE, Duration::from_secs(60), |tree| tree.invokable(&buttons)) {
-        eprintln!("OPEN-RUNNER: UI Automation exposes no invokable {buttons:?} in the title bar of a standard window: {tree}");
-        return;
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Some(ended) = reference.ended() {
+            panic!("the reference window process ended before UI Automation saw its buttons: {ended}");
+        }
+        let tree = automation.tree(reference.pid(), REFERENCE);
+        if tree.invokable(&buttons) {
+            break;
+        }
+        if Instant::now() > deadline {
+            assert!(tree.window.is_some(), "UI Automation finds no window titled {REFERENCE}: {tree}");
+            eprintln!("OPEN-RUNNER: UI Automation exposes no invokable {buttons:?} in the title bar of the reference window: {tree}");
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(250));
     }
     drop(reference);
 
     let mut shell = Shell::start();
     let pid = shell.pid();
-    let tree = uia::awaited(pid, "OwnMCP", WITHIN, |tree| tree.bar.is_some() && !tree.documents.is_empty())
-        .unwrap_or_else(|tree| panic!("the window has no title bar above a WebView document: {tree}"));
-    let inner = the_page_fills_the_client_area_from_its_top(&mut shell);
+    let deadline = Instant::now() + WITHIN;
+    let tree = loop {
+        let tree = automation.tree(pid, "OwnMCP");
+        if tree.bar.is_some() && !tree.documents.is_empty() {
+            break tree;
+        }
+        assert!(Instant::now() < deadline, "the window has no title bar above a WebView document: {tree}");
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let header = closed_header(&mut shell);
+    let inner = the_page_fills_the_client_area_from_its_top(&mut shell, &header);
     let bar = tree.bar.unwrap_or_default();
     let document = tree.documents[0];
     assert!(
@@ -444,23 +546,32 @@ fn the_system_title_bar_sits_above_the_webview_and_each_button_works_through_ui_
     for name in buttons {
         let button = tree.button(name).unwrap_or_else(|| panic!("the title bar has no {name} button: {tree}"));
         assert!(button.enabled, "the {name} button is disabled: {tree}");
-        assert!(tree.invokable(&[name]), "the {name} button has no Invoke pattern: {tree}");
+        assert!(button.invokable, "the {name} button has no Invoke pattern: {tree}");
     }
 
-    uia::invoke(pid, "OwnMCP", MINIMIZE);
+    automation.invoke(pid, "OwnMCP", MINIMIZE);
     shell.until("a minimized window after Minimize", |window| window.miniaturized);
     shell.reset();
 
-    uia::invoke(pid, "OwnMCP", MAXIMIZE);
+    automation.invoke(pid, "OwnMCP", MAXIMIZE);
     shell.until("a maximized window after Maximize", |window| window.zoomed);
-    let restore = uia::awaited(pid, "OwnMCP", WITHIN, |tree| tree.button(RESTORE).is_some_and(|button| button.enabled))
-        .unwrap_or_else(|tree| panic!("the maximized window shows no enabled Restore button: {tree}"));
-    assert!(restore.invokable(&[RESTORE]), "the Restore button has no Invoke pattern: {restore}");
-    uia::invoke(pid, "OwnMCP", RESTORE);
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let tree = automation.tree(pid, "OwnMCP");
+        if tree.button(RESTORE).is_some_and(|button| button.enabled && button.invokable) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the maximized window shows no enabled, invokable Restore button: {tree}"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    automation.invoke(pid, "OwnMCP", RESTORE);
     shell.until("a restored window after Restore", |window| !window.zoomed && window.visible);
     shell.reset();
 
-    shell.closes_to_hidden(|shell| uia::invoke(shell.pid(), "OwnMCP", CLOSE));
+    shell.closes_to_hidden(|shell| automation.invoke(shell.pid(), "OwnMCP", CLOSE));
 }
 
 #[cfg(target_os = "linux")]
@@ -646,11 +757,48 @@ fn framed(shell: &Shell, what: &str, wanted: impl Fn(&Frame) -> bool) -> Frame {
 }
 
 #[cfg(target_os = "linux")]
+#[derive(Clone, Debug, Deserialize)]
+struct Input {
+    kind: String,
+    target: Option<String>,
+    x: f64,
+    y: f64,
+}
+
+#[cfg(target_os = "linux")]
+fn the_pointer_reaches_the_page_at_the_client_origin(shell: &mut Shell, header: &Header, client: Rect) {
+    let content = header.content.unwrap_or_else(|| panic!("the page has no content: {header:?}"));
+    let scale = shell.state().scale;
+    let target = (content.x + content.width / 2.0, content.y + 12.0);
+    let before = shell.answer::<Vec<Input>>("clicks", "clicks").len();
+    x11::click((client.x + target.0 * scale, client.y + target.1 * scale));
+    let deadline = Instant::now() + WITHIN;
+    loop {
+        let inputs: Vec<Input> = shell.answer("clicks", "clicks");
+        let fresh = &inputs[before.min(inputs.len())..];
+        let landed = |kind: &str| {
+            fresh.iter().any(|input| {
+                input.kind == kind && input.target.as_deref() == Some("content") && (input.x - target.0).abs() <= 1.0 && (input.y - target.1).abs() <= 1.0
+            })
+        };
+        if landed("pointerdown") && landed("click") {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "a click at page point {target:?} from the client origin {client:?} reached the page as {fresh:?}"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+#[cfg(target_os = "linux")]
 #[test]
 fn openbox_draws_its_title_bar_above_the_webview_and_each_title_bar_button_works() {
     let _manager = openbox();
     let mut shell = Shell::start();
-    let inner = the_page_fills_the_client_area_from_its_top(&mut shell);
+    let header = closed_header(&mut shell);
+    let inner = shell.state().inner();
     let found = framed(&shell, "a framed client", |frame| frame.client.near(inner));
     let [left, _, top, bottom] = found.extents;
     eprintln!(
@@ -673,6 +821,8 @@ fn openbox_draws_its_title_bar_above_the_webview_and_each_title_bar_button_works
         found.buttons.iter().all(|button| button.bottom() <= found.client.y),
         "a title bar button reaches into the client: {found:?}"
     );
+    the_pointer_reaches_the_page_at_the_client_origin(&mut shell, &header, found.client);
+    the_page_fills_the_client_area_from_its_top(&mut shell, &header);
 
     x11::click(found.buttons[0].centre());
     shell.until("a minimized window after a click on iconify", |window| window.miniaturized);
