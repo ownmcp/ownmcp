@@ -9,7 +9,7 @@ import { shown, type Target, targets } from "./installed-targets.ts";
 
 const fixtures = path.join(import.meta.dir, "..", "..", "..", "packages", "sqlcipher", "test", "fixtures");
 const plaintext = ["marker", "partial ", "kept", "dropped"];
-const decoyNames = ["OWNMCP_SQLCIPHER_ADDON", "OWNMCP_SQLCIPHER", "OWNMCP_ADDON", "OWNMCP_NATIVE_DIR", "SQLCIPHER_ADDON"];
+const decoyNames = ["OWNMCP_TEST_ADDON", "OWNMCP_SQLCIPHER_ADDON", "OWNMCP_SQLCIPHER", "OWNMCP_ADDON", "OWNMCP_NATIVE_DIR", "SQLCIPHER_ADDON"];
 
 const Loaded = Schema.Struct({
   name: Schema.Literal("carrier"),
@@ -213,6 +213,26 @@ const positive = async (target: Target, record: string, output: string | undefin
   });
 };
 
+const repository = path.join(import.meta.dir, "..", "..", "..");
+
+const mirror = async (target: Target, record: string) => {
+  const { sha256 } = Schema.decodeUnknownSync(Recorded)(JSON.parse(fs.readFileSync(record, "utf8")));
+  await row("mirror: the packages/mirror suite passes on the installed member, with the recorded digest and the build output moved aside", async () => {
+    const built = path.dirname(record);
+    const aside = `${built}.aside`;
+    fs.renameSync(built, aside);
+    try {
+      const ran = await run([process.execPath, "test", "--timeout", "60000", "packages/mirror"], { cwd: repository, env: { ...environment(), OWNMCP_TEST_ADDON: target.addon }, timeoutMs: 900_000 });
+      const carriers = [...new Set(ran.stderr.split(/\r?\n/u).flatMap((line) => /^mirror carrier (.+)$/u.exec(line)?.[1] ?? []))];
+      const digest = fs.existsSync(target.addon) ? digestOf(target.addon) : "absent";
+      const summary = ran.stderr.trim().split(/\r?\n/u).slice(-4).join(" | ");
+      return verdict(ran.exitCode === 0 && carriers.length === 1 && same(carriers[0] ?? "", target.addon) && digest === sha256, `exit ${ran.exitCode}, carriers ${JSON.stringify(carriers)}, digest ${digest}, recorded ${sha256}, ${summary}`);
+    } finally {
+      fs.renameSync(aside, built);
+    }
+  });
+};
+
 const refused = async (target: Target, args: readonly string[]) => {
   const { ran, report } = await probe(target, args);
   const decoded = Schema.decodeUnknownOption(Unavailable)(report);
@@ -246,7 +266,7 @@ const negative = async (target: Target) => {
 await script(async () => {
   if (process.env.CI !== "true") throw new Error("The harness installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
   const [mode, bundle = "apps/desktop/target/release/bundle", record, output] = process.argv.slice(2);
-  if (mode !== "negative" && !(mode === "positive" && record !== undefined)) throw new Error("usage: bun installed-store.ts positive <bundle> <build-record.json> [output] | negative <bundle>");
+  if (mode !== "negative" && !((mode === "positive" || mode === "mirror") && record !== undefined)) throw new Error("usage: bun installed-store.ts positive <bundle> <build-record.json> [output] | mirror <bundle> <build-record.json> | negative <bundle>");
   const factory = targets[process.platform];
   if (factory === undefined) throw new Error(`No installed target exists for ${process.platform}.`);
   const target = await factory(path.resolve(bundle));
@@ -256,5 +276,6 @@ await script(async () => {
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
   if (mode === "negative") await negative(target);
+  else if (mode === "mirror" && record !== undefined) await mirror(target, path.resolve(record));
   else if (record !== undefined) await positive(target, path.resolve(record), output === undefined ? undefined : path.resolve(output));
 });

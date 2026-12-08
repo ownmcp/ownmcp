@@ -80,6 +80,8 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
           bun packages/sqlcipher/build.ts build --repeat
+      - name: Compare the addon digest with the carrier selection
+        run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
       - name: Build the engine
         run: bun run build:engine
       - name: Place the engine as the shell's sidecar
@@ -203,6 +205,9 @@ jobs:
       - name: Run the installed store matrix on the positive package
         timeout-minutes: 15
         run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"
+      - name: Run the mirror suite on the installed addon
+        timeout-minutes: 20
+        run: bun apps/engine/test/installed-store.ts mirror apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json
       - name: Install, remove and reinstall the package in the stage 1 cases
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle

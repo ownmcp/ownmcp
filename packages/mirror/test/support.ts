@@ -9,7 +9,11 @@ import { addonFile } from "@ownmcp/sqlcipher/build";
 import { Carrier, carrierAt } from "../carrier.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";
 
-export const carrier = Effect.runSync(carrierAt(addonFile()));
+const override = process.env["OWNMCP_TEST_ADDON"];
+
+export const carrier = Effect.runSync(carrierAt(override ?? addonFile()));
+
+if (override !== undefined) process.stderr.write(`mirror carrier ${carrier.path}\n`);
 
 export const keyOf = (seed: number) => new Uint8Array(32).map((_, index) => (seed * 31 + index * 7) & 0xff);
 
