@@ -4,6 +4,7 @@ import { existsSync } from "node:fs";
 import { appendFile, copyFile, cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { gunzipSync } from "node:zlib";
 import { addonFile, inspect, manifestDigest, packageRoot, readManifest, readRecord, verify } from "./build.ts";
 import { carrier, type Connection, type Value } from "./index.ts";
 
@@ -211,10 +212,10 @@ describe("lifetime", () => {
 describe("compatibility fixtures", () => {
   test.each(["signal", "sqlcipher4", "sqlite3mc"])("the closed %s fixture opens with its committed rows and FTS hit", async (name) => {
     await scratch(async (directory) => {
-      const source = path.join(fixtures, `${name}.db`);
+      const source = path.join(fixtures, `${name}.db.gz`);
       const file = path.join(directory, `${name}.db`);
       const before = await digestOf(source);
-      await copyFile(source, file);
+      await writeFile(file, gunzipSync(await readFile(source)));
       const connection = carrier.openExisting(file, keyOf(9));
       expect(query(connection, "SELECT id, body FROM t ORDER BY id")).toEqual([
         [1, "one"],
