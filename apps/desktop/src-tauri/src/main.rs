@@ -414,14 +414,18 @@ struct Tray(IconMenuItem<Wry>);
 
 #[cfg(not(target_os = "linux"))]
 fn dot(phase: Phase) -> Image<'static> {
-    match (phase, cfg!(target_os = "macos")) {
-        (Phase::Running, true) => tauri::include_image!("icons/tray/dot-running@2x.png"),
-        (Phase::Running, false) => tauri::include_image!("icons/tray/dot-running.png"),
-        (Phase::Stopped, true) => tauri::include_image!("icons/tray/dot-stopped@2x.png"),
-        (Phase::Stopped, false) => tauri::include_image!("icons/tray/dot-stopped.png"),
-        (_, true) => tauri::include_image!("icons/tray/dot-waiting@2x.png"),
-        (_, false) => tauri::include_image!("icons/tray/dot-waiting.png"),
-    }
+    let png: &[u8] = match (phase, cfg!(target_os = "macos")) {
+        (Phase::Running, true) => include_bytes!("../icons/tray/dot-running@2x.png"),
+        (Phase::Running, false) => include_bytes!("../icons/tray/dot-running.png"),
+        (Phase::Stopped, true) => include_bytes!("../icons/tray/dot-stopped@2x.png"),
+        (Phase::Stopped, false) => include_bytes!("../icons/tray/dot-stopped.png"),
+        (_, true) => include_bytes!("../icons/tray/dot-waiting@2x.png"),
+        (_, false) => include_bytes!("../icons/tray/dot-waiting.png"),
+    };
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png)).read_info().expect("a PNG dot");
+    let mut rgba = vec![0; reader.output_buffer_size().expect("a dot size")];
+    let frame = reader.next_frame(&mut rgba).expect("a decoded dot");
+    Image::new_owned(rgba, frame.width, frame.height)
 }
 
 fn apply(app: &AppHandle) {
