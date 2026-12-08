@@ -32,6 +32,9 @@ objc2-core-graphics = { workspace = true, features = ["std", "CGColor"] }
 objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSGeometry", "NSProcessInfo", "NSString"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
 
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+png = "=0.18.1"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Pipes", "Win32_System_Threading"] }
 
