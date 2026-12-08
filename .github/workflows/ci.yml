@@ -23,6 +23,11 @@ jobs:
           Start-Sleep -Seconds 5
           function Tree { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference; "exit $LASTEXITCODE" }
           function Press($name) { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference -Invoke $name; "exit $LASTEXITCODE"; Start-Sleep -Seconds 2 }
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $A = [System.Windows.Automation.AutomationElement]
+          $walker = [System.Windows.Automation.TreeWalker]::RawViewWalker
+          $top = $walker.GetFirstChild($A::RootElement)
+          while ($top) { if ($top.Current.ProcessId -eq $form.Id) { "TOP '$($top.Current.Name)' $($top.Current.ControlType.ProgrammaticName) class=$($top.Current.ClassName)"; $c = $walker.GetFirstChild($top); while ($c) { "  CHILD '$($c.Current.Name)' $($c.Current.ControlType.ProgrammaticName) id=$($c.Current.AutomationId) class=$($c.Current.ClassName) rect=$($c.Current.BoundingRectangle)"; $g = $walker.GetFirstChild($c); while ($g) { "    GRAND '$($g.Current.Name)' $($g.Current.ControlType.ProgrammaticName) id=$($g.Current.AutomationId) enabled=$($g.Current.IsEnabled) patterns=$(($g.GetSupportedPatterns() | % { $_.ProgrammaticName }) -join ',')"; $g = $walker.GetNextSibling($g) }; $c = $walker.GetNextSibling($c) } }; $top = $walker.GetNextSibling($top) }
           "== tree"; Tree
           "== maximize"; Press Maximize; Tree
           "== restore"; Press Restore; Tree
