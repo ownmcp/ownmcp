@@ -1,7 +1,7 @@
 {
   "sqlcipher": {
-    "version": "4.20.0",
-    "commit": "355d4db92d3404e71faa8088d071a71d767807f4",
+    "version": "4.21.0",
+    "commit": "367f8d64f4252a7c1dd478a56ebe4b31c66b1867",
     "sqlite": "3.54.1",
     "sourceId": "2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6alt1",
     "generated": "./configure --with-tempstore=yes --fts5 && make sqlite3.c"
@@ -27,6 +27,7 @@
     "-DSQLITE_HAS_CODEC",
     "-DSQLCIPHER_CRYPTO_LIBTOMCRYPT",
     "-DSQLITE_EXTRA_INIT=sqlcipher_extra_init",
+    "-DSQLITE_EXTRA_INIT_MUTEXED=sqlcipher_extra_init",
     "-DSQLITE_EXTRA_SHUTDOWN=sqlcipher_extra_shutdown",
     "-DSQLITE_ENABLE_FTS5",
     "-DSQLITE_TEMP_STORE=2",
@@ -76,7 +77,7 @@
   ],
   "files": {
     "native/entropy.c": "c600ef9f9c6c07c4af00e18c5b8ddd518b9262e529ab12734b83983b63523f99",
-    "native/sqlcipher.c": "aee3bf7a49222b39371957366456540408134df45faf45e2101b2a1adb5aa526",
+    "native/sqlcipher.c": "a7cbcaa023fc7c3375748f6713d322cd54f95a0c390a00ccef870431b5bcebf7",
     "vendor/libtomcrypt/LICENSE": "8f196cb13afd271f5e267fd29543fc454596382ad580e7592709492843996ac8",
     "vendor/libtomcrypt/src/ciphers/aes/aes.c": "b3a6dfeb722a0fce85ae26e29cacfd907fd79d5eea1a8a3dec71cf0a87d26fdb",
     "vendor/libtomcrypt/src/ciphers/aes/aes_tab.c": "8e6b3c36c3bb0d517f5159c6bb07c270803e2adfd952f7b0f9d0f88dc622582a",
@@ -127,7 +128,7 @@
     "vendor/node-api-headers/include/node_api.h": "d14db85d16f182045c42745a6e44b96e932dfe6e3bfcaac7a1096fae8412c579",
     "vendor/node-api-headers/include/node_api_types.h": "8d5d854088d5725fec9775510e0aeeeb790a41ad083c49bb721d950b86e6bd61",
     "vendor/sqlcipher/LICENSE.md": "2a2826f6acf46fa650730cf42cbb22a642be33a7ef119c9c4f4bf6daf3bef48e",
-    "vendor/sqlcipher/sqlite3.c": "8cd2347d18886fee4651153fabeeeffb7cec008700987dab1c00261febc4220f",
+    "vendor/sqlcipher/sqlite3.c": "db565bf8e296879ea1056b77e2ea57a36c3272c0c17f93bbc893614628984c7b",
     "vendor/sqlcipher/sqlite3.h": "e36eb6ed4de77e56a633866a8f84ed339785662d0cf79cf099f420b638bf28ec"
   }
 }
