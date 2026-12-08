@@ -52,6 +52,11 @@ const leaked = (directory: string) =>
     return plaintext.filter((text) => bytes.includes(text)).map((text) => `${name}: ${text}`);
   });
 
+const liveFiles = { wal: ["store.db", "store.db-shm", "store.db-wal"], delete: { commit: ["store.db"], partial: ["store.db", "store.db-journal"] } } as const;
+
+type Phase = "commit" | "partial";
+type Journal = "wal" | "delete";
+
 const firstLine = async (stream: ReadableStream<Uint8Array>) => {
   const decoder = new TextDecoder();
   let text = "";
@@ -81,14 +86,16 @@ const loaded = (target: Target, args: readonly string[], options: { readonly cwd
     return verdict(passed, `${shown(ran)}, report ${JSON.stringify(report)}, member ${target.addon}`);
   };
 
-const killedWriter = async (target: Target, file: string, journal: string, phase: string) => {
+const killedWriter = async (target: Target, file: string, journal: Journal, phase: Phase) => {
   const child = Bun.spawn([target.engine, "probe", "store", "write", file, journal, phase], { cwd: scratch("unrelated"), env: environment(), stdout: "pipe", stderr: "pipe" });
   tracked(child.pid);
   const line = await within(firstLine(child.stdout), 60_000, `The ${phase} writer's report`);
+  const directory = path.dirname(file);
+  const live = { files: fs.readdirSync(directory).toSorted(), leaks: leaked(directory) };
   child.kill("SIGKILL");
   await child.exited;
-  if (line === "") throw new Error(`The ${phase} writer stopped before its report: ${await child.stderr.text()}`);
-  return reportOf(line);
+  const receipt = line.startsWith("{") ? JSON.parse(line) : line;
+  return { receipt, live, cut: isDeepStrictEqual(receipt, { name: "writer", phase, tempStore: 2 }) };
 };
 
 const checked = (bodies: readonly string[]) => ({
@@ -127,22 +134,28 @@ const positive = async (target: Target, record: string, output: string | undefin
     "native: a decoy addon in the working directory, on PATH and in the environment leaves the loaded member unchanged",
     loaded(target, ["carrier"], { cwd: decoy, env: { ...Object.fromEntries(decoyNames.map((name) => [name, planted])), PATH: `${decoy}${path.delimiter}${process.env["PATH"] ?? ""}` } }),
   );
-  for (const journal of ["wal", "delete"]) {
+  for (const journal of ["wal", "delete"] as const) {
     const directory = scratch(`store-${journal}`);
     const file = path.join(directory, "store.db");
-    await row(`A4a ${journal}: a kill after two committed batches keeps both, with their trigram hits, refusals and nested transactions`, async () => {
-      const writer = await killedWriter(target, file, journal, "commit");
-      const { ran, report } = await probe(target, ["store", "check", file, journal]);
-      const expected = checked(["checkpointed marker", "walonly marker"]);
-      return verdict(ran.exitCode === 0 && isDeepStrictEqual(report, expected), `writer ${JSON.stringify(writer)}, ${shown(ran)}, report ${JSON.stringify(report)}`);
-    });
-    await row(`A4a ${journal}: a kill inside an uncommitted batch keeps none of it`, async () => {
-      const writer = await killedWriter(target, file, journal, "partial");
-      const { ran, report } = await probe(target, ["store", "check", file, journal]);
-      const expected = checked(["checkpointed marker", "walonly marker", "outer kept", "inner kept"]);
-      return verdict(ran.exitCode === 0 && isDeepStrictEqual(report, expected), `writer ${JSON.stringify(writer)}, ${shown(ran)}, report ${JSON.stringify(report)}`);
-    });
-    await row(`A4a ${journal}: the store files hold no plaintext`, async () => {
+    const cuts = [
+      { phase: "commit", label: "a kill after two committed batches keeps both, with their trigram hits, refusals and nested transactions", bodies: ["checkpointed marker", "walonly marker"] },
+      { phase: "partial", label: "a kill inside an uncommitted batch keeps none of it", bodies: ["checkpointed marker", "walonly marker", "outer kept", "inner kept"] },
+    ] as const;
+    for (const { phase, label, bodies } of cuts) {
+      const expectedFiles = journal === "wal" ? liveFiles.wal : liveFiles.delete[phase];
+      let live: { readonly files: readonly string[]; readonly leaks: readonly string[] } | undefined;
+      await row(`A4a ${journal}: ${label}, after a writer receipt at the cut with temp_store 2`, async () => {
+        const writer = await killedWriter(target, file, journal, phase);
+        live = writer.live;
+        const { ran, report } = await probe(target, ["store", "check", file, journal]);
+        const passed = writer.cut && ran.exitCode === 0 && isDeepStrictEqual(report, checked(bodies));
+        return verdict(passed, `receipt ${JSON.stringify(writer.receipt)}, ${shown(ran)}, report ${JSON.stringify(report)}`);
+      });
+      await row(`A4a ${journal}: at the ${phase} cut the live files ${expectedFiles.join(", ")} exist and hold no plaintext`, async () =>
+        verdict(live !== undefined && isDeepStrictEqual(live.files, expectedFiles) && live.leaks.length === 0, `live ${JSON.stringify(live)}`),
+      );
+    }
+    await row(`A4a ${journal}: the closed store files hold no plaintext`, async () => {
       const found = leaked(directory);
       return verdict(found.length === 0, `files ${JSON.stringify(fs.readdirSync(directory))}, plaintext ${JSON.stringify(found)}`);
     });
