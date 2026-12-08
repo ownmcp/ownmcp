@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import { carrier, type Connection as Handle, type Statement as Prepared, type Value } from "@ownmcp/sqlcipher";
 import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -37,6 +37,13 @@ export interface StoreOptions {
 
 type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
 
+const absent = (file: string) => {
+  try {
+    return lstatSync(file, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
+  }
+};
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const refused = (reason: RefusalReason, detail: string) => new StoreRefused({ reason, detail });
 const sqlError = (operation: string) => (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: messageOf(cause), operation }) });
@@ -116,7 +123,7 @@ const acquired = (options: StoreOptions, key: Uint8Array) =>
       catch: (cause) => {
         if (Predicate.hasProperty(cause, "code") && cause.code === 26) return refused("KeyRejected", "the key does not open the store");
         if (Predicate.hasProperty(cause, "operation") && cause.operation === "exists") return refused("StoreExists", messageOf(cause));
-        if (Predicate.hasProperty(cause, "code") && cause.code === 14 && options.generation === "retained" && !existsSync(options.path)) return refused("StoreMissing", "the store file is missing");
+        if (Predicate.hasProperty(cause, "code") && cause.code === 14 && options.generation === "retained" && absent(options.path)) return refused("StoreMissing", "the store file is missing");
         return sqlError("open")(cause);
       },
     }),

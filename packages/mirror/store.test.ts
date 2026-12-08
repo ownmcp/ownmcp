@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { readdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { carrier } from "@ownmcp/sqlcipher";
 import { Deferred, Effect, Fiber } from "effect";
@@ -85,6 +85,21 @@ describe("existing-only acquisition", () => {
       const refusal = await refusalOf(optionsOf(path.join(directory, "absent", "store.db"), { generation: "fresh" }));
       expect(refusal).toMatchObject({ _tag: "SqlError", reason: { _tag: "ConnectionError", cause: { code: 14, extendedCode: 14, operation: "create", osErrno: expect.any(Number) } } });
       expect(await readdir(directory)).toEqual([]);
+    });
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a retained store in an unreadable directory fails with its native codes, not as a missing store", async () => {
+    await scratch(async (directory) => {
+      const parent = path.join(directory, "locked");
+      await mkdir(parent);
+      const file = path.join(parent, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), write("kept"));
+      await chmod(parent, 0o000);
+      try {
+        expect(await refusalOf(optionsOf(file))).toMatchObject({ _tag: "SqlError", reason: { _tag: "ConnectionError", cause: { code: 14, operation: "open", osErrno: expect.any(Number) } } });
+      } finally {
+        await chmod(parent, 0o700);
+      }
     });
   });
 
