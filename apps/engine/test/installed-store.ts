@@ -46,10 +46,39 @@ const natives = (target: Target) =>
 
 const snapshot = (directory: string) => Object.fromEntries(fs.readdirSync(directory).toSorted().map((name) => [name, digestOf(path.join(directory, name))]));
 
+const shmLockSlots = { from: 120, until: 128 };
+
+const isBusy = (error: unknown) => error instanceof Error && "code" in error && error.code === "EBUSY";
+
+const readAround = (file: string) => {
+  try {
+    return { bytes: fs.readFileSync(file), locked: [] };
+  } catch (error) {
+    if (!isBusy(error)) throw error;
+  }
+  const bytes = Buffer.alloc(fs.statSync(file).size);
+  const locked: number[] = [];
+  const handle = fs.openSync(file, "r");
+  try {
+    for (let offset = 0; offset < bytes.length; offset++) {
+      try {
+        fs.readSync(handle, bytes, offset, 1, offset);
+      } catch (error) {
+        if (!isBusy(error)) throw error;
+        locked.push(offset);
+      }
+    }
+  } finally {
+    fs.closeSync(handle);
+  }
+  return { bytes, locked };
+};
+
 const leaked = (directory: string) =>
   fs.readdirSync(directory).flatMap((name) => {
-    const bytes = fs.readFileSync(path.join(directory, name));
-    return plaintext.filter((text) => bytes.includes(text)).map((text) => `${name}: ${text}`);
+    const { bytes, locked } = readAround(path.join(directory, name));
+    const lockSlots = name.endsWith("-shm") && locked.every((offset) => offset >= shmLockSlots.from && offset < shmLockSlots.until);
+    return [...plaintext.filter((text) => bytes.includes(text)).map((text) => `${name}: ${text}`), ...(locked.length === 0 || lockSlots ? [] : [`${name}: unread bytes ${JSON.stringify(locked)}`])];
   });
 
 const liveFiles = { wal: ["store.db", "store.db-shm", "store.db-wal"], delete: { commit: ["store.db"], partial: ["store.db", "store.db-journal"] } } as const;
@@ -91,8 +120,13 @@ const killedWriter = async (target: Target, file: string, journal: Journal, phas
   tracked(child.pid);
   const line = await within(firstLine(child.stdout), 60_000, `The ${phase} writer's report`);
   const directory = path.dirname(file);
-  const live = { files: fs.readdirSync(directory).toSorted(), leaks: leaked(directory) };
-  child.kill("SIGKILL");
+  const live = (() => {
+    try {
+      return { files: fs.readdirSync(directory).toSorted(), leaks: leaked(directory) };
+    } finally {
+      child.kill("SIGKILL");
+    }
+  })();
   await child.exited;
   const receipt = line.startsWith("{") ? JSON.parse(line) : line;
   return { receipt, live, cut: isDeepStrictEqual(receipt, { name: "writer", phase, tempStore: 2 }) };
