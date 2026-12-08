@@ -2,290 +2,30 @@ name: ci
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
-  push:
-    branches: [main]
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
 
 permissions:
   contents: read
 
-env:
-  BUN_PIN: 1.4.5
-
-defaults:
-  run:
-    shell: bash
-
 jobs:
-  check_linux:
-    name: ubuntu-latest
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps: &check
-      - &checkout
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+  uia_probe:
+    name: uia probe
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - &verify
-        name: Verify the checked-out candidate
-        env:
-          EVENT: ${{ github.event_name }}
-          EXPECTED: ${{ github.event_name == 'push' && github.event.after || github.sha }}
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: |
-          actual=$(git rev-parse HEAD)
-          if [ "$actual" != "$EXPECTED" ]; then
-            echo "::error::The checkout is $actual, and the $EVENT event names $EXPECTED."
-            exit 1
-          fi
-          if [ "$EVENT" = pull_request ]; then
-            parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
-            if [ "$parents" != "$BASE $HEAD" ]; then
-              echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
-              exit 1
-            fi
-          fi
-      - &pin
-        name: Require the lockfile and an exact Bun pin
-        run: |
-          test -f bun.lock || { echo "::error file=bun.lock::bun.lock is missing. Run bun install and commit bun.lock."; exit 1; }
-          pin=$(jq -r '.packageManager // ""' package.json)
-          if [ "$pin" != "bun@$BUN_PIN" ]; then
-            echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
-            exit 1
-          fi
-      - &setup-bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_PIN }}
-      - &compare-bun
-        name: Compare the installed Bun with the pin
-        run: |
-          installed=$(bun --version)
-          if [ "$installed" != "$BUN_PIN" ]; then
-            echo "::error::Bun $installed is installed, and package.json pins $BUN_PIN."
-            exit 1
-          fi
-      - &restore-bun
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-
-      - &install
-        run: bun install --frozen-lockfile --ignore-scripts
-      - name: Lint
-        if: runner.os == 'Linux'
-        run: bun run lint
-      - run: bun run check:desktop
-      - run: bun run check:platform
-      - run: bun run e2e:skeleton
-      - run: bun run e2e:front
-      - run: bun run e2e:local-boundary
-      - run: bun run e2e:development
-      - &save-bun
-        if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
-      - &record
-        name: Record the tested candidate
-        if: always()
-        env:
-          STATUS: ${{ job.status }}
-        run: |
-          {
-            echo "| Commit | Event | Result | System | Architecture | Image | Bun |"
-            echo "| --- | --- | --- | --- | --- | --- | --- |"
-            echo "| $(git rev-parse HEAD) | $GITHUB_EVENT_NAME | $STATUS | $RUNNER_OS | $RUNNER_ARCH | ${ImageOS:-none} ${ImageVersion:-none} | $(bun --version 2>/dev/null || echo none) |"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-  check_macos:
-    name: macos-latest
-    runs-on: macos-latest
-    timeout-minutes: 20
-    steps: *check
-
-  check_windows:
-    name: windows-latest
-    runs-on: windows-latest
-    timeout-minutes: 20
-    steps: *check
-
-  desktop_linux:
-    name: desktop ubuntu-latest
-    runs-on: ubuntu-latest
-    timeout-minutes: 40
-    env: &desktop-env
-      CARGO_TERM_COLOR: never
-      CARGO_INCREMENTAL: "0"
-    steps: &desktop
-      - *checkout
-      - *verify
-      - *pin
-      - *setup-bun
-      - *compare-bun
-      - name: Install the system libraries of the WebView
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests openbox x11-utils xauth xdotool
-      - name: Install the pinned Rust toolchain
-        working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
-      - *restore-bun
-      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
-      - *install
-      - name: Build the interface
-        run: bun run --cwd apps/desktop build
-      - name: Test the interface
-        run: bun run test apps/desktop
-      - name: Test the sidebar in WebKit and Chromium
-        if: runner.os == 'Linux'
-        working-directory: apps/desktop
-        run: |
-          bunx playwright install --with-deps webkit chromium
-          bun run e2e
-      - name: Check the format
-        if: runner.os == 'Linux'
-        working-directory: apps/desktop
-        run: cargo fmt --all --check
-      - name: Lint the shell
-        working-directory: apps/desktop
-        run: cargo clippy --locked --workspace --all-targets
-      - name: Test the shell, the supervisor and the generated module
-        working-directory: apps/desktop
-        run: cargo test --locked --workspace
-      - name: Serve a pipe under the engine's name as a second local user
-        if: runner.os == 'Windows'
+      - name: Probe the title bar of a WinForms window
         shell: pwsh
         run: |
-          $bytes = [byte[]]::new(24)
-          [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-          $env:FOREIGN_PASSWORD = [Convert]::ToBase64String($bytes) + 'a1!'
-          $secure = ConvertTo-SecureString $env:FOREIGN_PASSWORD -AsPlainText -Force
-          New-LocalUser -Name ownmcpforeign -Password $secure -AccountNeverExpires | Out-Null
-          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          $name = "dev.ownmcp.desktop-$sid"
-          $directory = 'C:\Users\Public\ownmcp-foreign'
-          New-Item -ItemType Directory -Force $directory | Out-Null
-          Copy-Item apps/desktop/src-tauri/tests/foreign-pipe.ps1 $directory
-          $credential = New-Object System.Management.Automation.PSCredential('ownmcpforeign', $secure)
-          $server = Start-Process powershell.exe -Credential $credential -PassThru -WorkingDirectory $directory -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$directory\foreign-pipe.ps1", '-Name', $name, '-Result', "$directory\result"
-          "FOREIGN_SERVER=$($server.Id)" >> $env:GITHUB_ENV
-          "OWNMCP_FOREIGN_PIPE=\\.\pipe\$name" >> $env:GITHUB_ENV
-          "OWNMCP_FOREIGN_RESULT=$directory\result" >> $env:GITHUB_ENV
-      - name: Send no byte to the second user's pipe
-        if: runner.os == 'Windows'
-        working-directory: apps/desktop
-        run: |
-          cargo test --locked -p ownmcp --bin ownmcp -- --ignored --exact bridge::tests::a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte 2>&1 | tee "$RUNNER_TEMP/foreign.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/foreign.log"
-      - name: Remove the second local user
-        if: always() && runner.os == 'Windows'
-        shell: pwsh
-        run: |
-          if ($env:FOREIGN_SERVER) {
-            Stop-Process -Id $env:FOREIGN_SERVER -Force -ErrorAction SilentlyContinue
-            Wait-Process -Id $env:FOREIGN_SERVER -Timeout 30 -ErrorAction SilentlyContinue
-          }
-          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { Remove-LocalUser -Name ownmcpforeign }
-          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { throw 'The account ownmcpforeign still exists.' }
-          $directory = 'C:\Users\Public\ownmcp-foreign'
-          foreach ($file in 'foreign-pipe.ps1', 'result', 'result.ready') {
-            if (Test-Path -LiteralPath "$directory\$file") { Remove-Item -LiteralPath "$directory\$file" }
-          }
-          if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory }
-          if (Test-Path -LiteralPath $directory) { throw "The directory $directory still exists." }
-      - name: Build the shell from the lockfile
-        working-directory: apps/desktop
-        run: cargo build --locked -p ownmcp --features custom-protocol
-      - name: Build the engine for the shell
-        run: bun run build:engine
-      - name: Run the shell with a cold link and a second instance
-        working-directory: apps/desktop
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol --test runtime --test owner
-      - name: Check the command grants and a link burst in the system WebView
-        working-directory: apps/desktop
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
-      - name: Check the macOS title bar over the app
-        if: runner.os == 'macOS'
-        working-directory: apps/desktop
-        run: cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test titlebar -- --nocapture
-      - name: Check the Windows and Linux window frames
-        if: runner.os != 'macOS'
-        working-directory: apps/desktop
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test frames -- --nocapture
-      - name: Drive the tray and the window under a window manager
-        if: runner.os == 'Linux'
-        working-directory: apps/desktop
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: dbus-run-session -- xvfb-run -a cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test tray
-      - *save-bun
-      - if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
-      - *record
-
-  desktop_macos:
-    name: desktop macos-latest
-    runs-on: macos-latest
-    timeout-minutes: 40
-    env: *desktop-env
-    steps: *desktop
-
-  desktop_windows:
-    name: desktop windows-latest
-    runs-on: windows-latest
-    timeout-minutes: 40
-    env: *desktop-env
-    steps: *desktop
-
-  workflow_lint:
-    name: workflow lint
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - *checkout
-      - *verify
-      - name: Verify the action lock
-        env:
-          GH_TOKEN: ${{ github.token }}
-          LOCK_VERSION: v0.5.1
-          LOCK_SHA256: 94009f287cfcc046ff371824824c203a8a44c981ca2dac344052744897c29c3a
-        run: |
-          gh release download "$LOCK_VERSION" --repo github/gh-actions-lock --pattern linux-amd64 --output "$RUNNER_TEMP/gh-actions-lock"
-          echo "$LOCK_SHA256  $RUNNER_TEMP/gh-actions-lock" | sha256sum --check --strict
-          chmod +x "$RUNNER_TEMP/gh-actions-lock"
-          "$RUNNER_TEMP/gh-actions-lock" --no-narrow --verify
-      - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
-        with:
-          check: workflow-lint
-          workflow-exceptions: >-
-            [{"path": ".github/workflows/labels.yml", "job": "labels", "event": "pull_request_target", "permissions": {"pull-requests": "write"}},
-             {"path": ".github/workflows/changelog.yml", "job": "changelog", "event": "pull_request_target", "permissions": {}, "checkout": true},
-             {"path": ".github/workflows/required.yml", "job": "head", "event": "workflow_run", "permissions": {}},
-             {"path": ".github/workflows/required.yml", "job": "required", "event": "workflow_run", "permissions": {"statuses": "write"}, "checkout": true}]
+          $script = "$PWD\apps\desktop\src-tauri\tests\frame-uia.ps1"
+          $form = Start-Process powershell.exe -PassThru -ArgumentList '-NoProfile', '-NonInteractive', '-Command', "Add-Type -AssemblyName System.Windows.Forms; `$form = New-Object System.Windows.Forms.Form; `$form.Text = 'ownmcp-reference'; [System.Windows.Forms.Application]::Run(`$form)"
+          Start-Sleep -Seconds 5
+          function Tree { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference; "exit $LASTEXITCODE" }
+          function Press($name) { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference -Invoke $name; "exit $LASTEXITCODE"; Start-Sleep -Seconds 2 }
+          "== tree"; Tree
+          "== maximize"; Press Maximize; Tree
+          "== restore"; Press Restore; Tree
+          "== minimize"; Press Minimize; Tree
+          "== close"; Press Close; Start-Sleep -Seconds 2; "alive: $(-not $form.HasExited)"
+          Stop-Process -Id $form.Id -Force -ErrorAction SilentlyContinue

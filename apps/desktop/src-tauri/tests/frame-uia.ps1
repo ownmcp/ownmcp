@@ -19,10 +19,10 @@ function Box($element) {
 }
 
 function Of($type) {
-  New-Object System.Windows.Automation.PropertyCondition($Element::ControlTypeProperty, $type)
+  [System.Windows.Automation.PropertyCondition]::new($Element::ControlTypeProperty, $type)
 }
 
-$owned = New-Object System.Windows.Automation.PropertyCondition($Element::ProcessIdProperty, $Process)
+$owned = [System.Windows.Automation.PropertyCondition]::new($Element::ProcessIdProperty, [int]$Process)
 $window = $Element::RootElement.FindAll($Scope::Children, $owned) | Where-Object { $_.Current.Name -eq $Title } | Select-Object -First 1
 $bar = if ($window) { $window.FindFirst($Scope::Children, (Of $Type::TitleBar)) } else { $null }
 $buttons = if ($bar) { @($bar.FindAll($Scope::Children, (Of $Type::Button))) } else { @() }
