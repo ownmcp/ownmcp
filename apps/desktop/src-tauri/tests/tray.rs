@@ -383,15 +383,17 @@ fn desk() -> Desk {
     std::fs::create_dir(&home).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", home.display()));
     let rc = home.join("rc.xml");
     std::fs::write(&rc, RC).unwrap_or_else(|error| panic!("the test cannot write {}: {error}", rc.display()));
-    let window_manager = spawn(
-        Command::new("openbox")
-            .arg("--config-file")
-            .arg(&rc)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null()),
-        "openbox",
-    );
+    let log = home.join("openbox.log");
+    let messages = std::fs::File::create(&log).unwrap_or_else(|error| panic!("the test cannot create {}: {error}", log.display()));
+    let errors = messages
+        .try_clone()
+        .unwrap_or_else(|error| panic!("the test cannot share {}: {error}", log.display()));
+    let mut window_manager = spawn(Command::new("openbox").arg("--config-file").arg(&rc).stdout(messages).stderr(errors), "openbox");
     until(Duration::from_secs(10), "window manager", || {
+        if let Ok(Some(status)) = window_manager.0.try_wait() {
+            let messages = std::fs::read_to_string(&log).unwrap_or_default();
+            panic!("openbox ended with {status} before it managed the screen: {messages}");
+        }
         output("xprop", &["-root", "_NET_SUPPORTING_WM_CHECK"]).contains("window id").then_some(())
     });
     let competitor_process = spawn(

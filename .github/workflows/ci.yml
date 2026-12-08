@@ -217,12 +217,12 @@ jobs:
         working-directory: apps/desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol --test runtime --test owner
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol --test runtime --test owner
       - name: Check the command grants and a link burst in the system WebView
         working-directory: apps/desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
       - name: Check the macOS title bar over the app
         if: runner.os == 'macOS'
         working-directory: apps/desktop
@@ -232,7 +232,7 @@ jobs:
         working-directory: apps/desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: dbus-run-session -- xvfb-run -a cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test tray
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test tray
       - *save-bun
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
