@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { availableParallelism, tmpdir } from "node:os";
 import path from "node:path";
+import { loadCarrier } from "./index.ts";
 import type manifestShape from "./source-manifest.json";
 
 export type Manifest = typeof manifestShape;
@@ -189,6 +190,13 @@ export const verifyBuilt = async (root = packageRoot) => {
   return { mismatches, stale };
 };
 
+export const describeBuilt = async (member: string, root = packageRoot) => ({
+  ...(await readRecord(root)),
+  member,
+  cacheKey: await cacheKey(root),
+  info: loadCarrier(addonFile(root)).info(),
+});
+
 export const writeManifest = async (root = packageRoot) => {
   const manifest = await readManifest(root);
   const { present } = await listSources(root);
@@ -223,13 +231,15 @@ if (import.meta.main) {
       process.exit(1);
     }
     console.log(`${target} verified ${(await readRecord()).sha256}`);
+  } else if (command === "describe" && flags[0] !== undefined) {
+    console.log(JSON.stringify(await describeBuilt(flags[0])));
   } else if (command === "key") {
     console.log(await cacheKey());
   } else if (command === "build") {
     const record = flags.includes("--repeat") ? await repeat() : await build();
     console.log(JSON.stringify(record));
   } else {
-    console.error("usage: bun packages/sqlcipher/build.ts [build [--repeat] | verify | key | manifest]");
+    console.error("usage: bun packages/sqlcipher/build.ts [build [--repeat] | verify | describe <member> | key | manifest]");
     process.exit(2);
   }
 }

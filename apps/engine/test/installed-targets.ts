@@ -1,0 +1,158 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { run, until } from "./harness.ts";
+
+export const identifier = "dev.ownmcp.desktop";
+export const long = 300_000;
+
+export type Ran = Awaited<ReturnType<typeof run>>;
+
+type Control = { readonly conffiles: readonly string[]; readonly scripts: readonly string[] };
+
+export type Removal = { readonly label: string; readonly remove: () => Promise<Ran> };
+
+export type Target = {
+  readonly install: () => Promise<Ran>;
+  readonly remove: () => Promise<Ran>;
+  readonly thorough?: Removal;
+  readonly control?: Control;
+  readonly shell: string;
+  readonly engine: string;
+  readonly addon: string;
+  readonly tree: readonly string[];
+  readonly payload: readonly string[];
+  readonly dataRoots: readonly string[];
+  readonly loginItem: () => Promise<string>;
+  readonly scheme: () => Promise<string>;
+  readonly opener: (url: string) => readonly string[];
+  readonly launcher?: (urls: readonly string[]) => readonly string[];
+  readonly cold?: (url: string, stderr: string) => readonly string[];
+  readonly open: readonly (readonly [string, string])[];
+};
+
+const only = (directory: string, suffix: string) => {
+  const found = fs.readdirSync(directory).filter((name) => name.endsWith(suffix));
+  if (found.length !== 1) throw new Error(`${directory} holds ${JSON.stringify(found)}, and the harness needs exactly one *${suffix}.`);
+  return path.join(directory, found[0] ?? "");
+};
+
+export const read = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+
+const absolute = (value: string | undefined) => (value !== undefined && path.isAbsolute(value) ? value : undefined);
+
+export const shown = (ran: Ran) => `exit ${ran.exitCode}, stderr ${JSON.stringify(ran.stderr.trim().slice(-400))}`;
+
+const linux = async (bundle: string): Promise<Target> => {
+  const deb = only(path.join(bundle, "deb"), ".deb");
+  const name = (await run(["dpkg-deb", "-f", deb, "Package"])).stdout.trim();
+  const listing = (await run(["dpkg-deb", "-c", deb])).stdout;
+  const files = listing.split("\n").flatMap((line) => (line.startsWith("-") ? [`/${(line.trim().split(/\s+/).at(-1) ?? "").replace(/^\.?\//, "")}`] : []));
+  const extracted = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-control-"));
+  const unpacked = await run(["dpkg-deb", "-e", deb, extracted]);
+  if (unpacked.exitCode !== 0) throw new Error(`The control files of ${deb} do not unpack: ${shown(unpacked)}`);
+  const control = {
+    conffiles: read(path.join(extracted, "conffiles")).split("\n").flatMap((line) => (line.trim() === "" ? [] : [line.trim()])),
+    scripts: ["preinst", "postinst", "prerm", "postrm", "config"].filter((script) => fs.existsSync(path.join(extracted, script))),
+  };
+  const home = os.homedir();
+  return {
+    install: () => run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", deb], { timeoutMs: long }),
+    remove: () => run(["sudo", "apt-get", "remove", "-y", name], { timeoutMs: long }),
+    thorough: { label: "apt-get purge", remove: () => run(["sudo", "apt-get", "purge", "-y", name], { timeoutMs: long }) },
+    control,
+    shell: "/usr/bin/ownmcp",
+    engine: "/usr/bin/ownmcp-engine",
+    addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
+    tree: files,
+    payload: files,
+    dataRoots: [path.join(absolute(process.env.XDG_DATA_HOME) ?? path.join(home, ".local", "share"), identifier)],
+    loginItem: async () => read(path.join(home, ".config", "autostart", "OwnMCP.desktop")),
+    scheme: async () => {
+      const entries = files.filter((file) => file.endsWith(".desktop"));
+      const handlers = await run(["gio", "mime", "x-scheme-handler/ownmcp"]);
+      if (handlers.exitCode !== 0) throw new Error(`The handler lookup failed: ${shown(handlers)}`);
+      return `${entries.map(read).join("\n")}\n${handlers.stdout.trim()}`;
+    },
+    opener: (url) => ["gio", "open", url],
+    launcher: (urls) => ["gio", "launch", ...files.filter((file) => file.endsWith(".desktop")), ...urls],
+    open: [],
+  };
+};
+
+const registry = async (key: string, value: readonly string[]) => {
+  const ran = await run(["reg.exe", "query", key, ...value]);
+  if (ran.exitCode === 0) return ran.stdout;
+  if (ran.exitCode === 1 && ran.stderr.includes("unable to find the specified registry key or value")) return "";
+  throw new Error(`The registry lookup of ${key} failed: ${shown(ran)}`);
+};
+
+const windows = async (bundle: string): Promise<Target> => {
+  const setup = only(path.join(bundle, "nsis"), "-setup.exe");
+  const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP");
+  const shell = path.join(root, "ownmcp.exe");
+  const payload = [shell, path.join(root, "ownmcp-engine.exe"), path.join(root, "uninstall.exe")];
+  const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  const uninstall = async (...flags: readonly string[]) => {
+    const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
+    await until(async () => payload.every((file) => !fs.existsSync(file)), 120_000, "The removal of the payload").catch(() => undefined);
+    return ran;
+  };
+  return {
+    install: () => run([setup, "/S"], { timeoutMs: long }),
+    remove: () => uninstall(),
+    thorough: { label: "the silent removal with /DELETEAPPDATA", remove: () => uninstall("/DELETEAPPDATA") },
+    shell,
+    engine: path.join(root, "ownmcp-engine.exe"),
+    addon: path.join(root, "ownmcp-sqlcipher.node"),
+    tree: [root],
+    payload,
+    dataRoots: [path.join(process.env.APPDATA ?? "", identifier), path.join(process.env.LOCALAPPDATA ?? "", identifier)],
+    loginItem: async () => `${await registry(`HKCU\\${run_}`, ["/v", "OwnMCP"])}${await registry(`HKLM\\${run_}`, ["/v", "OwnMCP"])}`,
+    scheme: () => registry("HKCU\\Software\\Classes\\ownmcp\\shell\\open\\command", ["/ve"]),
+    opener: (url) => ["cmd.exe", "/c", "start", "", url],
+    open: [
+      ["removal: the ordinary removal through its dialog", "the hosted runner has no interactive session, so every removal here is silent"],
+      ["login item: a replaced Run value keeps its command after the removal", "the NSIS template of the pinned CLI deletes the Run value OwnMCP by name, and the template change comes with the PR 1.5 packages"],
+      ["update: /UPDATE keeps the startup entry", "no update ships in 0.1, and the signed update lane settles held shims before its first Windows update"],
+    ],
+  };
+};
+
+const lsregister = "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+
+const macos = async (bundle: string): Promise<Target> => {
+  const dmg = only(path.join(bundle, "dmg"), ".dmg");
+  const applications = path.join(os.homedir(), "Applications");
+  const app = path.join(applications, "OwnMCP.app");
+  return {
+    install: async () => {
+      const mount = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-dmg-"));
+      const attached = await run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg], { timeoutMs: long });
+      if (attached.exitCode !== 0) return attached;
+      fs.mkdirSync(applications, { recursive: true });
+      const copied = await run(["ditto", path.join(mount, "OwnMCP.app"), app], { timeoutMs: long });
+      await run(["hdiutil", "detach", mount], { timeoutMs: long });
+      if (copied.exitCode !== 0) return copied;
+      return run([lsregister, "-f", app]);
+    },
+    remove: () => run(["mv", app, path.join(os.homedir(), ".Trash", `OwnMCP-${Date.now()}.app`)]),
+    shell: path.join(app, "Contents", "MacOS", "ownmcp"),
+    engine: path.join(app, "Contents", "MacOS", "ownmcp-engine"),
+    addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),
+    tree: [app],
+    payload: [app],
+    dataRoots: [path.join(os.homedir(), "Library", "Application Support", identifier)],
+    loginItem: async () => read(path.join(os.homedir(), "Library", "LaunchAgents", "OwnMCP.plist")),
+    scheme: async () => (await run(["plutil", "-extract", "CFBundleURLTypes", "json", "-o", "-", path.join(app, "Contents", "Info.plist")])).stdout,
+    opener: (url) => ["open", url],
+    cold: (url, stderr) => ["open", "--stderr", stderr, url],
+    open: [
+      ["removal: a person quits from the tray, the exit is verified and the bundle goes to the Trash", "a hosted Mac has no person at the menu bar, so the harness ends the shell by signal and moves the bundle"],
+      ["removal: a move of the live bundle in Finder gives no exit receipt", "the harness ends the shell before each move, and a hosted Mac has no Finder session"],
+      ["deep link: LaunchServices drops the scheme of the removed bundle", "LaunchServices keeps a moved bundle's registration until it rescans, and the plan reports such a stale entry"],
+    ],
+  };
+};
+
+export const targets: Partial<Record<NodeJS.Platform, (bundle: string) => Promise<Target>>> = { linux, win32: windows, darwin: macos };
