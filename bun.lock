@@ -114,6 +114,14 @@
         "@modelcontextprotocol/client": "2.4.0",
       },
     },
+    "packages/mirror": {
+      "name": "@ownmcp/mirror",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ownmcp/sqlcipher": "workspace:*",
+        "effect": "4.2.0",
+      },
+    },
     "packages/protocol": {
       "name": "@ownmcp/protocol",
       "version": "0.0.0",
@@ -121,6 +129,10 @@
         "@ownmcp/contracts": "workspace:*",
         "effect": "4.2.0",
       },
+    },
+    "packages/sqlcipher": {
+      "name": "@ownmcp/sqlcipher",
+      "version": "0.0.0",
     },
   },
   "packages": {
@@ -240,7 +252,11 @@
 
     "@ownmcp/front": ["@ownmcp/front@workspace:packages/front"],
 
+    "@ownmcp/mirror": ["@ownmcp/mirror@workspace:packages/mirror"],
+
     "@ownmcp/protocol": ["@ownmcp/protocol@workspace:packages/protocol"],
+
+    "@ownmcp/sqlcipher": ["@ownmcp/sqlcipher@workspace:packages/sqlcipher"],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 

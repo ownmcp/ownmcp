@@ -1,0 +1,14 @@
+{
+  "name": "@ownmcp/mirror",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    "./store": "./store.ts"
+  },
+  "dependencies": {
+    "@ownmcp/sqlcipher": "workspace:*",
+    "effect": "4.2.0"
+  }
+}
