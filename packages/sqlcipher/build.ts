@@ -129,7 +129,6 @@ const compilerVersion = async (compiler: string, cwd: string) => lines(await run
 
 const toolchainCommands = (): ReadonlyArray<ReadonlyArray<string>> => [
   [compilerOf(), "--version"],
-  ...(process.platform === "win32" ? [["llvm-dlltool", "--version"]] : []),
   ...(process.platform === "darwin" ? [["xcrun", "--show-sdk-version"], ["ld", "-v"]] : []),
 ];
 

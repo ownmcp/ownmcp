@@ -86,7 +86,8 @@ jobs:
         id: sqlcipher
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
-          echo "key=sqlcipher-$(bun packages/sqlcipher/build.ts key)" >> "$GITHUB_OUTPUT"
+          key=$(bun packages/sqlcipher/build.ts key)
+          echo "key=sqlcipher-$key" >> "$GITHUB_OUTPUT"
       - id: sqlcipher-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
