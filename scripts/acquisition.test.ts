@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import { retry, runOf } from "./acquisition.ts";
+import type { Get } from "./github.ts";
+
+const annotation = (sha: string, annotation_level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${sha}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level, title: "", message, raw_details: "" });
+
+const capacity = "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.";
+
+const annotations: Readonly<Record<number, readonly unknown[]>> = {
+  147519094405: [annotation("8c8a292025d55f04ba2a92afab3d586248102a52", "failure", "The job was not acquired by Runner of type hosted even after multiple attempts"), annotation("8c8a292025d55f04ba2a92afab3d586248102a52", "notice", capacity)],
+  147519094673: [annotation("8c8a292025d55f04ba2a92afab3d586248102a52", "failure", "The job was not acquired by Runner of type hosted even after multiple attempts"), annotation("8c8a292025d55f04ba2a92afab3d586248102a52", "notice", capacity)],
+  147540070850: [annotation("b4889bbdf166e70040ebb7c6f5a76d5de75076f6", "failure", "Canceling since a higher priority waiting request for ci-118 exists")],
+  147589131491: [annotation("6d461ff1994d1666278118936bf6d9df10412db3", "failure", "The run was canceled by @stickerdaniel."), annotation("6d461ff1994d1666278118936bf6d9df10412db3", "notice", capacity)],
+};
+
+type Job = readonly [id: number, name: string, conclusion: string, steps: number];
+
+const passing: readonly Job[] = [
+  [147519094002, "desktop ubuntu-latest", "success", 32],
+  [147519094686, "workflow lint", "success", 8],
+  [147519094715, "ubuntu-latest", "success", 20],
+  [147519094763, "windows-latest", "success", 20],
+  [147519095419, "desktop windows-latest", "success", 32],
+];
+
+const github = (id: number, jobs: readonly Job[]) => {
+  const posted: string[] = [];
+  const get: Get = async (url) => {
+    if (url === `repos/ownmcp/ownmcp/actions/runs/${id}/attempts/1/jobs?per_page=100`) {
+      return { body: { total_count: jobs.length, jobs: jobs.map(([job, name, conclusion, steps]) => ({ id: job, run_id: id, run_attempt: 1, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, number) => ({ name: `step ${number + 1}`, number: number + 1 })) })) }, next: undefined };
+    }
+    const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
+    const list = annotations[check];
+    if (list === undefined) throw new Error(`unexpected request ${url}`);
+    return { body: list, next: undefined };
+  };
+  const post = async (url: string) => {
+    posted.push(url);
+    return {};
+  };
+  return { posted, run: () => retry({ get, post, repo: "ownmcp/ownmcp", run: { id, attempt: 1 } }) };
+};
+
+const rerun = (id: number) => [`repos/ownmcp/ownmcp/actions/runs/${id}/rerun-failed-jobs`];
+
+describe("the retry of a run that lost jobs before a runner took them", () => {
+  test("reruns the failed jobs when no hosted runner acquired either macOS job", async () => {
+    const { posted, run } = github(48078296798, [...passing, [147519094405, "desktop macos-latest", "cancelled", 0], [147519094673, "macos-latest", "cancelled", 0]]);
+    expect(await run()).toBe(true);
+    expect(posted).toEqual(rerun(48078296798));
+  });
+
+  test.each<[string, Job]>([
+    ["a newer run in the same concurrency group superseded", [147540070850, "macos-latest", "cancelled", 0]],
+    ["a person cancelled", [147589131491, "macos-latest", "cancelled", 0]],
+  ])("leaves the run alone when %s a job", async (_, cancelled) => {
+    const { posted, run } = github(48084186220, [...passing, cancelled]);
+    expect(await run()).toBe(false);
+    expect(posted).toEqual([]);
+  });
+
+  test("leaves the run alone when another job failed beside the unacquired one", async () => {
+    const { posted, run } = github(48078296798, [...passing.map((job): Job => (job[1] === "windows-latest" ? [job[0], job[1], "failure", job[3]] : job)), [147519094673, "macos-latest", "cancelled", 0]]);
+    expect(await run()).toBe(false);
+    expect(posted).toEqual([]);
+  });
+
+  test("leaves a cancelled job with steps alone, since a runner took it", async () => {
+    const { posted, run } = github(48078296798, [...passing, [147519094673, "macos-latest", "cancelled", 3]]);
+    expect(await run()).toBe(false);
+    expect(posted).toEqual([]);
+  });
+
+  test("reads the run and attempt of the workflow run event", () => {
+    expect(runOf({ action: "completed", workflow_run: { id: 48078296798, run_attempt: 1, conclusion: "failure" } })).toEqual({ id: 48078296798, attempt: 1 });
+    expect(() => runOf({ action: "completed" })).toThrow("holds no workflow run");
+  });
+});
