@@ -1,8 +1,9 @@
 import { lstatSync } from "node:fs";
-import { carrier, type Connection as Handle, type Statement as Prepared, type Value } from "@ownmcp/sqlcipher";
+import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp/sqlcipher";
 import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
+import { Carrier } from "./carrier.ts";
 
 export const applicationId = 0x6f6d6370;
 export const keyBytes = 32;
@@ -64,7 +65,7 @@ const knownHistory = (migrations: Migrations) =>
     })
     .toSorted((left, right) => left.id - right.id);
 
-const connectionOf = (handle: Handle) => {
+const connectionOf = (carrier: Native, handle: Handle) => {
   const cache = new Map<string, Prepared>();
   const prepared = (sql: string) => {
     const known = cache.get(sql);
@@ -116,10 +117,10 @@ const validKey = (key: Uint8Array | undefined) => {
   return Effect.succeed(key);
 };
 
-const acquired = (options: StoreOptions, key: Uint8Array) =>
+const acquired = (carrier: Native, options: StoreOptions, key: Uint8Array) =>
   Effect.acquireRelease(
     Effect.try({
-      try: () => connectionOf(options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key)),
+      try: () => connectionOf(carrier, options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key)),
       catch: (cause) => {
         if (Predicate.hasProperty(cause, "code") && cause.code === 26) return refused("KeyRejected", "the key does not open the store");
         if (Predicate.hasProperty(cause, "operation") && cause.operation === "exists") return refused("StoreExists", messageOf(cause));
@@ -178,7 +179,8 @@ const configured = ({ values }: Opened, journal: "wal" | "delete") =>
 export const open = (options: StoreOptions) =>
   Effect.gen(function* () {
     const key = yield* validKey(options.key);
-    const opened = yield* acquired(options, key);
+    const carrier = yield* Carrier;
+    const opened = yield* acquired(carrier, options, key);
     if (options.generation === "fresh") yield* initialized(opened, options.identity);
     yield* authenticated(opened, options);
     yield* configured(opened, options.journal ?? "wal");

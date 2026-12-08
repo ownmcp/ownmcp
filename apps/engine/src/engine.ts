@@ -8,6 +8,7 @@ import { layerActions } from "./actions.ts";
 import { callEngine } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { profilesFile } from "./endpoint.ts";
+import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeTime } from "./probe-time.ts";
 import { doctor } from "./doctor.ts";
 import { UsageError } from "./errors.ts";
@@ -55,7 +56,7 @@ export const productCommands = actionCommands(actions, callEngine(actions));
 
 type Commands = typeof productCommands;
 
-const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime]));
+const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, probeCarrier, probeStore]));
 
 const probing = () => process.env["OWNMCP_PROBE"] === "1";
 

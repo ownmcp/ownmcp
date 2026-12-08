@@ -2,10 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
 import path from "node:path";
-import { carrier } from "@ownmcp/sqlcipher";
 import { Deferred, Effect, Fiber } from "effect";
 import { SqlClient } from "effect/sql";
-import { bodies, hashes, hits, keyOf, migrations, optionsOf, refusalOf, scratch, tempStore, withStore, write } from "./test/support.ts";
+import { bodies, carrier, hashes, hits, keyOf, migrations, optionsOf, refusalOf, scratch, tempStore, withStore, write } from "./test/support.ts";
 
 const writer = path.join(import.meta.dir, "test", "writer.ts");
 const marker = "ownmcp plaintext marker 1460";

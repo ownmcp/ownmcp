@@ -5,7 +5,11 @@ import path from "node:path";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
+import { addonFile } from "@ownmcp/sqlcipher/build";
+import { Carrier, carrierAt } from "../carrier.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";
+
+export const carrier = Effect.runSync(carrierAt(addonFile()));
 
 export const keyOf = (seed: number) => new Uint8Array(32).map((_, index) => (seed * 31 + index * 7) & 0xff);
 
@@ -54,10 +58,10 @@ export const tempStore = Effect.gen(function* () {
 
 export const withStore = <A, E>(options: StoreOptions, use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
   Effect.runPromise(
-    Effect.flatMap(open(options), (client) => Effect.provideService(use, SqlClient.SqlClient, client)).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+    Effect.flatMap(open(options), (client) => Effect.provideService(use, SqlClient.SqlClient, client)).pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
   );
 
-export const refusalOf = (options: StoreOptions) => Effect.runPromise(open(options).pipe(Effect.flip, Effect.scoped, Effect.provide(Reactivity.layer)));
+export const refusalOf = (options: StoreOptions) => Effect.runPromise(open(options).pipe(Effect.flip, Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
 
 export const scratch = async <A>(use: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-mirror-test-"));

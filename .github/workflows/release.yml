@@ -76,6 +76,10 @@ jobs:
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the SQLCipher addon twice and keep the matching build
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
+          bun packages/sqlcipher/build.ts build --repeat
       - name: Build the engine
         run: bun run build:engine
       - name: Place the engine as the shell's sidecar
@@ -88,16 +92,49 @@ jobs:
           suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir -p apps/desktop/src-tauri/binaries
           cp "apps/engine/dist/ownmcp-engine$suffix" "apps/desktop/src-tauri/binaries/ownmcp-engine-$triple$suffix"
+      - name: Stage the addon as a native member of the positive package
+        run: |
+          case "$RUNNER_OS" in
+            macOS)
+              member=Contents/Frameworks/ownmcp-sqlcipher.node
+              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node"}}}}' ;;
+            Windows)
+              member=ownmcp-sqlcipher.node
+              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node"}}}' ;;
+            Linux)
+              member=usr/lib/ownmcp/ownmcp-sqlcipher.node
+              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node"}}}}}' ;;
+          esac
+          mkdir -p apps/desktop/src-tauri/native
+          cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
+          echo "$overlay" > "$RUNNER_TEMP/native.json"
+          echo "ADDON_MEMBER=$member" >> "$GITHUB_ENV"
       - name: Turn the macOS app icon into icon.icns
         working-directory: apps/desktop
         run: |
           bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
           cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
-      - name: Bundle the shell and the engine without a signature
+      - name: Bundle the negative package without the addon
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
           bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" -- --locked
+          mkdir -p "$RUNNER_TEMP/negative"
+          for kind in dmg nsis deb; do
+            if [ -d "target/release/bundle/$kind" ]; then mv "target/release/bundle/$kind" "$RUNNER_TEMP/negative/$kind"; fi
+          done
+          rm -rf target/release/bundle
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: negative-${{ runner.os }}
+          path: ${{ runner.temp }}/negative
+          if-no-files-found: error
+          retention-days: 7
+      - name: Bundle the shell, the engine and the addon without a signature
+        working-directory: apps/desktop
+        run: |
+          read -ra bundles <<< "$BUNDLES"
+          bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" -- --locked
       - name: Check that each package holds the shell and the engine side by side
         working-directory: apps/desktop/target/release/bundle
         run: |
@@ -119,6 +156,25 @@ jobs:
           for entry in "${expected[@]}"; do
             grep -qxF "$entry" <<< "$listing" || { echo "::error::The package lacks $entry."; exit 1; }
           done
+      - name: Check that only the positive package holds the addon, once, at its member path
+        run: |
+          listing() {
+            case "$RUNNER_OS" in
+              macOS)
+                mount=$(mktemp -d)
+                hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$1"/dmg/*.dmg > /dev/null
+                (cd "$mount" && find . -type f | sed 's|^\./OwnMCP\.app/||')
+                hdiutil detach "$mount" > /dev/null ;;
+              Windows) 7z l -slt "$1"/nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p' ;;
+              Linux) dpkg-deb --fsys-tarfile "$1"/deb/*.deb | tar -t | sed 's|^\./||' ;;
+            esac
+          }
+          positive=$(listing apps/desktop/target/release/bundle | grep -E '\.node$' || true)
+          negative=$(listing "$RUNNER_TEMP/negative" | grep -E '\.node$' || true)
+          echo "positive: ${positive:-none}"
+          echo "negative: ${negative:-none}"
+          [ "$positive" = "$ADDON_MEMBER" ] || { echo "::error::The positive package holds the addons '$positive', and its member is $ADDON_MEMBER."; exit 1; }
+          [ -z "$negative" ] || { echo "::error::The negative package holds '$negative'."; exit 1; }
       - name: Check that the desktop entry passes the link to the shell
         if: runner.os == 'Linux'
         working-directory: apps/desktop/target/release/bundle
@@ -133,14 +189,36 @@ jobs:
           {
             echo "| Commit | Target | Package | Bytes | SHA-256 |"
             echo "| --- | --- | --- | --- | --- |"
-            for file in dmg/*.dmg nsis/*-setup.exe deb/*.deb; do
+            for file in dmg/*.dmg nsis/*-setup.exe deb/*.deb "$RUNNER_TEMP"/negative/*/*; do
               [ -f "$file" ] || continue
-              echo "| $(git rev-parse HEAD) | $TRIPLE | $file | $(wc -c < "$file" | tr -d ' ') | $(digest "$file") |"
+              echo "| $(git rev-parse HEAD) | $TRIPLE | ${file#"$RUNNER_TEMP"/} | $(wc -c < "$file" | tr -d ' ') | $(digest "$file") |"
             done
+            echo
+            echo "SQLCipher addon, package member \`$ADDON_MEMBER\`:"
+            echo
+            echo '```json'
+            (cd ../../../../.. && bun packages/sqlcipher/build.ts describe "$ADDON_MEMBER")
+            echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Run the installed store matrix on the positive package
+        timeout-minutes: 15
+        run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"
       - name: Install, remove and reinstall the package in the stage 1 cases
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Read the installed engine's store and the closed fixtures with Signal 4.1.0 and multiple-ciphers 13.2.0
+        run: |
+          controls="$RUNNER_TEMP/controls"
+          mkdir -p "$controls"
+          cp apps/engine/test/cross-open-controls.mjs "$controls/"
+          for name in signal sqlcipher4 sqlite3mc; do gunzip -c "packages/sqlcipher/test/fixtures/$name.db.gz" > "$controls/$name.db"; done
+          cd "$controls"
+          echo '{"private":true,"type":"module"}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @signalapp/sqlcipher@4.1.0 better-sqlite3-multiple-ciphers@13.2.0
+          node cross-open-controls.mjs "$RUNNER_TEMP/cross-open/ours.db" signal.db sqlcipher4.db sqlite3mc.db
 
   package_windows:
     name: package windows-latest
@@ -159,3 +237,41 @@ jobs:
       BUNDLES: deb
       TRIPLE: x86_64-unknown-linux-gnu
     steps: *package
+
+  negative_macos:
+    name: negative macos-latest
+    needs: package_macos
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps: &negative
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: negative-${{ runner.os }}
+          path: ${{ runner.temp }}/negative
+      - name: Refresh the package index for the dependencies of the DEB
+        if: runner.os == 'Linux'
+        run: sudo apt-get update
+      - name: Install the negative package on a fresh runner and check that the store refuses typed
+        timeout-minutes: 10
+        run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
+
+  negative_windows:
+    name: negative windows-latest
+    needs: package_windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps: *negative
+
+  negative_linux:
+    name: negative ubuntu-latest
+    needs: package_linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps: *negative

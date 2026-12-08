@@ -1,6 +1,3 @@
-import { existsSync } from "node:fs";
-import { addonFile } from "./build.ts";
-
 declare const connectionBrand: unique symbol;
 declare const statementBrand: unique symbol;
 
@@ -59,8 +56,7 @@ const wellFormed = (params: ReadonlyArray<unknown> = []) => {
   return snapshot;
 };
 
-export const loadCarrier = (file = addonFile()): Carrier => {
-  if (!existsSync(file)) throw new Error(`the SQLCipher addon is missing at ${file}; run bun packages/sqlcipher/build.ts`);
+export const loadCarrier = (file: string): Carrier => {
   const module: { exports: Partial<Native> } = { exports: {} };
   process.dlopen(module, file);
   const native = module.exports as Native;
@@ -79,5 +75,3 @@ export const loadCarrier = (file = addonFile()): Carrier => {
     values: (statement, params) => native.values(statement, wellFormed(params)),
   };
 };
-
-export const carrier: Carrier = loadCarrier();

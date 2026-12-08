@@ -5,9 +5,10 @@ import { appendFile, copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, 
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { addonFile, build, type BuildRecord, cacheKey, compilerOf, inspect, manifestDigest, packageRoot, readManifest, readRecord, repeat, target, toolchainOf, verify } from "./build.ts";
-import { carrier, type Connection, type Value } from "./index.ts";
+import { addonFile, build, type BuildRecord, cacheKey, compilerOf, describeBuilt, inspect, manifestDigest, packageRoot, readManifest, readRecord, repeat, target, toolchainOf, verify } from "./build.ts";
+import { type Connection, loadCarrier, type Value } from "./index.ts";
 
+const carrier = loadCarrier(addonFile());
 const keyOf = (seed: number) => new Uint8Array(32).map((_, index) => (seed * 31 + index * 7) & 0xff);
 const digestOf = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex");
 const fixtures = path.join(packageRoot, "test", "fixtures");
@@ -135,6 +136,13 @@ describe("built addon", () => {
     expect(observed).toEqual({ exports: record.exports, libraries: record.libraries });
     expect(observed.exports.toSorted()).toEqual(["napi_register_module_v1", "node_api_module_get_api_version_v1"]);
     expect(observed.libraries.filter((library) => !linkedLibraries[process.platform]?.test(library))).toEqual([]);
+  });
+
+  test("describes its build record, cache key, package member and loaded versions for the release record", async () => {
+    const described = await describeBuilt("usr/lib/ownmcp/ownmcp-sqlcipher.node");
+    expect(described).toMatchObject({ ...(await readRecord()), member: "usr/lib/ownmcp/ownmcp-sqlcipher.node", cacheKey: await cacheKey() });
+    expect(described.sha256).toBe(await digestOf(addonFile()));
+    expect(described.info).toMatchObject({ libVersion: "3.54.1", cipherVersion: "4.20.0 community", cipherProvider: "libtomcrypt", fts5: true, nodeApiBuilt: 8 });
   });
 
   test("reports the pinned SQLCipher source, provider, FTS5, memory temp store and Node-API version from the expected file", async () => {
