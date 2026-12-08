@@ -1,0 +1,192 @@
+import { carrier, type Connection as Handle, type Statement as Prepared, type Value } from "@ownmcp/sqlcipher";
+import { Effect, Layer, Schema, Semaphore, Stream } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
+
+export const applicationId = 0x6f6d6370;
+export const keyBytes = 32;
+export const migrationsTable = "effect_sql_migrations";
+const statementCacheSize = 200;
+
+export const RefusalReason = Schema.Literals([
+  "KeyMissing",
+  "KeyMalformed",
+  "KeyRejected",
+  "StoreMissing",
+  "StoreExists",
+  "IdentityMismatch",
+  "FutureSchema",
+  "UnknownHistory",
+  "PragmaRejected",
+]);
+export type RefusalReason = typeof RefusalReason.Type;
+
+export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefused", { reason: RefusalReason, detail: Schema.String }) {}
+
+export type Migrations = Readonly<Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>>;
+
+export interface StoreOptions {
+  readonly path: string;
+  readonly key: Uint8Array | undefined;
+  readonly identity: string;
+  readonly generation: "fresh" | "retained";
+  readonly journal?: "wal" | "delete";
+  readonly migrations: Migrations;
+}
+
+type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
+
+const codeOf = (cause: unknown) => (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "number" ? cause.code : undefined);
+const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
+const refused = (reason: RefusalReason, detail: string) => new StoreRefused({ reason, detail });
+const sqlError = (operation: string) => (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: messageOf(cause), operation }) });
+const attempt = <A>(operation: string, run: () => A) => Effect.try({ try: run, catch: sqlError(operation) });
+
+const settings = (journal: "wal" | "delete") => [
+  { set: `PRAGMA journal_mode = ${journal.toUpperCase()}`, read: "PRAGMA journal_mode", expected: journal },
+  { set: "PRAGMA synchronous = FULL", read: "PRAGMA synchronous", expected: 2 },
+  { set: "PRAGMA temp_store = MEMORY", read: "PRAGMA temp_store", expected: 2 },
+  ...(process.platform === "darwin" ? [{ set: "PRAGMA fullfsync = ON", read: "PRAGMA fullfsync", expected: 1 }] : []),
+];
+
+const knownHistory = (migrations: Migrations) =>
+  Object.keys(migrations)
+    .flatMap((key) => {
+      const [, id, name] = /^(\d+)_(.+)$/u.exec(key) ?? [];
+      return id === undefined || name === undefined ? [] : [{ id: Number(id), name }];
+    })
+    .toSorted((left, right) => left.id - right.id);
+
+const connectionOf = (handle: Handle) => {
+  const cache = new Map<string, Prepared>();
+  const prepared = (sql: string) => {
+    const known = cache.get(sql);
+    if (known !== undefined) return known;
+    const [oldest] = cache;
+    if (cache.size >= statementCacheSize && oldest !== undefined) {
+      cache.delete(oldest[0]);
+      carrier.finalize(oldest[1]);
+    }
+    const statement = carrier.prepare(handle, sql);
+    cache.set(sql, statement);
+    return statement;
+  };
+  const once = <A>(sql: string, use: (statement: Prepared) => A) => {
+    const statement = carrier.prepare(handle, sql);
+    try {
+      return use(statement);
+    } finally {
+      carrier.finalize(statement);
+    }
+  };
+  const rowsOf = (statement: Prepared, params: ReadonlyArray<unknown>, transformRows: Rows | undefined) => {
+    const rows = carrier.all(statement, params);
+    return transformRows === undefined ? rows : transformRows(rows);
+  };
+  const execute = (sql: string, params: ReadonlyArray<unknown>, transformRows: Rows | undefined) => attempt("execute", () => rowsOf(prepared(sql), params, transformRows));
+  const connection: SqlConnection.Connection = {
+    execute,
+    executeRaw: (sql, params) => attempt("executeRaw", () => carrier.run(prepared(sql), params)),
+    executeStream: (sql, params, transformRows) => Stream.unwrap(Effect.map(execute(sql, params, transformRows), Stream.fromIterable)),
+    executeValues: (sql, params) => attempt("executeValues", () => carrier.values(prepared(sql), params)),
+    executeValuesUnprepared: (sql, params) => attempt("executeValuesUnprepared", () => once(sql, (statement) => carrier.values(statement, params))),
+    executeUnprepared: (sql, params, transformRows) => attempt("executeUnprepared", () => once(sql, (statement) => rowsOf(statement, params, transformRows))),
+  };
+  const values = (sql: string, params: ReadonlyArray<Value> = []) => once(sql, (statement) => carrier.values(statement, params));
+  const close = () => {
+    for (const statement of cache.values()) carrier.finalize(statement);
+    cache.clear();
+    carrier.close(handle);
+  };
+  return { connection, values, close, inTransaction: () => carrier.inTransaction(handle) };
+};
+
+type Opened = ReturnType<typeof connectionOf>;
+
+const validKey = (key: Uint8Array | undefined) => {
+  if (key === undefined) return Effect.fail(refused("KeyMissing", "no key was supplied"));
+  if (!(key instanceof Uint8Array) || key.length !== keyBytes) return Effect.fail(refused("KeyMalformed", `the key must be ${keyBytes} bytes`));
+  return Effect.succeed(key);
+};
+
+const acquired = (options: StoreOptions, key: Uint8Array) =>
+  Effect.acquireRelease(
+    Effect.try({
+      try: () => connectionOf(options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key)),
+      catch: (cause) => {
+        const code = codeOf(cause);
+        if (code === 26) return refused("KeyRejected", "the key does not open the store");
+        if (code === 14) return refused(options.generation === "fresh" ? "StoreExists" : "StoreMissing", messageOf(cause));
+        return sqlError("open")(cause);
+      },
+    }),
+    ({ close }) => Effect.sync(close),
+  );
+
+const initialized = ({ values }: Opened, identity: string) =>
+  attempt("initialize", () => {
+    values("BEGIN IMMEDIATE");
+    try {
+      values(`PRAGMA application_id = ${applicationId}`);
+      values("CREATE TABLE ownmcp_store (id INTEGER PRIMARY KEY CHECK (id = 1), identity TEXT NOT NULL)");
+      values("INSERT INTO ownmcp_store (id, identity) VALUES (1, ?)", [identity]);
+      values(`CREATE TABLE ${migrationsTable} (migration_id integer PRIMARY KEY NOT NULL, created_at datetime NOT NULL DEFAULT current_timestamp, name VARCHAR(255) NOT NULL)`);
+      values("COMMIT");
+    } catch (cause) {
+      values("ROLLBACK");
+      throw cause;
+    }
+  });
+
+const authenticated = ({ values }: Opened, options: StoreOptions) =>
+  Effect.gen(function* () {
+    const found = yield* Effect.try({
+      try: () => ({ application: values("PRAGMA application_id")[0]?.[0], identity: values("SELECT identity FROM ownmcp_store WHERE id = 1")[0]?.[0] }),
+      catch: (cause) => refused("IdentityMismatch", messageOf(cause)),
+    });
+    if (found.application !== applicationId || found.identity !== options.identity) return yield* refused("IdentityMismatch", "the store belongs to another identity");
+    const history = yield* Effect.try({
+      try: () => values(`SELECT migration_id, name FROM ${migrationsTable} ORDER BY migration_id`),
+      catch: (cause) => refused("UnknownHistory", messageOf(cause)),
+    });
+    const known = knownHistory(options.migrations);
+    const latest = known.at(-1)?.id ?? 0;
+    for (const [index, [id, name]] of history.entries()) {
+      if (typeof id === "number" && id > latest) return yield* refused("FutureSchema", `migration ${id} is newer than ${latest}`);
+      if (known[index]?.id !== id || known[index]?.name !== name) return yield* refused("UnknownHistory", `migration ${String(id)} is not a known migration`);
+    }
+  });
+
+const configured = ({ values }: Opened, journal: "wal" | "delete") =>
+  Effect.forEach(settings(journal), ({ set, read, expected }) =>
+    Effect.gen(function* () {
+      const actual = yield* attempt("configure", () => {
+        values(set);
+        return values(read)[0]?.[0];
+      });
+      if (actual !== expected) return yield* refused("PragmaRejected", `${read} reads ${String(actual)}, expected ${expected}`);
+    }),
+  );
+
+export const open = (options: StoreOptions) =>
+  Effect.gen(function* () {
+    const key = yield* validKey(options.key);
+    const opened = yield* acquired(options, key);
+    if (options.generation === "fresh") yield* initialized(opened, options.identity);
+    yield* authenticated(opened, options);
+    yield* configured(opened, options.journal ?? "wal");
+    const semaphore = yield* Semaphore.make(1);
+    const acquirers = SqlClient.makeSqliteAcquirers({ connection: Effect.succeed(opened.connection), semaphore, isTransaction: opened.inTransaction });
+    const client = yield* SqlClient.make({
+      ...acquirers,
+      driver: "sqlcipher",
+      compiler: Statement.makeCompilerSqlite(),
+      spanAttributes: [["db.system.name", "sqlite"]],
+      beginTransaction: "BEGIN IMMEDIATE",
+      releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
+    });
+    yield* Migrator.make({})({ loader: Migrator.fromRecord(options.migrations), table: migrationsTable }).pipe(Effect.provideService(SqlClient.SqlClient, client));
+    return client;
+  });
+
+export const layer = (options: StoreOptions) => Layer.effect(SqlClient.SqlClient)(open(options)).pipe(Layer.provide(Reactivity.layer));

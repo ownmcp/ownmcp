@@ -1,0 +1,76 @@
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { SqlClient } from "effect/sql";
+import { type Migrations, open, type StoreOptions } from "../store.ts";
+
+export const keyOf = (seed: number) => new Uint8Array(32).map((_, index) => (seed * 31 + index * 7) & 0xff);
+
+export const migrations: Migrations = {
+  "1_messages": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT NOT NULL)`;
+    yield* sql`CREATE VIRTUAL TABLE search USING fts5(body)`;
+  }),
+};
+
+export const optionsOf = (file: string, overrides: Partial<StoreOptions> = {}): StoreOptions => ({
+  path: file,
+  key: keyOf(1),
+  identity: "account-a",
+  generation: "retained",
+  migrations,
+  ...overrides,
+});
+
+export const write = (body: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT INTO messages (body) VALUES (${body})`;
+    yield* sql`INSERT INTO search (rowid, body) VALUES (last_insert_rowid(), ${body})`;
+  });
+
+export const bodies = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly body: string }>`SELECT body FROM messages ORDER BY id`;
+  return rows.map(({ body }) => body);
+});
+
+export const hits = (term: string) =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const rows = yield* sql<{ readonly id: number }>`SELECT rowid AS id FROM search WHERE search MATCH ${term} ORDER BY rowid`;
+    return rows.map(({ id }) => id);
+  });
+
+export const tempStore = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<{ readonly temp_store: number }>`PRAGMA temp_store`;
+  return rows[0]?.temp_store;
+});
+
+export const withStore = <A, E>(options: StoreOptions, use: Effect.Effect<A, E, SqlClient.SqlClient>) =>
+  Effect.runPromise(
+    Effect.flatMap(open(options), (client) => Effect.provideService(use, SqlClient.SqlClient, client)).pipe(Effect.scoped, Effect.provide(Reactivity.layer)),
+  );
+
+export const refusalOf = (options: StoreOptions) => Effect.runPromise(open(options).pipe(Effect.flip, Effect.scoped, Effect.provide(Reactivity.layer)));
+
+export const scratch = async <A>(use: (directory: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-mirror-test-"));
+  try {
+    return await use(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+export const hashes = async (directory: string) =>
+  Object.fromEntries(
+    await Promise.all(
+      (await readdir(directory)).toSorted().map(async (name) => [name, createHash("sha256").update(await readFile(path.join(directory, name))).digest("hex")] as const),
+    ),
+  );
