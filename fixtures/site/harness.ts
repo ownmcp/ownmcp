@@ -25,7 +25,7 @@ export type RawResponse =
 
 export const openConnection = async (origin: string, localPort?: number) => {
   const url = new URL(origin);
-  const socket = connect({ port: Number(url.port), host: url.hostname, localPort });
+  const socket = connect({ port: Number(url.port), host: url.hostname, localAddress: url.hostname, localPort });
   await new Promise<void>((resolve, reject) => {
     socket.once("connect", resolve);
     socket.once("error", reject);
