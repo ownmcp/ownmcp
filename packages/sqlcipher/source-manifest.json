@@ -76,7 +76,7 @@
   ],
   "files": {
     "native/entropy.c": "c600ef9f9c6c07c4af00e18c5b8ddd518b9262e529ab12734b83983b63523f99",
-    "native/sqlcipher.c": "2974cac729fb5abc475a221f6efd8ca9b184060c9274aa12107cd589344725cb",
+    "native/sqlcipher.c": "aee3bf7a49222b39371957366456540408134df45faf45e2101b2a1adb5aa526",
     "vendor/libtomcrypt/LICENSE": "8f196cb13afd271f5e267fd29543fc454596382ad580e7592709492843996ac8",
     "vendor/libtomcrypt/src/ciphers/aes/aes.c": "b3a6dfeb722a0fce85ae26e29cacfd907fd79d5eea1a8a3dec71cf0a87d26fdb",
     "vendor/libtomcrypt/src/ciphers/aes/aes_tab.c": "8e6b3c36c3bb0d517f5159c6bb07c270803e2adfd952f7b0f9d0f88dc622582a",

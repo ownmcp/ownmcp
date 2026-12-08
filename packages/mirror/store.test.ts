@@ -57,7 +57,7 @@ describe("mirror files", () => {
       expect(await refusalOf(optionsOf(file, { key: undefined }))).toMatchObject({ _tag: "StoreRefused", reason: "KeyMissing" });
       expect(carrier.stats()).toEqual(baseline);
       expect(await hashes(directory)).toEqual(closed);
-      expect(await withStore(optionsOf(file), Effect.all([bodies, hits("plaintext")]))).toEqual([[marker], [1]]);
+      expect(await withStore(optionsOf(file), Effect.all([bodies, hits("plaintext"), hits("aintex")]))).toEqual([[marker], [1], [1]]);
     });
   });
 });
@@ -77,6 +77,14 @@ describe("existing-only acquisition", () => {
       const created = await hashes(directory);
       expect(await refusalOf(optionsOf(file, { generation: "fresh" }))).toMatchObject({ _tag: "StoreRefused", reason: "StoreExists" });
       expect(await hashes(directory)).toEqual(created);
+    });
+  });
+
+  test("a fresh open in a missing directory fails with its native codes, not as an existing store", async () => {
+    await scratch(async (directory) => {
+      const refusal = await refusalOf(optionsOf(path.join(directory, "absent", "store.db"), { generation: "fresh" }));
+      expect(refusal).toMatchObject({ _tag: "SqlError", reason: { _tag: "ConnectionError", cause: { code: 14, extendedCode: 14, operation: "create", osErrno: expect.any(Number) } } });
+      expect(await readdir(directory)).toEqual([]);
     });
   });
 
@@ -139,13 +147,28 @@ describe("kill with the mirror open", () => {
       const partial = await killedAt(file, journal, "partial");
       expect(partial.report).toEqual({ phase: "partial", tempStore: 2 });
       expect(partial.files).toContain(journal === "wal" ? "kill.db-wal" : "kill.db-journal");
-      const reopened = await withStore(optionsOf(file, { journal }), Effect.all([bodies, hits("checkpointed"), hits("walonly"), hits("partial"), tempStore]));
-      expect(reopened).toEqual([["checkpointed marker", "walonly marker"], [1], [2], [], 2]);
+      const reopened = await withStore(optionsOf(file, { journal }), Effect.all([bodies, hits("checkpointed"), hits("eckpoint"), hits("walonly"), hits("partial"), tempStore]));
+      expect(reopened).toEqual([["checkpointed marker", "walonly marker"], [1], [1], [2], [], 2]);
     });
   });
 });
 
 describe("transactions", () => {
+  test("a duplicate UNIQUE value reaches the caller as a unique violation", async () => {
+    await scratch(async (directory) => {
+      const failure = await withStore(
+        optionsOf(path.join(directory, "store.db"), { generation: "fresh" }),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          yield* sql`CREATE TABLE tags (name TEXT UNIQUE)`;
+          yield* sql`INSERT INTO tags (name) VALUES ('a')`;
+          return yield* Effect.flip(sql`INSERT INTO tags (name) VALUES ('a')`);
+        }),
+      );
+      expect(failure).toMatchObject({ _tag: "SqlError", reason: { _tag: "UniqueViolation" } });
+    });
+  });
+
   test("rolled-back middle and inner savepoints drop their rows and wakes, and the outer row and its one wake survive alone", async () => {
     await scratch(async (directory) => {
       const result = await withStore(

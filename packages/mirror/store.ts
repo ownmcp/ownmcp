@@ -1,5 +1,6 @@
+import { existsSync } from "node:fs";
 import { carrier, type Connection as Handle, type Statement as Prepared, type Value } from "@ownmcp/sqlcipher";
-import { Effect, Layer, Schema, Semaphore, Stream } from "effect";
+import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { Migrator, SqlClient, type SqlConnection, SqlError, Statement } from "effect/sql";
 
@@ -36,7 +37,6 @@ export interface StoreOptions {
 
 type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
 
-const codeOf = (cause: unknown) => (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "number" ? cause.code : undefined);
 const messageOf = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const refused = (reason: RefusalReason, detail: string) => new StoreRefused({ reason, detail });
 const sqlError = (operation: string) => (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: messageOf(cause), operation }) });
@@ -114,9 +114,9 @@ const acquired = (options: StoreOptions, key: Uint8Array) =>
     Effect.try({
       try: () => connectionOf(options.generation === "fresh" ? carrier.create(options.path, key) : carrier.openExisting(options.path, key)),
       catch: (cause) => {
-        const code = codeOf(cause);
-        if (code === 26) return refused("KeyRejected", "the key does not open the store");
-        if (code === 14) return refused(options.generation === "fresh" ? "StoreExists" : "StoreMissing", messageOf(cause));
+        if (Predicate.hasProperty(cause, "code") && cause.code === 26) return refused("KeyRejected", "the key does not open the store");
+        if (Predicate.hasProperty(cause, "operation") && cause.operation === "exists") return refused("StoreExists", messageOf(cause));
+        if (Predicate.hasProperty(cause, "code") && cause.code === 14 && options.generation === "retained" && !existsSync(options.path)) return refused("StoreMissing", "the store file is missing");
         return sqlError("open")(cause);
       },
     }),

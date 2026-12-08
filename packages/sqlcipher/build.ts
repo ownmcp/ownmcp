@@ -8,7 +8,7 @@ export type Manifest = typeof manifestShape;
 
 export interface Mismatch {
   readonly file: string;
-  readonly reason: "missing" | "unlisted" | "digest";
+  readonly reason: "missing" | "unlisted" | "digest" | "irregular";
 }
 
 export interface BuildRecord {
@@ -35,39 +35,41 @@ const digestFile = async (file: string) => sha256(await readFile(file));
 export const readManifest = async (root = packageRoot): Promise<Manifest> => JSON.parse(await readFile(manifestFile(root), "utf8"));
 export const manifestDigest = (root = packageRoot) => digestFile(manifestFile(root));
 
-const listSources = async (root: string) =>
-  (
-    await Promise.all(
-      sourceDirectories.map(async (directory) =>
-        (await readdir(path.join(root, directory), { recursive: true, withFileTypes: true }))
-          .filter((entry) => entry.isFile())
-          .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/")),
-      ),
-    )
+const listSources = async (root: string) => {
+  const entries = (
+    await Promise.all(sourceDirectories.map(async (directory) => readdir(path.join(root, directory), { recursive: true, withFileTypes: true })))
   )
     .flat()
-    .toSorted();
+    .map((entry) => ({ file: path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join("/"), regular: entry.isFile(), directory: entry.isDirectory() }));
+  return {
+    present: entries.flatMap(({ file, regular }) => (regular ? [file] : [])).toSorted(),
+    irregular: entries.flatMap(({ file, regular, directory }) => (regular || directory ? [] : [file])).toSorted(),
+  };
+};
 
 export const verify = async (root = packageRoot): Promise<ReadonlyArray<Mismatch>> => {
   const { files } = await readManifest(root);
   const listed: Readonly<Record<string, string>> = files;
-  const present = await listSources(root);
+  const { present, irregular } = await listSources(root);
   const digests = await Promise.all(present.filter((file) => Object.hasOwn(listed, file)).map(async (file) => ({ file, digest: await digestFile(path.join(root, file)) })));
   return [
     ...Object.keys(listed)
       .filter((file) => !present.includes(file))
       .map((file): Mismatch => ({ file, reason: "missing" })),
     ...present.filter((file) => !Object.hasOwn(listed, file)).map((file): Mismatch => ({ file, reason: "unlisted" })),
+    ...irregular.map((file): Mismatch => ({ file, reason: "irregular" })),
     ...digests.filter(({ file, digest }) => listed[file] !== digest).map(({ file }): Mismatch => ({ file, reason: "digest" })),
   ];
 };
 
-const run = async (command: ReadonlyArray<string>, cwd: string) => {
+const spawned = async (command: ReadonlyArray<string>, cwd: string) => {
   const child = Bun.spawn([...command], { cwd, stdout: "pipe", stderr: "pipe" });
   const [stdout, stderr, code] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
   if (code !== 0) throw new Error(`${command.join(" ")} exited with ${code}: ${stderr.trim()}`);
-  return stdout;
+  return { stdout, stderr };
 };
+
+const run = async (command: ReadonlyArray<string>, cwd: string) => (await spawned(command, cwd)).stdout;
 
 const limited = async <A>(tasks: ReadonlyArray<() => Promise<A>>, width: number) => {
   const results: A[] = [];
@@ -122,11 +124,25 @@ export const inspect = async (file: string, cwd = path.dirname(file)): Promise<P
   }
 };
 
-const compilerOf = () => process.env["CC"] ?? (process.platform === "win32" ? "clang" : "cc");
+export const compilerOf = () => process.env["CC"] ?? (process.platform === "win32" ? "clang" : "cc");
 const compilerVersion = async (compiler: string, cwd: string) => lines(await run([compiler, "--version"], cwd))[0] ?? "";
 
+const toolchainCommands = (): ReadonlyArray<ReadonlyArray<string>> => [
+  [compilerOf(), "--version"],
+  ...(process.platform === "win32" ? [["llvm-dlltool", "--version"]] : []),
+  ...(process.platform === "darwin" ? [["xcrun", "--show-sdk-version"], ["ld", "-v"]] : []),
+];
+
+export const toolchainOf = async (root = packageRoot) => {
+  const outputs = await Promise.all(toolchainCommands().map(async (command) => {
+    const { stdout, stderr } = await spawned(command, root);
+    return `${command.join(" ")}\n${stdout.trim()}\n${stderr.trim()}`;
+  }));
+  return [...outputs, `ImageOS=${process.env["ImageOS"] ?? ""}`, `ImageVersion=${process.env["ImageVersion"] ?? ""}`].join("\n");
+};
+
 export const cacheKey = async (root = packageRoot) => {
-  const inputs = [await manifestDigest(root), await digestFile(path.join(root, "build.ts")), await compilerVersion(compilerOf(), root)];
+  const inputs = [await manifestDigest(root), await digestFile(path.join(root, "build.ts")), await toolchainOf(root)];
   return `${target}-${sha256(new TextEncoder().encode(inputs.join("\n")))}`;
 };
 
@@ -176,22 +192,24 @@ export const verifyBuilt = async (root = packageRoot) => {
 
 export const writeManifest = async (root = packageRoot) => {
   const manifest = await readManifest(root);
-  const present = await listSources(root);
+  const { present } = await listSources(root);
   const files = Object.fromEntries(await Promise.all(present.map(async (file) => [file, await digestFile(path.join(root, file))] as const)));
   await writeFile(manifestFile(root), `${JSON.stringify({ ...manifest, files }, null, 2)}\n`);
 };
 
-const repeat = async (root: string) => {
-  const directories = await Promise.all([0, 1].map(() => mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-repeat-"))));
+export const repeat = async (root = packageRoot, output = outputDirectory(root), buildInto: (root: string, output: string) => Promise<BuildRecord> = build) => {
+  const left = await mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-repeat-"));
+  const right = await mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-repeat-"));
   try {
-    const records = [];
-    for (const directory of directories) records.push(await build(root, directory));
-    const [first, second] = records;
-    if (first === undefined || second === undefined || first.sha256 !== second.sha256) throw new Error(`two builds differ: ${records.map(({ sha256 }) => sha256).join(" ")}`);
+    const first = await buildInto(root, left);
+    const second = await buildInto(root, right);
+    if (first.sha256 !== second.sha256) throw new Error(`two builds differ: ${first.sha256} ${second.sha256}`);
+    await mkdir(output, { recursive: true });
+    await Promise.all(["sqlcipher.node", "build-record.json"].map((name) => copyFile(path.join(left, name), path.join(output, name))));
     console.log(`${target} repeat build ${first.sha256}`);
-    return build(root);
+    return first;
   } finally {
-    await Promise.all(directories.map((directory) => rm(directory, { recursive: true, force: true })));
+    await Promise.all([left, right].map((directory) => rm(directory, { recursive: true, force: true })));
   }
 };
 
@@ -209,7 +227,7 @@ if (import.meta.main) {
   } else if (command === "key") {
     console.log(await cacheKey());
   } else if (command === "build") {
-    const record = flags.includes("--repeat") ? await repeat(packageRoot) : await build();
+    const record = flags.includes("--repeat") ? await repeat() : await build();
     console.log(JSON.stringify(record));
   } else {
     console.error("usage: bun packages/sqlcipher/build.ts [build [--repeat] | verify | key | manifest]");

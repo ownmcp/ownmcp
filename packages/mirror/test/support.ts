@@ -13,7 +13,7 @@ export const migrations: Migrations = {
   "1_messages": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE messages (id INTEGER PRIMARY KEY, body TEXT NOT NULL)`;
-    yield* sql`CREATE VIRTUAL TABLE search USING fts5(body)`;
+    yield* sql`CREATE VIRTUAL TABLE search USING fts5(body, tokenize='trigram')`;
   }),
 };
 

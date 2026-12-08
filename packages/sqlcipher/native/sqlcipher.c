@@ -58,6 +58,7 @@ static void throw_coded(napi_env env, const char *message, int code, int extende
   napi_create_string_utf8(env, operation, NAPI_AUTO_LENGTH, &place);
   napi_set_named_property(env, error, "code", primary);
   napi_set_named_property(env, error, "extendedCode", full);
+  napi_set_named_property(env, error, "errno", full);
   napi_set_named_property(env, error, "osErrno", system);
   napi_set_named_property(env, error, "operation", place);
   napi_throw(env, error);
@@ -171,7 +172,7 @@ static napi_value open_keyed(napi_env env, napi_callback_info info, int flags, c
     sqlite3_finalize(count);
     if (pages != 0) {
       if (pages < 0) throw_sqlite(env, db, rc == SQLITE_OK ? SQLITE_ERROR : rc, operation);
-      else throw_coded(env, "the file already holds a database", SQLITE_CANTOPEN, SQLITE_CANTOPEN, 0, operation);
+      else throw_coded(env, "the file already holds a database", SQLITE_CANTOPEN, SQLITE_CANTOPEN, 0, "exists");
       sqlite3_close(db);
       return NULL;
     }
@@ -364,7 +365,13 @@ static int bind_all(napi_env env, sqlite3_stmt *stmt, napi_value params) {
   if ((int64_t)count != sqlite3_bind_parameter_count(stmt)) return reject(env, stmt, SQLITE_RANGE, "the number of parameters differs from the statement");
   for (uint32_t index = 0; index < count; index++) {
     napi_value item;
-    napi_get_element(env, params, index, &item);
+    if (napi_get_element(env, params, index, &item) != napi_ok) {
+      sqlite3_clear_bindings(stmt);
+      bool pending = false;
+      napi_is_exception_pending(env, &pending);
+      if (!pending) throw_coded(env, "a parameter could not be read", SQLITE_MISUSE, SQLITE_MISUSE, 0, "bind");
+      return 0;
+    }
     if (!bind_one(env, stmt, (int)index + 1, item)) return 0;
   }
   return 1;

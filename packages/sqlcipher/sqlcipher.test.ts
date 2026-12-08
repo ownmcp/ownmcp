@@ -1,16 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { appendFile, copyFile, cp, mkdtemp, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { appendFile, copyFile, cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { addonFile, inspect, manifestDigest, packageRoot, readManifest, readRecord, verify } from "./build.ts";
+import { addonFile, build, type BuildRecord, cacheKey, compilerOf, inspect, manifestDigest, packageRoot, readManifest, readRecord, repeat, target, toolchainOf, verify } from "./build.ts";
 import { carrier, type Connection, type Value } from "./index.ts";
 
 const keyOf = (seed: number) => new Uint8Array(32).map((_, index) => (seed * 31 + index * 7) & 0xff);
 const digestOf = async (file: string) => createHash("sha256").update(await readFile(file)).digest("hex");
 const fixtures = path.join(packageRoot, "test", "fixtures");
+
+const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 const scratch = async <A>(use: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-sqlcipher-test-"));
@@ -53,11 +55,27 @@ const linkedLibraries: Readonly<Record<string, RegExp>> = {
   win32: /^(api-ms-win-crt-[a-z-]+-l1-1-0|kernel32|bcrypt|vcruntime140|node)\.(dll|exe)$/iu,
 };
 
+const copySources = async (root: string) => {
+  await Promise.all(["vendor", "native"].map((directory) => cp(path.join(packageRoot, directory), path.join(root, directory), { recursive: true })));
+  await copyFile(path.join(packageRoot, "source-manifest.json"), path.join(root, "source-manifest.json"));
+};
+
+const fakeBuild = (contentOf: (call: number) => string) => {
+  let calls = 0;
+  return async (_root: string, output: string): Promise<BuildRecord> => {
+    const content = contentOf(calls++);
+    const record: BuildRecord = { target, sha256: sha256(content), manifest: "", compiler: "", exports: [], libraries: [] };
+    await mkdir(output, { recursive: true });
+    await writeFile(path.join(output, "sqlcipher.node"), content);
+    await writeFile(path.join(output, "build-record.json"), JSON.stringify(record));
+    return record;
+  };
+};
+
 describe("source manifest", () => {
   test("verifies the vendored and native sources and names a tampered, an unlisted and a missing file", async () => {
     await scratch(async (root) => {
-      await Promise.all(["vendor", "native"].map((directory) => cp(path.join(packageRoot, directory), path.join(root, directory), { recursive: true })));
-      await copyFile(path.join(packageRoot, "source-manifest.json"), path.join(root, "source-manifest.json"));
+      await copySources(root);
       expect(await verify(root)).toEqual([]);
       await appendFile(path.join(root, "native", "entropy.c"), " ");
       await writeFile(path.join(root, "vendor", "sqlcipher", "extra.c"), "int extra;\n");
@@ -67,6 +85,43 @@ describe("source manifest", () => {
         { file: "vendor/sqlcipher/extra.c", reason: "unlisted" },
         { file: "native/entropy.c", reason: "digest" },
       ]);
+    });
+  });
+
+  test("refuses an unlisted header link in a covered directory before any compile", async () => {
+    await scratch(async (root) => {
+      await copySources(root);
+      await symlink(path.join(root, "native", "entropy.c"), path.join(root, "vendor", "sqlcipher", "math.h"), "file");
+      expect(await verify(root)).toEqual([{ file: "vendor/sqlcipher/math.h", reason: "irregular" }]);
+      await expect(build(root, path.join(root, "out"))).rejects.toThrow("vendor/sqlcipher/math.h (irregular)");
+    });
+  });
+});
+
+describe("reproducible build", () => {
+  test("the cache key covers the whole toolchain output and the runner image", async () => {
+    const version = Bun.spawnSync([compilerOf(), "--version"]).stdout.toString().trim();
+    expect(await toolchainOf()).toContain(version);
+    const image = process.env["ImageVersion"];
+    try {
+      process.env["ImageVersion"] = "20261201.1";
+      const before = await cacheKey();
+      process.env["ImageVersion"] = "20261208.1";
+      expect(await cacheKey()).not.toBe(before);
+    } finally {
+      if (image === undefined) delete process.env["ImageVersion"];
+      else process.env["ImageVersion"] = image;
+    }
+  });
+
+  test("a repeat build publishes one of its two measured outputs and refuses two different digests", async () => {
+    await scratch(async (directory) => {
+      const output = path.join(directory, "out");
+      const record = await repeat(packageRoot, output, fakeBuild((call) => (call < 2 ? "measured" : "unmeasured")));
+      expect(record.sha256).toBe(sha256("measured"));
+      expect(await readFile(path.join(output, "sqlcipher.node"), "utf8")).toBe("measured");
+      await expect(repeat(packageRoot, path.join(directory, "differing"), fakeBuild((call) => `build ${call}`))).rejects.toThrow("two builds differ");
+      expect(existsSync(path.join(directory, "differing"))).toBe(false);
     });
   });
 });

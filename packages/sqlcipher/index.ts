@@ -53,9 +53,10 @@ export class BindRefused extends Error {
   readonly operation = "bind";
 }
 
-const wellFormed = (params: ReadonlyArray<unknown> | undefined) => {
-  if (params?.some((value) => typeof value === "string" && !value.isWellFormed())) throw new BindRefused("a text parameter holds a lone surrogate");
-  return params;
+const wellFormed = (params: ReadonlyArray<unknown> = []) => {
+  const snapshot = Array.from(params);
+  if (snapshot.some((value) => typeof value === "string" && !value.isWellFormed())) throw new BindRefused("a text parameter holds a lone surrogate");
+  return snapshot;
 };
 
 export const loadCarrier = (file = addonFile()): Carrier => {
