@@ -24,6 +24,7 @@ jobs:
           function Tree { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference; "exit $LASTEXITCODE" }
           function Press($name) { powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $script -Process $form.Id -Title ownmcp-reference -Invoke $name; "exit $LASTEXITCODE"; Start-Sleep -Seconds 2 }
           powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PWD\apps\desktop\src-tauri\tests\uia-diag.ps1" -Process $form.Id
+          powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PWD\apps\desktop\src-tauri\tests\msaa-diag.ps1" -Process $form.Id
           "== tree"; Tree
           "== maximize"; Press Maximize; Tree
           "== restore"; Press Restore; Tree
