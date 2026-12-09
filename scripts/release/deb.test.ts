@@ -43,6 +43,10 @@ describe("the DEB inventory", () => {
     ]);
   });
 
+  test("names a desktop entry that starts the command line instead of the desktop app", () => {
+    expect(inventoryProblems({ ...sound, desktopEntry: "[Desktop Entry]\nExec=ownmcp %U\nMimeType=x-scheme-handler/ownmcp\n" })).toEqual(["the desktop entry starts no ownmcp-desktop with %U"]);
+  });
+
   test("names a package that leaves out the tray library", () => {
     expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Depends", "libwebkit2gtk-4.1-0, libgtk-3-0"]]) })).toEqual([
       `Depends lists ["libwebkit2gtk-4.1-0","libgtk-3-0"], expected ${JSON.stringify(expectedDepends)}`,

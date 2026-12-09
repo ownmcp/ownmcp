@@ -1,10 +1,9 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { build, buildLaunchers, executable } from "../build.ts";
-import { desktopApp } from "../src/launch.ts";
+import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts";
 import { version } from "../src/version.ts";
-import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, stopPid, tracked, until, verdict } from "./harness.ts";
+import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
 import { long, type Target, targets } from "./installed-targets.ts";
 
 type Layout = {
@@ -62,20 +61,24 @@ const unrelated = (label: string) => {
 
 const reportedBy = (layout: Layout) => JSON.stringify({ version, command: fs.realpathSync.native(layout.command) });
 
-const relocatedFixture = async (): Promise<Layout> => {
+type Fixture = Layout & { readonly development: string };
+
+const relocatedFixture = async (): Promise<Fixture> => {
   const root = path.join(scratch("installed-command"), "Own MCP relocated");
   const bundle = process.platform === "darwin" ? path.join(root, "OwnMCP.app", "Contents", "MacOS") : root;
   fs.mkdirSync(bundle, { recursive: true });
   const engine = await buildEngine(bundle);
   const [command = "", stdio = ""] = await buildLaunchers(bundle);
-  const shell = desktopApp(engine);
+  const shell = path.join(bundle, executable("ownmcp-desktop"));
   await build(path.join(import.meta.dir, "stand-in-shell.ts"), shell);
+  const development = await buildDevelopment(path.join(bundle, executable("ownmcp-engine-development")));
   const records = (kind: string) => {
     const directory = path.join(bundle, kind);
     return fs.existsSync(directory) ? fs.readdirSync(directory).map((record) => path.join(directory, record)) : [];
   };
   return {
     label: "the relocated fixture",
+    development,
     command,
     stdio,
     engine,
@@ -151,10 +154,22 @@ const commandRows = async (layout: Layout, env: Environment) => {
     });
   }
 
-  await row(name("an unknown noun exits with the engine's usage status and an empty stdout"), async () => {
-    const ran = await run([layout.command, "no-such-noun"], { env, timeoutMs: 30_000 });
-    const direct = await run([layout.engine, "cli", "no-such-noun"], { env, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 2 && direct.exitCode === 2 && ran.stdout === "" && ran.stderr === direct.stderr, `command ${shown(ran)}, engine ${shown(direct)}`);
+  await row(name("help, version and an unknown noun name the public ownmcp command and keep their streams and exit status"), async () => {
+    const help = await run([layout.command, "--help"], { env, timeoutMs: 30_000 });
+    const shownVersion = await run([layout.command, "--version"], { env, timeoutMs: 30_000 });
+    const unknown = await run([layout.command, "no-such-noun"], { env, timeoutMs: 30_000 });
+    const outputs = [help.stdout, help.stderr, shownVersion.stdout, shownVersion.stderr, unknown.stdout, unknown.stderr].join("\n");
+    return verdict(
+      help.exitCode === 0 &&
+        help.stdout.includes("USAGE\n  ownmcp <subcommand>") &&
+        shownVersion.exitCode === 0 &&
+        shownVersion.stdout.trim() === `ownmcp v${version}` &&
+        unknown.exitCode === 2 &&
+        unknown.stdout === "" &&
+        unknown.stderr.includes('Unknown subcommand "no-such-noun" for "ownmcp"') &&
+        !outputs.includes("ownmcp-engine"),
+      `help ${shown(help)}, version ${shown(shownVersion)}, unknown ${shown(unknown)}`,
+    );
   });
 
   await row(name("the stdio entry answers ownmcp_status_show with the version and the command's resolved path"), async () => {
@@ -168,25 +183,50 @@ const environmentRows = async (layout: Layout, env: Environment) => {
   const name = (text: string) => `${layout.label}: ${text}`;
   const work = unrelated("preload");
   const marker = path.join(work, "preloaded");
-  const preload = path.join(work, "pre.ts");
+  const preload = path.join(work, "preload.ts");
   fs.writeFileSync(preload, `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "ran");\n`);
-  const planted = { ...env, BUN_BE_BUN: "1", BUN_OPTIONS: `--preload ${JSON.stringify(preload)}` };
-
-  await row(name("the command removes BUN_BE_BUN and BUN_OPTIONS before the engine starts"), async () => {
+  const bunBeBun = { ...env, BUN_BE_BUN: "1" };
+  const bunOptions = { ...env, BUN_OPTIONS: "--preload ./preload.ts" };
+  const preloaded = () => {
+    const ran = fs.existsSync(marker);
     fs.rmSync(marker, { force: true });
-    const ran = await run([layout.command, "--version"], { env: planted, cwd: work, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 0 && ran.stdout.includes(version) && !fs.existsSync(marker), `${shown(ran)}, preload ran ${fs.existsSync(marker)}`);
-  });
+    return ran;
+  };
 
-  await row(name("the stdio entry removes BUN_BE_BUN and BUN_OPTIONS before the engine starts"), async () => {
-    fs.rmSync(marker, { force: true });
-    const ran = await run([layout.stdio], { env: planted, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
-    return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && !fs.existsSync(marker), `${shown(ran)}, preload ran ${fs.existsSync(marker)}`);
+  await row(name("the engine run directly with BUN_OPTIONS runs a preload planted in an unrelated directory with spaces"), async () => {
+    preloaded();
+    const ran = await run([layout.engine, "--version"], { env: bunOptions, cwd: work, timeoutMs: 30_000 });
+    const ranPreload = preloaded();
+    return verdict(ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
   });
 
   await row(name("the engine run directly with BUN_BE_BUN=1 acts as the Bun command line, as SECURITY.md discloses"), async () => {
-    const ran = await run([layout.engine, "--version"], { env: planted, cwd: work, timeoutMs: 30_000 });
+    const ran = await run([layout.engine, "--version"], { env: bunBeBun, cwd: work, timeoutMs: 30_000 });
     return verdict(ran.stdout.trim() === Bun.version, `${shown(ran)}, Bun ${Bun.version}`);
+  });
+
+  await row(name("the command removes BUN_BE_BUN before the engine starts"), async () => {
+    const ran = await run([layout.command, "--version"], { env: bunBeBun, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && ran.stdout.trim() === `ownmcp v${version}`, shown(ran));
+  });
+
+  await row(name("the command removes BUN_OPTIONS before the engine starts"), async () => {
+    preloaded();
+    const ran = await run([layout.command, "--version"], { env: bunOptions, cwd: work, timeoutMs: 30_000 });
+    const ranPreload = preloaded();
+    return verdict(ran.exitCode === 0 && ran.stdout.trim() === `ownmcp v${version}` && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
+  });
+
+  await row(name("the stdio entry removes BUN_BE_BUN before the engine starts"), async () => {
+    const ran = await run([layout.stdio], { env: bunBeBun, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined, shown(ran));
+  });
+
+  await row(name("the stdio entry removes BUN_OPTIONS before the engine starts"), async () => {
+    preloaded();
+    const ran = await run([layout.stdio], { env: bunOptions, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
+    const ranPreload = preloaded();
+    return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
   });
 
   if (process.platform === "win32") return;
@@ -275,12 +315,29 @@ const relocated = async (target: Target): Promise<Layout | string> => {
   return "dpkg installs the package at its fixed paths under /usr";
 };
 
+const developmentRow = (fixture: Fixture) =>
+  row(`${fixture.label}: a compiled development engine beside the launchers reports its version and no command`, async () => {
+    const env = withoutRuntimes(isolatedEnvironment());
+    const daemon = await startDaemon(fixture.development, env);
+    try {
+      const status = await run([fixture.development, "cli", "status", "show", "--json"], { env, timeoutMs: 30_000 });
+      const stdio = await run([fixture.development, "stdio"], { env, stdin: statusCall, timeoutMs: 30_000 });
+      const answer = JSON.stringify(answerTo(stdio.stdout, 2));
+      const expected = JSON.stringify({ version });
+      return verdict(status.exitCode === 0 && status.stdout.trim() === expected && answer.includes(`"structuredContent":${expected}`), `cli ${shown(status)}, stdio answer ${answer}`);
+    } finally {
+      await daemon.stop();
+    }
+  });
+
 await script(async () => {
   const source = process.argv[2] ?? "fixture";
   if (source === "fixture") {
     const env = withoutRuntimes(isolatedEnvironment());
     await runtimeRow(env);
-    return allRows(await relocatedFixture(), env, false);
+    const fixture = await relocatedFixture();
+    await allRows(fixture, env, false);
+    return developmentRow(fixture);
   }
   if (process.env.CI !== "true") throw new Error("The package source installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
   const factory = targets[process.platform];
