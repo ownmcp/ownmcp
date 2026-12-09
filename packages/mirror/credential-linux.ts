@@ -71,10 +71,9 @@ const indeterminate = unavailable("Indeterminate");
 
 const pausesOf = (pause: LinuxOptions["pause"]) => (["afterSearch", "beforeCreate"] as const).filter((name) => pause?.[name] !== undefined);
 
-const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint, request: Omit<Request, "cancellable" | "gate">, options: LinuxOptions) => {
+const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint, worker: Worker, request: Omit<Request, "cancellable" | "gate">, options: LinuxOptions) => {
   const gate = new SharedArrayBuffer(4);
   const turn = new Int32Array(gate);
-  const worker = new Worker(workerUrl);
   let cancelledAt: number | undefined;
   const finish = (lookup: Lookup) => {
     worker.terminate();
@@ -108,23 +107,29 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
 };
 
 const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined, options: LinuxOptions) =>
-  Effect.suspend(() => {
-    const api = gio();
+  Effect.gen(function* () {
+    const api = yield* Effect.try({ try: gio, catch: () => indeterminate });
     const cancellable = api.g_cancellable_new();
-    if (cancellable === null) return Effect.succeed(indeterminate);
-    const request = {
-      op,
-      attributes: credentialAttributes(ref),
-      key,
-      lockFile: lockFileOf(),
-      pauses: pausesOf(options.pause),
-      dropCreateReply: options.dropCreateReply ?? false,
-    };
-    return inWorker(api, cancellable, request, options).pipe(
+    if (cancellable === null) return indeterminate;
+    const started = yield* Effect.try({
+      try: () => ({
+        request: {
+          op,
+          attributes: credentialAttributes(ref),
+          key,
+          lockFile: op === "create" ? lockFileOf() : undefined,
+          pauses: pausesOf(options.pause),
+          dropCreateReply: options.dropCreateReply ?? false,
+        },
+        worker: new Worker(workerUrl),
+      }),
+      catch: () => indeterminate,
+    }).pipe(Effect.tapError(() => Effect.sync(() => api.g_object_unref(cancellable))));
+    return yield* inWorker(api, cancellable, started.worker, started.request, options).pipe(
       Effect.timeoutOption(options.bound ?? "5 seconds"),
       Effect.map(Option.getOrElse(() => indeterminate)),
     );
-  });
+  }).pipe(Effect.orElseSucceed(() => indeterminate));
 
 export const layerLinux = (options: LinuxOptions = {}) =>
   Layer.succeed(Credentials)({

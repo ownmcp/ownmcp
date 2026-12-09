@@ -1,4 +1,5 @@
 import { dlopen, FFIType, ptr, read, toArrayBuffer } from "bun:ffi";
+import { createHash } from "node:crypto";
 import { Duration, Effect, Layer } from "effect";
 import { type CredentialRef, credentialId, Credentials, found, type Lookup, missing, unavailable } from "./credential.ts";
 
@@ -89,7 +90,7 @@ export const removed = (api: Win32, target: string) => api.CredDeleteW(wide(targ
 const mutex = (api: Win32, target: string, bound: Duration.Input) =>
   Effect.acquireRelease(
     Effect.gen(function* () {
-      const handle = api.CreateMutexW(null, 0, wide(`Local\\ownmcp-credential-${target.replaceAll("/", "-")}`));
+      const handle = api.CreateMutexW(null, 0, wide(`Local\\ownmcp-credential-${createHash("sha256").update(target).digest("hex")}`));
       if (handle === 0n) return undefined;
       const deadline = Date.now() + Duration.toMillis(Duration.fromInputUnsafe(bound));
       while (Date.now() < deadline) {
