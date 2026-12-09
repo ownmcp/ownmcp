@@ -245,7 +245,7 @@ describe("the classes of stage 2", () => {
       shown: [
         `Engine diagnostic: "The volume that holds ${store} has no free space. Free space on that volume; storage show lists the bytes of each store."`,
         `Engine diagnostic: "The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store."`,
-        `Engine diagnostic: "${store} reached its page ceiling, and its volume may still have space. storage reclaim releases its reusable pages; storage show lists them."`,
+        `Engine diagnostic: "${store} reached its configured page ceiling, and its volume may still have space. The store cannot grow past that ceiling; storage show lists its reusable bytes."`,
         `Engine diagnostic: "${store} could not grow. Free space at its destination; storage show lists the space of each destination."`,
       ],
       distinct: 4,
