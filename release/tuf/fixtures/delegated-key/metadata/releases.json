@@ -1,0 +1,67 @@
+{
+  "signed": {
+    "_type": "targets",
+    "spec_version": "1.0.0",
+    "version": 1,
+    "expires": "2100-01-01T00:00:00Z",
+    "targets": {
+      "releases/stable/linux/x86_64/deb/0.2.0/OwnMCP_0.2.0_amd64.deb": {
+        "length": 37,
+        "hashes": {
+          "sha256": "985a0855910757bca8241d2e5f5e0f321130a5c4001c5457645e527115688d28"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "x86_64",
+          "kind": "deb",
+          "version": "0.2.0",
+          "keyId": "0807060504030201"
+        }
+      },
+      "releases/stable/linux/x86_64/deb/0.3.0/OwnMCP_0.3.0_amd64.deb": {
+        "length": 37,
+        "hashes": {
+          "sha256": "da5e1e712f732138ba0ee21680e5ec6c966f2059b0c285ae9f824705c1dc6f81"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "aarch64",
+          "kind": "deb",
+          "version": "0.3.0",
+          "keyId": "0807060504030201"
+        }
+      },
+      "releases/stable/linux/x86_64/deb/0.4.0/OwnMCP_0.4.0_amd64.deb": {
+        "length": 37,
+        "hashes": {
+          "sha256": "0c5661127d91c1a823a1864c11a6d707acb564601101dfaebab311ca6a200f4e"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "x86_64",
+          "kind": "deb",
+          "version": "0.4.0",
+          "keyId": "1817161514131211"
+        }
+      },
+      "updater/minisign.pub": {
+        "length": 114,
+        "hashes": {
+          "sha256": "a8e040450dbb676673008c677a395d0ee9ef3d3417bd4ca701ef47ef42afa9ac"
+        },
+        "custom": {
+          "keyId": "0807060504030201"
+        }
+      }
+    }
+  },
+  "signatures": [
+    {
+      "keyid": "d81616ab79fc1f77aaaa39ed74e225c9727fe052014c1123e3dea4bab76dbb37",
+      "sig": "6d202de0c3603ad604244fa1a51526fb77442d21444b491a3ca6fab07aaa62c9692937aec7e3a7a421a4acbd9447e6b72cc9ec67fe4aa93b81c0a6b3a020c807"
+    }
+  ]
+}

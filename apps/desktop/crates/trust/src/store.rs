@@ -1,0 +1,153 @@
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use crate::Error;
+
+const STATE: &str = "trust.json";
+const DATASTORE_FILES: [(&str, Field); 3] = [
+    ("timestamp.json", Field::Timestamp),
+    ("snapshot.json", Field::Snapshot),
+    ("latest_known_time.json", Field::Time),
+];
+
+#[derive(Clone, Copy)]
+enum Field {
+    Timestamp,
+    Snapshot,
+    Time,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub(crate) struct State {
+    pub(crate) root: Value,
+    timestamp: Option<Value>,
+    snapshot: Option<Value>,
+    time: Option<Value>,
+}
+
+impl State {
+    fn field(&mut self, field: Field) -> &mut Option<Value> {
+        match field {
+            Field::Timestamp => &mut self.timestamp,
+            Field::Snapshot => &mut self.snapshot,
+            Field::Time => &mut self.time,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Store {
+    directory: PathBuf,
+}
+
+#[derive(Debug)]
+pub struct Lock {
+    _file: File,
+}
+
+impl Store {
+    pub fn new(directory: impl Into<PathBuf>) -> Self {
+        Self { directory: directory.into() }
+    }
+
+    pub fn lock(&self) -> Result<Lock, Error> {
+        fs::create_dir_all(&self.directory).map_err(Error::Store)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.directory.join("lock"))
+            .map_err(Error::Store)?;
+        match file.try_lock() {
+            Ok(()) => Ok(Lock { _file: file }),
+            Err(TryLockError::WouldBlock) => Err(Error::Busy),
+            Err(TryLockError::Error(error)) => Err(Error::Store(error)),
+        }
+    }
+
+    pub fn root_version(&self) -> Result<Option<u64>, Error> {
+        Ok(self
+            .committed()?
+            .and_then(|state| state.root.pointer("/signed/version").and_then(Value::as_u64)))
+    }
+
+    pub(crate) fn committed(&self) -> Result<Option<State>, Error> {
+        match fs::read(self.directory.join(STATE)) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(Error::Corrupt),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(Error::Store(error)),
+        }
+    }
+
+    pub(crate) fn scratch(&self, committed: Option<&State>) -> Result<PathBuf, Error> {
+        let scratch = self.directory.join("scratch");
+        if scratch.exists() {
+            fs::remove_dir_all(&scratch).map_err(Error::Store)?;
+        }
+        fs::create_dir_all(&scratch).map_err(Error::Store)?;
+        if let Some(state) = committed {
+            for (file, field) in DATASTORE_FILES {
+                let value = match field {
+                    Field::Timestamp => &state.timestamp,
+                    Field::Snapshot => &state.snapshot,
+                    Field::Time => &state.time,
+                };
+                if let Some(value) = value {
+                    fs::write(scratch.join(file), serde_json::to_vec(value).map_err(Error::Corrupt)?).map_err(Error::Store)?;
+                }
+            }
+        }
+        Ok(scratch)
+    }
+
+    pub(crate) fn commit(&self, root: Value, scratch: &Path) -> Result<(), Error> {
+        let mut state = State {
+            root,
+            timestamp: None,
+            snapshot: None,
+            time: None,
+        };
+        for (file, field) in DATASTORE_FILES {
+            *state.field(field) = match fs::read(scratch.join(file)) {
+                Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(Error::Corrupt)?),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+                Err(error) => return Err(Error::Store(error)),
+            };
+        }
+        write_atomic(&self.directory.join(STATE), &serde_json::to_vec(&state).map_err(Error::Corrupt)?).map_err(Error::Store)
+    }
+
+    pub(crate) fn staging(&self) -> Result<PathBuf, Error> {
+        let staging = self.directory.join("staged");
+        fs::create_dir_all(&staging).map_err(Error::Store)?;
+        Ok(staging)
+    }
+}
+
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let directory = path
+        .parent()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "the path has no parent directory"))?;
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".tmp");
+    let temporary = directory.join(name);
+    let mut file = File::create(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    fs::rename(&temporary, path)?;
+    sync_directory(directory)
+}
+
+#[cfg(unix)]
+fn sync_directory(directory: &Path) -> io::Result<()> {
+    File::open(directory)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_directory(_directory: &Path) -> io::Result<()> {
+    Ok(())
+}
