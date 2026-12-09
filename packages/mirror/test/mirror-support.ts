@@ -4,17 +4,17 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "../carrier.ts";
-import { makeMirror, type Mirror, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
+import { makeMirror, type Mirror, type MirrorOptions, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
 import { type Migrations, open } from "../store.ts";
 import { Unicode, unicodeAt } from "../unicode.ts";
 import { carrier, keyOf } from "./support.ts";
 
 export const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
 
-export const mirrorAt = (file: string, generation: "fresh" | "retained", migrations: Migrations = mirrorMigrations) =>
+export const mirrorAt = (file: string, generation: "fresh" | "retained", migrations: Migrations = mirrorMigrations, options: MirrorOptions = {}) =>
   Effect.gen(function* () {
     const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation, migrations });
-    const mirror = yield* makeMirror.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    const mirror = yield* makeMirror(options).pipe(Effect.provideService(SqlClient.SqlClient, sql));
     return { mirror, sql };
   });
 

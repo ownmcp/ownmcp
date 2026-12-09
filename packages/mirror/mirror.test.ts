@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { type Mirror, mirrorMigrations, versionsOf } from "./mirror.ts";
+import { versionsOf } from "./generation.ts";
+import { type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { cache, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
 import { scratch } from "./test/support.ts";
@@ -18,7 +19,7 @@ const holds = (sql: SqlClient.SqlClient, token: string) => Effect.map(blocks(sql
 const privateToken = "\u{F0001}\u{F0002}\u{F0003}";
 
 describe("the mirror store", () => {
-  test("a creation records one validated generation in slot a under the loaded versions, and another data version answers Rebuilding while reads go on", async () => {
+  test("a creation records one validated generation in slot a under the loaded versions, and another data version answers Rebuilding while reads go on until slot b is validated", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const outcome = await runMirror(
@@ -31,14 +32,17 @@ describe("the mirror store", () => {
               return yield* sql`SELECT slot, state, icu, unicode, data_sha256 AS dataSha256 FROM search_generation`;
             }),
           );
-          const { mirror } = yield* mirrorAt(file, "retained");
-          return { created, search: yield* Effect.flip(found(mirror, "kept")), read: (yield* mirror.get("message", "m1"))?.body };
+          const gate = yield* Deferred.make<void>();
+          const { mirror } = yield* mirrorAt(file, "retained", mirrorMigrations, { atCommitPoint: (point) => (point === "C0" ? Deferred.await(gate) : Effect.void) });
+          const during = { search: yield* Effect.flip(found(mirror, "kept")), read: (yield* mirror.get("message", "m1"))?.body };
+          yield* Deferred.succeed(gate, undefined);
+          return { created, during, settled: yield* mirror.settled, after: yield* found(mirror, "kept"), slot: (yield* mirror.active).slot };
         }),
       );
       const loaded = versionsOf(unicode);
       expect(outcome.created).toEqual([{ slot: "a", state: "validated", icu: loaded.icu, unicode: loaded.unicode, dataSha256: loaded.dataSha256 }]);
-      expect(outcome.search).toMatchObject({ _tag: "SearchUnavailable", reason: "Rebuilding" });
-      expect(outcome.read).toBe("kept copy");
+      expect(outcome.during).toMatchObject({ search: { _tag: "SearchUnavailable", reason: "Rebuilding" }, read: "kept copy" });
+      expect({ settled: outcome.settled, after: outcome.after, slot: outcome.slot }).toEqual({ settled: "rebuilt", after: ["m1"], slot: "b" });
     });
   });
 

@@ -243,6 +243,9 @@ jobs:
       - name: Run P2.4 on the installed ICU library and data
         timeout-minutes: 20
         run: bun apps/engine/test/installed-unicode.ts positive apps/desktop/target/release/bundle packages/icu/test packages/icu/build/*-*/build-record.json
+      - name: Run B4 stored search generations on the installed ICU library and data
+        timeout-minutes: 30
+        run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
       - name: Install, remove and reinstall the package in the stage 1 cases
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle

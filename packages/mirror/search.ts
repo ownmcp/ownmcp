@@ -3,7 +3,8 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Range } from "@ownmcp/icu";
 import { Clock, Effect, Schema } from "effect";
 import type { SqlError } from "effect/sql";
-import type { Attribution, Mirror, SearchUnavailable } from "./mirror.ts";
+import type { SearchUnavailable } from "./generation.ts";
+import type { Attribution, Mirror } from "./mirror.ts";
 import { Unicode, type UnicodeService } from "./unicode.ts";
 
 export const limits = {
