@@ -18,7 +18,7 @@ jobs:
     permissions:
       pull-requests: read
     steps:
-      - uses: stickerdaniel/pr-guardrails@7916455f2481288de5af859f11d5d24cc6c66b12 # v1.0.0
+      - uses: stickerdaniel/pr-guardrails@d8c30b6f093bdb71cccb7b9b5356c665f961f21d # v1.1.0
         with:
           check: metadata
           metadata-checks: title,english,regression
