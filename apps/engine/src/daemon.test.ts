@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { preface } from "@ownmcp/protocol/interface";
 import { Effect, Fiber, Layer, Option, Schema } from "effect";
+import { layerNoPlatform } from "../test/admission-seams.ts";
 import { layerActions } from "./actions.ts";
 import { daemon } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -69,7 +70,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async () => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions.pipe(Layer.provide(layerNoPlatform))))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -85,7 +86,7 @@ const supervised = async () => {
       yield* daemon(toolbox, target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
     }),
   );
-  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions))));
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions.pipe(Layer.provide(layerNoPlatform))))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise, endInput: () => stdin.writable.close() };
 };

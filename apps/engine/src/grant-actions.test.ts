@@ -9,7 +9,8 @@ import { Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActions } from "./actions.ts";
-import { Accounts, PlatformTools, WriteJournal } from "./admission.ts";
+import { layerNoPlatform } from "../test/admission-seams.ts";
+import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { layerProfiles, Principal, Profiles } from "./profiles.ts";
 
 const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
@@ -33,13 +34,13 @@ const connected = Effect.gen(function* () {
   return client;
 });
 
-const served = <A, E>(file: string, principal: Option.Option<string>, seams: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActions, seams, Layer.succeed(Principal)(principal), layerProfiles(file)))));
+const served = <A, E>(file: string, principal: Option.Option<string>, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), Layer.succeed(Principal)(principal), layerProfiles(file)))));
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
     const file = store();
-    const answers = await served(file, Option.none(), Layer.empty, (client) =>
+    const answers = await served(file, Option.none(), layerNoPlatform, (client) =>
       Effect.all({
         written: Effect.map(Effect.result(client["client grant"](grantOf("work", "readWrite"))), outcome),
         unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
