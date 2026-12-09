@@ -35,7 +35,7 @@ export interface UnicodeService {
   readonly info: UnicodeInfo;
   readonly nfc: (text: string) => Normalized;
   readonly graphemes: (text: string) => Int32Array;
-  readonly literalRanges: (body: string, query: string) => ReadonlyArray<Range>;
+  readonly literalRanges: (body: string, query: string, limit?: number) => ReadonlyArray<Range>;
   readonly originalRange: (map: Int32Array, range: Range) => Range;
 }
 
@@ -56,7 +56,7 @@ const serviceOf = (icu: Icu, info: UnicodeInfo): UnicodeService => ({
   info,
   nfc: icu.nfc,
   graphemes: icu.graphemes,
-  literalRanges: (body, query) => literalRanges(icu, body, query),
+  literalRanges: (body, query, limit) => literalRanges(icu, body, query, limit),
   originalRange,
 });
 

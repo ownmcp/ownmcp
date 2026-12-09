@@ -125,26 +125,36 @@ export interface Service {
 
 export type Range = readonly [start: number, end: number];
 
+const firstPair = (map: Int32Array, reaches: (normalized: number) => boolean) => {
+  let low = 0;
+  let high = map.length >> 1;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (reaches(map[middle * 2 + 1] ?? 0)) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+};
+
 const segmentStart = (map: Int32Array, normalized: number) => {
-  let original = 0;
-  for (let index = 0; index + 1 < map.length && (map[index + 1] ?? 0) <= normalized; index += 2) original = map[index] ?? 0;
-  return original;
+  const after = firstPair(map, (value) => value > normalized);
+  return after === 0 ? 0 : (map[(after - 1) * 2] ?? 0);
 };
 
 const segmentEnd = (map: Int32Array, normalized: number) => {
-  for (let index = 0; index + 1 < map.length; index += 2) if ((map[index + 1] ?? 0) >= normalized) return map[index] ?? 0;
-  return map.at(-2) ?? 0;
+  const at = firstPair(map, (value) => value >= normalized);
+  return at < map.length >> 1 ? (map[at * 2] ?? 0) : (map.at(-2) ?? 0);
 };
 
 export const originalRange = (map: Int32Array, [start, end]: Range): Range => [segmentStart(map, start), segmentEnd(map, end)];
 
-export const literalRanges = (service: Service, body: string, query: string): ReadonlyArray<Range> => {
+export const literalRanges = (service: Service, body: string, query: string, limit = Number.POSITIVE_INFINITY): ReadonlyArray<Range> => {
   const normalizedBody = service.nfc(body);
   const needle = service.nfc(query).text;
   if (needle === "") return [];
   const boundaries = new Set(service.graphemes(normalizedBody.text));
   const ranges: Range[] = [];
-  for (let at = normalizedBody.text.indexOf(needle); at !== -1; at = normalizedBody.text.indexOf(needle, at + 1)) {
+  for (let at = normalizedBody.text.indexOf(needle); at !== -1 && ranges.length < limit; at = normalizedBody.text.indexOf(needle, at + 1)) {
     if (boundaries.has(at) && boundaries.has(at + needle.length)) ranges.push(originalRange(normalizedBody.map, [at, at + needle.length]));
   }
   return ranges;
