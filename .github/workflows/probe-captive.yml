@@ -1,0 +1,51 @@
+name: probe-captive
+
+on:
+  push:
+    branches: ["probe/captive-*"]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  adapter:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Run the RFC 8908 adapter scenario
+        run: |
+          work="$RUNNER_TEMP/captive"
+          mkdir -p "$work"
+          scripts/probes/captive/certs.sh "$work" 127.0.0.1
+          scripts/probes/captive/scenario.sh "$work" 127.0.0.1 8443
+      - name: List public macOS captive interfaces
+        if: runner.os == 'macOS'
+        run: |
+          sw_vers
+          sdk=$(xcrun --show-sdk-path)
+          echo "$sdk"
+          for framework in Network SystemConfiguration NetworkExtension CoreWLAN; do
+            echo "== $framework"
+            grep -rn -i captive "$sdk/System/Library/Frameworks/$framework.framework/Headers" || echo "no match"
+          done
+          scutil --nwi
+      - name: Read NLM captive flags under NCSI probes
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP 'captive'
+          & "$env:GITHUB_WORKSPACE\scripts\probes\captive\ncsi-windows.ps1" -Work $work -Bun (Get-Command bun).Source
