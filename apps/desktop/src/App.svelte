@@ -91,7 +91,7 @@
     </Sidebar.Content>
   </Sidebar.Root>
   <Sidebar.Inset>
-    <header class={["flex h-12 shrink-0 items-center gap-2 pr-6", mac ? "pl-[17px]" : "pl-[18px]"]} data-tauri-drag-region={mac ? "" : undefined}>
+    <header class={["flex h-12 shrink-0 items-center gap-2 pr-6", mac ? "pl-[17px] max-[767px]:[@media(min-height:700px)]:pl-0" : "pl-[18px]"]} data-tauri-drag-region={mac ? "" : undefined}>
       {#if mac}
         <Sidebar.WindowControls />
       {/if}
