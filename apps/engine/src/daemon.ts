@@ -106,11 +106,14 @@ const started = (place: MirrorPlace) =>
     );
   });
 
+const described = (error: unknown) => {
+  if (!(error instanceof Error)) return String(error);
+  const fields = Object.entries(error).flatMap(([key, value]) => (key === "_tag" ? [] : [`${key} ${typeof value === "string" ? value : JSON.stringify(value)}`]));
+  return [error.name, error.message, fields.join(", ")].filter((part) => part !== "").join(": ");
+};
+
 export const layerMirror = (place: MirrorPlace) =>
-  Layer.effect(Mirror)(Effect.catchCause(started(place), (cause): Effect.Effect<MirrorState> => {
-    const error = Cause.squash(cause);
-    return Effect.succeed({ _tag: "Unavailable", detail: error instanceof Error ? [error.name, error.message].filter((part) => part !== "").join(": ") : String(error) });
-  }));
+  Layer.effect(Mirror)(Effect.catchCause(started(place), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
 
 const mirrorLine = (mirror: MirrorState) => {
   switch (mirror._tag) {

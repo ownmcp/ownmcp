@@ -7,7 +7,8 @@ import { Carrier } from "@ownmcp/mirror/carrier";
 import { missing } from "@ownmcp/mirror/credential";
 import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
-import { Effect, Exit, Fiber, Layer } from "effect";
+import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
+import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
 import { daemon, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
@@ -72,6 +73,8 @@ const running = async (place: MirrorPlace) => {
   const target = await testEndpoint();
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const mirror = Promise.withResolvers<MirrorState>();
+  const logs: string[] = [];
+  const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
   const engine = Effect.scoped(
     Effect.gen(function* () {
       mirror.resolve(yield* Mirror);
@@ -79,7 +82,7 @@ const running = async (place: MirrorPlace) => {
       yield* daemon(makeToolbox({ tools: [], resources: [] }), target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
     }),
   );
-  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions).pipe(Layer.provideMerge(layerMirror(place))))));
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions, logger).pipe(Layer.provideMerge(layerMirror(place))))));
   const stopped = Effect.runPromise(Fiber.await(fiber));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)).then(() => undefined));
   const listening = async () => {
@@ -90,7 +93,7 @@ const running = async (place: MirrorPlace) => {
     await stdin.writable.close();
     return stopped;
   };
-  return { target, mirror: mirror.promise, listening, stop };
+  return { target, mirror: mirror.promise, logs, listening, stop };
 };
 
 const rotationRows = (root: string) => Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.rotations)).pipe(Effect.provide(servicesAt(root))));
@@ -207,6 +210,16 @@ describe("a daemon that starts over mirror stores", () => {
     const daemonRun = await running(placeAt(root));
     expect(await daemonRun.listening()).toBe(true);
     expect((await daemonRun.mirror)._tag).toBe("Unavailable");
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+  });
+
+  test("logs the reason, path and detail of an unqualified ICU library before it answers", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    const refusal = new UnicodeUnavailable({ reason: "Unqualified", path: "/usr/lib/ownmcp/libownmcp-icu.so", detail: "the library digest is not the selected build" });
+    const daemonRun = await running({ ...placeAt(root), services: Layer.mergeAll(servicesAt(root), Layer.effect(Unicode)(Effect.fail(refusal))) });
+    expect(await daemonRun.listening()).toBe(true);
+    expect(daemonRun.logs).toContain("mirror unavailable: UnicodeUnavailable: reason Unqualified, path /usr/lib/ownmcp/libownmcp-icu.so, detail the library digest is not the selected build");
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
   });
 });
