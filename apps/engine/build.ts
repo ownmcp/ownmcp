@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type Build, buildIdPattern, buildMarker, type Target } from "./src/version.ts";
 
-const hostTargets: { readonly [host: string]: Target } = { "darwin-arm64": "aarch64-apple-darwin", "win32-x64": "x86_64-pc-windows-msvc", "linux-x64": "x86_64-unknown-linux-gnu" };
+const hostTargets: { readonly [host: string]: Target } = { "darwin-arm64": "darwin-aarch64", "win32-x64": "windows-x86_64", "linux-x64": "linux-x86_64" };
 
 export const hostBuild = (id = process.env.OWNMCP_BUILD_ID ?? "development"): Build => {
   if (!buildIdPattern.test(id)) throw new Error(`OWNMCP_BUILD_ID ${JSON.stringify(id)} does not match ${buildIdPattern}.`);

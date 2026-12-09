@@ -64,7 +64,7 @@ const linux = async (bundle: string): Promise<Target> => {
   };
   const home = os.homedir();
   return {
-    release: "x86_64-unknown-linux-gnu",
+    release: "linux-x86_64",
     install: () => run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", deb], { timeoutMs: long }),
     remove: () => run(["sudo", "apt-get", "remove", "-y", name], { timeoutMs: long }),
     thorough: { label: "apt-get purge", remove: () => run(["sudo", "apt-get", "purge", "-y", name], { timeoutMs: long }) },
@@ -110,7 +110,7 @@ const windows = async (bundle: string): Promise<Target> => {
     return ran;
   };
   return {
-    release: "x86_64-pc-windows-msvc",
+    release: "windows-x86_64",
     install: () => run([setup, "/S"], { timeoutMs: long }),
     remove: () => uninstall(),
     thorough: { label: "the silent removal with /DELETEAPPDATA", remove: () => uninstall("/DELETEAPPDATA") },
@@ -144,7 +144,7 @@ const macos = async (bundle: string): Promise<Target> => {
   const applications = path.join(os.homedir(), "Applications");
   const app = path.join(applications, "OwnMCP.app");
   return {
-    release: "aarch64-apple-darwin",
+    release: "darwin-aarch64",
     install: async () => {
       const mount = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-dmg-"));
       const attached = await run(["hdiutil", "attach", "-readonly", "-nobrowse", "-mountpoint", mount, dmg], { timeoutMs: long });

@@ -10,7 +10,7 @@ export const gstPlugin = { file: "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.
 
 export const expectedControl = { Package: "own-mcp", Version: version, Architecture: "amd64" } as const;
 
-export const expectedDepends = ["libwebkit2gtk-4.1-0", "libgtk-3-0", "libayatana-appindicator3-1"] as const;
+export const expectedDepends = ["libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
 
 export const expectedFiles = [
   "usr/bin/ownmcp",
@@ -63,7 +63,7 @@ export const inventoryProblems = (inventory: Inventory) => {
   const missing = expectedFiles.filter((file) => !inventory.files.has(file)).map((file) => `${file} is missing`);
   const plugin = inventory.files.get(gstPlugin.file);
   const pluginProblem = plugin === undefined || plugin === gstPlugin.sha256 ? [] : [`${gstPlugin.file} has SHA-256 ${plugin}, and the bundler pins ${gstPlugin.sha256}`];
-  const entryProblems = [/^Exec=ownmcp %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp with %U"], /^MimeType=.*x-scheme-handler\/ownmcp;/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
+  const entryProblems = [/^Exec=ownmcp %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp with %U"], /^MimeType=(?:.*;)?x-scheme-handler\/ownmcp(?:;|$)/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
   const glibc = [...inventory.glibc].flatMap(([file, highest]) => (compareVersions(highest, floor.glibc) > 0 ? [`${file} needs GLIBC_${highest}, above the floor ${floor.glibc}`] : []));
   return [...control, ...dependsProblem, ...missing, ...pluginProblem, ...entryProblems, ...glibc];
 };

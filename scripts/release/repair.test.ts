@@ -33,6 +33,6 @@ describe("repair.txt", () => {
   });
 
   test("refuses a target outside the release", () => {
-    expect(() => writeRepair(path.join(tmpdir(), "never", "repair.txt"), "x86_64-apple-darwin")).toThrow('"x86_64-apple-darwin" is no release target.');
+    expect(() => writeRepair(path.join(tmpdir(), "never", "repair.txt"), "darwin-x86_64")).toThrow('"darwin-x86_64" is no release target.');
   });
 });

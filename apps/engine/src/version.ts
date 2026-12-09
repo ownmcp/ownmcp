@@ -2,23 +2,23 @@ import manifest from "../package.json" with { type: "json" };
 
 export const version = manifest.version;
 
-export const targets = ["aarch64-apple-darwin", "x86_64-pc-windows-msvc", "x86_64-unknown-linux-gnu"] as const;
+export const targets = ["darwin-aarch64", "windows-x86_64", "linux-x86_64"] as const;
 
 export type Target = (typeof targets)[number];
 
 export const isTarget = (value: string): value is Target => targets.some((target) => target === value);
 
-export const buildFormat = "ownmcp-build@1";
+export const rustTargets: { readonly [triple: string]: Target } = { "aarch64-apple-darwin": "darwin-aarch64", "x86_64-pc-windows-msvc": "windows-x86_64", "x86_64-unknown-linux-gnu": "linux-x86_64" };
 
-export const buildIdPattern = /^[0-9A-Za-z][0-9A-Za-z._-]{0,79}$/;
+export const buildIdPattern = /^[A-Za-z0-9._-]{1,64}$/;
 
 export type Build = { readonly target: Target | "development"; readonly id: string };
 
-export const buildMarker = (build: Build) => `${buildFormat} ${build.target} ${build.id}`;
+export const buildMarker = (build: Build) => `ownmcp-build:${build.target}:${build.id}`;
 
 export const parseBuildMarker = (marker: string): Build => {
-  const [format, target = "", id = "", ...rest] = marker.split(" ");
-  if (format !== buildFormat || rest.length > 0 || !(isTarget(target) || target === "development") || !buildIdPattern.test(id)) throw new Error(`The embedded build ${JSON.stringify(marker)} is malformed.`);
+  const [format, target = "", id = "", ...rest] = marker.split(":");
+  if (format !== "ownmcp-build" || rest.length > 0 || !(isTarget(target) || target === "development") || !buildIdPattern.test(id)) throw new Error(`The embedded build ${JSON.stringify(marker)} is malformed.`);
   return { target, id };
 };
 

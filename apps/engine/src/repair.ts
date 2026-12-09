@@ -12,17 +12,17 @@ export const repair: { readonly [S in State]: string } = {
 type Layout = { readonly engine: string; readonly reinstall: (release: string) => readonly string[]; readonly data: string };
 
 const layouts: { readonly [T in Target | "development"]: Layout } = {
-  "aarch64-apple-darwin": {
+  "darwin-aarch64": {
     engine: "OwnMCP.app/Contents/MacOS/ownmcp-engine, inside the Applications folder that holds OwnMCP.app",
-    reinstall: (release) => [`Quit OwnMCP from its menu bar icon.`, `Open your saved and verified OwnMCP_${release}_aarch64.dmg and drag OwnMCP.app onto Applications, replacing the installed copy.`],
+    reinstall: (release) => ["Quit OwnMCP from its menu bar icon.", `Open your saved and verified OwnMCP_${release}_aarch64.dmg and drag OwnMCP.app onto Applications, replacing the installed copy.`],
     data: "~/Library/Application Support/dev.ownmcp.desktop",
   },
-  "x86_64-pc-windows-msvc": {
+  "windows-x86_64": {
     engine: "ownmcp-engine.exe, in the OwnMCP installation folder that holds this repair.txt (%LOCALAPPDATA%\\OwnMCP by default)",
-    reinstall: (release) => [`Quit OwnMCP from its tray icon.`, `Run your saved and verified OwnMCP_${release}_x64-setup.exe again.`],
+    reinstall: (release) => ["Quit OwnMCP from its tray icon.", `Run your saved and verified OwnMCP_${release}_x64-setup.exe again.`],
     data: "%APPDATA%\\dev.ownmcp.desktop and %LOCALAPPDATA%\\dev.ownmcp.desktop",
   },
-  "x86_64-unknown-linux-gnu": {
+  "linux-x86_64": {
     engine: "/usr/bin/ownmcp-engine",
     reinstall: (release) => [
       "Finish any interrupted package setup in a terminal: sudo dpkg --configure -a",
