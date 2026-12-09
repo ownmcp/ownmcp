@@ -42,7 +42,7 @@ describe("the installation growth authority", () => {
       Effect.gen(function* () {
         const authority = yield* authorityOf(disk({ "dev-1": 10_000, "dev-2": 10_000, "db-a": 500 }));
         const refused = yield* Effect.flip(authority.reserve(request("write", "externalMutation", { "volume-a": 800, "ceiling-a": 800 })));
-        expect(refused).toMatchObject({ _tag: "GrowthRefused", limit: "pageCeiling", target: "the mirror of account a", needed: 800, available: 500 });
+        expect(refused).toEqual({ _tag: "StorageFull", store: "the mirror of account a", limit: "pageCeiling" });
         expect({ volume: yield* authority.reserved("volume-a"), ceiling: yield* authority.reserved("ceiling-a") }).toEqual({ volume: 0, ceiling: 0 });
       }),
     ));
@@ -54,7 +54,9 @@ describe("the installation growth authority", () => {
         const scope = yield* Scope.make();
         yield* authority.reserve(request("first", "observation", { "volume-a": 700 })).pipe(Scope.provide(scope));
         const second = yield* Effect.flip(authority.reserve(request("second", "observation", { "volume-a": 400 })));
-        expect(second).toMatchObject({ _tag: "GrowthRefused", needed: 400, available: 300 });
+        expect(second).toEqual({ _tag: "StorageFull", store: "the volume of the mirror", limit: "volume" });
+        const fits = yield* Effect.scoped(Effect.map(authority.reserve(request("fits", "observation", { "volume-a": 300 })), ({ operation }) => operation));
+        expect(fits).toBe("fits");
         yield* Scope.close(scope, Exit.void);
         expect(yield* authority.reserved("volume-a")).toBe(0);
         const third = yield* authority.reserve(request("third", "observation", { "volume-a": 400 }));
@@ -68,7 +70,9 @@ describe("the installation growth authority", () => {
         const authority = yield* authorityOf(disk({ "dev-1": 1_000, "dev-2": 1_000, "db-a": 1_000 }));
         yield* authority.oblige({ id: "entry-1", pool: "volume-a", bytes: 600 });
         const record = yield* Effect.flip(authority.reserve(request("app record", "appRecord", { "volume-a": 500 })));
-        expect(record).toMatchObject({ _tag: "GrowthRefused", available: 400 });
+        expect(record).toEqual({ _tag: "StorageFull", store: "the volume of the mirror", limit: "volume" });
+        const fits = yield* Effect.scoped(Effect.map(authority.reserve(request("app record", "appRecord", { "volume-a": 400 })), ({ operation }) => operation));
+        expect(fits).toBe("app record");
         const settlement = yield* authority.reserve(request("settle entry-1", "settlement", { "volume-a": 900 }));
         expect(settlement.operation).toBe("settle entry-1");
       }),
@@ -85,7 +89,7 @@ describe("the installation growth authority", () => {
           request("record", "appRecord", { "volume-a": 600 }),
           request("settlement", "settlement", { "volume-a": 600 }),
         ]);
-        expect(answers.map(tagOf)).toEqual(["GrowthDeferred", "GrowthRefused", "GrowthRefused", "GrowthRefused", "Reservation"]);
+        expect(answers.map(tagOf)).toEqual(["GrowthDeferred", "StorageFull", "StorageFull", "StorageFull", "Reservation"]);
       }),
     ));
 
@@ -186,7 +190,7 @@ describe("the installation growth authority", () => {
         const authority = yield* authorityOf(disk({ "dev-1": 1_000, "dev-2": 1_000, "db-a": 1_000 }));
         const shared = yield* Effect.flip(authority.reserve(request("copy", "observation", { "volume-a": 600, "volume-b": 600 })));
         const apart = yield* authority.reserve(request("copy", "observation", { "volume-a": 600, "volume-c": 600 }));
-        expect({ shared: shared._tag, apart: apart._tag }).toEqual({ shared: "GrowthRefused", apart: "Reservation" });
+        expect({ shared: shared._tag, apart: apart._tag }).toEqual({ shared: "StorageFull", apart: "Reservation" });
       }),
     ));
 });

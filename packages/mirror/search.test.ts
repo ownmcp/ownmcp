@@ -224,7 +224,7 @@ describe("stored search", () => {
           const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
           yield* mirror.put(observation("m1", "needle", { scope: "g1" }));
           yield* mirror.verified("g1", 0, 100);
-          const moved = beforeFirstBody(mirror, mirror.put(observation("m1", "needle private", { scope: "g2", revision: 2 })));
+          const moved = beforeFirstBody(mirror, Effect.orDie(mirror.put(observation("m1", "needle private", { scope: "g2", revision: 2 }))));
           return yield* search({ query: "needle", interval: { start: 0, end: 100 }, accounts: [account(moved, ["g1"])] });
         }),
       );

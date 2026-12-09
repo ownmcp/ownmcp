@@ -159,7 +159,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       await seed(root);
       const refused = await migrating(root, chainSet(), (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => error._tag, onSuccess: () => "migrated" }), {}, 4096);
       const file = storeFile(root, "a", "g1");
-      expect({ refused, history: await inspected(root, chainSet(), history), copy: existsSync(copyOf(file)), partial: existsSync(partialOf(file)) }).toEqual({ refused: "GrowthRefused", history: [1, 2], copy: false, partial: false });
+      expect({ refused, history: await inspected(root, chainSet(), history), copy: existsSync(copyOf(file)), partial: existsSync(partialOf(file)) }).toEqual({ refused: "StorageFull", history: [1, 2], copy: false, partial: false });
     });
   });
 

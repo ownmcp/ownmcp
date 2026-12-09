@@ -1,15 +1,21 @@
 import { rmSync, statSync } from "node:fs";
 import path from "node:path";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Array as Arr, Effect, Exit, Order, Schema, type Scope, Semaphore } from "effect";
 import { availableAt, isKnown } from "./storage.ts";
 
-export type PoolLimit = "volume" | "quota" | "pageCeiling";
+export type StorageFull = Extract<CatalogError, { readonly _tag: "StorageFull" }>;
+
+export const storageFull = (store: string, limit: StorageFull["limit"]): StorageFull => ({ _tag: "StorageFull", store, limit });
+
+export type PoolLimit = Exclude<StorageFull["limit"], "cannotGrow">;
 
 export interface Pool {
   readonly id: string;
   readonly limit: PoolLimit;
   readonly target: string;
   readonly backing: string;
+  readonly at?: string;
 }
 
 export const purposes = ["settlement", "appRecord", "externalMutation", "observation", "optional"] as const;
@@ -30,14 +36,6 @@ export interface Recovered {
   readonly staged: ReadonlyArray<string>;
 }
 
-export class GrowthRefused extends Schema.TaggedError<GrowthRefused>()("GrowthRefused", {
-  operation: Schema.String,
-  limit: Schema.Literals(["volume", "quota", "pageCeiling"]),
-  target: Schema.String,
-  needed: Schema.Number,
-  available: Schema.Number,
-}) {}
-
 export class GrowthDeferred extends Schema.TaggedError<GrowthDeferred>()("GrowthDeferred", {
   operation: Schema.String,
   reason: Schema.Literals(["NoCapacity", "UnknownCapacity", "UnknownPeak"]),
@@ -54,7 +52,7 @@ export interface Reservation {
   readonly output: (file: string) => Effect.Effect<void>;
 }
 
-export type Answer = Reservation | GrowthRefused | GrowthDeferred;
+export type Answer = Reservation | StorageFull | GrowthDeferred;
 
 export interface AuthorityOptions {
   readonly pools: ReadonlyArray<Pool>;
@@ -68,6 +66,8 @@ interface Active {
   readonly remaining: Map<string, number>;
   readonly outputs: Array<string>;
 }
+
+const isActive = (answer: Active | StorageFull | GrowthDeferred): answer is Active => !("_tag" in answer);
 
 const sumBy = <A>(values: Iterable<A>, bytes: (value: A) => number) => {
   let total = 0;
@@ -98,7 +98,7 @@ export const makeAuthority = (options: AuthorityOptions) =>
     const reservedOn = (backing: string) => sumBy(active, (entry) => sumBy(entry.remaining, ([pool, bytes]) => (backingOf(pool) === backing ? bytes : 0)));
     const owedOn = (backing: string) => sumBy(obligations.values(), (obligation) => (backingOf(obligation.pool) === backing ? obligation.bytes : 0));
 
-    const decided = (request: GrowthRequest): Effect.Effect<Active, GrowthRefused | GrowthDeferred> =>
+    const decided = (request: GrowthRequest): Effect.Effect<Active, StorageFull | GrowthDeferred> =>
       Effect.gen(function* () {
         const optional = request.purpose === "optional";
         const peaks = new Map<string, number>();
@@ -120,7 +120,7 @@ export const makeAuthority = (options: AuthorityOptions) =>
           const free = (tightest.available ?? 0) - reservedOn(backing) - (request.purpose === "settlement" ? 0 : owedOn(backing));
           if (bytes > free) {
             if (optional) return yield* new GrowthDeferred({ operation: request.operation, reason: "NoCapacity" });
-            return yield* new GrowthRefused({ operation: request.operation, limit: tightest.pool.limit, target: tightest.pool.target, needed: bytes, available: Math.max(0, free) });
+            return yield* Effect.fail(storageFull(tightest.pool.target, tightest.pool.limit));
           }
         }
         const entry: Active = { request, bound: new Map(peaks), remaining: new Map(peaks), outputs: [] };
@@ -162,14 +162,14 @@ export const makeAuthority = (options: AuthorityOptions) =>
                 requests.map((request, index) => ({ request, index })),
                 Order.mapInput(purposeOrder, (entry: { readonly request: GrowthRequest }) => entry.request),
               );
-              const answered: Array<{ readonly index: number; readonly answer: Active | GrowthRefused | GrowthDeferred }> = [];
+              const answered: Array<{ readonly index: number; readonly answer: Active | StorageFull | GrowthDeferred }> = [];
               for (const { request, index } of ranked) answered.push({ index, answer: yield* Effect.catch(decided(request), Effect.succeed) });
               return Arr.sort(answered, Order.mapInput(Order.Number, (entry: { readonly index: number }) => entry.index)).map(({ answer }) => answer);
             }),
           ),
-          (answers, exit) => released(answers.filter((answer): answer is Active => !(answer instanceof GrowthRefused) && !(answer instanceof GrowthDeferred)), exit),
+          (answers, exit) => released(answers.filter(isActive), exit),
         ),
-        (answers): ReadonlyArray<Answer> => answers.map((answer) => (answer instanceof GrowthRefused || answer instanceof GrowthDeferred ? answer : reservationOf(answer))),
+        (answers): ReadonlyArray<Answer> => answers.map((answer) => (isActive(answer) ? reservationOf(answer) : answer)),
       );
 
     const reserve = (request: GrowthRequest) => Effect.map(Effect.acquireRelease(lock.withPermits(1)(decided(request)), (entry, exit) => released([entry], exit)), reservationOf);
@@ -184,7 +184,7 @@ export const makeAuthority = (options: AuthorityOptions) =>
 export type Authority = Effect.Success<ReturnType<typeof makeAuthority>>;
 
 export interface Growth {
-  readonly reserve: (request: GrowthRequest) => Effect.Effect<Reservation, GrowthRefused | GrowthDeferred, Scope.Scope>;
+  readonly reserve: (request: GrowthRequest) => Effect.Effect<Reservation, StorageFull | GrowthDeferred, Scope.Scope>;
   readonly poolOf: (file: string) => string;
 }
 
@@ -192,10 +192,10 @@ const deviceOf = (directory: string) => String(statSync(directory).dev);
 
 export const volumePool = (directory: string): Pool => {
   const device = deviceOf(directory);
-  return { id: `volume:${device}`, limit: "volume", target: directory, backing: device };
+  return { id: `volume:${device}`, limit: "volume", target: "the volume of the mirror stores", backing: device, at: directory };
 };
 
-export const volumeSample = (pool: Pool) => Effect.map(availableAt(pool.target), ({ available }) => (isKnown(available) ? available : undefined));
+export const volumeSample = (pool: Pool) => (pool.at === undefined ? Effect.succeed(undefined) : Effect.map(availableAt(pool.at), ({ available }) => (isKnown(available) ? available : undefined)));
 
 export const growthOf = (authority: Pick<Authority, "reserve">): Growth => ({ reserve: authority.reserve, poolOf: (file) => `volume:${deviceOf(path.dirname(file))}` });
 

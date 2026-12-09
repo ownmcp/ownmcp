@@ -5,6 +5,7 @@ import type { Fence } from "./fence.ts";
 import { lockOf } from "./gate.ts";
 import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
+import { diagnosed } from "./storage-limit.ts";
 import { type Migrations, open } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
@@ -278,6 +279,7 @@ export const mirrorAcquire =
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
       const file = pathOf(key.account, key.generation);
       const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
-      const mirror = yield* makeMirror(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const storage = { store: `the mirror of account ${key.account}`, diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
+      const mirror = yield* makeMirror(growth === undefined ? { storage } : { storage, growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return { sql, mirror } satisfies Lifetime;
     });

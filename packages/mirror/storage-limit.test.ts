@@ -9,6 +9,8 @@ import { Carrier } from "./carrier.ts";
 import { availableAt, isKnown } from "./storage.ts";
 import { diagnosed, limitOf } from "./storage-limit.ts";
 import { open } from "./store.ts";
+import { mirrorAcquire } from "./lifetime.ts";
+import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { carrier, optionsOf, scratch } from "./test/support.ts";
 
 const fullVolume = process.env["OWNMCP_TEST_FULL_VOLUME"];
@@ -75,4 +77,23 @@ describe("storage limit diagnosis", () => {
       plain: limitOf(new Error("unrelated"), ample, "linux"),
     }).toEqual({ io: undefined, corrupt: undefined, plain: undefined });
   });
+
+  test("a mirror write that the store's page ceiling stops fails with the catalog StorageFull, and a read-only refusal keeps its SQL error", () =>
+    scratch((root) =>
+      runLifetime(
+        makeLog(),
+        vaultOf([["a", "g1"]]),
+        Effect.gen(function* () {
+          yield* seeded(root, [["a", "g1"]]);
+          const { sql, mirror } = yield* mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux")({ account: "a", generation: "g1", epoch: 1 });
+          const [count] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
+          yield* sql.unsafe(`PRAGMA max_page_count = ${(count?.page_count ?? 0) + 4}`);
+          const full = yield* Effect.flip(Effect.forEach(Array.from({ length: 64 }, (_, index) => index), (index) => mirror.put(observation(`big-${index}`, "q".repeat(32 * 1024))), { discard: true }));
+          yield* sql.unsafe("PRAGMA max_page_count = 1073741823");
+          yield* sql.unsafe("PRAGMA query_only = 1");
+          const readOnly = yield* Effect.exit(mirror.put(observation("read-only", "a write the connection refuses")));
+          expect({ full, readOnly: outcome(readOnly) }).toEqual({ full: { _tag: "StorageFull", store: "the mirror of account a", limit: "pageCeiling" }, readOnly: "SqlError" });
+        }),
+      ),
+    ));
 });

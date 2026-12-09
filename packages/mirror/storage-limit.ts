@@ -3,9 +3,10 @@ import path from "node:path";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
 import { availableAt, type Bytes, type Host, isKnown, nodeHost } from "./storage.ts";
+import type { StorageFull } from "./storage-authority.ts";
 import { pragmaNumber } from "./store.ts";
 
-export type Limit = "volume" | "quota" | "pageCeiling" | "cannotGrow";
+export type Limit = StorageFull["limit"];
 
 export interface Ceiling {
   readonly pageSize: number;
