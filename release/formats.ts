@@ -157,7 +157,7 @@ const permissions = (text: string) => {
 
 export type Listed = { readonly name: string; readonly type: Type; readonly size: number | undefined; readonly mode: number | undefined };
 
-export const parseListing = (output: string): readonly Listed[] => {
+export const parseListing = (output: string, expanded: number = limits.expanded): readonly Listed[] => {
   const text = output.replaceAll("\r\n", "\n");
   const start = text.lastIndexOf("\n----------\n");
   within(start >= 0, "7z lists no members");
@@ -187,7 +187,7 @@ export const parseListing = (output: string): readonly Listed[] => {
       within(/^\d*$/u.test(sizeText), `7z lists ${raw} with the size ${JSON.stringify(sizeText)}`);
       const size = sizeText === "" ? undefined : Number(sizeText);
       total += size ?? 0;
-      within(Number.isSafeInteger(total) && total <= limits.expanded, `the container expands to more than ${limits.expanded} bytes`);
+      within(Number.isSafeInteger(total) && total <= expanded, `the container expands to more than ${expanded} bytes`);
       const name = canonical(raw.replaceAll("\\", "/"));
       record(seen, name, type);
       return { name, type, size, mode: listed?.mode };
@@ -231,8 +231,8 @@ const walk = (base: string, prefix: string, found: Map<string, Stats>) => {
   return found;
 };
 
-export const unpack = (extractor: Extractor, file: string, layout: Layout): Payload => {
-  const members = parseListing(extractor.list(file));
+export const unpack = (extractor: Extractor, file: string, layout: Layout, expanded: number = limits.expanded): Payload => {
+  const members = parseListing(extractor.list(file), expanded);
   const root = layout.root(members);
   const relative = (name: string) => (root === undefined ? name : name.slice(root.length + 1));
   const inside = (name: string) => (root === undefined || name.startsWith(`${root}/`)) && !(layout.skip !== undefined && (relative(name) === layout.skip || relative(name).startsWith(`${layout.skip}/`)));
@@ -246,14 +246,17 @@ export const unpack = (extractor: Extractor, file: string, layout: Layout): Payl
     const payload = new Map<string, Entry>();
     let total = 0;
     for (const [name, stats] of walk(base, "", new Map())) {
-      if (layout.skip !== undefined && (name === layout.skip || name.startsWith(`${layout.skip}/`))) continue;
+      const skipped = layout.skip !== undefined && (name === layout.skip || name.startsWith(`${layout.skip}/`));
+      if (stats.isFile()) {
+        total += stats.size;
+        within(total <= expanded, `the container expands to more than ${expanded} bytes`);
+      }
+      if (skipped) continue;
       const member = listed.get(name);
       const type = stats.isFile() ? "file" : stats.isDirectory() ? "directory" : stats.isSymbolicLink() ? "link" : undefined;
       within(type !== undefined && (member?.type ?? (implied.has(name) ? "directory" : undefined)) === type, `the extraction holds ${name} as a ${type ?? "special file"}, and 7z lists ${member === undefined ? "no such member" : `a ${member.type}`}`);
       const at = path.join(base, ...name.split("/"));
       if (type === "file") {
-        total += stats.size;
-        within(total <= limits.expanded, `the container expands to more than ${limits.expanded} bytes`);
         within(!layout.sizes || member?.size === stats.size, `the extraction holds ${name} with ${stats.size} bytes, and 7z lists ${member?.size ?? "no size"}`);
         payload.set(name, { type, bytes: new Uint8Array(readFileSync(at)), mode: member?.mode });
       } else if (type === "link") payload.set(name, { type, target: readlinkSync(at) });

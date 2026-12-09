@@ -1,11 +1,18 @@
 import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { buildMarker } from "../targets.ts";
+import { limits } from "../formats.ts";
 import { verify } from "../verify.ts";
 import { authorized, buildIds, darwinTree, directory, elfMachine, fakeExtractor, file, link, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, syntheticRequired, teamId, type Tree } from "./synthetic.ts";
 
 type Expected = readonly (string | RegExp)[] | { readonly contains: string };
-export type Case = { readonly name: string; readonly staging: () => Staging; readonly expected: (staging: Staging) => Expected; readonly manifest?: (staging: Staging) => string };
+export type Case = {
+  readonly name: string;
+  readonly staging: () => Staging;
+  readonly expected: (staging: Staging) => Expected;
+  readonly manifest?: (staging: Staging) => string;
+  readonly expanded?: number;
+};
 
 const dmg = "OwnMCP_0.1.0_aarch64.dmg";
 const app = "OwnMCP.app.tar.gz";
@@ -87,6 +94,7 @@ const inventoryOf = (staging: Staging, target: string) => buildOf(staging, targe
 
 const addon = "usr/lib/ownmcp/ownmcp-sqlcipher.node";
 const plugin = "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so";
+const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp.png";
 const repair = "Contents/Resources/repair.txt";
 const longer = text("a repair text longer than the listed one, which the extraction holds");
 
@@ -324,6 +332,17 @@ export const cases: readonly Case[] = [
     expected: () => [`${deb}: ${addon} is missing from the payload.`],
   },
   {
+    name: "a package and inventory without an icon fail the release",
+    staging: () => {
+      const staging = stage({ linux: (tree) => tree.delete(icon) });
+      const build = buildOf(staging, "linux-x86_64");
+      const [first, ...rest] = build.inventory.filter((entry) => entry.member !== icon);
+      build.inventory = [find(first, "inventory item"), ...rest];
+      return staging;
+    },
+    expected: () => [`${deb}: ${icon} is missing from the payload.`],
+  },
+  {
     name: "a GStreamer plugin with other bytes fails its pinned digest",
     staging: () => stage({ linux: (tree) => tree.set(plugin, file(text("another plugin"))) }),
     expected: (staging) => {
@@ -383,6 +402,12 @@ export const cases: readonly Case[] = [
     name: "an unreadable disk image fails",
     staging: () => changed(unsigned(), dmg, (bytes) => bytes.fill(0x41, 0, bytes.length - 512)),
     expected: () => [`${dmg}: the dmg cannot be read: the test extractor finds no container in the file.`],
+  },
+  {
+    name: "installer plugins that push the extracted setup over the expansion limit fail",
+    expanded: 300_000,
+    staging: () => stage({ setupWritten: (tree) => tree.set("$PLUGINSDIR/System.dll", file(new Uint8Array(350_000))) }),
+    expected: () => [`${setup}: the nsis cannot be read: the container expands to more than 300000 bytes.`],
   },
   {
     name: "disk image names that differ only by case fail",
@@ -639,7 +664,7 @@ export const run = async (entry: Case, directory: string) => {
   for (const [name, bytes] of staging.files) await Bun.write(path.join(files, name), bytes);
   if (staging.feed !== undefined) await Bun.write(path.join(files, "stable.json"), JSON.stringify(staging.feed));
   await Bun.write(path.join(directory, "manifest.json"), entry.manifest?.(staging) ?? JSON.stringify(staging.manifest));
-  return { staging, problems: await verify(files, path.join(directory, "manifest.json"), { extractor: fakeExtractor, required: syntheticRequired }) };
+  return { staging, problems: await verify(files, path.join(directory, "manifest.json"), { extractor: fakeExtractor, required: syntheticRequired, expanded: entry.expanded ?? limits.expanded }) };
 };
 
 export const matches = (problems: readonly string[], expected: Expected) =>

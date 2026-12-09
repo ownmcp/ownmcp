@@ -2,7 +2,7 @@ import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema } from "effect";
-import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
+import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, limits, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
 import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
@@ -138,15 +138,15 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
   return problems;
 };
 
-export type Tools = { readonly extractor: Extractor; readonly required: Required };
+export type Tools = { readonly extractor: Extractor; readonly required: Required; readonly expanded: number };
 
 type Inspection = { readonly problems: readonly string[]; readonly payload?: Payload };
 type Inspect = (file: string, bytes: Uint8Array, build: Build, artifact: Artifact, manifest: Manifest) => Inspection;
 
-const inspectors = ({ extractor, required: release }: Tools): Record<Kind, Inspect> => ({
+const inspectors = ({ extractor, required: release, expanded }: Tools): Record<Kind, Inspect> => ({
   dmg: (file, bytes, build, artifact, manifest) => {
     if (latin1(bytes, bytes.length - 512, 4) !== "koly") return { problems: ["the file is no UDIF disk image."] };
-    const payload = unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true });
+    const payload = unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true }, expanded);
     return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
   },
   app: (_file, bytes, build, artifact, manifest) => {
@@ -161,7 +161,7 @@ const inspectors = ({ extractor, required: release }: Tools): Record<Kind, Inspe
   },
   nsis: (file, bytes, build, _artifact, manifest) => {
     const pe = peOf(bytes);
-    const payload = unpack(extractor, file, { include: [], root: () => undefined, skip: "$PLUGINSDIR", sizes: false });
+    const payload = unpack(extractor, file, { include: [], root: () => undefined, skip: "$PLUGINSDIR", sizes: false }, expanded);
     return {
       problems: [
         ...(pe.machine === "pe/x86" ? [] : [`the setup is ${pe.machine}, and the NSIS setup must be pe/x86.`]),
@@ -281,7 +281,7 @@ const feedProblems = (manifest: Manifest, name: string, text: string, signatures
   return problems;
 };
 
-export const production: Tools = { extractor: sevenZip, required };
+export const production: Tools = { extractor: sevenZip, required, expanded: limits.expanded };
 
 export const verify = async (staging: string, manifestFile: string, tools: Tools = production): Promise<readonly string[]> => {
   const decoded = decodeManifest(await Bun.file(manifestFile).text());

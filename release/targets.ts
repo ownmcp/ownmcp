@@ -45,5 +45,8 @@ export const required: Required = {
     { member: "usr/lib/OwnMCP/repair.txt" },
     gstPlugin,
     { member: "usr/share/applications/OwnMCP.desktop" },
+    { member: "usr/share/icons/hicolor/32x32/apps/ownmcp.png" },
+    { member: "usr/share/icons/hicolor/128x128/apps/ownmcp.png" },
+    { member: "usr/share/icons/hicolor/256x256@2/apps/ownmcp.png" },
   ],
 };

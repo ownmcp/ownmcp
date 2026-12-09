@@ -283,6 +283,9 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     [gstPlugin.member, file(synthetic("linux gstreamer plugin"))],
     ["usr/lib/OwnMCP/repair.txt", file(synthetic("linux repair text"))],
     ["usr/share/applications/OwnMCP.desktop", file(synthetic("linux desktop entry"))],
+    ["usr/share/icons/hicolor/32x32/apps/ownmcp.png", file(synthetic("linux icon 32"))],
+    ["usr/share/icons/hicolor/128x128/apps/ownmcp.png", file(synthetic("linux icon 128"))],
+    ["usr/share/icons/hicolor/256x256@2/apps/ownmcp.png", file(synthetic("linux icon 256"))],
     ["usr/lib/OwnMCP/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["usr/lib/OwnMCP/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);
@@ -391,7 +394,7 @@ export const fakeExtractor: Extractor = {
     if (kind === "dmg") write(nest(written, appRootName), base);
     else {
       const plugins = sections(recordedListing("nsis")).blocks.map(pathOf).filter((name) => name.startsWith("$PLUGINSDIR/"));
-      write(new Map([...written, ...plugins.map((name) => [name, file(text("installer plugin"))] as const)]), base);
+      write(new Map([...plugins.map((name) => [name, file(text("installer plugin"))] as const), ...written]), base);
     }
   },
 };
@@ -433,6 +436,7 @@ export type Options = Payloads & {
   readonly listed?: (tree: Tree) => void;
   readonly written?: (tree: Tree) => void;
   readonly archive?: (tree: Tree) => void;
+  readonly setupWritten?: (tree: Tree) => void;
 };
 
 export const stage = (options: Options = {}): Staging => {
@@ -453,7 +457,9 @@ export const stage = (options: Options = {}): Staging => {
   const setupVersion = options.setupVersion === undefined ? version : options.setupVersion;
   const windows = windowsTree(payloads);
   const strings = { ProductName: "OwnMCP", FileDescription: "OwnMCP", LegalCopyright: "OwnMCP fixture", FileVersion: version, ...(setupVersion === null ? {} : { ProductVersion: setupVersion }) };
-  const setup = join(setupImage(options.setupMachine ?? peMachine.x86, strings), fakeContainer("nsis", windows, windows));
+  const setupWritten = new Map(windows);
+  options.setupWritten?.(setupWritten);
+  const setup = join(setupImage(options.setupMachine ?? peMachine.x86, strings), fakeContainer("nsis", windows, setupWritten));
 
   const debVersion = options.debVersion === undefined ? version : options.debVersion;
   const control =
