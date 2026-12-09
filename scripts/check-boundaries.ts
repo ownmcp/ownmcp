@@ -54,7 +54,7 @@ type Violation =
   | { readonly kind: "declaration-failed"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-changed"; readonly unit: string; readonly specifier: string; readonly removed: readonly string[]; readonly added: readonly string[] }
   | { readonly kind: "declaration-unrecorded"; readonly unit: string; readonly specifier: string }
-  | { readonly kind: "declaration-stale"; readonly unit: string; readonly specifier: string };
+  | { readonly kind: "declaration-stale"; readonly unit: string | undefined; readonly specifier: string };
 
 type Manifest = {
   readonly name: string | undefined;
@@ -592,9 +592,16 @@ export const checkDeclarations = async (repository: string, options: Options & {
   }
   const optionsFor = compilerOptionsFor(root);
   const typeRoot = path.join(root, "node_modules");
-  return installPacked(root, authored, options.registry, timeoutMs, async ({ violations, packed }) =>
+  const violations = await installPacked(root, authored, options.registry, timeoutMs, async ({ violations, packed }) =>
     violations.length > 0 ? violations : declarationViolations(packed, options.reports, optionsFor(path.join(root, packed.unit)), typeRoot),
   );
+  const owned = [...authored.values()].map((name) => `${name}/`);
+  for (const entry of await recordedEntries(options.reports.directory)) {
+    if (owned.some((prefix) => entry.startsWith(prefix))) continue;
+    if (options.reports.write) await rm(path.join(options.reports.directory, `${entry}${reportSuffix}`));
+    else violations.push({ kind: "declaration-stale", unit: undefined, specifier: entry });
+  }
+  return violations;
 };
 
 export const writeFlag = "--write-api-reports";
@@ -638,7 +645,9 @@ export const describeViolation = (violation: Violation): string => {
     case "declaration-unrecorded":
       return `${violation.unit}: ${violation.specifier} has no baseline declaration report. Run bun run check:api ${writeFlag} to record it.`;
     case "declaration-stale":
-      return `${violation.unit}: a baseline declaration report names ${violation.specifier}, an entry the packed package does not export`;
+      return violation.unit === undefined
+        ? `a baseline declaration report names ${violation.specifier}, an entry of no author-facing package`
+        : `${violation.unit}: a baseline declaration report names ${violation.specifier}, an entry the packed package does not export`;
   }
 };
 

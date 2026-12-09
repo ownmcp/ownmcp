@@ -96,7 +96,7 @@ const declared = async (changes: Files) => {
   const recorded = async () => (await readdir(path.join(directory, "@fixture", "format"))).sort();
   const edit = (file: string, content: string) => Bun.write(path.join(root, file), content);
   const baseline = (entry: string) => path.join(directory, "@fixture", "format", `${entry}.api.md`);
-  return { run, recorded, edit, baseline };
+  return { run, recorded, edit, baseline, directory };
 };
 
 describe("checkBoundaries", () => {
@@ -673,6 +673,17 @@ describe("checkBoundaries", () => {
     await edit("packages/format/write.ts", lines("export const written = 1;"));
     expect(await run(true)).toEqual([]);
     expect(await recorded()).toEqual(["index.api.md", "write.api.md"]);
+    expect(await run(false)).toEqual([]);
+  });
+
+  test("fails a baseline report under a name no author-facing package has and removes it when asked to write", async () => {
+    const { run, baseline, directory } = await declared(twoEntries);
+    await run(true);
+    const orphan = path.join(directory, "@fixture", "formt", "read.api.md");
+    await Bun.write(orphan, await Bun.file(baseline("read")).text());
+    expect(await run(false)).toEqual([{ kind: "declaration-stale", unit: undefined, specifier: "@fixture/formt/read" }]);
+    expect(await run(true)).toEqual([]);
+    expect(await Bun.file(orphan).exists()).toBe(false);
     expect(await run(false)).toEqual([]);
   });
 
