@@ -184,12 +184,12 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             return Checked::Failed { phase: Phase::Feed };
         };
         let update = match updater.check().await {
-            Ok(Some(update)) => update,
+            Ok(Some(update)) if eligible(&update) => update,
             Ok(None) => {
                 self.clear();
                 return Checked::Current;
             }
-            Err(_) => return Checked::Failed { phase: Phase::Feed },
+            Ok(Some(_)) | Err(_) => return Checked::Failed { phase: Phase::Feed },
         };
         let bytes = match update.download(|_, _| {}, || {}).await {
             Ok(bytes) => bytes,
@@ -219,16 +219,19 @@ impl<S: Stop, A: Apply> Updates<S, A> {
     }
 
     pub async fn resume(&self) -> Option<Applied> {
-        let pending = fs::read_dir(self.dir.join(ATTEMPTS))
+        let (_, bytes) = self.candidate()?;
+        let digest = digest(&bytes);
+        let mut paths: Vec<PathBuf> = fs::read_dir(self.dir.join(ATTEMPTS))
             .ok()?
-            .filter_map(|entry| {
-                let path = entry.ok()?.path();
-                if path.extension()? != "json" {
-                    return None;
-                }
-                serde_json::from_slice::<Receipt>(&fs::read(path).ok()?).ok()
-            })
-            .find(|receipt| receipt.stage == Stage::Accepted)?;
+            .filter_map(Result::ok)
+            .map(|entry| entry.path())
+            .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
+            .collect();
+        paths.sort();
+        let pending = paths
+            .iter()
+            .filter_map(|path| serde_json::from_slice::<Receipt>(&fs::read(path).ok()?).ok())
+            .find(|receipt| receipt.stage == Stage::Accepted && receipt.digest == digest)?;
         let attempt = AttemptId::try_from(pending.attempt).ok()?;
         Some(self.apply(attempt, &pending.version).await)
     }
@@ -265,7 +268,7 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             return Applied::Deferred;
         };
         let cached = match updater.restore_update(release.clone()) {
-            Ok(Some(update)) if update.verify(&bytes).is_ok() => update,
+            Ok(Some(update)) if eligible(&update) && update.verify(&bytes).is_ok() => update,
             Ok(None) => {
                 self.clear();
                 return Applied::NoCandidate;
@@ -279,12 +282,12 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             return Applied::NoCandidate;
         }
         let fresh = match updater.check().await {
-            Ok(Some(fresh)) => fresh,
+            Ok(Some(fresh)) if eligible(&fresh) => fresh,
             Ok(None) => {
                 self.clear();
                 return Applied::Withdrawn;
             }
-            Err(_) => return Applied::Deferred,
+            Ok(Some(_)) | Err(_) => return Applied::Deferred,
         };
         if offer(&fresh) != offer(&cached) {
             self.clear();
@@ -387,6 +390,10 @@ pub fn shell(app: &AppHandle, supervisor: Supervisor) -> Result<Shell, Box<dyn s
     ))
 }
 
+fn eligible(update: &Update) -> bool {
+    update.raw_json["platforms"].get(TARGET).is_some()
+}
+
 fn offer(update: &Update) -> (&str, &str, &str) {
     (&update.version, update.download_url.as_str(), &update.signature)
 }
@@ -480,8 +487,10 @@ mod tests {
             version: &'static str,
             signature: &'static str,
             path: &'static str,
-            generic: bool,
         },
+        Moved,
+        Split,
+        Dynamic,
         NoContent,
         Unavailable,
         Malformed,
@@ -492,7 +501,6 @@ mod tests {
         version: "0.1.1",
         signature: SIGNED,
         path: "/package",
-        generic: false,
     };
 
     type Hook = Box<dyn FnOnce() + Send>;
@@ -519,31 +527,31 @@ mod tests {
             if let Some(hook) = self.hook.lock().unwrap().take() {
                 hook();
             }
-            match *self.reply.lock().unwrap() {
-                Reply::Offer {
-                    version,
-                    signature,
-                    path,
-                    generic,
-                } => {
-                    let url = format!("http://127.0.0.1:{}{path}", self.port);
-                    let key = if generic {
-                        TARGET.rsplit_once('-').map_or(TARGET, |(generic, _)| generic)
-                    } else {
-                        TARGET
-                    };
-                    let release = serde_json::json!({
-                        "version": version,
-                        "pub_date": "2026-12-09T00:00:00Z",
-                        "platforms": { key: { "url": url, "signature": signature.trim() } },
-                    });
-                    Some(("200 OK", release.to_string().into_bytes()))
+            let entry =
+                |path: &str, signature: &str| serde_json::json!({ "url": format!("http://127.0.0.1:{}{path}", self.port), "signature": signature.trim() });
+            let generic = TARGET.rsplit_once('-').map_or(TARGET, |(generic, _)| generic);
+            let mut release = match *self.reply.lock().unwrap() {
+                Reply::Offer { version, signature, path } => serde_json::json!({
+                    "version": version,
+                    "platforms": { TARGET: entry(path, signature), generic: entry(path, signature) },
+                }),
+                Reply::Moved => serde_json::json!({ "version": "0.1.1", "platforms": { generic: entry("/package", SIGNED) } }),
+                Reply::Split => serde_json::json!({
+                    "version": "0.1.1",
+                    "platforms": { TARGET: entry("/package", SIGNED), generic: entry("/package-moved", SIGNED) },
+                }),
+                Reply::Dynamic => {
+                    let mut release = entry("/package", SIGNED);
+                    release["version"] = "0.1.1".into();
+                    release
                 }
-                Reply::NoContent => Some(("204 No Content", Vec::new())),
-                Reply::Unavailable => Some(("503 Service Unavailable", Vec::new())),
-                Reply::Malformed => Some(("200 OK", b"{\"version\":".to_vec())),
-                Reply::Stalled => None,
-            }
+                Reply::NoContent => return Some(("204 No Content", Vec::new())),
+                Reply::Unavailable => return Some(("503 Service Unavailable", Vec::new())),
+                Reply::Malformed => return Some(("200 OK", b"{\"version\":".to_vec())),
+                Reply::Stalled => return None,
+            };
+            release["pub_date"] = "2026-12-09T00:00:00Z".into();
+            Some(("200 OK", release.to_string().into_bytes()))
         }
     }
 
@@ -682,14 +690,13 @@ mod tests {
             self.dir.join(RELEASE).exists() && self.dir.join(BYTES).exists()
         }
 
-        fn pending(&self, file: &str) {
-            let bytes = std::fs::read(self.dir.join(BYTES)).unwrap();
+        fn pending(&self, file: &str, digest: String) {
             let receipt = Receipt {
-                attempt: "pending".into(),
+                attempt: file.split('.').next().unwrap().into(),
                 version: "0.1.1".into(),
                 target: TARGET.into(),
                 release: serde_json::from_slice(&std::fs::read(self.dir.join(RELEASE)).unwrap()).unwrap(),
-                digest: digest(&bytes),
+                digest,
                 stage: Stage::Accepted,
             };
             std::fs::create_dir_all(self.dir.join(ATTEMPTS)).unwrap();
@@ -740,7 +747,6 @@ mod tests {
                     version: "0.1.1",
                     signature: SIGNED,
                     path: "/missing",
-                    generic: false,
                 },
             ] {
                 rig.feed.set(reply);
@@ -781,7 +787,6 @@ mod tests {
                     version: "0.1.2",
                     signature,
                     path: "/package",
-                    generic: false,
                 });
                 outcomes.push((rig.updates.check().await, rig.kept()));
             }
@@ -848,7 +853,6 @@ mod tests {
                 version: "0.1.1",
                 signature: SIGNED,
                 path: "/package-moved",
-                generic: false,
             });
             outcomes.push((rig.updates.apply(id("fresh"), "0.1.1").await, rig.kept()));
             assert_eq!(
@@ -868,23 +872,19 @@ mod tests {
     }
 
     #[test]
-    fn an_entry_moved_to_the_generic_target_key_gets_no_handoff() {
+    fn only_the_exact_target_entry_counts() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            let generic = Reply::Offer {
-                version: "0.1.1",
-                signature: SIGNED,
-                path: "/package",
-                generic: true,
-            };
-            rig.feed.set(generic);
-            let applied = rig.updates.apply(id("moved"), "0.1.1").await;
-            let kept = rig.kept();
-            let checked = rig.updates.check().await;
-            assert_eq!(
-                (applied, kept, checked, rig.stops(), rig.applies()),
-                (Applied::Deferred, true, Checked::Failed { phase: Phase::Feed }, 0, 0)
-            );
+            let mut refused = Vec::new();
+            for (reply, attempt) in [(Reply::Moved, "moved"), (Reply::Dynamic, "dynamic")] {
+                rig.feed.set(reply);
+                let applied = rig.updates.apply(id(attempt), "0.1.1").await;
+                refused.push((applied, rig.kept(), rig.updates.check().await, rig.stops()));
+            }
+            rig.feed.set(Reply::Split);
+            let split = rig.updates.apply(id("split"), "0.1.1").await;
+            let ineligible = (Applied::Deferred, true, Checked::Failed { phase: Phase::Feed }, 0);
+            assert_eq!((refused, split, rig.applies()), (vec![ineligible.clone(), ineligible], Applied::HandedOff, 1));
         });
     }
 
@@ -976,15 +976,33 @@ mod tests {
     fn an_accepted_attempt_resumes_its_own_candidate_at_the_start() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.json");
+            rig.pending("pending.json", digest(PACKAGE));
             let mut changed = std::fs::read(rig.dir.join(BYTES)).unwrap();
             changed[0] ^= 1;
             std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
-            let other = rig.updates.resume().await;
+            let other = (rig.updates.resume().await, rig.updates.apply(id("pending"), "0.1.1").await);
             changed[0] ^= 1;
             std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
             let own = rig.updates.resume().await;
-            assert_eq!((other, own, rig.applies()), (Some(Applied::Conflict), Some(Applied::HandedOff), 1));
+            assert_eq!(
+                (other, own, rig.stops(), rig.applies()),
+                ((None, Applied::Conflict), Some(Applied::HandedOff), 1, 1)
+            );
+        });
+    }
+
+    #[test]
+    fn a_stale_accepted_receipt_does_not_hide_the_one_for_the_current_candidate() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            rig.pending("a-stale.json", digest(b"an older candidate"));
+            rig.pending("b-current.json", digest(PACKAGE));
+            let resumed = rig.updates.resume().await;
+            let stale: Receipt = serde_json::from_slice(&std::fs::read(rig.dir.join(ATTEMPTS).join("a-stale.json")).unwrap()).unwrap();
+            assert_eq!(
+                (resumed, rig.stops(), rig.applies(), stale.stage),
+                (Some(Applied::HandedOff), 1, 1, Stage::Accepted)
+            );
         });
     }
 
@@ -992,7 +1010,7 @@ mod tests {
     fn a_staged_receipt_is_not_resumed() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.partial");
+            rig.pending("pending.partial", digest(PACKAGE));
             assert_eq!((rig.updates.resume().await, rig.stops()), (None, 0));
         });
     }
@@ -1001,7 +1019,7 @@ mod tests {
     fn the_deb_install_is_unavailable_before_the_stop_at_a_start_and_a_request() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Deb, Engine::default(), Native::default()).await;
-            rig.pending("pending.json");
+            rig.pending("pending.json", digest(PACKAGE));
             assert_eq!(
                 (
                     rig.updates.resume().await,
