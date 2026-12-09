@@ -20,6 +20,7 @@ export type Target = {
   readonly install: () => Promise<Ran>;
   readonly remove: () => Promise<Ran>;
   readonly thorough?: Removal;
+  readonly setup?: string;
   readonly control?: Control;
   readonly shell: string;
   readonly engine: string;
@@ -119,6 +120,7 @@ const windows = async (bundle: string): Promise<Target> => {
   return {
     release: "windows-x86_64",
     install: () => run([setup, "/S"], { timeoutMs: long }),
+    setup,
     remove: () => uninstall(),
     thorough: { label: "the silent removal with /DELETEAPPDATA", remove: () => uninstall("/DELETEAPPDATA") },
     shell,
