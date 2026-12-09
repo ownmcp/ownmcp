@@ -116,7 +116,14 @@
         "CapabilityNotGranted",
         "CursorExpired",
         "ProviderOrderViolation",
-        "SettingRefused"
+        "SettingRefused",
+        "StorageFull",
+        "StoreLocked",
+        "NetworkUnavailable",
+        "SettingsConflict",
+        "SettingHistoryUnavailable",
+        "SessionChanged",
+        "SessionUnavailable"
       ]
     },
     "Calls": {
