@@ -128,26 +128,31 @@ export const makeRotator = (options: RotationOptions) => {
     });
 
   const rotate = (account: string, source: string, target: string) =>
-    handles.exclusive(account, (release, reopen) =>
+    handles.exclusive(account, (release, _reopen, settle) =>
       Effect.gen(function* () {
         yield* release;
         yield* Effect.orDie(fence.rotating(account, source, target));
         const outcome = yield* Effect.exit(steps(account, source, target));
-        yield* settled(account, source, target, reopen);
+        yield* settled(account, source, target, settle);
         return yield* Exit.map(outcome, () => target);
       }),
     );
 
-  const recovered = Effect.flatMap(Effect.orDie(fence.rotations), (rows) =>
-    Effect.forEach(rows, ({ account, source, target }) =>
-      handles.exclusive(account, (release, reopen) =>
-        Effect.gen(function* () {
-          yield* release;
-          return yield* settled(account, source, target, reopen);
-        }),
+  const recovered = Effect.gen(function* () {
+    const exits = yield* Effect.forEach(yield* Effect.orDie(fence.rotations), ({ account, source, target }) =>
+      Effect.exit(
+        handles.exclusive(account, (release, _reopen, settle) =>
+          Effect.gen(function* () {
+            yield* release;
+            return yield* settled(account, source, target, settle);
+          }),
+        ),
       ),
-    ),
-  );
+    );
+    const failed = exits.find(Exit.isFailure);
+    if (failed !== undefined) return yield* failed;
+    return exits.flatMap((exit) => (Exit.isSuccess(exit) ? [exit.value] : []));
+  });
 
   return { rotate, recovered };
 };

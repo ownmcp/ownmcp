@@ -3,7 +3,7 @@ import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { CredentialRef } from "./credential.ts";
 import type { Erasable, Erasure, Fence } from "./fence.ts";
-import type { Handles } from "./lifetime.ts";
+import { type Handles, StoreRetired } from "./lifetime.ts";
 import { copyFiles } from "./migrate.ts";
 import { selectorName, stagedSelectorName } from "./rotation.ts";
 import { storeFiles } from "./store.ts";
@@ -61,7 +61,15 @@ export const makeEraser = (options: EraseOptions) => {
       (row) => (row === undefined ? Effect.succeed(0) : removedAll(row)),
     );
 
-  const erase = (account: string, generation: string, selection: ReadonlyArray<Erasable>) => handles.exclusive(account, (release) => completed(account, release, fence.intended(account, generation, selection)));
+  const rotating = (account: string) => Effect.map(Effect.orDie(fence.rotations), (rows) => rows.some((row) => row.account === account));
+
+  const erase = (account: string, generation: string, selection: ReadonlyArray<Erasable>) =>
+    handles.exclusive(account, (release) =>
+      Effect.gen(function* () {
+        if (yield* rotating(account)) return yield* new StoreRetired({ account, reason: "Disconnected" });
+        return yield* completed(account, release, fence.intended(account, generation, selection));
+      }),
+    );
 
   const recovered = Effect.flatMap(fence.pending, (pending) => Effect.forEach(pending, ({ account, generation }) => handles.exclusive(account, (release) => completed(account, release, fence.erasure(account, generation)))));
 

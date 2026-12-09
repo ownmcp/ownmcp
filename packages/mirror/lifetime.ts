@@ -225,15 +225,23 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
     const rotating = (account: string) => Effect.map(Effect.orDie(fence.rotations), (rows) => rows.some((row) => row.account === account));
 
-    const connect = (account: string, generation?: string) =>
-      permit(account).withPermits(1)(Effect.flatMap(rotating(account), (pending) => (pending ? Effect.fail(new StoreRetired({ account, reason: "Disconnected" })) : connectHeld(account, generation))));
+    const fencedConnect = (account: string, generation?: string) =>
+      Effect.flatMap(rotating(account), (pending) => (pending ? Effect.fail(new StoreRetired({ account, reason: "Disconnected" })) : connectHeld(account, generation)));
+
+    const connect = (account: string, generation?: string) => permit(account).withPermits(1)(fencedConnect(account, generation));
 
     type Reopen = (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>;
 
-    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>, reopen: Reopen) => Effect.Effect<A, E2, R2>) =>
+    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>, reopen: Reopen, settle: Reopen) => Effect.Effect<A, E2, R2>) =>
       permit(account).withPermits(1)(
         Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> =>
-          closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected", true), (generation) => connectHeld(account, generation)),
+          closing
+            ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" }))
+            : work(
+                retireHeld(account, "Disconnected", true),
+                (generation) => fencedConnect(account, generation),
+                (generation) => connectHeld(account, generation),
+              ),
         ),
       );
 

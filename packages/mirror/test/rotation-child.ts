@@ -2,14 +2,17 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import type { CredentialRef } from "../credential.ts";
+import { makeEraser, ownedParts } from "../erase.ts";
+import { makeMigrator } from "../migrate.ts";
 import { makeRotator, type RotationStep, selected } from "../rotation.ts";
 import { open } from "../store.ts";
 import { mirrorMigrations } from "../mirror.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step, kill = "none"] = Bun.argv.slice(2);
-if (root === undefined || (step !== "seed" && step !== "rotate" && step !== "sealed" && step !== "write" && step !== "check")) {
-  process.stderr.write("usage: bun rotation-child.ts <root> seed|rotate|sealed|write|check [kill step]\n");
+const steps = ["seed", "rotate", "rotate-b", "sealed", "sealed-migrate", "sealed-erase", "write", "check"] as const;
+if (root === undefined || !steps.some((known) => known === step)) {
+  process.stderr.write(`usage: bun rotation-child.ts <root> ${steps.join("|")} [kill step]\n`);
   process.exit(2);
 }
 
@@ -53,20 +56,32 @@ await runLifetime(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, [["a", generation], ["b", "g1"]], log);
         const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(root, account, target), removeCredential, at: killed });
-        if (step === "rotate") {
-          const rotated = outcome(yield* Effect.exit(rotator.rotate("a", "g1", "g2")));
+        if (step === "rotate" || step === "rotate-b") {
+          const rotated = outcome(yield* Effect.exit(rotator.rotate(step === "rotate" ? "a" : "b", "g1", "g2")));
           yield* saved;
           process.stdout.write(`${JSON.stringify({ rotated })}\n`);
           return;
         }
-        if (step === "sealed") {
+        if (step === "sealed" || step === "sealed-migrate" || step === "sealed-erase") {
           chmodSync(path.join(root, "a"), 0o300);
           const rotated = outcome(yield* Effect.exit(rotator.rotate("a", "g1", "g2")));
           chmodSync(path.join(root, "a"), 0o700);
-          const connected = outcome(yield* Effect.exit(handles.connect("a")));
-          const write = outcome(yield* Effect.exit(handles.borrow("a", ({ mirror }) => mirror.put(observation("marker-late", "late change zebra")))));
+          const write = Effect.map(Effect.exit(handles.borrow("a", ({ mirror }) => mirror.put(observation("marker-late", "late change zebra")))), outcome);
+          if (step === "sealed") {
+            const connected = outcome(yield* Effect.exit(handles.connect("a")));
+            process.stdout.write(`${JSON.stringify({ rotated, connected, write: yield* write })}\n`);
+          }
+          if (step === "sealed-migrate") {
+            const migrator = makeMigrator({ handles, migrations: mirrorMigrations, fileOf: (account, generation) => storeFile(root, account, generation) });
+            const migrated = outcome(yield* Effect.exit(migrator.migrate("a", "g1")));
+            process.stdout.write(`${JSON.stringify({ rotated, migrated, write: yield* write })}\n`);
+          }
+          if (step === "sealed-erase") {
+            const eraser = makeEraser({ handles, fence, storeOf: (account, generation) => storeFile(root, account, generation), directoryOf: (account) => path.join(root, account), removeCredential });
+            const erased = outcome(yield* Effect.exit(eraser.erase("a", "g1", ownedParts)));
+            process.stdout.write(`${JSON.stringify({ rotated, erased, erasure: (yield* Effect.orDie(fence.erasure("a", "g1"))) ?? null })}\n`);
+          }
           yield* saved;
-          process.stdout.write(`${JSON.stringify({ rotated, connected, write })}\n`);
           return;
         }
         if (step === "write") {

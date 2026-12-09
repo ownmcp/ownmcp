@@ -69,6 +69,43 @@ describe("key rotation with selector publication (row 1467)", () => {
     });
   });
 
+  test.skipIf(process.platform === "win32")("after a rotation fails its directory sync, a migration of the old generation runs but does not reopen it, and a write is refused until recovery", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "sealed-migrate")).last).toBe(JSON.stringify({ rotated: "RotationFailed", migrated: "StoreRetired", write: "StoreRetired" }));
+      expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
+
+  test.skipIf(process.platform === "win32")("after a rotation fails its directory sync, an erase is refused before it records an intent or removes a file, and recovery settles on the new pair", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "sealed-erase")).last).toBe(JSON.stringify({ rotated: "RotationFailed", erased: "StoreRetired", erasure: null }));
+      expect({ g1: existsSync(path.join(root, "a", "g1", "mirror.db")), g2: existsSync(path.join(root, "a", "g2", "mirror.db")) }).toEqual({ g1: true, g2: true });
+      expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
+
+  test.skipIf(process.platform === "win32")("recovery settles every account apart, so a failure on A leaves B's pending rotation settled", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "rotate", "renamed")).stdout).toContain("killed-after-renamed");
+      expect((await run(root, "rotate-b", "renamed")).stdout).toContain("killed-after-renamed");
+      const directory = path.join(root, "a");
+      chmodSync(directory, 0o300);
+      const sealed = await run(root, "check");
+      chmodSync(directory, 0o700);
+      const keys = Object.keys(JSON.parse(readFileSync(path.join(root, "vault.json"), "utf8")) as Record<string, string>).toSorted();
+      expect({ failed: sealed.code !== 0, a: [existsSync(path.join(directory, "g1", "mirror.db")), existsSync(path.join(directory, "g2", "mirror.db"))], b: [existsSync(path.join(root, "b", "g1", "mirror.db")), existsSync(path.join(root, "b", "g2", "mirror.db"))], keys }).toEqual({
+        failed: true,
+        a: [true, true],
+        b: [false, true],
+        keys: ["a/g1", "a/g2", "b/g2"],
+      });
+      expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
+
   test("a completed rotation also removes the migration copy and partial export of the old generation", async () => {
     await scratch(async (root) => {
       expect((await run(root, "seed")).code).toBe(0);
