@@ -51,6 +51,7 @@
         "@ownmcp/core": "workspace:*",
         "@ownmcp/format": "workspace:*",
         "@ownmcp/front": "workspace:*",
+        "@ownmcp/icu": "workspace:*",
         "@ownmcp/mirror": "workspace:*",
         "@ownmcp/protocol": "workspace:*",
         "clockworktz": "1.0.2",
@@ -115,10 +116,15 @@
         "@modelcontextprotocol/client": "2.4.0",
       },
     },
+    "packages/icu": {
+      "name": "@ownmcp/icu",
+      "version": "0.0.0",
+    },
     "packages/mirror": {
       "name": "@ownmcp/mirror",
       "version": "0.0.0",
       "dependencies": {
+        "@ownmcp/icu": "workspace:*",
         "@ownmcp/sqlcipher": "workspace:*",
         "effect": "4.2.0",
       },
@@ -252,6 +258,8 @@
     "@ownmcp/format": ["@ownmcp/format@workspace:packages/format"],
 
     "@ownmcp/front": ["@ownmcp/front@workspace:packages/front"],
+
+    "@ownmcp/icu": ["@ownmcp/icu@workspace:packages/icu"],
 
     "@ownmcp/mirror": ["@ownmcp/mirror@workspace:packages/mirror"],
 

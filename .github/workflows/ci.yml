@@ -108,6 +108,46 @@ jobs:
         with:
           path: packages/sqlcipher/build
           key: ${{ steps.sqlcipher.outputs.key }}
+      - name: Describe the pinned ICU4C 79.1 release assets
+        id: icu-assets
+        run: echo "key=icu-assets-$(bun packages/icu/build.ts assets-key)" >> "$GITHUB_OUTPUT"
+      - id: icu-assets-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/assets
+          key: ${{ steps.icu-assets.outputs.key }}
+      - name: Fetch the ICU4C assets and check their digests, md5 lists and signatures
+        run: bun packages/icu/build.ts fetch
+      - if: github.event_name == 'push' && steps.icu-assets-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/assets
+          key: ${{ steps.icu-assets.outputs.key }}
+      - name: Describe the inputs of the ICU library
+        id: icu
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang CXX=clang++; fi
+          echo "key=icu-$(bun packages/icu/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: icu-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/${{ runner.os == 'Windows' && 'win32' || runner.os == 'macOS' && 'darwin' || 'linux' }}-*
+          key: ${{ steps.icu.outputs.key }}
+      - name: Build or verify the ICU library
+        env:
+          HIT: ${{ steps.icu-cache.outputs.cache-hit }}
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then export CC=clang CXX=clang++; fi
+          if [ "$HIT" = true ]; then
+            bun packages/icu/build.ts verify
+          else
+            bun packages/icu/build.ts build --repeat
+          fi
+      - if: github.event_name == 'push' && steps.icu-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/${{ runner.os == 'Windows' && 'win32' || runner.os == 'macOS' && 'darwin' || 'linux' }}-*
+          key: ${{ steps.icu.outputs.key }}
       - run: bun run check:desktop
       - run: bun run check:platform
       - run: bun run e2e:skeleton

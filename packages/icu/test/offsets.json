@@ -1,0 +1,8 @@
+[
+  { "name": "a Chinese place name inside a sentence", "body": "我們明天在台北車站見", "query": "台北", "ranges": [[5, 7]] },
+  { "name": "a composed body", "body": "Café au lait", "query": "Café", "ranges": [[0, 4]] },
+  { "name": "a decomposed body", "body": "Café au lait", "query": "Café", "ranges": [[0, 5]] },
+  { "name": "a decomposed query", "body": "Café au lait", "query": "Café", "ranges": [[0, 4]] },
+  { "name": "a decomposed body after an emoji with a skin tone and a ZWJ", "body": "🧑🏾‍🔬Café🍵", "query": "Café", "ranges": [[7, 12]] },
+  { "name": "a partial emoji family", "body": "👨‍👩‍👧‍👦", "query": "👨‍👩", "ranges": [] }
+]

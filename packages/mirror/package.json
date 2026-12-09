@@ -7,9 +7,11 @@
   "exports": {
     "./carrier": "./carrier.ts",
     "./gate": "./gate.ts",
-    "./store": "./store.ts"
+    "./store": "./store.ts",
+    "./unicode": "./unicode.ts"
   },
   "dependencies": {
+    "@ownmcp/icu": "workspace:*",
     "@ownmcp/sqlcipher": "workspace:*",
     "effect": "4.2.0"
   }

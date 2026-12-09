@@ -20,6 +20,7 @@ export type Target = {
   readonly shell: string;
   readonly engine: string;
   readonly addon: string;
+  readonly unicode: { readonly library: string; readonly data: string };
   readonly tree: readonly string[];
   readonly payload: readonly string[];
   readonly dataRoots: readonly string[];
@@ -64,6 +65,7 @@ const linux = async (bundle: string): Promise<Target> => {
     shell: "/usr/bin/ownmcp",
     engine: "/usr/bin/ownmcp-engine",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
+    unicode: { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
     tree: files,
     payload: files,
     dataRoots: [path.join(absolute(process.env.XDG_DATA_HOME) ?? path.join(home, ".local", "share"), identifier)],
@@ -105,6 +107,7 @@ const windows = async (bundle: string): Promise<Target> => {
     shell,
     engine: path.join(root, "ownmcp-engine.exe"),
     addon: path.join(root, "ownmcp-sqlcipher.node"),
+    unicode: { library: path.join(root, "ownmcp-icu.dll"), data: path.join(root, "icudt79l.dat") },
     tree: [root],
     payload,
     dataRoots: [path.join(process.env.APPDATA ?? "", identifier), path.join(process.env.LOCALAPPDATA ?? "", identifier)],
@@ -140,6 +143,7 @@ const macos = async (bundle: string): Promise<Target> => {
     shell: path.join(app, "Contents", "MacOS", "ownmcp"),
     engine: path.join(app, "Contents", "MacOS", "ownmcp-engine"),
     addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),
+    unicode: { library: path.join(app, "Contents", "Frameworks", "libownmcp-icu.dylib"), data: path.join(app, "Contents", "Resources", "icudt79l.dat") },
     tree: [app],
     payload: [app],
     dataRoots: [path.join(os.homedir(), "Library", "Application Support", identifier)],

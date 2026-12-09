@@ -13,6 +13,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `packages/core/` | Elastic-2.0 |
 | `packages/format/` | Apache-2.0 |
 | `packages/front/` | Elastic-2.0 |
+| `packages/icu/` | Elastic-2.0 |
 | `packages/mirror/` | Elastic-2.0 |
 | `packages/protocol/` | Apache-2.0 |
 | `packages/sqlcipher/` | Elastic-2.0 |
