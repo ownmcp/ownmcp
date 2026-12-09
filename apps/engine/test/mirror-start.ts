@@ -1,0 +1,104 @@
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { dataFile, libraryFile } from "@ownmcp/icu/build";
+import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
+import { type CredentialRef, Credentials, found, missing } from "@ownmcp/mirror/credential";
+import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
+import { open } from "@ownmcp/mirror/store";
+import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
+import { Effect, Layer } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { SqlClient } from "effect/sql";
+import { type MirrorPlace, mirrorLayout } from "../src/daemon.ts";
+
+type Native = Carrier["Service"];
+
+const addon = process.env["OWNMCP_TEST_ADDON"] ?? path.join(import.meta.dir, "..", "..", "..", "packages", "sqlcipher", "build", `${process.platform}-${process.arch}`, "sqlcipher.node");
+
+const native = Effect.runSync(carrierAt(addon));
+
+const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
+
+export const keyFile = (root: string, ref: CredentialRef) => path.join(root, "keys", `${ref.purpose}-${ref.account}-${ref.generation}.key`);
+
+export const hasKey = (root: string, account: string, generation: string) => existsSync(keyFile(root, { purpose: "mirror", account, generation }));
+
+export const fileCredentials = (root: string) =>
+  Credentials.of({
+    lookup: (ref) => Effect.sync(() => (existsSync(keyFile(root, ref)) ? found(new Uint8Array(readFileSync(keyFile(root, ref)))) : missing)),
+    create: (ref, key) =>
+      Effect.sync(() => {
+        mkdirSync(path.dirname(keyFile(root, ref)), { recursive: true });
+        writeFileSync(keyFile(root, ref), key, { flag: "wx", mode: 0o600 });
+        return found(key);
+      }),
+  });
+
+export const removedKey = (root: string, hold: Effect.Effect<void> = Effect.void) => (ref: CredentialRef) =>
+  Effect.andThen(
+    hold,
+    Effect.sync(() => {
+      const file = keyFile(root, ref);
+      if (!existsSync(file)) return false;
+      rmSync(file);
+      return true;
+    }),
+  );
+
+export const countedCarrier = () => {
+  let live = 0;
+  const carrier: Native = {
+    ...native,
+    openExisting: (file, key) => {
+      const connection = native.openExisting(file, key);
+      live++;
+      return connection;
+    },
+    create: (file, key) => {
+      const connection = native.create(file, key);
+      live++;
+      return connection;
+    },
+    close: (connection) => {
+      native.close(connection);
+      live--;
+    },
+  };
+  return { carrier, live: () => live };
+};
+
+export const servicesAt = (root: string, carrier: Native = native) =>
+  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root)), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+
+export const placeAt = (root: string, options: { readonly carrier?: Native; readonly hold?: Effect.Effect<void> } = {}): MirrorPlace => ({
+  installation: root,
+  services: servicesAt(root, options.carrier),
+  removeCredential: removedKey(root, options.hold),
+});
+
+export const migrationCopy = (root: string, account: string) => `${mirrorLayout(root).fileOf(account, "g1")}.migration`;
+
+export const markerId = (account: string) => `marker-${account}`;
+
+export const markerBody = (account: string) => `start marker ${account} zebra`;
+
+export const marker = (account: string): Observation => ({
+  kind: "message",
+  id: markerId(account),
+  scope: "granted",
+  retention: { class: "log" },
+  readAt: Date.now(),
+  attribution: { author: null },
+  body: markerBody(account),
+  revision: 1,
+});
+
+export const storedMarker = (root: string, account: string, generation: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const key = new Uint8Array(readFileSync(keyFile(root, { purpose: "mirror", account, generation })));
+      const sql = yield* open({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations });
+      const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      return (yield* mirror.get("message", markerId(account)))?.body;
+    }),
+  ).pipe(Effect.provide(servicesAt(root)));

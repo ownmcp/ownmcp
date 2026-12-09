@@ -1,0 +1,210 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, readdirSync, rmSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Carrier } from "@ownmcp/mirror/carrier";
+import { selected } from "@ownmcp/mirror/rotation";
+import { storageReport } from "@ownmcp/mirror/storage-doctor";
+import { Effect, Exit, Fiber, Layer } from "effect";
+import { countedCarrier, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { layerActions } from "./actions.ts";
+import { daemon, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
+import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
+import { SessionTransport } from "./session.ts";
+import { ShellControl, SupervisorChannel, supervisorChannelOver } from "./supervised.ts";
+import { makeToolbox } from "./tools.ts";
+import { connect, Transport } from "./transport.ts";
+import { currentUserSid } from "./windows/pipe.ts";
+
+const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
+
+const cleanups: (() => Promise<void>)[] = [];
+
+afterEach(async () => {
+  await Promise.all(cleanups.splice(0).map((cleanup) => cleanup()));
+});
+
+const within = <A>(promise: Promise<A>, ms = 10_000): Promise<A> => {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`No result within ${ms} ms.`)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+};
+
+const installation = async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-mirror-start-"));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+};
+
+const testEndpoint = async (): Promise<Endpoint> => {
+  if (process.platform === "win32") return pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid());
+  const directory = await mkdtemp("/tmp/ownmcp-test-");
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  return socketIn(directory);
+};
+
+const prepared = async (root: string, ...args: ReadonlyArray<string>) => {
+  const spawned = Bun.spawn([process.execPath, child, root, ...args], { stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, code] = await Promise.all([new Response(spawned.stdout).text(), new Response(spawned.stderr).text(), spawned.exited]);
+  return { code, stdout, stderr };
+};
+
+const interrupted = async (root: string, step: "rotate" | "erase" | "copy" | "reclaim", account: string, halt: string) => {
+  const killed = await prepared(root, step, account, halt);
+  expect(killed.stdout).toContain(`killed-after-${halt}`);
+};
+
+const answers = async (target: Endpoint) => {
+  const duplex = await Effect.runPromise(connect(target));
+  if (duplex === "absent") return false;
+  duplex.destroy();
+  return true;
+};
+
+const reads = (mirror: MirrorState, account: string) =>
+  mirror._tag === "Started" ? Effect.runPromise(Effect.exit(mirror.handles.borrow(account, ({ mirror: store }) => store.get("message", markerId(account))))).then((exit) => (Exit.isSuccess(exit) ? exit.value?.body : exit.cause.toString())) : Promise.resolve(mirror._tag);
+
+const running = async (place: MirrorPlace) => {
+  const target = await testEndpoint();
+  const stdin = new TransformStream<Uint8Array, Uint8Array>();
+  const mirror = Promise.withResolvers<MirrorState>();
+  const engine = Effect.scoped(
+    Effect.gen(function* () {
+      mirror.resolve(yield* Mirror);
+      const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
+      yield* daemon(makeToolbox({ tools: [], resources: [] }), target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
+    }),
+  );
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions).pipe(Layer.provideMerge(layerMirror(place))))));
+  const stopped = Effect.runPromise(Fiber.await(fiber));
+  cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)).then(() => undefined));
+  const listening = async () => {
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) if (await answers(target)) return true;
+    return false;
+  };
+  const stop = async () => {
+    await stdin.writable.close();
+    return stopped;
+  };
+  return { target, mirror: mirror.promise, listening, stop };
+};
+
+const rotationRows = (root: string) => Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.rotations)).pipe(Effect.provide(servicesAt(root))));
+
+const stores = (root: string, account: string) => ({ g1: existsSync(mirrorLayout(root).fileOf(account, "g1")), g2: existsSync(mirrorLayout(root).fileOf(account, "g2")) });
+
+const keys = (root: string, account: string) => ({ g1: hasKey(root, account, "g1"), g2: hasKey(root, account, "g2") });
+
+describe("a daemon that starts over mirror stores", () => {
+  test("settles a rotation killed after the selector rename before it admits a call, then opens the pair the selector names and closes every store at the stop", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "rotate", "a", "renamed");
+    const reached = Promise.withResolvers<void>();
+    const gate = Promise.withResolvers<void>();
+    const counted = countedCarrier();
+    const daemonRun = await running(placeAt(root, { carrier: counted.carrier, hold: Effect.andThen(Effect.sync(reached.resolve), Effect.promise(() => gate.promise)) }));
+    await within(reached.promise);
+    const duringRecovery: Array<boolean> = [];
+    for (let probe = 0; probe < 10; probe++, await Bun.sleep(30)) duringRecovery.push(await answers(daemonRun.target));
+    gate.resolve();
+    expect(duringRecovery).toEqual(Array.from({ length: 10 }, () => false));
+    expect(await daemonRun.listening()).toBe(true);
+    const mirror = await daemonRun.mirror;
+    expect({ tag: mirror._tag, refused: mirror._tag === "Started" ? mirror.refused : null }).toEqual({ tag: "Started", refused: [] });
+    expect({ a: await reads(mirror, "a"), b: await reads(mirror, "b") }).toEqual({ a: markerBody("a"), b: markerBody("b") });
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+    expect(counted.live()).toBe(0);
+    expect((await Effect.runPromise(selected(mirrorLayout(root).directoryOf("a"))))?.generation).toBe("g2");
+    expect(await Effect.runPromise(storedMarker(root, "a", "g2"))).toBe(markerBody("a"));
+    expect({ stores: stores(root, "a"), keys: keys(root, "a"), rotations: await rotationRows(root) }).toEqual({ stores: { g1: false, g2: true }, keys: { g1: false, g2: true }, rotations: [] });
+  });
+
+  test("settles a rotation killed before the selector rename on the source pair and removes the new pair", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "rotate", "a", "verified");
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    expect(await reads(await daemonRun.mirror, "a")).toBe(markerBody("a"));
+    await daemonRun.stop();
+    expect(await Effect.runPromise(selected(mirrorLayout(root).directoryOf("a")))).toBeUndefined();
+    expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
+    expect({ stores: stores(root, "a"), keys: keys(root, "a"), rotations: await rotationRows(root) }).toEqual({ stores: { g1: true, g2: false }, keys: { g1: true, g2: false }, rotations: [] });
+  });
+
+  test.skipIf(process.platform === "win32")("keeps an account whose recovery fails refused while the other account settles and the daemon answers", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "rotate", "a", "renamed");
+    await interrupted(root, "rotate", "b", "renamed");
+    const sealed = mirrorLayout(root).directoryOf("a");
+    chmodSync(sealed, 0o300);
+    cleanups.push(async () => chmodSync(sealed, 0o700));
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    const mirror = await daemonRun.mirror;
+    expect(mirror._tag === "Started" ? mirror.refused : mirror._tag).toEqual(["a"]);
+    const a = await reads(mirror, "a");
+    expect({ a: a?.includes("StoreRetired"), b: await reads(mirror, "b") }).toEqual({ a: true, b: markerBody("b") });
+    await daemonRun.stop();
+    chmodSync(sealed, 0o700);
+    expect({ a: stores(root, "a"), b: stores(root, "b"), rotations: (await rotationRows(root)).map((row) => row.account) }).toEqual({ a: { g1: true, g2: true }, b: { g1: false, g2: true }, rotations: ["a"] });
+  });
+
+  test("completes an erase killed after its intent before it admits a call, and the other account keeps its store", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "erase", "a", "intent");
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    const mirror = await daemonRun.mirror;
+    expect(await reads(mirror, "b")).toBe(markerBody("b"));
+    await daemonRun.stop();
+    expect({ stores: stores(root, "a"), keys: keys(root, "a"), b: await Effect.runPromise(storedMarker(root, "b", "g1")) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, b: markerBody("b") });
+  });
+
+  test("completes a reclaim killed after its first unlink before it admits a call, so the ledger is empty and no migration copy is left", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "copy", "a", "copy");
+    const copies = [migrationCopy(root, "a"), `${migrationCopy(root, "a")}-wal`, `${migrationCopy(root, "a")}-shm`];
+    expect(copies.map((file) => existsSync(file))).toEqual([true, true, true]);
+    await interrupted(root, "reclaim", "a", "unlink");
+    const ledger = mirrorLayout(root).ledger;
+    expect({ intents: readdirSync(ledger).length, left: copies.filter((file) => existsSync(file)).length }).toEqual({ intents: 1, left: 2 });
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    expect(await reads(await daemonRun.mirror, "a")).toBe(markerBody("a"));
+    await daemonRun.stop();
+    const report = await Effect.runPromise(storageReport(root));
+    expect({
+      intents: readdirSync(ledger),
+      left: copies.filter((file) => existsSync(file)),
+      copies: report.items.filter((item) => item.category === "migrationCopy").length,
+      databases: report.items.filter((item) => item.category === "database").map((item) => item.file).toSorted(),
+    }).toEqual({ intents: [], left: [], copies: 0, databases: [path.join("mirror", "a", "g1", "mirror.db"), path.join("mirror", "b", "g1", "mirror.db")] });
+    expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
+  });
+
+  test("answers without loading the carrier when the installation holds no fence store", async () => {
+    const root = await installation();
+    const daemonRun = await running({ ...placeAt(root), services: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(servicesAt(root))) });
+    expect(await daemonRun.listening()).toBe(true);
+    expect((await daemonRun.mirror)._tag).toBe("Absent");
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+  });
+
+  test("answers with the mirror unavailable when the fence key is missing", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    rmSync(keyFile(root, { purpose: "journal", account: "fence", generation: "0" }));
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    expect((await daemonRun.mirror)._tag).toBe("Unavailable");
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+  });
+});

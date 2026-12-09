@@ -4,7 +4,7 @@ import { actions, layerRunningWrites } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
 import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { daemon } from "./daemon.ts";
+import { daemon, Mirror } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { type Duplex, endMarker, SessionTransport } from "./session.ts";
@@ -13,6 +13,8 @@ import { connect, Transport } from "./transport.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 import { statusTool } from "./actions.ts";
 import { version } from "./version.ts";
+
+const noMirror = Layer.succeed(Mirror)({ _tag: "Absent" });
 
 const encoder = new TextEncoder();
 const _meta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
@@ -88,7 +90,7 @@ const running = async (wrap: (duplex: Duplex) => Duplex = (duplex) => duplex) =>
       }),
     listen: (endpoint, accept, report) => Transport.use((native) => native.listen(endpoint, accept, report)).pipe(Effect.provide(Transport.layer)),
   });
-  const services = Layer.mergeAll(recording, SessionTransport.native(60_000), held.handlers);
+  const services = Layer.mergeAll(recording, SessionTransport.native(60_000), held.handlers, noMirror);
   const fiber = Effect.runFork(daemon(makeToolbox({ tools: [statusTool], resources: [] }), target).pipe(Effect.provide(services)));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   await listened(target);
@@ -212,7 +214,7 @@ describe("the route of a connection", () => {
     });
     const fiber = Effect.runFork(
       daemon(makeToolbox({ tools: [statusTool], resources: [] }), socketIn("/nonexistent/ownmcp-route-test")).pipe(
-        Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), (await Effect.runPromise(engine)).handlers)),
+        Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), (await Effect.runPromise(engine)).handlers, noMirror)),
       ),
     );
     cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
@@ -272,7 +274,7 @@ const stoppable = Effect.gen(function* () {
   });
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
   const fiber = yield* Effect.forkDetach(
-    daemon(makeToolbox({ tools: [statusTool], resources: [] }), socketIn("/nonexistent/ownmcp-stop-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), held.handlers, logger))),
+    daemon(makeToolbox({ tools: [statusTool], resources: [] }), socketIn("/nonexistent/ownmcp-stop-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), held.handlers, logger, noMirror))),
   );
   return { held, fiber, accept: yield* Deferred.await(accepted), stopLogs: () => logs.filter((line) => line.includes("writes")) };
 });
@@ -332,7 +334,7 @@ describe("a daemon that gets a stop signal while a write runs", () => {
     const target = await testEndpoint();
     const outcome = await Effect.gen(function* () {
       const held = yield* engine;
-      const fiber = yield* Effect.forkDetach(daemon(makeToolbox({ tools: [statusTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), held.handlers))));
+      const fiber = yield* Effect.forkDetach(daemon(makeToolbox({ tools: [statusTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), held.handlers, noMirror))));
       const client = yield* TestClock.withLive(
         Effect.gen(function* () {
           yield* Effect.promise(() => listened(target));
