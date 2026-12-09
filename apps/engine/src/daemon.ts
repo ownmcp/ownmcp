@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
+import { catalog } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
@@ -13,7 +14,7 @@ import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetim
 import { mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { borrowedPages, selectedFrom } from "@ownmcp/mirror/storage";
-import { type Growth, volumeGrowth } from "@ownmcp/mirror/storage-authority";
+import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
 import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
 import { open, StoreRefused } from "@ownmcp/mirror/store";
@@ -107,13 +108,18 @@ const started = (place: MirrorPlace) =>
     );
   });
 
-const reasonOf = (error: unknown) =>
-  error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused ? error.reason : error instanceof StoreLocked ? error.cause : undefined;
+const isStorageFull = (error: unknown): error is StorageFull => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StorageFull";
+
+const projected = (error: unknown) => {
+  if (error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused) return { tag: error._tag, code: catalog[error._tag].code, reason: error.reason };
+  if (error instanceof StoreLocked) return { tag: error._tag, code: catalog.StoreLocked.code, reason: error.cause };
+  if (isStorageFull(error)) return { tag: error._tag, code: catalog.StorageFull.code, reason: error.limit };
+  return { tag: typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect", code: undefined, reason: undefined };
+};
 
 const described = (error: unknown) => {
-  const tag = typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect";
-  const reason = reasonOf(error);
-  return reason === undefined ? tag : `${tag} (${reason})`;
+  const { tag, code, reason } = projected(error);
+  return `${tag}${code === undefined ? "" : ` (${code})`}${reason === undefined ? "" : `: ${reason}`}`;
 };
 
 export const layerMirror = (place: MirrorPlace) =>

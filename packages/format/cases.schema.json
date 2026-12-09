@@ -87,7 +87,10 @@
                           "SettingsConflict",
                           "SettingHistoryUnavailable",
                           "SessionChanged",
-                          "SessionUnavailable"
+                          "SessionUnavailable",
+                          "UnicodeUnavailable",
+                          "CarrierUnavailable",
+                          "StoreRefused"
                         ]
                       }
                     },

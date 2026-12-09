@@ -3,10 +3,11 @@ import { chmodSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Carrier } from "@ownmcp/mirror/carrier";
+import { Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { missing } from "@ownmcp/mirror/credential";
 import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
+import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
@@ -213,16 +214,21 @@ describe("a daemon that starts over mirror stores", () => {
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
   });
 
-  test("logs the tag and reason of an unqualified ICU library before it answers, and keeps its path and detail out of the log", async () => {
+  const home = "/home/someone/.local/lib/ownmcp";
+  const loaderText = "the loader reported a digest the selected build does not have";
+  test.each([
+    ["an unqualified ICU library", Layer.effect(Unicode)(Effect.fail(new UnicodeUnavailable({ reason: "Unqualified", path: `${home}/libownmcp-icu.so`, detail: loaderText }))), "UnicodeUnavailable (unicode_unavailable): Unqualified"],
+    ["an absent carrier", Layer.effect(Carrier)(Effect.fail(new CarrierUnavailable({ reason: "Absent", path: `${home}/ownmcp-sqlcipher.node`, detail: loaderText }))), "CarrierUnavailable (carrier_unavailable): Absent"],
+    ["a store from a newer schema", Layer.effect(Carrier)(Effect.fail(new StoreRefused({ reason: "FutureSchema", detail: `${home}/mirror.db: ${loaderText}` }))), "StoreRefused (store_refused): FutureSchema"],
+  ])("logs the tag, catalog code and reason of %s before it answers, and keeps its path and detail out of the log", async (_, failing, expected) => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
-    const refusal = new UnicodeUnavailable({ reason: "Unqualified", path: "/home/someone/.local/lib/ownmcp/libownmcp-icu.so", detail: "the library digest is not the selected build" });
-    const daemonRun = await running({ ...placeAt(root), services: Layer.mergeAll(servicesAt(root), Layer.effect(Unicode)(Effect.fail(refusal))) });
+    const daemonRun = await running({ ...placeAt(root), services: Layer.mergeAll(servicesAt(root), failing) });
     expect(await daemonRun.listening()).toBe(true);
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
     expect({
       line: daemonRun.logs.find((line) => line.startsWith("mirror")),
-      leaked: daemonRun.logs.filter((line) => line.includes("/home/someone") || line.includes("digest")),
-    }).toEqual({ line: "mirror unavailable: UnicodeUnavailable (Unqualified)", leaked: [] });
+      leaked: daemonRun.logs.filter((line) => line.includes(home) || line.includes("loader")),
+    }).toEqual({ line: `mirror unavailable: ${expected}`, leaked: [] });
   });
 });
