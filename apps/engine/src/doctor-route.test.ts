@@ -47,8 +47,10 @@ const peers: { readonly [name: string]: Peer | "end" } = {
 
 const serve = async (socket: string, peer: Peer | "end") => {
   const duplexes = new Set<Duplex>();
+  let connected: number | undefined;
   const listener = await Effect.runPromise(
     listenSocket(socketIn(path.dirname(socket)), (duplex) => {
+      connected ??= performance.now();
       duplexes.add(duplex);
       if (peer === "end") return duplex.destroy();
       void answered(duplex, peer).catch(() => undefined);
@@ -62,7 +64,7 @@ const serve = async (socket: string, peer: Peer | "end") => {
     listener.close();
   };
   cleanups.push(stop);
-  return stop;
+  return { stop, connected: () => connected };
 };
 
 const support = (engine: string, engineVersion: string | null) =>
@@ -76,10 +78,12 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     const socket = await engineEndpoint(env);
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
-      const stop = await serve(socket, peer);
+      const server = await serve(socket, peer);
       const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 8_000 });
-      seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, waited: doctor.ms >= 5_000, inBound: doctor.ms < 6_000 };
-      stop();
+      const connected = server.connected();
+      const exited = performance.now();
+      seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, waited: doctor.ms >= 5_000, inBound: connected !== undefined && exited - connected < 6_000 };
+      server.stop();
     }
     const quiet = (engine: string, engineVersion: string | null, exitCode: number, waited = false) => ({ exitCode, stdout: support(engine, engineVersion), stderr: "", waited, inBound: true });
     expect(seen).toEqual({
