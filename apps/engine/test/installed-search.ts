@@ -92,6 +92,7 @@ const containerProbe = (root: string, corpus: string, work: string): Probe => {
           "docker",
           "run",
           "--rm",
+          "--init",
           "-e",
           "OWNMCP_PROBE=1",
           "-e",
