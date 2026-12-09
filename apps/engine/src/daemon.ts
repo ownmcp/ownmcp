@@ -5,7 +5,7 @@ import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actio
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import type { Carrier } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, type Credentials, keyFor } from "@ownmcp/mirror/credential";
+import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser } from "@ownmcp/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
@@ -36,7 +36,6 @@ export type MirrorServices = Carrier | Credentials | Unicode | Reactivity.Reacti
 export interface MirrorPlace {
   readonly installation: string;
   readonly services: Layer.Layer<MirrorServices, unknown>;
-  readonly removeCredential: (ref: CredentialRef) => Effect.Effect<boolean>;
 }
 
 export type MirrorState =
@@ -67,9 +66,10 @@ export const openFence = (installation: string, generation: "fresh" | "retained"
 
 const reclaimSecret = Effect.map(keyFor(fenceRef, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, { installation, removeCredential }: MirrorPlace) =>
+const recovered = (handles: Handles, fence: Fence, growth: Growth, installation: string) =>
   Effect.gen(function* () {
     const { root, ledger, directoryOf, fileOf } = mirrorLayout(installation);
+    const removeCredential = removedWith(yield* Credentials);
     for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
       const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential }).recovered);
@@ -100,7 +100,7 @@ const started = (place: MirrorPlace) =>
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(place.installation).fileOf, process.platform, mirrorMigrations, growth) });
-        return { _tag: "Started", handles, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, place) } satisfies MirrorState;
+        return { _tag: "Started", handles, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, place.installation) } satisfies MirrorState;
       }),
       services,
     );

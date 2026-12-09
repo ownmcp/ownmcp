@@ -70,7 +70,6 @@ const probing = () => process.env["OWNMCP_PROBE"] === "1";
 const installedMirror = (installation: string): MirrorPlace => ({
   installation,
   services: Layer.mergeAll(layerFor(), carrierInstalled, unicodeInstalled, Reactivity.layer),
-  removeCredential: () => Effect.die(new Error("The credential service of this build removes no key, so the account stays refused.")),
 });
 
 const daemonServices = (daemonLayer: Layer.Layer<never>) =>

@@ -4,10 +4,11 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Carrier } from "@ownmcp/mirror/carrier";
+import { missing } from "@ownmcp/mirror/credential";
 import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Effect, Exit, Fiber, Layer } from "effect";
-import { countedCarrier, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
 import { daemon, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -99,7 +100,7 @@ const stores = (root: string, account: string) => ({ g1: existsSync(mirrorLayout
 const keys = (root: string, account: string) => ({ g1: hasKey(root, account, "g1"), g2: hasKey(root, account, "g2") });
 
 describe("a daemon that starts over mirror stores", () => {
-  test("settles a rotation killed after the selector rename before it admits a call, then opens the pair the selector names and closes every store at the stop", async () => {
+  test("settles a rotation killed after the selector rename before it admits a call, removes the old key from the credential service, opens the pair the selector names and closes every store at the stop", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "rotate", "a", "renamed");
@@ -114,13 +115,14 @@ describe("a daemon that starts over mirror stores", () => {
     expect(duringRecovery).toEqual(Array.from({ length: 10 }, () => false));
     expect(await daemonRun.listening()).toBe(true);
     const mirror = await daemonRun.mirror;
-    expect({ tag: mirror._tag, refused: mirror._tag === "Started" ? mirror.refused : null }).toEqual({ tag: "Started", refused: [] });
+    expect({ tag: mirror._tag, refused: mirror._tag === "Started" ? mirror.refused : null, a: mirror._tag === "Started" ? mirror.handles.status("a") : null }).toEqual({ tag: "Started", refused: [], a: "ready" });
     expect({ a: await reads(mirror, "a"), b: await reads(mirror, "b") }).toEqual({ a: markerBody("a"), b: markerBody("b") });
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
     expect(counted.live()).toBe(0);
     expect((await Effect.runPromise(selected(mirrorLayout(root).directoryOf("a"))))?.generation).toBe("g2");
     expect(await Effect.runPromise(storedMarker(root, "a", "g2"))).toBe(markerBody("a"));
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), rotations: await rotationRows(root) }).toEqual({ stores: { g1: false, g2: true }, keys: { g1: false, g2: true }, rotations: [] });
+    expect(await Effect.runPromise(fileCredentials(root).lookup({ purpose: "mirror", account: "a", generation: "g1" }))).toEqual(missing);
   });
 
   test("settles a rotation killed before the selector rename on the source pair and removes the new pair", async () => {

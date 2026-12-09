@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, found, missing } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, removal } from "@ownmcp/mirror/credential";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
 import { open } from "@ownmcp/mirror/store";
 import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
@@ -23,7 +23,7 @@ export const keyFile = (root: string, ref: CredentialRef) => path.join(root, "ke
 
 export const hasKey = (root: string, account: string, generation: string) => existsSync(keyFile(root, { purpose: "mirror", account, generation }));
 
-export const fileCredentials = (root: string) =>
+export const fileCredentials = (root: string, hold: Effect.Effect<void> = Effect.void) =>
   Credentials.of({
     lookup: (ref) => Effect.sync(() => (existsSync(keyFile(root, ref)) ? found(new Uint8Array(readFileSync(keyFile(root, ref)))) : missing)),
     create: (ref, key) =>
@@ -32,18 +32,16 @@ export const fileCredentials = (root: string) =>
         writeFileSync(keyFile(root, ref), key, { flag: "wx", mode: 0o600 });
         return found(key);
       }),
+    remove: (ref) =>
+      Effect.andThen(
+        hold,
+        Effect.sync(() => {
+          if (!existsSync(keyFile(root, ref))) return missing;
+          rmSync(keyFile(root, ref));
+          return removal;
+        }),
+      ),
   });
-
-export const removedKey = (root: string, hold: Effect.Effect<void> = Effect.void) => (ref: CredentialRef) =>
-  Effect.andThen(
-    hold,
-    Effect.sync(() => {
-      const file = keyFile(root, ref);
-      if (!existsSync(file)) return false;
-      rmSync(file);
-      return true;
-    }),
-  );
 
 export const countedCarrier = () => {
   let live = 0;
@@ -67,13 +65,14 @@ export const countedCarrier = () => {
   return { carrier, live: () => live };
 };
 
-export const servicesAt = (root: string, carrier: Native = native) =>
-  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root)), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+export const servicesAt = (root: string, carrier: Native = native, hold: Effect.Effect<void> = Effect.void) =>
+  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+
+export const systemServices = Layer.mergeAll(Layer.succeed(Carrier)(native), layerFor(), Layer.succeed(Unicode)(unicode), Reactivity.layer);
 
 export const placeAt = (root: string, options: { readonly carrier?: Native; readonly hold?: Effect.Effect<void> } = {}): MirrorPlace => ({
   installation: root,
-  services: servicesAt(root, options.carrier),
-  removeCredential: removedKey(root, options.hold),
+  services: servicesAt(root, options.carrier, options.hold),
 });
 
 export const migrationCopy = (root: string, account: string) => `${mirrorLayout(root).fileOf(account, "g1")}.migration`;
@@ -93,12 +92,14 @@ export const marker = (account: string): Observation => ({
   revision: 1,
 });
 
-export const storedMarker = (root: string, account: string, generation: string) =>
+export const markerIn = (root: string, account: string, generation: string) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const key = new Uint8Array(readFileSync(keyFile(root, { purpose: "mirror", account, generation })));
+      const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
       const sql = yield* open({ path: mirrorLayout(root).fileOf(account, generation), key, identity: account, generation: "retained", migrations: mirrorMigrations });
       const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return (yield* mirror.get("message", markerId(account)))?.body;
     }),
-  ).pipe(Effect.provide(servicesAt(root)));
+  );
+
+export const storedMarker = (root: string, account: string, generation: string) => markerIn(root, account, generation).pipe(Effect.provide(servicesAt(root)));
