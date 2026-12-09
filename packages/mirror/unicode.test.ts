@@ -5,7 +5,8 @@ import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { libraryName, pinned } from "@ownmcp/icu";
 import { Cause, Effect, Exit } from "effect";
 import { scratch } from "./test/support.ts";
-import { installedUnicode, unicodeAt } from "./unicode.ts";
+import { createHash } from "node:crypto";
+import { installedUnicode, selected, unicodeAt } from "./unicode.ts";
 
 const child = path.join(import.meta.dir, "test", "unicode-child.ts");
 
@@ -34,6 +35,18 @@ describe("the Unicode service of stored search", () => {
       { library: "/Applications/OwnMCP.app/Contents/Frameworks/libownmcp-icu.dylib", data: "/Applications/OwnMCP.app/Contents/Resources/icudt79l.dat" },
       { library: "C:\\Program Files\\OwnMCP\\ownmcp-icu.dll", data: "C:\\Program Files\\OwnMCP\\icudt79l.dat" },
       { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
+    ]);
+  });
+
+  test("the production loader loads a selected library and refuses one whose digest the selection does not name as Unqualified, even with the selected data", async () => {
+    const files = { library: libraryFile(), data: dataFile() };
+    const librarySha256 = createHash("sha256").update(readFileSync(files.library)).digest("hex");
+    const choice = (library: string) => ({ target: "test-x64", candidate: "candidate", run: 1, librarySha256: library, dataSha256: pinned.dataSha256 });
+    const exits = await Promise.all([choice(librarySha256), choice("0".repeat(64)), undefined].map((entry) => Effect.runPromiseExit(unicodeAt(files, selected(entry)))));
+    expect(exits.map((exit) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : exit.value.info.librarySha256))).toMatchObject([
+      librarySha256,
+      { _tag: "UnicodeUnavailable", reason: "Unqualified", path: files.library },
+      { _tag: "UnicodeUnavailable", reason: "Unqualified", path: files.library },
     ]);
   });
 

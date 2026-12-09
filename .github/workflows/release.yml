@@ -86,6 +86,8 @@ jobs:
           bun packages/icu/build.ts build --repeat
       - name: Compare the addon digest with the carrier selection
         run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
+      - name: Compare the ICU library and data digests with the ICU selection
+        run: bun packages/mirror/selection.ts check-unicode packages/icu/build/*-*/build-record.json
       - name: Build the engine
         run: bun run build:engine
       - name: Place the engine as the shell's sidecar

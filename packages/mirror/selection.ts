@@ -27,7 +27,45 @@ const choices: ReadonlyMap<string, Choice> = new Map(Object.entries(selection));
 
 export const choiceOf = (platform: string) => choices.get(platform);
 
+export interface UnicodeChoice {
+  readonly target: string;
+  readonly candidate: string;
+  readonly run: number;
+  readonly librarySha256: string;
+  readonly dataSha256: string;
+}
+
+export const unicodeSelection = {
+  linux: {
+    target: "linux-x64",
+    candidate: "2e0259480b40beb5b067da906ca021704e2be634",
+    run: 48278743865,
+    librarySha256: "c73868c43335d01d4e63104ecdc1593b4684489545de45cbe9ba5f1fbe045529",
+    dataSha256: "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce",
+  },
+  win32: {
+    target: "win32-x64",
+    candidate: "2e0259480b40beb5b067da906ca021704e2be634",
+    run: 48278743865,
+    librarySha256: "197412a77e3679d27fd3b53e13d0e72f8919bb8c4effc280da395aca3d5c0288",
+    dataSha256: "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce",
+  },
+  darwin: {
+    target: "darwin-arm64",
+    candidate: "2e0259480b40beb5b067da906ca021704e2be634",
+    run: 48278743865,
+    librarySha256: "af3970dd1c822a4350bc49fda96bee224d62275a90df6a9d3a9a1fb0a181c593",
+    dataSha256: "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce",
+  },
+} as const satisfies Readonly<Record<string, UnicodeChoice>>;
+
+const unicodeChoices: ReadonlyMap<string, UnicodeChoice> = new Map(Object.entries(unicodeSelection));
+
+export const unicodeChoiceOf = (platform: string) => unicodeChoices.get(platform);
+
 const Recorded = Schema.Struct({ target: Schema.String, sha256: Schema.String });
+
+const UnicodeRecorded = Schema.Struct({ target: Schema.String, sha256: Schema.String, data: Schema.String });
 
 export const checked = (record: typeof Recorded.Type) => {
   const [platform = ""] = record.target.split("-");
@@ -38,13 +76,22 @@ export const checked = (record: typeof Recorded.Type) => {
   return { passed, detail: `${record.target} builds ${record.sha256}, and the selection names ${choice.target} ${choice.sha256} from run ${choice.run} at ${choice.candidate}` };
 };
 
+export const checkedUnicode = (record: typeof UnicodeRecorded.Type) => {
+  const [platform = ""] = record.target.split("-");
+  const choice = unicodeChoiceOf(platform);
+  if (choice === undefined) return { passed: false, detail: `${record.target} has no ICU selection` };
+  const passed = record.target === choice.target && record.sha256 === choice.librarySha256 && record.data === choice.dataSha256;
+  return { passed, detail: `${record.target} builds ICU ${record.sha256} with data ${record.data}, and the selection names ${choice.target} ${choice.librarySha256} with data ${choice.dataSha256} from run ${choice.run} at ${choice.candidate}` };
+};
+
 if (import.meta.main) {
   const [command, file] = Bun.argv.slice(2);
-  if (command !== "check" || file === undefined) {
-    console.error("usage: bun packages/mirror/selection.ts check <build-record.json>");
+  if ((command !== "check" && command !== "check-unicode") || file === undefined) {
+    console.error("usage: bun packages/mirror/selection.ts check <build-record.json> | check-unicode <icu-build-record.json>");
     process.exit(2);
   }
-  const { passed, detail } = checked(Schema.decodeUnknownSync(Recorded)(JSON.parse(await readFile(file, "utf8"))));
+  const record: unknown = JSON.parse(await readFile(file, "utf8"));
+  const { passed, detail } = command === "check" ? checked(Schema.decodeUnknownSync(Recorded)(record)) : checkedUnicode(Schema.decodeUnknownSync(UnicodeRecorded)(record));
   (passed ? console.log : console.error)(detail);
   process.exit(passed ? 0 : 1);
 }
