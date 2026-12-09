@@ -68,8 +68,8 @@ describe.skipIf(process.platform !== "win32")("the WinCred credential service (r
     expect([stored(win32(), credentialId(upper)), stored(win32(), credentialId(lower))].map(({ persist }) => persist)).toEqual([2, 2]);
   });
 
-  test("an account of 300 characters creates its credential and reads it back", async () => {
-    const ref = refOf("a".repeat(300));
+  test("an account of 16360 characters, whose id is too long for a kernel object name, creates its credential and reads it back", async () => {
+    const ref = refOf("a".repeat(16351));
     created.push(ref);
     const [made, read] = await ask(layerWindows(), Effect.flatMap(Credentials, (credentials) => Effect.all([credentials.create(ref, keyOf(13)), credentials.lookup(ref)])));
     expect([made, read].map((lookup) => (lookup._tag === "Found" ? Redacted.value(lookup.key) : lookup))).toEqual([keyOf(13), keyOf(13)]);
