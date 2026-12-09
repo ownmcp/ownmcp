@@ -11,7 +11,7 @@ Version References:
     0x0d696914 0x00 07 GLIBC_2.4
 `;
 
-const desktopEntry = "[Desktop Entry]\nExec=ownmcp %U\nMimeType=x-scheme-handler/ownmcp\n";
+const desktopEntry = "[Desktop Entry]\nExec=ownmcp-desktop %U\nMimeType=x-scheme-handler/ownmcp\n";
 
 const sound: Inventory = {
   control: new Map<string, string>([...Object.entries(expectedControl), ["Depends", expectedDepends.join(", ")]]),

@@ -4,13 +4,9 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { DesktopAppNotRunning } from "./errors.ts";
 import { type System, system } from "./system.ts";
 
-const shells: { readonly [S in System]: (engine: string) => string } = {
-  darwin: (engine) => path.join(path.dirname(engine), "ownmcp"),
-  linux: (engine) => path.join(path.dirname(engine), "ownmcp"),
-  win32: (engine) => path.join(path.dirname(engine), "ownmcp.exe"),
-};
+const shells: { readonly [S in System]: string } = { darwin: "ownmcp-desktop", linux: "ownmcp-desktop", win32: "ownmcp-desktop.exe" };
 
-export const desktopApp = (engine: string) => shells[system](engine);
+export const desktopApp = (engine: string) => path.join(path.dirname(engine), shells[system]);
 
 export class DesktopApp extends Context.Service<DesktopApp, { readonly start: Effect.Effect<void, DesktopAppNotRunning, Scope.Scope> }>()("ownmcp/engine/DesktopApp") {
   static readonly layer = Layer.effect(this)(

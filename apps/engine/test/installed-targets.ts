@@ -24,6 +24,8 @@ export type Target = {
   readonly control?: Control;
   readonly shell: string;
   readonly engine: string;
+  readonly command: string;
+  readonly stdio: string;
   readonly repair: string;
   readonly addon: string;
   readonly unicode: { readonly library: string; readonly data: string };
@@ -70,8 +72,10 @@ const linux = async (bundle: string): Promise<Target> => {
     remove: () => run(["sudo", "apt-get", "remove", "-y", name], { timeoutMs: long }),
     thorough: { label: "apt-get purge", remove: () => run(["sudo", "apt-get", "purge", "-y", name], { timeoutMs: long }) },
     control,
-    shell: "/usr/bin/ownmcp",
+    shell: "/usr/bin/ownmcp-desktop",
     engine: "/usr/bin/ownmcp-engine",
+    command: "/usr/bin/ownmcp",
+    stdio: "/usr/bin/ownmcp-stdio",
     repair: "/usr/lib/OwnMCP/repair.txt",
     addon: "/usr/lib/ownmcp/ownmcp-sqlcipher.node",
     unicode: { library: "/usr/lib/ownmcp/libownmcp-icu.so", data: "/usr/lib/ownmcp/icudt79l.dat" },
@@ -107,9 +111,11 @@ const uninstallerCopies = async () => {
 const windows = async (bundle: string): Promise<Target> => {
   const setup = only(path.join(bundle, "nsis"), "-setup.exe");
   const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP");
-  const shell = path.join(root, "ownmcp.exe");
+  const shell = path.join(root, "ownmcp-desktop.exe");
+  const command = path.join(root, "ownmcp.exe");
+  const stdio = path.join(root, "ownmcp-stdio.exe");
   const repair = path.join(root, "repair.txt");
-  const payload = [shell, path.join(root, "ownmcp-engine.exe"), repair, path.join(root, "uninstall.exe")];
+  const payload = [shell, command, stdio, path.join(root, "ownmcp-engine.exe"), repair, path.join(root, "uninstall.exe")];
   const run_ = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
   const uninstall = async (...flags: readonly string[]) => {
     const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
@@ -125,6 +131,8 @@ const windows = async (bundle: string): Promise<Target> => {
     thorough: { label: "the silent removal with /DELETEAPPDATA", remove: () => uninstall("/DELETEAPPDATA") },
     shell,
     engine: path.join(root, "ownmcp-engine.exe"),
+    command,
+    stdio,
     repair,
     addon: path.join(root, "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(root, "ownmcp-icu.dll"), data: path.join(root, "icudt79l.dat") },
@@ -165,8 +173,10 @@ const macos = async (bundle: string): Promise<Target> => {
       return run([lsregister, "-f", app]);
     },
     remove: () => run(["mv", app, path.join(os.homedir(), ".Trash", `OwnMCP-${Date.now()}.app`)]),
-    shell: path.join(app, "Contents", "MacOS", "ownmcp"),
+    shell: path.join(app, "Contents", "MacOS", "ownmcp-desktop"),
     engine: path.join(app, "Contents", "MacOS", "ownmcp-engine"),
+    command: path.join(app, "Contents", "MacOS", "ownmcp"),
+    stdio: path.join(app, "Contents", "MacOS", "ownmcp-stdio"),
     repair: path.join(app, "Contents", "Resources", "repair.txt"),
     addon: path.join(app, "Contents", "Frameworks", "ownmcp-sqlcipher.node"),
     unicode: { library: path.join(app, "Contents", "Frameworks", "libownmcp-icu.dylib"), data: path.join(app, "Contents", "Resources", "icudt79l.dat") },

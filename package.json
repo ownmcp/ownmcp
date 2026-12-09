@@ -16,6 +16,7 @@
     "build:engine:development": "bun apps/engine/build.ts development",
     "check:api": "bun scripts/check-boundaries-api.ts",
     "check:boundaries": "bun scripts/check-boundaries.ts",
+    "e2e:command": "bun apps/engine/test/installed-command.ts",
     "e2e:development": "bun apps/engine/test/development.ts",
     "e2e:front": "bun apps/engine/test/front.ts",
     "e2e:installed": "bun apps/engine/test/installed.ts",

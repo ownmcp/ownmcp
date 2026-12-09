@@ -179,6 +179,14 @@ jobs:
         run: bun run e2e:local-boundary
       - &bun-run-e2e-development
         run: bun run e2e:development
+      - &check-the-format-and-the-lints
+        name: Check the format and the lints of the command entry
+        working-directory: apps/engine/launcher
+        run: |
+          cargo fmt --check
+          cargo clippy --locked --all-targets
+      - &bun-run-e2e-command
+        run: bun run e2e:command
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -400,6 +408,8 @@ jobs:
       - *bun-run-e2e-front
       - *bun-run-e2e-local-boundary
       - *bun-run-e2e-development
+      - *check-the-format-and-the-lints
+      - *bun-run-e2e-command
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
