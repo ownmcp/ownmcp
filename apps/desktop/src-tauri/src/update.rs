@@ -219,7 +219,7 @@ impl<S: Stop, A: Apply> Updates<S, A> {
     }
 
     pub async fn resume(&self) -> Option<Applied> {
-        let (_, bytes) = self.candidate()?;
+        let (current, bytes) = self.candidate()?;
         let digest = digest(&bytes);
         let mut paths: Vec<PathBuf> = fs::read_dir(self.dir.join(ATTEMPTS))
             .ok()?
@@ -231,7 +231,7 @@ impl<S: Stop, A: Apply> Updates<S, A> {
         let pending = paths
             .iter()
             .filter_map(|path| serde_json::from_slice::<Receipt>(&fs::read(path).ok()?).ok())
-            .find(|receipt| receipt.stage == Stage::Accepted && receipt.digest == digest)?;
+            .find(|receipt| receipt.stage == Stage::Accepted && receipt.digest == digest && receipt.release == current)?;
         let attempt = AttemptId::try_from(pending.attempt).ok()?;
         Some(self.apply(attempt, &pending.version).await)
     }
@@ -690,15 +690,16 @@ mod tests {
             self.dir.join(RELEASE).exists() && self.dir.join(BYTES).exists()
         }
 
-        fn pending(&self, file: &str, digest: String) {
-            let receipt = Receipt {
+        fn pending(&self, file: &str, change: impl FnOnce(&mut Receipt)) {
+            let mut receipt = Receipt {
                 attempt: file.split('.').next().unwrap().into(),
                 version: "0.1.1".into(),
                 target: TARGET.into(),
                 release: serde_json::from_slice(&std::fs::read(self.dir.join(RELEASE)).unwrap()).unwrap(),
-                digest,
+                digest: digest(PACKAGE),
                 stage: Stage::Accepted,
             };
+            change(&mut receipt);
             std::fs::create_dir_all(self.dir.join(ATTEMPTS)).unwrap();
             std::fs::write(self.dir.join(ATTEMPTS).join(file), serde_json::to_vec(&receipt).unwrap()).unwrap();
         }
@@ -976,7 +977,7 @@ mod tests {
     fn an_accepted_attempt_resumes_its_own_candidate_at_the_start() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.json", digest(PACKAGE));
+            rig.pending("pending.json", |_| {});
             let mut changed = std::fs::read(rig.dir.join(BYTES)).unwrap();
             changed[0] ^= 1;
             std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
@@ -995,13 +996,20 @@ mod tests {
     fn a_stale_accepted_receipt_does_not_hide_the_one_for_the_current_candidate() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("a-stale.json", digest(b"an older candidate"));
-            rig.pending("b-current.json", digest(PACKAGE));
+            rig.pending("a-moved.json", |receipt| {
+                receipt.release["platforms"][TARGET]["url"] = "http://127.0.0.1:1/package-old".into()
+            });
+            rig.pending("a-stale.json", |receipt| receipt.digest = digest(b"an older candidate"));
+            rig.pending("b-current.json", |_| {});
             let resumed = rig.updates.resume().await;
-            let stale: Receipt = serde_json::from_slice(&std::fs::read(rig.dir.join(ATTEMPTS).join("a-stale.json")).unwrap()).unwrap();
+            let stage = |file: &str| {
+                serde_json::from_slice::<Receipt>(&std::fs::read(rig.dir.join(ATTEMPTS).join(file)).unwrap())
+                    .unwrap()
+                    .stage
+            };
             assert_eq!(
-                (resumed, rig.stops(), rig.applies(), stale.stage),
-                (Some(Applied::HandedOff), 1, 1, Stage::Accepted)
+                (resumed, rig.stops(), rig.applies(), stage("a-moved.json"), stage("a-stale.json")),
+                (Some(Applied::HandedOff), 1, 1, Stage::Accepted, Stage::Accepted)
             );
         });
     }
@@ -1010,7 +1018,7 @@ mod tests {
     fn a_staged_receipt_is_not_resumed() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            rig.pending("pending.partial", digest(PACKAGE));
+            rig.pending("pending.partial", |_| {});
             assert_eq!((rig.updates.resume().await, rig.stops()), (None, 0));
         });
     }
@@ -1019,7 +1027,7 @@ mod tests {
     fn the_deb_install_is_unavailable_before_the_stop_at_a_start_and_a_request() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Deb, Engine::default(), Native::default()).await;
-            rig.pending("pending.json", digest(PACKAGE));
+            rig.pending("pending.json", |_| {});
             assert_eq!(
                 (
                     rig.updates.resume().await,
