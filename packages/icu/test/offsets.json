@@ -6,5 +6,7 @@
   { "name": "a decomposed body after an emoji with a skin tone and a ZWJ", "body": "🧑🏾‍🔬Café🍵", "query": "Café", "ranges": [[7, 12]] },
   { "name": "a partial emoji family", "body": "👨‍👩‍👧‍👦", "query": "👨‍👩", "ranges": [] },
   { "name": "a combining accent after a line feed", "body": "\n\u0301", "query": "\u0301", "ranges": [[1, 2]] },
-  { "name": "a line feed before a combining accent", "body": "\n\u0301", "query": "\n", "ranges": [[0, 1]] }
+  { "name": "a line feed before a combining accent", "body": "\n\u0301", "query": "\n", "ranges": [[0, 1]] },
+  { "name": "a decomposing accent after a line feed", "body": "\n\u0344", "query": "\u0344", "ranges": [[1, 2]] },
+  { "name": "a line feed before a decomposing accent", "body": "\n\u0344", "query": "\n", "ranges": [[0, 1]] }
 ]

@@ -17,7 +17,7 @@ const Info = Schema.Struct({
 
 const Unavailable = Schema.Struct({ name: Schema.Literal("unicode"), unavailable: Schema.Struct({ reason: Schema.Literal("Absent"), path: Schema.String }) });
 
-const totals: Readonly<Record<string, number>> = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910, offsets: 8 };
+const totals: Readonly<Record<string, number>> = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910, offsets: 10, boundaries: 40_342 };
 
 const digestOf = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
@@ -94,7 +94,7 @@ const positive = async (target: Target, record: typeof Recorded.Type, fixtures: 
     const placed = found.length === 2 && found.some((file) => same(file, target.unicode.library)) && found.some((file) => same(file, target.unicode.data));
     return verdict(placed && library === record.sha256 && data === record.data, `members ${JSON.stringify(found)}, library ${library}, data ${data}, recorded ${record.sha256} ${record.data}`);
   });
-  await row("unicode: the installed engine passes 853 grapheme vectors, 20,171 normalization rows, 1,094,910 unlisted scalars and the offset corpus with ICU 79.1, Unicode 18.0 and data 79.1", async () =>
+  await row("unicode: the installed engine passes 853 grapheme vectors, 20,171 normalization rows, 1,094,910 unlisted scalars, the offset corpus and the grapheme boundaries of 40,342 normalization texts with ICU 79.1, Unicode 18.0 and data 79.1", async () =>
     conforming(target, record, await probe([target.engine, "probe", "unicode", fixtures])),
   );
   await row("unicode: decoy libraries and data in the working directory, on PATH and in ICU_DATA leave the loaded members and every result unchanged", async () =>

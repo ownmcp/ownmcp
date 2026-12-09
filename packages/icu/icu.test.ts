@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { contained, cxxCompilerOf, dataFile, inspect, libraryFile, toolchainOf } from "./build.ts";
-import { expectedTotals, graphemeCheck, loadFixtures, normalizationCheck, offsetCheck, unlistedCheck } from "./conformance.ts";
+import { boundaryCheck, expectedTotals, graphemeCheck, loadFixtures, normalizationCheck, offsetCheck, unlistedCheck } from "./conformance.ts";
 import { loadIcu } from "./index.ts";
 
 const icu = loadIcu(libraryFile(), new Uint8Array(await Bun.file(dataFile()).arrayBuffer()));
@@ -25,6 +25,10 @@ describe("the engine-owned ICU4C 79.1 library", () => {
 
   test("maps each literal match of the offset corpus back to its original range", () => {
     expect(offsetCheck(icu, fixtures)).toEqual({ check: "offsets", total: fixtures.offsets.length, failed: 0, firstFailure: undefined });
+  });
+
+  test("maps every original grapheme boundary of 40,342 normalization texts to a normalized one and back", () => {
+    expect(boundaryCheck(icu, fixtures)).toEqual({ check: "boundaries", total: expectedTotals.boundaries, failed: 0, firstFailure: undefined, fallbacks: 0 });
   });
 
   test("keys the build cache on the version output of the compiler that builds it", async () => {

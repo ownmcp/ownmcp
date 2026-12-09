@@ -2,11 +2,11 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
-import { literalRanges, type Range, type Service } from "./index.ts";
+import { literalRanges, originalRange, type Range, type Service } from "./index.ts";
 import manifest from "./source-manifest.json";
 
 export interface Check {
-  readonly check: "graphemes" | "normalization" | "unlisted" | "offsets";
+  readonly check: "graphemes" | "normalization" | "unlisted" | "offsets" | "boundaries";
   readonly total: number;
   readonly failed: number;
   readonly firstFailure: string | undefined;
@@ -103,11 +103,46 @@ export const offsetCheck = (service: Service, fixtures: Fixtures) =>
     fixtures.offsets.map(({ name, body, query, ranges }) => (JSON.stringify(literalRanges(service, body, query)) === JSON.stringify(ranges) ? undefined : name)),
   );
 
+export interface BoundaryCheck extends Check {
+  readonly fallbacks: number;
+}
+
+const boundaryFailure = (service: Service, text: string) => {
+  const original = Array.from(service.graphemes(text));
+  const normalized = service.nfc(text);
+  const target = Array.from(service.graphemes(normalized.text));
+  const forward = new Map<number, number>();
+  for (let index = 0; index + 1 < normalized.map.length; index += 2) forward.set(normalized.map[index] ?? 0, normalized.map[index + 1] ?? 0);
+  const lost = original.find((boundary) => !target.includes(forward.get(boundary) ?? -1));
+  if (lost !== undefined) return { fallbacks: normalized.fallbacks, failure: `original boundary ${lost} maps to no normalized boundary` };
+  const widened = target
+    .slice(1)
+    .map((end, index) => originalRange(normalized.map, [target[index] ?? 0, end]))
+    .find(([start, stop]) => {
+      const at = original.indexOf(start);
+      return at === -1 || original[at + 1] !== stop;
+    });
+  return { fallbacks: normalized.fallbacks, failure: widened === undefined ? undefined : `a normalized grapheme maps back to [${widened.join(", ")}]` };
+};
+
+export const boundaryCheck = (service: Service, fixtures: Fixtures): BoundaryCheck => {
+  const texts = fixtures.normalization.flatMap(({ line, columns: [c1] }) => [
+    { name: `NormalizationTest.txt line ${line}`, text: c1 },
+    { name: `NormalizationTest.txt line ${line} after a line feed`, text: `\n${c1}` },
+  ]);
+  const results = texts.map(({ name, text }) => {
+    const { fallbacks, failure } = boundaryFailure(service, text);
+    return { fallbacks, failure: failure === undefined ? undefined : `${name}: ${failure}` };
+  });
+  return { ...counted("boundaries", results.map(({ failure }) => failure)), fallbacks: results.reduce((sum, { fallbacks }) => sum + fallbacks, 0) };
+};
+
 export const conformance = (service: Service, fixtures = loadFixtures()): ReadonlyArray<Check> => [
   graphemeCheck(service, fixtures),
   normalizationCheck(service, fixtures),
   unlistedCheck(service, fixtures),
   offsetCheck(service, fixtures),
+  boundaryCheck(service, fixtures),
 ];
 
-export const expectedTotals = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910 } as const;
+export const expectedTotals = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910, boundaries: 40_342 } as const;

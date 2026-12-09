@@ -18,6 +18,7 @@ export interface Versions {
 export interface Normalized {
   readonly text: string;
   readonly map: Int32Array;
+  readonly fallbacks: number;
 }
 
 export interface Icu {
@@ -39,7 +40,7 @@ export class IcuFailed extends Error {
 const symbols = {
   ownmcp_icu_init: { args: [pointer, i32], returns: i32 },
   ownmcp_icu_versions: { args: [pointer], returns: i32 },
-  ownmcp_icu_nfc: { args: [pointer, i32, pointer, i32, pointer, i32, pointer, pointer], returns: i32 },
+  ownmcp_icu_nfc: { args: [pointer, i32, pointer, i32, pointer, i32, pointer, pointer, pointer], returns: i32 },
   ownmcp_icu_graphemes: { args: [pointer, i32, pointer, i32, pointer], returns: i32 },
 } as const;
 
@@ -72,6 +73,7 @@ export const loadIcu = (library: string, data: Uint8Array): Icu => {
   succeeded("versions", native.ownmcp_icu_versions(ptr(versionBytes)));
   const status = new Int32Array(1);
   const mapLength = new Int32Array(1);
+  const fallbacks = new Int32Array(1);
 
   const nfc = (text: string): Normalized => {
     const source = units(text);
@@ -80,7 +82,7 @@ export const loadIcu = (library: string, data: Uint8Array): Icu => {
     for (;;) {
       const target = new Uint16Array(capacity);
       const map = new Int32Array(mapCapacity);
-      const written = native.ownmcp_icu_nfc(ptr(source), text.length, ptr(target), capacity, ptr(map), mapCapacity, ptr(mapLength), ptr(status));
+      const written = native.ownmcp_icu_nfc(ptr(source), text.length, ptr(target), capacity, ptr(map), mapCapacity, ptr(mapLength), ptr(fallbacks), ptr(status));
       const code = status[0] ?? 0;
       if (code === bufferOverflow && (written > capacity || (mapLength[0] ?? 0) > mapCapacity)) {
         capacity = Math.max(capacity, written);
@@ -88,7 +90,7 @@ export const loadIcu = (library: string, data: Uint8Array): Icu => {
         continue;
       }
       succeeded("nfc", code);
-      return { text: textOf(target, written), map: map.slice(0, mapLength[0] ?? 0) };
+      return { text: textOf(target, written), map: map.slice(0, mapLength[0] ?? 0), fallbacks: fallbacks[0] ?? 0 };
     }
   };
 
