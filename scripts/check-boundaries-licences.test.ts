@@ -48,9 +48,10 @@ describe("licence templates", () => {
     expect(licenceOf(templates, "")).toBeUndefined();
   });
 
-  test("a year outside its bound, a holder across lines and an id outside the list are refused", () => {
-    expect(substituted.map((id) => [licenceOf(templates, rendered(id, "20265")), licenceOf(templates, rendered(id, "2026-")), licenceOf(templates, rendered(id, "2026", "Ada\nLovelace"))])).toEqual(
-      substituted.map(() => [undefined, undefined, undefined]),
+  test("a year outside its bound, a holder across lines or with a control character and an id outside the list are refused", () => {
+    const holders = ["Ada\nLovelace", "Ada\u0085Lovelace", "Ada\u2028Lovelace", "Ada\u2029Lovelace", "Ada\u009fLovelace"];
+    expect(substituted.map((id) => [licenceOf(templates, rendered(id, "20265")), licenceOf(templates, rendered(id, "2026-")), ...holders.map((holder) => licenceOf(templates, rendered(id, "2026", holder)))])).toEqual(
+      substituted.map(() => [undefined, undefined, ...holders.map(() => undefined)]),
     );
     expect(["GPL-3.0-only", "AGPL-3.0-only", "mit", "", ...spdxIds].map(isSpdxId)).toEqual([false, false, false, false, ...spdxIds.map(() => true)]);
   });

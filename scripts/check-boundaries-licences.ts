@@ -35,7 +35,7 @@ const placeholders: { readonly [I in SpdxId]: ReadonlyArray<readonly [literal: s
 
 const patterns: { readonly [F in Field]: string } = {
   year: String.raw`(\d{4}(?:-\d{4})?)`,
-  holder: String.raw`([^\u0000-\u001f\u007f]{1,120})`,
+  holder: String.raw`([^\p{Cc}\p{Zl}\p{Zp}]{1,120})`,
 };
 
 export const fixtureOf = (id: SpdxId) => path.join(import.meta.dir, "fixtures", "licences", `${id}.txt`);
