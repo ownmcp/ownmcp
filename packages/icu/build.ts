@@ -109,10 +109,12 @@ const checkedAsset = async (manifest: Manifest, name: string, asset: Pinned, dir
 };
 
 const signedBy = async (manifest: Manifest, directory: string, name: string) => {
-  const home = await mkdtemp(path.join(tmpdir(), "ownmcp-icu-gpg-"));
+  const home = await mkdtemp(path.join(directory, "gpg-"));
+  const relative = path.basename(home);
   try {
-    await run(["gpg", "--batch", "--homedir", home, "--import", path.join(packageRoot, "vendor", "release-signer.asc")], directory);
-    const { stdout } = await spawned(["gpg", "--batch", "--homedir", home, "--status-fd", "1", "--verify", `${name}.asc`, name], directory);
+    await copyFile(path.join(packageRoot, "vendor", "release-signer.asc"), path.join(home, "signer.asc"));
+    await run(["gpg", "--batch", "--homedir", relative, "--import", `${relative}/signer.asc`], directory);
+    const { stdout } = await spawned(["gpg", "--batch", "--homedir", relative, "--status-fd", "1", "--verify", `${name}.asc`, name], directory);
     const valid = lines(stdout).flatMap((line) => /^\[GNUPG:\] VALIDSIG (\S+)/u.exec(line)?.[1] ?? []);
     if (!valid.includes(manifest.icu.signer)) throw new Error(`${name} carries no valid signature of ${manifest.icu.signer}`);
   } finally {
