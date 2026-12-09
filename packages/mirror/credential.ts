@@ -1,4 +1,4 @@
-import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { Cause, Context, Effect, Exit, Layer, Redacted } from "effect";
 import { type LockCause, StoreLocked } from "./gate.ts";
 import { keyBytes, StoreRefused } from "./store.ts";
 
@@ -10,9 +10,9 @@ export interface CredentialRef {
   readonly generation: string;
 }
 
-export type Lookup = { readonly _tag: "Found"; readonly key: Uint8Array } | { readonly _tag: "Missing" } | { readonly _tag: "Unavailable"; readonly cause: LockCause };
+export type Lookup = { readonly _tag: "Found"; readonly key: Redacted.Redacted<Uint8Array> } | { readonly _tag: "Missing" } | { readonly _tag: "Unavailable"; readonly cause: LockCause };
 
-export const found = (key: Uint8Array): Lookup => ({ _tag: "Found", key });
+export const found = (key: Uint8Array): Lookup => ({ _tag: "Found", key: Redacted.make(key) });
 export const missing: Lookup = { _tag: "Missing" };
 export const unavailable = (cause: LockCause): Lookup => ({ _tag: "Unavailable", cause });
 
@@ -44,8 +44,10 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
     const looked = yield* credentials.lookup(ref);
     const settled = looked._tag === "Missing" && generation === "fresh" ? yield* credentials.create(ref, crypto.getRandomValues(new Uint8Array(keyBytes))) : looked;
     switch (settled._tag) {
-      case "Found":
-        return settled.key.length === keyBytes ? settled.key : yield* new StoreLocked({ cause: "Malformed" });
+      case "Found": {
+        const key = Redacted.value(settled.key);
+        return key.length === keyBytes ? key : yield* new StoreLocked({ cause: "Malformed" });
+      }
       case "Missing":
         return generation === "fresh"
           ? yield* new StoreLocked({ cause: "Indeterminate" })

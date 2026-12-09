@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Cause, Effect, Exit, Layer } from "effect";
+import { Cause, Effect, Exit, Layer, Redacted } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { layerAt } from "./carrier.ts";
 import { type CredentialRef, credentialId, Credentials, keyFor, missing, unavailable } from "./credential.ts";
@@ -64,10 +64,7 @@ describe.skipIf(process.platform !== "win32")("the WinCred credential service (r
     const lower = refOf("case");
     created.push(upper, lower);
     const [first, second] = await ask(layerWindows(), Effect.flatMap(Credentials, (credentials) => Effect.all([credentials.create(upper, keyOf(11)), credentials.create(lower, keyOf(12))])));
-    expect([first, second]).toEqual([
-      { _tag: "Found", key: keyOf(11) },
-      { _tag: "Found", key: keyOf(12) },
-    ]);
+    expect([first, second].map((lookup) => (lookup._tag === "Found" ? Redacted.value(lookup.key) : lookup))).toEqual([keyOf(11), keyOf(12)]);
     expect([stored(win32(), credentialId(upper)), stored(win32(), credentialId(lower))].map(({ persist }) => persist)).toEqual([2, 2]);
   });
 
@@ -82,8 +79,8 @@ describe.skipIf(process.platform !== "win32")("the WinCred credential service (r
       const file = path.join(directory, "race.db");
       const winner = await ask(layerWindows(), lookupOf(ref));
       if (winner._tag !== "Found") throw new Error(`the winner is ${winner._tag}`);
-      await withStore(optionsOf(file, { generation: "fresh", key: winner.key }), write("won"));
-      expect(await withStore(optionsOf(file, { key: winner.key }), bodies)).toEqual(["won"]);
+      await withStore(optionsOf(file, { generation: "fresh", key: Redacted.value(winner.key) }), write("won"));
+      expect(await withStore(optionsOf(file, { key: Redacted.value(winner.key) }), bodies)).toEqual(["won"]);
     });
   });
 });

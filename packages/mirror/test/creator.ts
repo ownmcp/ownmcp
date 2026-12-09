@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, Redacted } from "effect";
 import { keyBytes } from "../store.ts";
 import { Credentials } from "../credential.ts";
 import { layerWindows } from "../credential-windows.ts";
@@ -25,4 +25,4 @@ const lookup = await Effect.runPromise(
   ),
 );
 
-process.stdout.write(`${JSON.stringify(lookup._tag === "Found" ? { _tag: "Found", digest: createHash("sha256").update(lookup.key).digest("hex") } : lookup)}\n`);
+process.stdout.write(`${JSON.stringify(lookup._tag === "Found" ? { _tag: "Found", digest: createHash("sha256").update(Redacted.value(lookup.key)).digest("hex") } : lookup)}\n`);

@@ -1,8 +1,7 @@
 import { CString, dlopen, FFIType, type Pointer, read, toArrayBuffer } from "bun:ffi";
 import { closeSync, constants, openSync, readlinkSync } from "node:fs";
 import path from "node:path";
-import type { Lookup } from "./credential.ts";
-import type { Provider, Reply, Request } from "./credential-linux.ts";
+import type { Answer, Provider, Reply, Request } from "./credential-linux.ts";
 import type { LockCause } from "./gate.ts";
 
 declare const self: Worker;
@@ -65,12 +64,12 @@ const busName = "org.freedesktop.secrets";
 const creators = new Set(["gnome-keyring-daemon"]);
 
 class Stopped extends Error {
-  constructor(readonly lookup: Lookup) {
+  constructor(readonly lookup: Answer) {
     super(lookup._tag);
   }
 }
 
-const unavailable = (cause: LockCause): Lookup => ({ _tag: "Unavailable", cause });
+const unavailable = (cause: LockCause): Answer => ({ _tag: "Unavailable", cause });
 const text = (value: string) => Buffer.from(`${value}\0`, "utf8");
 const string = (address: Address | null) => (address === null || address === 0n ? undefined : new CString(typeof address === "bigint" ? Number(address) : address).toString());
 
@@ -90,7 +89,7 @@ const call = <A>(run: (error: BigUint64Array) => A) => {
   return { value, failure };
 };
 
-const lookupOfFailure = (failure: Failure): Lookup => {
+const lookupOfFailure = (failure: Failure): Answer => {
   if (failure.domain === "g-io-error-quark" && (failure.code === 19 || failure.code === 24)) return unavailable("Indeterminate");
   if (failure.domain === "g-dbus-error-quark" && (failure.code === 2 || failure.code === 3)) return unavailable("ServiceAbsent");
   if (failure.domain === "secret-error" && failure.code === 2) return unavailable("ItemLocked");
@@ -165,7 +164,7 @@ const search = (service: Address, attributes: Request["attributes"], cancellable
   }
 };
 
-const secretOf = (item: bigint, cancellable: bigint): Lookup => {
+const secretOf = (item: bigint, cancellable: bigint): Answer => {
   checked((error) => secret.secret_item_load_secret_sync(item, cancellable, error));
   const value = secret.secret_item_get_secret(item);
   if (value === null) return unavailable("ItemLocked");
@@ -173,7 +172,7 @@ const secretOf = (item: bigint, cancellable: bigint): Lookup => {
     const length = new BigUint64Array(1);
     const bytes = secret.secret_value_get(value, length);
     const size = Number(length[0] ?? 0n);
-    return { _tag: "Found", key: bytes === null || size === 0 ? new Uint8Array() : new Uint8Array(toArrayBuffer(bytes, 0, size)).slice() };
+    return { _tag: "Found", bytes: bytes === null || size === 0 ? new Uint8Array() : new Uint8Array(toArrayBuffer(bytes, 0, size)).slice() };
   } finally {
     secret.secret_value_unref(value);
   }
@@ -189,7 +188,7 @@ const pause = (request: Request, name: Request["pauses"][number], turn: number) 
   for (let seen = Atomics.load(gate, 0); seen !== turn; seen = Atomics.load(gate, 0)) Atomics.wait(gate, 0, seen);
 };
 
-const lookupIn = (service: Address, request: Request, cancellable: bigint): Lookup => {
+const lookupIn = (service: Address, request: Request, cancellable: bigint): Answer => {
   const items = search(service, request.attributes, cancellable);
   try {
     pause(request, "afterSearch", 1);
@@ -198,7 +197,7 @@ const lookupIn = (service: Address, request: Request, cancellable: bigint): Look
     if (items.length > 1) return unavailable("Duplicate");
     if (secret.secret_item_get_locked(item) !== 0) return unavailable("ItemLocked");
     const loaded = secretOf(item, cancellable);
-    return loaded._tag === "Found" && loaded.key.length !== 32 ? unavailable("Malformed") : loaded;
+    return loaded._tag === "Found" && loaded.bytes.length !== 32 ? unavailable("Malformed") : loaded;
   } finally {
     for (const item of items) gio.g_object_unref(item);
   }
@@ -234,7 +233,7 @@ const dismiss = (collection: Address, prompt: string, cancellable: bigint) => {
   if (value !== null) glib.g_variant_unref(value);
 };
 
-const createdIn = (service: Address, request: Request, key: Uint8Array, cancellable: bigint): Lookup | undefined => {
+const createdIn = (service: Address, request: Request, key: Uint8Array, cancellable: bigint): Answer | undefined => {
   const alias = checked((error) => secret.secret_collection_for_alias_sync(service, text("default"), 0, cancellable, error));
   if (alias === null) return unavailable("DefaultAbsent");
   try {
@@ -266,7 +265,7 @@ const createdIn = (service: Address, request: Request, key: Uint8Array, cancella
   }
 };
 
-const createIn = (service: Address, connection: Address, request: Request, cancellable: bigint): Lookup => {
+const createIn = (service: Address, connection: Address, request: Request, cancellable: bigint): Answer => {
   const descriptor = locked(request.lockFile, cancellable);
   try {
     const before = lookupIn(service, request, cancellable);
@@ -281,7 +280,7 @@ const createIn = (service: Address, connection: Address, request: Request, cance
   }
 };
 
-const answer = (request: Request): { readonly lookup: Lookup; readonly provider: Provider } => {
+const answer = (request: Request): { readonly lookup: Answer; readonly provider: Provider } => {
   const cancellable = BigInt(request.cancellable);
   let provider: Provider = { owner: undefined, backend: undefined, algorithms: undefined };
   try {

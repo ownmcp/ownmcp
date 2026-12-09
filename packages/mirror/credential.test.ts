@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Cause, Effect, Exit, Layer } from "effect";
+import { Cause, Effect, Exit, Formatter, Inspectable, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "./carrier.ts";
@@ -114,17 +114,24 @@ describe("the key effect of the protected open", () => {
     });
   });
 
-  test("no outcome carries the key in hex, base64 or raw form", async () => {
+  test("no outcome and no rendering of a found lookup carries the key in hex, base64, raw, decimal or JSON form", async () => {
     await scratch(async (directory) => {
       const key = keyOf(5);
       const file = await seeded(directory, "a.db", keyOf(1));
       const exits = await Promise.all(
         [found(key), found(key.slice(1)), missing, unavailable("Denied")].map(async (lookup) => (await opened(file, refOf("a"), "retained", scripted([[refOf("a"), lookup]]).layer, bodies)).exit),
       );
-      const shown = exits.map((exit) => (Exit.isFailure(exit) ? `${JSON.stringify(Cause.squash(exit.cause))} ${String(Cause.squash(exit.cause))} ${Cause.pretty(exit.cause)}` : "")).join("\n");
-      const forms = [Buffer.from(key).toString("hex"), Buffer.from(key).toString("base64"), Buffer.from(key.slice(1)).toString("hex"), Buffer.from(key).toString("latin1")];
-      expect(exits.map((exit) => failureOf(exit))).toMatchObject([{ _tag: "StoreRefused", reason: "KeyRejected" }, { _tag: "StoreLocked" }, { _tag: "StoreRefused" }, { _tag: "StoreLocked" }]);
+      const lookups = [found(key), found(key.slice(1))].map((lookup) => `${JSON.stringify(lookup)} ${String(lookup)} ${String(lookup._tag === "Found" && lookup.key)} ${Cause.pretty(Cause.fail(lookup))} ${Inspectable.toStringUnknown(lookup)} ${Formatter.format(lookup)}`);
+      const shown = [...exits.map((exit) => (Exit.isFailure(exit) ? `${JSON.stringify(Cause.squash(exit.cause))} ${String(Cause.squash(exit.cause))} ${Cause.pretty(exit.cause)}` : "")), ...lookups].join("\n");
+      const forms = [key, key.slice(1)].flatMap((bytes) => [
+        Buffer.from(bytes).toString("hex"),
+        Buffer.from(bytes).toString("base64"),
+        Buffer.from(bytes).toString("latin1"),
+        Array.from(bytes).join(","),
+        JSON.stringify(bytes).slice(1, -1),
+      ]);
       expect(forms.filter((form) => shown.includes(form))).toEqual([]);
+      expect(exits.map((exit) => failureOf(exit))).toMatchObject([{ _tag: "StoreRefused", reason: "KeyRejected" }, { _tag: "StoreLocked" }, { _tag: "StoreRefused" }, { _tag: "StoreLocked" }]);
     });
   });
 });

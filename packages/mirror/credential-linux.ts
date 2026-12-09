@@ -2,7 +2,7 @@ import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { type Duration, Effect, Layer, Option } from "effect";
-import { credentialAttributes, type CredentialRef, Credentials, type Lookup, unavailable } from "./credential.ts";
+import { credentialAttributes, type CredentialRef, Credentials, found, type Lookup, unavailable } from "./credential.ts";
 
 export type Pause = "afterSearch" | "beforeCreate";
 
@@ -23,7 +23,11 @@ export interface Request {
   readonly dropCreateReply: boolean;
 }
 
-export type Reply = { readonly paused: Pause; readonly turn: number } | { readonly lookup: Lookup; readonly provider: Provider };
+export type Answer = { readonly _tag: "Found"; readonly bytes: Uint8Array } | Exclude<Lookup, { readonly _tag: "Found" }>;
+
+export type Reply = { readonly paused: Pause; readonly turn: number } | { readonly lookup: Answer; readonly provider: Provider };
+
+const lookupOf = (answer: Answer): Lookup => (answer._tag === "Found" ? found(answer.bytes) : answer);
 
 export interface Settled {
   readonly lookup: Lookup;
@@ -87,8 +91,9 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
         return;
       }
       options.provider?.(data.provider);
-      finish(data.lookup);
-      resume(Effect.succeed(data.lookup));
+      const lookup = lookupOf(data.lookup);
+      finish(lookup);
+      resume(Effect.succeed(lookup));
     };
     worker.onerror = () => {
       finish(indeterminate);
