@@ -93,7 +93,7 @@ describe("the engine binary", () => {
   });
 
   const support = (engine: string, engineVersion: string | null) =>
-    `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+    `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: engine === "answering" && process.platform === "darwin" ? "locked" : "unknown", relay_link: "unknown" })}\n`;
 
   test("prints one ownmcp-support@1 line within 512 bytes and empty stderr for doctor --json, with exit 1 while no engine answers and exit 0 with the release of an answering engine", async () => {
     const env = environment(await home());
