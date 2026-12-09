@@ -4,9 +4,10 @@ import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
-import type { Carrier } from "@ownmcp/mirror/carrier";
+import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser } from "@ownmcp/mirror/erase";
+import { StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { mirrorMigrations } from "@ownmcp/mirror/mirror";
@@ -15,8 +16,8 @@ import { borrowedPages, selectedFrom } from "@ownmcp/mirror/storage";
 import { type Growth, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
 import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
-import { open } from "@ownmcp/mirror/store";
-import type { Unicode } from "@ownmcp/mirror/unicode";
+import { open, StoreRefused } from "@ownmcp/mirror/store";
+import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
@@ -106,10 +107,13 @@ const started = (place: MirrorPlace) =>
     );
   });
 
+const reasonOf = (error: unknown) =>
+  error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused ? error.reason : error instanceof StoreLocked ? error.cause : undefined;
+
 const described = (error: unknown) => {
-  if (!(error instanceof Error)) return String(error);
-  const fields = Object.entries(error).flatMap(([key, value]) => (key === "_tag" ? [] : [`${key} ${typeof value === "string" ? value : JSON.stringify(value)}`]));
-  return [error.name, error.message, fields.join(", ")].filter((part) => part !== "").join(": ");
+  const tag = typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect";
+  const reason = reasonOf(error);
+  return reason === undefined ? tag : `${tag} (${reason})`;
 };
 
 export const layerMirror = (place: MirrorPlace) =>

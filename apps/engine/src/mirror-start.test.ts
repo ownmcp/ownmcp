@@ -213,13 +213,16 @@ describe("a daemon that starts over mirror stores", () => {
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
   });
 
-  test("logs the reason, path and detail of an unqualified ICU library before it answers", async () => {
+  test("logs the tag and reason of an unqualified ICU library before it answers, and keeps its path and detail out of the log", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
-    const refusal = new UnicodeUnavailable({ reason: "Unqualified", path: "/usr/lib/ownmcp/libownmcp-icu.so", detail: "the library digest is not the selected build" });
+    const refusal = new UnicodeUnavailable({ reason: "Unqualified", path: "/home/someone/.local/lib/ownmcp/libownmcp-icu.so", detail: "the library digest is not the selected build" });
     const daemonRun = await running({ ...placeAt(root), services: Layer.mergeAll(servicesAt(root), Layer.effect(Unicode)(Effect.fail(refusal))) });
     expect(await daemonRun.listening()).toBe(true);
-    expect(daemonRun.logs).toContain("mirror unavailable: UnicodeUnavailable: reason Unqualified, path /usr/lib/ownmcp/libownmcp-icu.so, detail the library digest is not the selected build");
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+    expect({
+      line: daemonRun.logs.find((line) => line.startsWith("mirror")),
+      leaked: daemonRun.logs.filter((line) => line.includes("/home/someone") || line.includes("digest")),
+    }).toEqual({ line: "mirror unavailable: UnicodeUnavailable (Unqualified)", leaked: [] });
   });
 });
