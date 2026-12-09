@@ -1,8 +1,9 @@
 import { actions } from "@ownmcp/actions/registry";
 import { lockOf } from "@ownmcp/mirror/gate";
+import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Clock, Console, Duration, Effect, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
-import { type Endpoint, endpoint } from "./endpoint.ts";
+import { dataDirectory, type Endpoint, endpoint } from "./endpoint.ts";
 import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
@@ -104,8 +105,21 @@ const json = (observation: Observation) => Effect.flatMap(Effect.flatMap(support
 
 const help = [`ownmcp-engine ${version} reports whether the engine of the OwnMCP desktop app answers on this device, and the first repair.`, `Build ${build.id} for ${build.target}.`, ...guide(build.target, version)].join("\n  ");
 
-export const doctor = Command.make("doctor", { json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the ownmcp-support@1 document as one line of JSON.")) }, (flags) =>
+const storage = (asJson: boolean) =>
   Effect.gen(function* () {
+    const report = yield* storageReport(yield* dataDirectory);
+    yield* asJson ? Console.log(JSON.stringify(report)) : Effect.forEach(plainReport(report), (line) => Console.log(line), { discard: true });
+  });
+
+export const doctor = Command.make(
+  "doctor",
+  {
+    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the ownmcp-support@1 document as one line of JSON.")),
+    storage: Flag.Boolean("storage").pipe(Flag.withDefault(false), Flag.withDescription("Reads the storage of this installation from disk, with the stores closed, and leaves every file unchanged.")),
+  },
+  (flags) =>
+  Effect.gen(function* () {
+    if (flags.storage) return yield* storage(flags.json);
     const observation = yield* observe(endpoint, statusOf);
     yield* (flags.json ? json : plain)(observation).pipe(Effect.orDie);
     if (observation.engine !== "answering") return yield* new EngineNotAnswering();

@@ -10,8 +10,8 @@ import { handlesAt, makeLog, observation, openFence, runLifetime, storeFile, vau
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn } from "./storage-support.ts";
 
 const [installation, step, chosen] = Bun.argv.slice(2);
-if (installation === undefined || (step !== "seed" && step !== "reclaim" && step !== "retry")) {
-  process.stderr.write("usage: bun storage-reclaim-child.ts <installation> seed|reclaim|retry [id]\n");
+if (installation === undefined || (step !== "seed" && step !== "reclaim" && step !== "retry" && step !== "recover")) {
+  process.stderr.write("usage: bun storage-reclaim-child.ts <installation> seed|reclaim|retry|recover [id]\n");
   process.exit(2);
 }
 
@@ -67,7 +67,7 @@ await runLifetime(
           yield* reclaimer.reclaim([selection.id]);
           return;
         }
-        yield* say(JSON.stringify(yield* reclaimer.reclaim([chosen ?? ""])));
+        yield* say(JSON.stringify(step === "recover" ? yield* reclaimer.recovered : yield* reclaimer.reclaim([chosen ?? ""])));
       }),
     );
   }),

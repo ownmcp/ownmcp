@@ -1,9 +1,11 @@
 import { type BigIntStats, lstatSync, readdirSync, realpathSync, type StatsFs, statfsSync } from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, Exit } from "effect";
 import type { SqlClient } from "effect/sql";
+import type { LifetimeRow } from "./fence.ts";
+import type { Handles } from "./lifetime.ts";
 import { copyOf } from "./migrate.ts";
-import { selectorName } from "./rotation.ts";
+import { selected, selectorName } from "./rotation.ts";
 import { storeFiles } from "./store.ts";
 
 export type UnknownReason = "unreadable" | "notReported" | "storeClosed" | "engineStopped";
@@ -52,6 +54,37 @@ export const pagesOf = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     return { pageSize: yield* pragmaNumber(sql, "page_size"), pageCount: yield* pragmaNumber(sql, "page_count"), freelist: yield* pragmaNumber(sql, "freelist_count") } satisfies Pages;
   });
+
+const sameFile = (left: string, right: string) => {
+  try {
+    return realpathSync(left) === realpathSync(right);
+  } catch {
+    return false;
+  }
+};
+
+export const borrowedPages =
+  (handles: Pick<Handles, "borrow">, fileOf: (account: string, generation: string) => string): PageReader =>
+  (account, generation) =>
+    handles
+      .borrow(account, ({ sql }) =>
+        Effect.gen(function* () {
+          const [main] = yield* sql<{ readonly file: string }>`SELECT file FROM pragma_database_list WHERE name = 'main'`;
+          return main !== undefined && sameFile(main.file, fileOf(account, generation)) ? yield* pagesOf(sql) : undefined;
+        }),
+      )
+      .pipe(Effect.orElseSucceed(() => undefined));
+
+export const selectedFrom =
+  <E>(directoryOf: (account: string) => string, lifetimes: Effect.Effect<ReadonlyArray<LifetimeRow>, E>) =>
+  (account: string) =>
+    Effect.gen(function* () {
+      const read = yield* Effect.exit(selected(directoryOf(account)));
+      if (Exit.isFailure(read)) return undefined;
+      if (read.value !== undefined) return read.value.generation;
+      const rows = yield* Effect.orElseSucceed(lifetimes, () => []);
+      return rows.find((row) => row.account === account)?.generation;
+    });
 
 export interface Item {
   readonly root: Root["kind"];

@@ -1,13 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
+import { keyFor } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import type { Handles } from "./lifetime.ts";
+import { mirrorMigrations } from "./mirror.ts";
+import { exported } from "./snapshot.ts";
 import { type Host, nodeHost } from "./storage.ts";
 import { makeReclaimer, type ReclaimOptions } from "./storage-reclaim.ts";
+import { open as openStore } from "./store.ts";
 import { handlesAt, makeLog, observation, openFence, type Provided, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn, treeHashes } from "./test/storage-support.ts";
 
@@ -186,7 +190,53 @@ describe("storage reclaim", () => {
       const others = [copy, `${copy}-wal`, `${copy}-shm`].filter((file) => file !== repopulated);
       expect(others.map(existsSync)).toEqual([false, false]);
       expect(keptHashes()).toEqual(before);
-      const again = JSON.parse((await spawned(installation, "retry", id)).stdout.trim()) as { readonly completed: ReadonlyArray<string> };
-      expect({ completed: again.completed, repopulated: existsSync(repopulated) }).toEqual({ completed: [id], repopulated: true });
+      const again = JSON.parse((await spawned(installation, "retry", id)).stdout.trim()) as { readonly completed: ReadonlyArray<string>; readonly skipped: ReadonlyArray<{ readonly reason: string }> };
+      expect({ completed: again.completed, skipped: again.skipped.map(({ reason }) => reason), repopulated: existsSync(repopulated) }).toEqual({ completed: [], skipped: ["Replaced"], repopulated: true });
+    }));
+
+  test("a reclaim killed after its first unlink is completed at start from its intent, and a repopulated path survives", () =>
+    scratch(async (installation) => {
+      await spawned(installation, "seed");
+      const copy = migrationCopyOf(path.join(installation, "mirror"), "a", "g1");
+      const killed = await spawned(installation, "reclaim");
+      const lines = killed.stdout.trim().split("\n");
+      const id = lines.find((line) => line.startsWith("id "))?.slice(3) ?? "";
+      const first = path.join(installation, lines.find((line) => line.startsWith("unlinked "))?.slice(9) ?? "");
+      expect({ signal: killed.signal, removed: existsSync(first) }).toEqual({ signal: "SIGKILL", removed: false });
+      writeFileSync(first, "a new file at the unlinked path");
+      const recovered = await spawned(installation, "recover");
+      expect(recovered.stderr).toBe("");
+      expect(JSON.parse(recovered.stdout.trim())).toEqual({ completed: [id], remaining: [], skipped: [] });
+      expect({ repopulated: readFileSync(first, "utf8"), others: [copy, `${copy}-wal`, `${copy}-shm`].filter((file) => file !== first).map(existsSync), ledger: readdirSync(path.join(installation, "storage", "reclaim")) }).toEqual({
+        repopulated: "a new file at the unlinked path",
+        others: [false, false],
+        ledger: [],
+      });
+    }));
+
+  test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const mirror = path.join(installation, "mirror");
+      const copy = migrationCopyOf(mirror, "a", "g1");
+      const result = await reclaiming(installation, (reclaimer) =>
+        Effect.gen(function* () {
+          const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
+          const firstId = yield* copyId;
+          const first = yield* reclaimer.reclaim([firstId]);
+          const ledger = readdirSync(path.join(installation, "storage", "reclaim"));
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+              yield* exported(yield* openStore({ path: storeFile(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations }), copy, key);
+            }),
+          );
+          const secondId = yield* copyId;
+          const second = yield* reclaimer.reclaim([secondId]);
+          const repeated = yield* reclaimer.reclaim([firstId]);
+          return { first: first.completed.length, ledger, distinct: secondId !== firstId, second: second.completed.length, removed: !existsSync(copy), repeated: repeated.completed.length };
+        }),
+      );
+      expect(result).toEqual({ first: 1, ledger: [], distinct: true, second: 1, removed: true, repeated: 1 });
     }));
 });

@@ -1,14 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { linkSync, lstatSync, statSync, symlinkSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { keyFor } from "./credential.ts";
 import { mirrorMigrations } from "./mirror.ts";
-import { type Host, type Inventory, inventory, nodeHost, type Root } from "./storage.ts";
+import { published } from "./rotation.ts";
+import { borrowedPages, type Host, type Inventory, inventory, nodeHost, type Root, selectedFrom } from "./storage.ts";
 import { open } from "./store.ts";
-import { makeLog, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
+import { handlesAt, makeLog, openFence, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, pageReader, refs, rootsOf, selectedIn, treeHashes } from "./test/storage-support.ts";
 
 const scratch = async <A>(use: (directory: string) => Promise<A>) => {
@@ -152,5 +153,55 @@ describe("storage inventory", () => {
       expect({ leases: report.leases, reclaim: report.reclaim }).toEqual({ leases: { unknown: "engineStopped" }, reclaim: { unknown: "engineStopped" } });
       expect({ installation: treeHashes(installation), media: treeHashes(media), staging: treeHashes(staging) }).toEqual(before);
       if (extra.length >= 2) expect(devices.size).toBeGreaterThanOrEqual(3);
+    }));
+});
+
+describe("storage wiring", () => {
+  test("the page reader reads pages through the borrowed handle of the served generation and nothing for another generation or a retired account", () =>
+    scratch(async (installation) => {
+      const mirror = path.join(installation, "mirror");
+      const read = await runLifetime(
+        makeLog(),
+        vaultOf(refs),
+        Effect.gen(function* () {
+          yield* installed(installation);
+          const fence = yield* openFence(installation, "fresh");
+          return yield* Effect.scoped(
+            Effect.gen(function* () {
+              const handles = yield* handlesAt(mirror, fence, [refs[0], refs[2]], makeLog());
+              const pages = borrowedPages(handles, (account, generation) => storeFile(mirror, account, generation));
+              const served = yield* pages("a", "g1");
+              const other = yield* pages("a", "g2");
+              yield* handles.retire("b", "Disconnected");
+              const retired = yield* pages("b", "g1");
+              return { served, other, retired };
+            }),
+          );
+        }),
+      );
+      expect(read.served?.pageSize).toBe(4096);
+      expect(Number(read.served?.pageCount)).toBeGreaterThan(0);
+      expect({ other: read.other, retired: read.retired }).toEqual({ other: undefined, retired: undefined });
+    }));
+
+  test("the selected generation comes from selector.json, then from the lifetime row, and an unreadable selector selects nothing", () =>
+    scratch(async (installation) => {
+      const mirror = path.join(installation, "mirror");
+      const lifetimes = Effect.succeed([
+        { account: "a", generation: "g1", epoch: 1, state: "open" as const },
+        { account: "b", generation: "g1", epoch: 1, state: "open" as const },
+        { account: "c", generation: "g7", epoch: 1, state: "open" as const },
+      ]);
+      const choose = selectedFrom((account) => path.join(mirror, account), lifetimes);
+      const chosen = await Effect.runPromise(
+        Effect.gen(function* () {
+          for (const account of ["a", "b", "c"]) mkdirSync(path.join(mirror, account), { recursive: true });
+          yield* published(path.join(mirror, "a"), { generation: "g2", file: path.join("g2", "mirror.db") });
+          yield* published(path.join(mirror, "b"), { generation: "g1", file: path.join("g1", "mirror.db") });
+          writeFileSync(path.join(mirror, "b", "selector.json"), "{ not json");
+          return { a: yield* choose("a"), b: yield* choose("b"), c: yield* choose("c"), d: yield* choose("d") };
+        }),
+      );
+      expect(chosen).toEqual({ a: "g2", b: undefined, c: "g7", d: undefined });
     }));
 });
