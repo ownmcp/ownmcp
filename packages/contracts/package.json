@@ -8,7 +8,8 @@
     "./core": "./core.ts",
     "./errors": "./errors.ts",
     "./voluntary-count": "./voluntary-count.ts",
-    "./profile": "./profile.ts"
+    "./profile": "./profile.ts",
+    "./result": "./result.ts"
   },
   "dependencies": {
     "effect": "4.2.0"

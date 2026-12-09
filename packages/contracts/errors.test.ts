@@ -39,6 +39,13 @@ describe("the error catalog", () => {
       CursorExpired: "cursor_expired",
       ProviderOrderViolation: "provider_order_violation",
       SettingRefused: "setting_refused",
+      StorageFull: "storage_full",
+      StoreLocked: "store_locked",
+      NetworkUnavailable: "network_unavailable",
+      SettingsConflict: "settings_conflict",
+      SettingHistoryUnavailable: "setting_history_unavailable",
+      SessionChanged: "session_changed",
+      SessionUnavailable: "session_unavailable",
     });
   });
 });
@@ -50,7 +57,7 @@ describe("the mapping to tool results", () => {
     [{ _tag: "RateLimited", until, untilOrigin: "provider" }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "provider" }],
     [{ _tag: "Cooldown", until, untilOrigin: "integration" }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "integration" }],
     [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, { kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "core" }],
-    [{ _tag: "OutsideSchedule" }, { kind: "ask_the_user" }],
+    [{ _tag: "OutsideSchedule", reason: "noRule" }, { kind: "ask_the_user" }],
     [{ _tag: "UpstreamChanged" }, { kind: "repair_integration" }],
     [{ _tag: "OutcomeUnknown" }, { kind: "check_outcome" }],
     [{ _tag: "AccountPaused" }, { kind: "ask_the_user" }],
@@ -88,7 +95,7 @@ describe("the mapping to tool results", () => {
   });
 
   test("gives the class, code and summary on the first line and the engine's advice on the last", () => {
-    expect(lines({ _tag: "OutsideSchedule" })).toEqual([
+    expect(lines({ _tag: "OutsideSchedule", reason: "noRule" })).toEqual([
       "OutsideSchedule (outside_schedule): The call is outside the working times of its action class.",
       'Engine diagnostic: "No rule covers this class."',
       "Engine advice: Ask the user to act at the device, then call again.",
@@ -142,7 +149,10 @@ describe("the advice of a refusal by grant, scope, pause or limit", () => {
     [{ _tag: "RecordingOff" }, askTheUser],
     [{ _tag: "AccountPaused" }, askTheUser],
     [{ _tag: "IntegrationDisabled" }, askTheUser],
-    [{ _tag: "OutsideSchedule" }, askTheUser],
+    [{ _tag: "OutsideSchedule", reason: "noRule" }, askTheUser],
+    [{ _tag: "OutsideSchedule", reason: "noJointOpening" }, askTheUser],
+    [{ _tag: "RateLimited", reason: "shareExpired" }, askTheUser],
+    [{ _tag: "RateLimited", reason: "shareTimeUnavailable" }, askTheUser],
     [{ _tag: "OutsideSchedule", opensAt: { until, untilOrigin: "core" } }, waitUntil("The engine computed this time.")],
     [{ _tag: "RateLimited", until, untilOrigin: "provider" }, waitUntil("The provider reported this time.")],
     [{ _tag: "RateLimited", until, untilOrigin: "caller" }, waitUntil("The call input set this time.")],
@@ -162,7 +172,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(24 * 24);
+    expect(pairs).toHaveLength(31 * 31);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -176,6 +186,81 @@ describe("the error metadata", () => {
     expect({ withoutDetails: accepted(invalid), paths: paths.map((each) => accepted({ ...invalid, details: { paths: each } })) }).toEqual({
       withoutDetails: false,
       paths: [true, true, false, false, false],
+    });
+  });
+});
+
+describe("the classes of stage 2", () => {
+  const askTheUser = "Engine advice: Ask the user to act at the device, then call again.";
+
+  test.each<[ToolResultError, string, Record<string, string>, string]>([
+    [{ _tag: "StorageFull", store: "the mirror of account A", limit: "cannotGrow" }, "storage_full", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "StoreLocked" }, "store_locked", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "NetworkUnavailable" }, "network_unavailable", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "SessionChanged" }, "session_changed", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "SessionUnavailable" }, "session_unavailable", { kind: "ask_the_user" }, askTheUser],
+    [{ _tag: "SettingsConflict", read: "limit show" }, "settings_conflict", { kind: "read_current_settings", read: "limit show" }, "Engine advice: Read the current settings through limit show, then edit from the revision it returns."],
+    [{ _tag: "SettingHistoryUnavailable", read: "schedule show" }, "setting_history_unavailable", { kind: "read_current_settings", read: "schedule show" }, "Engine advice: Read the current settings through schedule show, then edit from the revision it returns."],
+  ])("maps %o to its code, its next action and one advice line", (error, code, nextAction, advice) => {
+    const result = toToolResult(error);
+    expect(result._meta[errorMeta]).toMatchObject({ class: error._tag, code, nextAction });
+    expect(lines(error).filter((line) => line.startsWith("Engine advice:"))).toEqual([advice]);
+  });
+
+  test("reports a timed share with an unknown reset by its reason, with no instant and no wait", () => {
+    const shown = (["shareExpired", "shareTimeUnavailable"] as const).map((reason) => toToolResult({ _tag: "RateLimited", reason }));
+    expect(shown.map((result) => ({ meta: result._meta[errorMeta], text: result.content[0].text }))).toEqual([
+      {
+        meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
+        text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "Share expired."', askTheUser].join("\n"),
+      },
+      {
+        meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
+        text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "Share time unavailable."', askTheUser].join("\n"),
+      },
+    ]);
+  });
+
+  test("tells a caller whose required classes never open together that no instant exists", () => {
+    expect(lines({ _tag: "OutsideSchedule", reason: "noJointOpening" })).toEqual([
+      "OutsideSchedule (outside_schedule): The call is outside the working times of its action class.",
+      'Engine diagnostic: "The required classes have no joint opening."',
+      askTheUser,
+    ]);
+  });
+
+  test("names the read that returns the current revision when a required revision is missing", () => {
+    const missing = toToolResult({ _tag: "InputInvalid", details: [{ origin: "core", text: "expectedRevision is missing." }], paths: ["/expectedRevision"], read: "schedule show" });
+    expect({ meta: missing._meta[errorMeta], diagnostics: missing.content[0].text.split("\n").slice(1, -1) }).toEqual({
+      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: ["/expectedRevision"], read: "schedule show" } },
+      diagnostics: ['Engine diagnostic: "expectedRevision is missing."', 'Engine diagnostic: "schedule show returns the current revision."'],
+    });
+  });
+
+  test("names the store and the remedy of each identified space limit, and a page ceiling claims no full volume", () => {
+    const store = "the mirror of account A";
+    const shown = (["volume", "quota", "pageCeiling", "cannotGrow"] as const).map((limit) => lines({ _tag: "StorageFull", store, limit })[1]);
+    expect(shown).toEqual([
+      `Engine diagnostic: "The volume that holds ${store} has no free space. storage show lists the bytes of each store."`,
+      `Engine diagnostic: "The disk quota that covers ${store} is reached. storage show lists the bytes of each store."`,
+      `Engine diagnostic: "${store} reached its page ceiling, and its volume may still have space. storage show lists its reusable bytes."`,
+      `Engine diagnostic: "${store} could not grow. storage show lists the bytes of each store and the space of its destination."`,
+    ]);
+  });
+});
+
+describe("a catalog instant", () => {
+  const decoded = (value: string) => Schema.decodeUnknownExit(ErrorMeta)({ class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: value, untilOrigin: "provider" } });
+
+  test("decodes only the exact UTC form with milliseconds and encodes back to the same string", () => {
+    const sent = ["2026-11-27T09:30:00.000Z", "2026-11-27T09:30:00Z", "2026-11-27T10:30:00.000+01:00", "2026-11-27", "2026-02-30T00:00:00.000Z", "2026-11-27T09:30:00.000z"];
+    const exits = sent.map(decoded);
+    expect({
+      accepted: exits.map(Exit.isSuccess),
+      encoded: exits.flatMap((exit) => (Exit.isSuccess(exit) ? [Schema.encodeSync(ErrorMeta)(exit.value).nextAction] : [])),
+    }).toEqual({
+      accepted: [true, false, false, false, false, false],
+      encoded: [{ kind: "wait_until", until: "2026-11-27T09:30:00.000Z", untilOrigin: "provider" }],
     });
   });
 });

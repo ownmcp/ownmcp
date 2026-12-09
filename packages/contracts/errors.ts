@@ -1,6 +1,8 @@
-import { DateTime, Record, Schema, SchemaIssue } from "effect";
+import { DateTime, Option, Record, Schema, SchemaIssue } from "effect";
 
-const Instant = Schema.DateTimeUtcFromString;
+const roundTrips = (text: string) => Option.exists(DateTime.make(text), (at) => DateTime.formatIso(at) === text);
+
+const Instant = Schema.String.check(Schema.makeFilter(roundTrips, { expected: "an instant in UTC as YYYY-MM-DDTHH:mm:ss.sssZ" })).pipe(Schema.decodeTo(Schema.DateTimeUtcFromString));
 
 export const Origin = Schema.Literals(["core", "integration", "provider", "caller", "unknown"]);
 
@@ -14,6 +16,12 @@ export const JsonPointer = Schema.String.check(Schema.isPattern(/^(?:\/(?:[^~/]|
 
 const Deadline = { until: Instant, untilOrigin: Origin };
 
+export const SettingsRead = Schema.Literals(["schedule show", "limit show"]);
+
+export type SettingsRead = typeof SettingsRead.Type;
+
+const ReadCurrent = { read: SettingsRead };
+
 export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("sign_in_again") }),
   Schema.Struct({ kind: Schema.Literal("correct_input") }),
@@ -21,36 +29,48 @@ export const NextAction = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("repair_integration") }),
   Schema.Struct({ kind: Schema.Literal("check_outcome") }),
   Schema.Struct({ kind: Schema.Literal("ask_the_user") }),
+  Schema.Struct({ kind: Schema.Literal("read_current_settings"), ...ReadCurrent }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 
 export type NextAction = typeof NextAction.Type;
 
-export const CatalogError = Schema.TaggedUnion({
-  SignedOut: {},
-  InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)) },
-  RateLimited: Deadline,
-  OutsideSchedule: { opensAt: Schema.optionalKey(Schema.Struct(Deadline)) },
-  Cooldown: Deadline,
-  OriginDenied: {},
-  UpstreamChanged: {},
-  OutcomeUnknown: {},
-  DeviceOffline: {},
-  RecordingOff: {},
-  Redirected: {},
-  GrantDenied: {},
-  RecipeRemoved: {},
-  BridgeIncompatible: {},
-  ResultTooLarge: {},
-  DesktopAppNotRunning: {},
-  CaptureUnavailable: {},
-  AccountPaused: {},
-  AccountRequired: {},
-  IntegrationDisabled: {},
-  CapabilityNotGranted: {},
-  CursorExpired: {},
-  ProviderOrderViolation: {},
-  SettingRefused: { setting: Schema.String },
-});
+export const CatalogError = Schema.Union([
+  Schema.TaggedStruct("RateLimited", Deadline),
+  Schema.TaggedStruct("RateLimited", { reason: Schema.Literals(["shareExpired", "shareTimeUnavailable"]) }),
+  Schema.TaggedStruct("OutsideSchedule", { opensAt: Schema.Struct(Deadline) }),
+  Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
+  Schema.TaggedUnion({
+    SignedOut: {},
+    InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead) },
+    Cooldown: Deadline,
+    OriginDenied: {},
+    UpstreamChanged: {},
+    OutcomeUnknown: {},
+    DeviceOffline: {},
+    RecordingOff: {},
+    Redirected: {},
+    GrantDenied: {},
+    RecipeRemoved: {},
+    BridgeIncompatible: {},
+    ResultTooLarge: {},
+    DesktopAppNotRunning: {},
+    CaptureUnavailable: {},
+    AccountPaused: {},
+    AccountRequired: {},
+    IntegrationDisabled: {},
+    CapabilityNotGranted: {},
+    CursorExpired: {},
+    ProviderOrderViolation: {},
+    SettingRefused: { setting: Schema.String },
+    StorageFull: { store: Schema.String, limit: Schema.Literals(["volume", "quota", "pageCeiling", "cannotGrow"]) },
+    StoreLocked: {},
+    NetworkUnavailable: {},
+    SettingsConflict: ReadCurrent,
+    SettingHistoryUnavailable: ReadCurrent,
+    SessionChanged: {},
+    SessionUnavailable: {},
+  }),
+]);
 
 export type CatalogError = typeof CatalogError.Type;
 
@@ -71,18 +91,45 @@ const repairIntegration = (): NextAction => ({ kind: "repair_integration" });
 const checkOutcome = (): NextAction => ({ kind: "check_outcome" });
 const askTheUser = (): NextAction => ({ kind: "ask_the_user" });
 const waitUntil = ({ until, untilOrigin }: { readonly until: DateTime.Utc; readonly untilOrigin: Origin }): NextAction => ({ kind: "wait_until", until, untilOrigin });
+const readCurrentSettings = ({ read }: { readonly read: SettingsRead }): NextAction => ({ kind: "read_current_settings", read });
+
+const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", text }];
+
+const reasons = {
+  shareExpired: "Share expired.",
+  shareTimeUnavailable: "Share time unavailable.",
+  noRule: "No rule covers this class.",
+  noJointOpening: "The required classes have no joint opening.",
+} as const;
+
+const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: string) => string } = {
+  volume: (store) => `The volume that holds ${store} has no free space. storage show lists the bytes of each store.`,
+  quota: (store) => `The disk quota that covers ${store} is reached. storage show lists the bytes of each store.`,
+  pageCeiling: (store) => `${store} reached its page ceiling, and its volume may still have space. storage show lists its reusable bytes.`,
+  cannotGrow: (store) => `${store} could not grow. storage show lists the bytes of each store and the space of its destination.`,
+};
 
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
 
 export const catalog = {
   SignedOut: { code: "signed_out", summary: "The account is signed out at the device.", next: signInAgain },
-  InputInvalid: { code: "input_invalid", summary: "The input is invalid.", details: (error) => error.details, next: correctInput },
-  RateLimited: { code: "rate_limited", summary: "The call reached a limit of its action class.", next: waitUntil },
+  InputInvalid: {
+    code: "input_invalid",
+    summary: "The input is invalid.",
+    details: (error) => [...error.details, ...(error.read === undefined ? [] : engineText(`${error.read} returns the current revision.`))],
+    next: correctInput,
+  },
+  RateLimited: {
+    code: "rate_limited",
+    summary: "The call reached a limit of its action class.",
+    details: (error) => ("reason" in error ? engineText(reasons[error.reason]) : []),
+    next: (error) => ("reason" in error ? askTheUser() : waitUntil(error)),
+  },
   OutsideSchedule: {
     code: "outside_schedule",
     summary: "The call is outside the working times of its action class.",
-    details: (error) => (error.opensAt === undefined ? [{ origin: "core", text: "No rule covers this class." }] : []),
-    next: (error) => (error.opensAt === undefined ? askTheUser() : waitUntil(error.opensAt)),
+    details: (error) => ("reason" in error ? engineText(reasons[error.reason]) : []),
+    next: (error) => ("reason" in error ? askTheUser() : waitUntil(error.opensAt)),
   },
   Cooldown: { code: "cooldown", summary: "The site asked the device to slow down.", next: waitUntil },
   OriginDenied: { code: "origin_denied", summary: "The request would reach an origin the recipe does not declare.", next: repairIntegration },
@@ -104,6 +151,13 @@ export const catalog = {
   CursorExpired: { code: "cursor_expired", summary: "The cursor expired.", next: correctInput },
   ProviderOrderViolation: { code: "provider_order_violation", summary: "The provider returned rows out of order.", next: repairIntegration },
   SettingRefused: { code: "setting_refused", summary: "The operating system refused a setting of the desktop app.", details: (error) => [{ origin: "core", text: `The setting is ${error.setting}.` }], next: askTheUser },
+  StorageFull: { code: "storage_full", summary: "A store could not grow to hold this change.", details: (error) => engineText(storageLimits[error.limit](error.store)), next: askTheUser },
+  StoreLocked: { code: "store_locked", summary: "A store this call needs is locked.", next: askTheUser },
+  NetworkUnavailable: { code: "network_unavailable", summary: "A connection this call needs failed.", next: askTheUser },
+  SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
+  SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
+  SessionChanged: { code: "session_changed", summary: "The browser session of this call was lost before the write was sent.", next: askTheUser },
+  SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: askTheUser },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;
@@ -130,6 +184,7 @@ const instructions: { readonly [K in NextAction["kind"]]: (action: Extract<NextA
   repair_integration: () => "The integration needs a repair. Do not call it again until it is updated.",
   check_outcome: () => "Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown.",
   ask_the_user: () => "Ask the user to act at the device, then call again.",
+  read_current_settings: (action) => `Read the current settings through ${action.read}, then edit from the revision it returns.`,
 };
 
 const instructionOf = <K extends NextAction["kind"]>(action: Extract<NextAction, { readonly kind: K }>): string => instructions[action.kind](action);
@@ -153,7 +208,7 @@ const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass i
 const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
 
 export const ErrorMeta = Schema.Union([
-  Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer) }) }),
+  Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer), read: Schema.optionalKey(SettingsRead) }) }),
   ...toolResultClasses.filter((errorClass): errorClass is Exclude<ToolResultClass, "InputInvalid"> => errorClass !== "InputInvalid").map((errorClass) => Schema.Struct(metaFields(errorClass))),
 ]);
 
@@ -174,7 +229,7 @@ export const toToolResult = (error: ToolResultError): ToolResult => {
   return {
     isError: true,
     content: [{ type: "text", text: lines.join("\n") }],
-    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [] } } : { class: error._tag, code, nextAction }) },
+    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [], ...(error.read === undefined ? {} : { read: error.read }) } } : { class: error._tag, code, nextAction }) },
   };
 };
 
