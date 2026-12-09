@@ -32,6 +32,20 @@ const Erased = Schema.Struct({
   b: Marker,
 });
 
+const Rotated = Schema.Struct({ name: Schema.Literal("lifecycle"), step: Schema.Literal("rotate"), rotated: Schema.String, oldKeyOnNew: Schema.String });
+const RotationChecked = Schema.Struct({
+  name: Schema.Literal("lifecycle"),
+  step: Schema.Literal("rotate-check"),
+  recovered: Schema.Array(Schema.String),
+  selector: Schema.NullOr(Schema.String),
+  a: Marker,
+  stores: Schema.Struct({ g1: Schema.Boolean, g2: Schema.Boolean }),
+  keys: Schema.Struct({ g1: Schema.Boolean, g2: Schema.Boolean }),
+  b: Marker,
+});
+
+const rotationHalts = ["credential", "exported", "reopened", "verified", "published", "removed"] as const;
+
 type Probed = { readonly ran: Ran; readonly lines: ReadonlyArray<unknown>; readonly shown: string };
 
 const parsed = (ran: Ran): Probed => {
@@ -133,4 +147,39 @@ await script(async () => {
       ),
     );
   }
+
+  const serves = (checked: typeof RotationChecked.Type | undefined, generation: "g1" | "g2") =>
+    checked !== undefined &&
+    checked.selector === (generation === "g2" ? "g2" : null) &&
+    checked.a.row &&
+    checked.a.hits.includes("marker-a-g1") &&
+    checked.stores.g1 === (generation === "g1") &&
+    checked.stores.g2 === (generation === "g2") &&
+    checked.keys.g1 === (generation === "g1") &&
+    checked.keys.g2 === (generation === "g2") &&
+    checked.b.row;
+
+  for (const step of rotationHalts) {
+    const store = `rot-${step}`;
+    const generation = step === "published" || step === "removed" ? "g2" : "g1";
+    await probe(store, "seed");
+    const killed = await probe(store, "rotate", `--halt=after-${step}`);
+    const restarted = await probe(store, "rotate-check");
+    const [checked] = pick(RotationChecked, restarted);
+    await row(`1467 rotation killed after ${step}: the restart serves the ${generation === "g2" ? "new" : "old"} pair with A's marker and FTS hit, and removes the other pair and its key`, async () =>
+      verdict(
+        killed.ran.exitCode !== 0 && pick(Halting, killed)[0]?.halting === `after-${step}` && checked?.recovered.join() === generation && serves(checked, generation),
+        `check ${JSON.stringify(checked)}, halt ${killed.shown}, ${restarted.shown}`,
+      ),
+    );
+  }
+
+  await probe("rot-complete", "seed");
+  const completed = await probe("rot-complete", "rotate");
+  const [rotated] = pick(Rotated, completed);
+  const afterRotation = await probe("rot-complete", "rotate-check");
+  const [served] = pick(RotationChecked, afterRotation);
+  await row("1467 a completed rotation serves the new pair after a restart, and the old key fails on the new file", async () =>
+    verdict(rotated?.rotated === "success" && rotated.oldKeyOnNew === "KeyRejected" && served?.recovered.length === 0 && serves(served, "g2"), `rotate ${JSON.stringify(rotated)}, check ${JSON.stringify(served)}, ${completed.shown}`),
+  );
 });

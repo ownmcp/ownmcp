@@ -8,6 +8,7 @@ import { makeEraser, storeFiles } from "@ownmcp/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type HandleKey, type Handles, type HolderOf, type Lifetime, type LifetimeEvent, makeHandles } from "@ownmcp/mirror/lifetime";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
+import { makeRotator, type RotationStep, selected } from "@ownmcp/mirror/rotation";
 import { search } from "@ownmcp/mirror/search";
 import { open } from "@ownmcp/mirror/store";
 import { layerInstalled as unicodeInstalled, Unicode } from "@ownmcp/mirror/unicode";
@@ -18,9 +19,19 @@ import { SqlClient } from "effect/sql";
 
 const variants = ["rcmap", "scope"] as const;
 type Variant = (typeof variants)[number];
-const steps = ["cells", "seed", "halt", "restart-check", "erase", "erase-retry"] as const;
+const steps = ["cells", "seed", "halt", "restart-check", "erase", "erase-retry", "rotate", "rotate-check"] as const;
 type Step = (typeof steps)[number];
-const halts = ["before-quiescence", "after-mutation", "after-intent"] as const;
+const halts = [
+  "before-quiescence",
+  "after-mutation",
+  "after-intent",
+  "after-credential",
+  "after-exported",
+  "after-reopened",
+  "after-verified",
+  "after-published",
+  "after-removed",
+] as const satisfies ReadonlyArray<string | `after-${RotationStep}`>;
 type Halt = (typeof halts)[number];
 
 type Native = Carrier["Service"];
@@ -707,6 +718,83 @@ const eraseStep = (root: string, variant: Variant, halt: Halt | undefined, retry
     }),
   );
 
+const rotationRefs = [...killRefs, ["a", "g2"]] as const;
+
+const removedKey = (root: string, vault: Vault) => (ref: CredentialRef) =>
+  Effect.sync(() => {
+    const file = keyFile(root, ref.account, ref.generation);
+    vault.keys.delete(refText(ref.account, ref.generation));
+    if (!existsSync(file)) return false;
+    rmSync(file);
+    return true;
+  });
+
+const rotating = <A, E>(root: string, halt: Halt | undefined, body: (handles: Handles, rotator: ReturnType<typeof makeRotator>, vault: Vault) => Effect.Effect<A, E, Scope.Scope | Provided | Credentials>) =>
+  Effect.gen(function* () {
+    const log = makeLog();
+    const vault = yield* fileVault(root, rotationRefs, false);
+    const native = yield* Carrier;
+    const credentials = Credentials.of({
+      ...vaultCredentials(vault),
+      create: (ref, key) =>
+        Effect.sync(() => {
+          writeFileSync(keyFile(root, ref.account, ref.generation), key, { mode: 0o600, flag: "wx" });
+          vault.keys.set(refText(ref.account, ref.generation), key);
+          return found(key);
+        }),
+    });
+    return yield* Effect.gen(function* () {
+      const fence = yield* openFence(root);
+      const generation = (yield* selected(path.join(root, "a")))?.generation ?? "g1";
+      return yield* Effect.scoped(
+        Effect.flatMap(handlesOf(root, "rcmap", log, fence, [["a", generation], ["b", "g1"]]), (handles) =>
+          body(
+            handles,
+            makeRotator({
+              handles,
+              fence,
+              migrations: mirrorMigrations,
+              directoryOf: (account) => path.join(root, account),
+              fileOf: (account, target) => storeFile(root, account, target),
+              removeCredential: removedKey(root, vault),
+              at: (step) => (halt === `after-${step}` ? halted(halt) : Effect.void),
+            }),
+            vault,
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped, Effect.provideService(Carrier, counted(native, log)), Effect.provideService(Credentials, credentials));
+  });
+
+const rotateStep = (root: string, halt: Halt | undefined) =>
+  rotating(root, halt, (_, rotator, vault) =>
+    Effect.gen(function* () {
+      const oldKey = vault.keys.get(refText("a", "g1"));
+      const rotated = outcome(yield* Effect.exit(rotator.rotate("a", "g1", "g2")));
+      const oldKeyOnNew = yield* Effect.scoped(open({ path: storeFile(root, "a", "g2"), key: oldKey, identity: "a", generation: "retained", migrations: mirrorMigrations })).pipe(
+        Effect.match({ onFailure: (error) => (error._tag === "StoreRefused" ? error.reason : error._tag), onSuccess: () => "opened" }),
+      );
+      yield* emit({ name: "lifecycle", step: "rotate", rotated, oldKeyOnNew });
+    }),
+  );
+
+const rotateCheckStep = (root: string) =>
+  rotating(root, undefined, (handles, rotator) =>
+    Effect.gen(function* () {
+      const recovered = yield* rotator.recovered;
+      yield* emit({
+        name: "lifecycle",
+        step: "rotate-check",
+        recovered,
+        selector: (yield* selected(path.join(root, "a")))?.generation ?? null,
+        a: yield* marker(handles, "a", "g1"),
+        stores: { g1: existsSync(storeFile(root, "a", "g1")), g2: existsSync(storeFile(root, "a", "g2")) },
+        keys: { g1: existsSync(keyFile(root, "a", "g1")), g2: existsSync(keyFile(root, "a", "g2")) },
+        b: yield* marker(handles, "b", "g1"),
+      });
+    }),
+  );
+
 const stepOf = (step: Step, root: string, variant: Variant, halt: Halt | undefined) => {
   switch (step) {
     case "cells":
@@ -721,6 +809,10 @@ const stepOf = (step: Step, root: string, variant: Variant, halt: Halt | undefin
       return eraseStep(root, variant, halt, false);
     case "erase-retry":
       return eraseStep(root, variant, undefined, true);
+    case "rotate":
+      return rotateStep(root, halt);
+    case "rotate-check":
+      return rotateCheckStep(root);
   }
 };
 

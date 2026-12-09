@@ -1,0 +1,140 @@
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import path from "node:path";
+import { Effect, Exit, Redacted, Schema } from "effect";
+import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
+import { storeFiles } from "./erase.ts";
+import type { Fence } from "./fence.ts";
+import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
+import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
+import { keyBytes, type Migrations, open } from "./store.ts";
+
+export class RotationFailed extends Schema.TaggedError<RotationFailed>()("RotationFailed", { account: Schema.String, step: Schema.String, detail: Schema.String }) {}
+
+export const Selector = Schema.Struct({ generation: Schema.String, file: Schema.String });
+export type Selector = typeof Selector.Type;
+const selectorJson = Schema.fromJsonString(Selector);
+const decodeSelector = Schema.decodeUnknownSync(selectorJson);
+const encodeSelector = Schema.encodeSync(selectorJson);
+
+export const selectorName = "selector.json";
+
+export const selected = (directory: string) =>
+  Effect.sync(() => {
+    const file = path.join(directory, selectorName);
+    return existsSync(file) ? decodeSelector(readFileSync(file, "utf8")) : undefined;
+  });
+
+const synced = (file: string, flags: string, write: (handle: number) => void = () => undefined) => {
+  const handle = openSync(file, flags, 0o600);
+  try {
+    write(handle);
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
+};
+
+export const published = (directory: string, selector: Selector) =>
+  Effect.sync(() => {
+    const file = path.join(directory, selectorName);
+    const staged = `${file}.staged`;
+    synced(staged, "w", (handle) => writeSync(handle, encodeSelector(selector)));
+    renameSync(staged, file);
+    if (process.platform !== "win32") synced(directory, "r");
+  });
+
+export type RotationStep = "credential" | "exported" | "reopened" | "verified" | "published" | "removed";
+
+export interface RotationOptions {
+  readonly handles: Handles;
+  readonly fence: Fence;
+  readonly migrations: Migrations;
+  readonly directoryOf: (account: string) => string;
+  readonly fileOf: (account: string, generation: string) => string;
+  readonly removeCredential: (ref: CredentialRef) => Effect.Effect<boolean>;
+  readonly at?: (step: RotationStep, account: string) => Effect.Effect<void>;
+}
+
+const sameBytes = (left: Uint8Array, right: Uint8Array) => Buffer.from(left).equals(Buffer.from(right));
+
+export const makeRotator = (options: RotationOptions) => {
+  const { handles, fence } = options;
+  const at = options.at ?? (() => Effect.void);
+  const refOf = (account: string, generation: string): CredentialRef => ({ purpose: "mirror", account, generation });
+  const storeOf = (account: string, generation: string, key: Uint8Array) => ({ path: options.fileOf(account, generation), key, identity: account, generation: "retained" as const, migrations: options.migrations });
+
+  const removedPair = (account: string, generation: string) =>
+    Effect.gen(function* () {
+      yield* Effect.sync(() => {
+        for (const file of Object.values(storeFiles(options.fileOf(account, generation)))) rmSync(file, { force: true });
+      });
+      yield* options.removeCredential(refOf(account, generation));
+    });
+
+  const settled = (account: string, source: string, target: string, reopen: (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>) =>
+    Effect.gen(function* () {
+      const current = (yield* selected(options.directoryOf(account)))?.generation ?? source;
+      yield* removedPair(account, current === target ? source : target);
+      yield* at("removed", account);
+      yield* reopen(current);
+      yield* Effect.orDie(fence.rotated(account));
+      return current;
+    });
+
+  const steps = (account: string, source: string, target: string) =>
+    Effect.gen(function* () {
+      const credentials = yield* Credentials;
+      const key = crypto.getRandomValues(new Uint8Array(keyBytes));
+      yield* credentials.create(refOf(account, target), key);
+      const readBack = yield* credentials.lookup(refOf(account, target));
+      if (readBack._tag !== "Found" || !sameBytes(Redacted.value(readBack.key), key)) return yield* new RotationFailed({ account, step: "credential", detail: "the new credential does not read back" });
+      yield* at("credential", account);
+      const before = yield* Effect.scoped(
+        Effect.gen(function* () {
+          const sql = yield* open(storeOf(account, source, yield* keyFor(refOf(account, source), "retained")));
+          const state = { digest: yield* digestOf(sql), engine: yield* engineOf(sql) };
+          yield* exported(sql, options.fileOf(account, target), key);
+          return state;
+        }),
+      );
+      yield* at("exported", account);
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const sql = yield* open(storeOf(account, target, key));
+          yield* at("reopened", account);
+          yield* sql`PRAGMA wal_checkpoint(TRUNCATE)`;
+          const digest = yield* digestOf(sql);
+          const engine = yield* engineOf(sql);
+          yield* searchChecked(sql);
+          if (digest !== before.digest || engine.cipher !== before.engine.cipher || engine.sqlite !== before.engine.sqlite) return yield* new RotationFailed({ account, step: "verify", detail: "the new store differs from the old store" });
+        }),
+      );
+      yield* at("verified", account);
+      yield* published(options.directoryOf(account), { generation: target, file: path.relative(options.directoryOf(account), options.fileOf(account, target)) });
+      yield* at("published", account);
+    });
+
+  const rotate = (account: string, source: string, target: string) =>
+    handles.exclusive(account, (release, reopen) =>
+      Effect.gen(function* () {
+        yield* release;
+        yield* Effect.orDie(fence.rotating(account, source, target));
+        const outcome = yield* Effect.exit(steps(account, source, target));
+        yield* settled(account, source, target, reopen);
+        return yield* Exit.map(outcome, () => target);
+      }),
+    );
+
+  const recovered = Effect.flatMap(Effect.orDie(fence.rotations), (rows) =>
+    Effect.forEach(rows, ({ account, source, target }) =>
+      handles.exclusive(account, (release, reopen) =>
+        Effect.gen(function* () {
+          yield* release;
+          return yield* settled(account, source, target, reopen);
+        }),
+      ),
+    ),
+  );
+
+  return { rotate, recovered };
+};

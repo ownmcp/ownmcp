@@ -9,6 +9,10 @@ export const fenceMigrations = {
     yield* sql`CREATE TABLE receipt (account TEXT NOT NULL, marker TEXT NOT NULL, source TEXT NOT NULL CHECK (source IN ('acknowledged', 'reconciled')), PRIMARY KEY (account, marker))`;
     yield* sql`CREATE TABLE erasure (account TEXT NOT NULL, generation TEXT NOT NULL, selection TEXT NOT NULL, removed INTEGER, PRIMARY KEY (account, generation))`;
   }),
+  "0002_rotation": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE rotation (account TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL)`;
+  }),
 } satisfies Migrations;
 
 export const Erasable = Schema.Literals(["store", "wal", "shm", "credential"]);
@@ -26,6 +30,12 @@ export interface Erasure {
   readonly generation: string;
   readonly selection: ReadonlyArray<Erasable>;
   readonly removed: number | null;
+}
+
+export interface Rotation {
+  readonly account: string;
+  readonly source: string;
+  readonly target: string;
 }
 
 export const makeFence = (sql: SqlClient.SqlClient) => {
@@ -70,7 +80,13 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const erased = (account: string, generation: string, removed: number) => Effect.asVoid(sql`UPDATE erasure SET removed = ${removed} WHERE account = ${account} AND generation = ${generation} AND removed IS NULL`);
 
-  return { lifetimes, registered, fenced, opened, received, receipts, erasure, pending, intended, erased };
+  const rotating = (account: string, source: string, target: string) => Effect.asVoid(sql`INSERT INTO rotation (account, source, target) VALUES (${account}, ${source}, ${target})`);
+
+  const rotations = sql<Rotation>`SELECT account, source, target FROM rotation ORDER BY account`;
+
+  const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
+
+  return { lifetimes, registered, fenced, opened, received, receipts, erasure, pending, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

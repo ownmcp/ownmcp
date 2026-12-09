@@ -4,7 +4,7 @@ import { Credentials, keyFor, type Purpose, type StoreState } from "./credential
 import type { Fence } from "./fence.ts";
 import { lockOf } from "./gate.ts";
 import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
-import { open } from "./store.ts";
+import { type Migrations, open } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
 export type Retirement = typeof Retirement.Type;
@@ -209,24 +209,30 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
     const retire = (account: string, reason: "Disconnected" | "Locked") => permit(account).withPermits(1)(retireHeld(account, reason));
 
-    const connect = (account: string, generation?: string) =>
-      permit(account).withPermits(1)(
-        Effect.gen(function* () {
-          const state = states.get(account);
-          if (state === undefined) return;
-          if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
-          const target = generation ?? state.generation;
-          if (state._tag === "Open" && target === state.generation) return;
-          if ((yield* Effect.orDie(fence.erasure(account, target))) !== undefined) return yield* new StoreErased({ account, generation: target });
-          yield* retireHeld(account, "Disconnected");
-          const now = states.get(account);
-          if (now?._tag !== "Retired") return;
-          yield* reopened(account, target, now.epoch + 1);
-        }),
-      );
+    const connectHeld = (account: string, generation?: string) =>
+      Effect.gen(function* () {
+        const state = states.get(account);
+        if (state === undefined) return;
+        if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
+        const target = generation ?? state.generation;
+        if (state._tag === "Open" && target === state.generation) return;
+        if ((yield* Effect.orDie(fence.erasure(account, target))) !== undefined) return yield* new StoreErased({ account, generation: target });
+        yield* retireHeld(account, "Disconnected");
+        const now = states.get(account);
+        if (now?._tag !== "Retired") return;
+        yield* reopened(account, target, now.epoch + 1);
+      });
 
-    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>) => Effect.Effect<A, E2, R2>) =>
-      permit(account).withPermits(1)(Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> => (closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected", true)))));
+    const connect = (account: string, generation?: string) => permit(account).withPermits(1)(connectHeld(account, generation));
+
+    type Reopen = (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>;
+
+    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>, reopen: Reopen) => Effect.Effect<A, E2, R2>) =>
+      permit(account).withPermits(1)(
+        Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> =>
+          closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected", true), (generation) => connectHeld(account, generation)),
+        ),
+      );
 
     const status = (account: string): StoreState => {
       const state = states.get(account);
@@ -252,13 +258,13 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, platform: string = process.platform) =>
+  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const locked = lockOf(platform);
       if (locked !== undefined) return yield* locked;
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
-      const sql = yield* open({ path: pathOf(key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations: mirrorMigrations });
+      const sql = yield* open({ path: pathOf(key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations });
       const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return { sql, mirror } satisfies Lifetime;
     });
