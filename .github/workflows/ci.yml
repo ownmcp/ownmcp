@@ -233,47 +233,34 @@ jobs:
       - name: Test the shell, the supervisor and the generated module
         working-directory: apps/desktop
         run: cargo test --locked --workspace
-      - name: Serve a pipe under the engine's name as a second local user
+      - name: Install PowerShell 7.7.0 for the pipe fixture
         if: runner.os == 'Windows'
-        shell: pwsh
+        env:
+          PWSH_VERSION: 7.7.0
+          PWSH_SHA256: 7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f
+          PWSH_HOME: C:\Users\Public\ownmcp-pwsh-7.7.0
         run: |
-          $bytes = [byte[]]::new(24)
-          [System.Security.Cryptography.RandomNumberGenerator]::Fill($bytes)
-          $env:FOREIGN_PASSWORD = [Convert]::ToBase64String($bytes) + 'a1!'
-          $secure = ConvertTo-SecureString $env:FOREIGN_PASSWORD -AsPlainText -Force
-          New-LocalUser -Name ownmcpforeign -Password $secure -AccountNeverExpires | Out-Null
-          $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-          $name = "dev.ownmcp.desktop-$sid"
-          $directory = 'C:\Users\Public\ownmcp-foreign'
-          New-Item -ItemType Directory -Force $directory | Out-Null
-          Copy-Item apps/desktop/src-tauri/tests/foreign-pipe.ps1 $directory
-          $credential = New-Object System.Management.Automation.PSCredential('ownmcpforeign', $secure)
-          $server = Start-Process powershell.exe -Credential $credential -PassThru -WorkingDirectory $directory -ArgumentList '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', "$directory\foreign-pipe.ps1", '-Name', $name, '-Result', "$directory\result"
-          "FOREIGN_SERVER=$($server.Id)" >> $env:GITHUB_ENV
-          "OWNMCP_FOREIGN_PIPE=\\.\pipe\$name" >> $env:GITHUB_ENV
-          "OWNMCP_FOREIGN_RESULT=$directory\result" >> $env:GITHUB_ENV
-      - name: Send no byte to the second user's pipe
+          archive="$RUNNER_TEMP/pwsh-$PWSH_VERSION.zip"
+          curl -fsSL --retry 3 -o "$archive" "https://github.com/PowerShell/PowerShell/releases/download/v$PWSH_VERSION/PowerShell-$PWSH_VERSION-win-x64.zip"
+          echo "$PWSH_SHA256  $archive" | sha256sum --check --strict
+          mkdir -p "$(cygpath -u "$PWSH_HOME")"
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$archive")" -C "$PWSH_HOME"
+          echo "OWNMCP_PWSH=$(cygpath -u "$PWSH_HOME")/pwsh.exe" >> "$GITHUB_ENV"
+      - name: Serve the engine's pipe as a second local user and a control pipe as the current user
+        if: runner.os == 'Windows'
+        run: '"$OWNMCP_PWSH" -NoProfile -NonInteractive -File apps/desktop/src-tauri/tests/foreign-pipe.ps1 -Action Start'
+      - name: Send no byte to the second user's pipe and the preface to the control pipe
         if: runner.os == 'Windows'
         working-directory: apps/desktop
         run: |
-          cargo test --locked -p ownmcp --bin ownmcp -- --ignored --exact bridge::tests::a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte 2>&1 | tee "$RUNNER_TEMP/foreign.log"
-          grep -q "test result: ok. 1 passed" "$RUNNER_TEMP/foreign.log"
-      - name: Remove the second local user
+          cargo test --locked -p ownmcp --bin ownmcp -- --ignored --exact bridge::tests::a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte bridge::tests::a_pipe_that_the_current_user_serves_through_the_fixture_gets_the_preface 2>&1 | tee "$RUNNER_TEMP/pipe-fixture.log"
+          grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/pipe-fixture.log"
+      - name: Remove the pipe fixture's user, processes and directory
         if: always() && runner.os == 'Windows'
-        shell: pwsh
         run: |
-          if ($env:FOREIGN_SERVER) {
-            Stop-Process -Id $env:FOREIGN_SERVER -Force -ErrorAction SilentlyContinue
-            Wait-Process -Id $env:FOREIGN_SERVER -Timeout 30 -ErrorAction SilentlyContinue
-          }
-          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { Remove-LocalUser -Name ownmcpforeign }
-          if (Get-LocalUser -Name ownmcpforeign -ErrorAction SilentlyContinue) { throw 'The account ownmcpforeign still exists.' }
-          $directory = 'C:\Users\Public\ownmcp-foreign'
-          foreach ($file in 'foreign-pipe.ps1', 'result', 'result.ready') {
-            if (Test-Path -LiteralPath "$directory\$file") { Remove-Item -LiteralPath "$directory\$file" }
-          }
-          if (Test-Path -LiteralPath $directory) { Remove-Item -LiteralPath $directory }
-          if (Test-Path -LiteralPath $directory) { throw "The directory $directory still exists." }
+          if [ -n "${OWNMCP_PWSH:-}" ]; then
+            "$OWNMCP_PWSH" -NoProfile -NonInteractive -File apps/desktop/src-tauri/tests/foreign-pipe.ps1 -Action Stop
+          fi
       - name: Build the shell from the lockfile
         working-directory: apps/desktop
         run: cargo build --locked -p ownmcp --features custom-protocol
