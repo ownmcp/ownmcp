@@ -1,0 +1,191 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { cpSync, existsSync, readFileSync } from "node:fs";
+import path from "node:path";
+import { Deferred, Effect, Fiber, type Scope } from "effect";
+import { SqlClient } from "effect/sql";
+import { keyFor } from "./credential.ts";
+import { type Handles, mirrorAcquire } from "./lifetime.ts";
+import { copyOf, makeMigrator, type MigrationOptions, partialOf } from "./migrate.ts";
+import { digestOf } from "./snapshot.ts";
+import { type Migrations, migrationsTable, open, opened } from "./store.ts";
+import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
+import { baseSet, chainSet, directSet, foldedHits, history, nextSet } from "./test/migration-sets.ts";
+import { scratch } from "./test/support.ts";
+
+const refs = [
+  ["a", "g1"],
+  ["b", "g1"],
+] as const;
+
+const seed = (root: string) => runLifetime(makeLog(), vaultOf(refs), Effect.andThen(seeded(root, refs), openFence(root, "fresh")));
+
+type Body<A> = (handles: Handles, migrator: ReturnType<typeof makeMigrator>) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
+
+const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra: Partial<MigrationOptions> = {}) =>
+  runLifetime(
+    makeLog(),
+    vaultOf(refs),
+    Effect.gen(function* () {
+      const fence = yield* openFence(root, "retained");
+      const log = makeLog();
+      return yield* Effect.scoped(
+        Effect.gen(function* () {
+          const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
+          return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), ...extra }));
+        }),
+      );
+    }),
+  );
+
+const inspected = <A>(root: string, migrations: Migrations, read: Effect.Effect<A, unknown, SqlClient.SqlClient>, file = storeFile(root, "a", "g1")) =>
+  runLifetime(
+    makeLog(),
+    vaultOf(refs),
+    Effect.gen(function* () {
+      const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+      const sql = yield* opened({ path: file, key, identity: "a", generation: "retained", migrations });
+      return yield* Effect.provideService(read, SqlClient.SqlClient, sql);
+    }),
+  );
+
+const digested = (root: string, migrations: Migrations) =>
+  runLifetime(
+    makeLog(),
+    vaultOf(refs),
+    Effect.gen(function* () {
+      const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+      return yield* digestOf(yield* open({ path: storeFile(root, "a", "g1"), key, identity: "a", generation: "retained", migrations }), [migrationsTable]);
+    }),
+  );
+
+const fileHash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+describe("store migration N to N+1 and N+2 under the gate (row 1466)", () => {
+  const child = path.join(import.meta.dir, "test", "migration-child.ts");
+  const run = async (root: string, step: string) => {
+    const spawned = Bun.spawn([process.execPath, child, root, step], { stdout: "pipe", stderr: "pipe" });
+    const [stdout, code] = await Promise.all([new Response(spawned.stdout).text(), spawned.exited]);
+    const last = stdout.trim().split("\n").at(-1) ?? "";
+    return { code, stdout, last: last.startsWith("{") ? (JSON.parse(last) as unknown) : null };
+  };
+
+  for (const [step, history] of [
+    ["kill-inside", [1, 2]],
+    ["kill-after", [1, 2, 3, 4]],
+  ] as const) {
+    test(`a migration killed ${step === "kill-inside" ? "before" : "after"} its commit leaves one complete schema, and the next migration completes and removes the copy`, async () => {
+      await scratch(async (root) => {
+        expect((await run(root, "seed")).code).toBe(0);
+        const killed = await run(root, step);
+        expect(killed.code).not.toBe(0);
+        expect(killed.stdout).toContain(step === "kill-inside" ? "killed-inside" : "killed-after");
+        expect((await run(root, "inspect")).last).toEqual({ history, copy: true });
+        expect((await run(root, "migrate")).last).toEqual({ marker: true, history: [1, 2, 3, 4], folded: 1, copy: false });
+      });
+    });
+  }
+
+  test("N to N+1, and N to N+2 by the chain and by a direct step, keep the marker, and the chain and the direct step produce equal table digests", async () => {
+    await scratch(async (root) => {
+      const seedRoot = path.join(root, "seed");
+      await seed(seedRoot);
+      const copies = Object.fromEntries(["next", "chain", "direct"].map((name) => [name, path.join(root, name)]));
+      for (const copy of Object.values(copies)) cpSync(seedRoot, copy, { recursive: true });
+      const sets: Record<string, Migrations> = { next: nextSet, chain: chainSet(), direct: directSet };
+      const read = (handles: Handles) => handles.borrow("a", ({ mirror }) => Effect.map(mirror.get("message", "marker-a-g1"), (row) => row?.body === markerBody("a", "g1")));
+      const results: Record<string, unknown> = {};
+      for (const [name, copy] of Object.entries(copies)) {
+        const set = sets[name] ?? baseSet;
+        results[name] = { marker: await migrating(copy, set, (handles, migrator) => Effect.andThen(migrator.migrate("a", "g1"), read(handles))), history: await inspected(copy, set, history) };
+      }
+      expect(results).toEqual({ next: { marker: true, history: [1, 2, 3] }, chain: { marker: true, history: [1, 2, 3, 4] }, direct: { marker: true, history: [1, 2, 4] } });
+      expect(await digested(copies["chain"] ?? "", chainSet())).toBe(await digested(copies["direct"] ?? "", directSet));
+    });
+  });
+
+  test("a failure planted inside the index rebuild rolls the whole migration set back, and the copy stays", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const failed = await migrating(root, chainSet(), (_, migrator) => Effect.map(Effect.exit(migrator.migrate("a", "g1")), outcome), { atRebuild: () => Effect.die(new Error("planted rebuild failure")) });
+      const after = await inspected(
+        root,
+        chainSet(),
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const sensitive = yield* sql<{ readonly id: number }>`SELECT rowid AS id FROM search_a WHERE search_a MATCH '"zebra"'`;
+          return { history: yield* history, folded: yield* foldedHits, sensitive: sensitive.length };
+        }),
+      );
+      expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2], folded: 0, sensitive: 1, copy: true });
+    });
+  });
+
+  test("a run killed between removing the old copy's side files and renaming its fresh export over the old copy leaves the old copy complete", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "kill-inside")).code).not.toBe(0);
+      const killed = await run(root, "kill-partial");
+      expect(killed.stdout).toContain("killed-partial");
+      const copy = copyOf(storeFile(root, "a", "g1"));
+      expect({ copy: existsSync(copy), partial: existsSync(partialOf(storeFile(root, "a", "g1"))) }).toEqual({ copy: true, partial: true });
+      expect(await inspected(root, baseSet, history, copy)).toEqual([1, 2]);
+    });
+  });
+
+  test("a failure after the commit keeps the migration copy with the history before the migration", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const failed = await migrating(root, chainSet(), (_, migrator) => Effect.map(Effect.exit(migrator.migrate("a", "g1")), outcome), { at: (step) => (step === "committed" ? Effect.die(new Error("planted failure after the commit")) : Effect.void) });
+      const copied = await inspected(root, baseSet, history, copyOf(storeFile(root, "a", "g1")));
+      expect({ failed, history: await inspected(root, chainSet(), history), copied }).toEqual({ failed: "defect", history: [1, 2, 3, 4], copied: [1, 2] });
+    });
+  });
+
+  test("a run that finds the copy of a committed migration and refuses a future schema leaves that copy unchanged", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "kill-after")).code).not.toBe(0);
+      const copy = copyOf(storeFile(root, "a", "g1"));
+      const before = fileHash(copy);
+      const refused = await migrating(root, baseSet, (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => (error._tag === "StoreRefused" ? error.reason : error._tag), onSuccess: () => "migrated" }));
+      expect({ refused, copy: existsSync(copy) && fileHash(copy) === before }).toEqual({ refused: "FutureSchema", copy: true });
+    });
+  });
+
+  test("a future schema is refused before any write to the store file", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      await migrating(root, chainSet(), (_, migrator) => migrator.migrate("a", "g1"));
+      const before = fileHash(storeFile(root, "a", "g1"));
+      const refused = await migrating(root, baseSet, (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => (error._tag === "StoreRefused" ? error.reason : error._tag), onSuccess: () => "migrated" }));
+      expect({ refused, same: fileHash(storeFile(root, "a", "g1")) === before, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ refused: "FutureSchema", same: true, copy: false });
+    });
+  });
+
+  test("a write of B acknowledged while A's migration holds its copy is present after A's migration commits", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const copied = Deferred.makeUnsafe<void>();
+      const proceed = Deferred.makeUnsafe<void>();
+      const result = await migrating(
+        root,
+        chainSet(),
+        (handles, migrator) =>
+          Effect.gen(function* () {
+            const migrating = yield* Effect.forkChild(migrator.migrate("a", "g1"));
+            yield* Deferred.await(copied);
+            const written = yield* handles.borrow("b", ({ mirror }) => mirror.put(observation("b-during", "written while A migrates")));
+            const held = migrating.pollUnsafe() === undefined;
+            yield* Deferred.succeed(proceed, undefined);
+            yield* Fiber.join(migrating);
+            const b = yield* handles.borrow("b", ({ mirror }) => Effect.map(mirror.get("message", "b-during"), (row) => row?.body));
+            const a = yield* handles.borrow("a", ({ sql }) => Effect.provideService(history, SqlClient.SqlClient, sql));
+            return { written, held, b, a };
+          }),
+        { at: (step) => (step === "copied" ? Effect.andThen(Deferred.succeed(copied, undefined), Deferred.await(proceed)) : Effect.void) },
+      );
+      expect(result).toEqual({ written: "stored", held: true, b: "written while A migrates", a: [1, 2, 3, 4] });
+    });
+  });
+});

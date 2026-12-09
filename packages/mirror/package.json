@@ -12,8 +12,11 @@
     "./gate": "./gate.ts",
     "./generation": "./generation.ts",
     "./lifetime": "./lifetime.ts",
+    "./migrate": "./migrate.ts",
     "./mirror": "./mirror.ts",
+    "./rotation": "./rotation.ts",
     "./search": "./search.ts",
+    "./snapshot": "./snapshot.ts",
     "./store": "./store.ts",
     "./unicode": "./unicode.ts"
   },

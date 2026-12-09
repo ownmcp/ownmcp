@@ -1,8 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
-import { makeEraser, storeFiles } from "./erase.ts";
+import { makeEraser, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { type Handles, type HandlesOptions, StoreRetired } from "./lifetime.ts";
 import { search } from "./search.ts";
@@ -25,7 +25,9 @@ import {
   type Vault,
   vaultOf,
 } from "./test/lifetime-support.ts";
-import { scratch } from "./test/support.ts";
+import { copyFiles } from "./migrate.ts";
+import { published, selectorName, stagedSelectorName } from "./rotation.ts";
+import { hashes, scratch } from "./test/support.ts";
 
 type Refs = ReadonlyArray<readonly [string, string]>;
 type Body<A> = (handles: Handles, context: { readonly log: Log; readonly vault: Vault; readonly fence: Fence; readonly root: string }) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
@@ -110,7 +112,8 @@ const eraserAt = (handles: Handles, fence: Fence, root: string, vault: Vault, re
     handles,
     fence,
     afterIntent: () => afterIntent,
-    fileOf: (account, generation, part) => storeFiles(storeFile(root, account, generation))[part],
+    storeOf: (account, generation) => storeFile(root, account, generation),
+    directoryOf: (account) => path.join(root, account),
     removeCredential: (ref) => Effect.andThen(removing, removeCredential(vault)(ref)),
   });
 
@@ -528,6 +531,38 @@ describe("the erasure seam (row 1457)", () => {
       expect(seqs(log, "open", "a")).toHaveLength(1);
     });
   }
+
+  test("an erase of the owned parts removes A's selector.json with its store and key, and B's directory stays unchanged", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          yield* published(path.join(root, "a"), { generation: "g1", file: path.join("g1", "mirror.db") });
+          const before = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
+          const removed = yield* eraserAt(handles, fence, root, vault).erase("a", "g1", ownedParts);
+          const after = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
+          return { removed, selector: existsSync(path.join(root, "a", selectorName)), store: existsSync(storeFile(root, "a", "g1")), credential: vault.removals, b: JSON.stringify(after) === JSON.stringify(before) };
+        }),
+      ),
+    );
+    expect(result).toEqual({ removed: 3, selector: false, store: false, credential: ["a/g1"], b: true });
+  });
+
+  test("an erase of the owned parts removes A's migration copy with its side files and the staged selector, and B's directory stays unchanged", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const copies = copyFiles(storeFile(root, "a", "g1"));
+          const staged = path.join(root, "a", stagedSelectorName);
+          for (const file of [...copies, staged]) writeFileSync(file, "staged bytes");
+          const before = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
+          const removed = yield* eraserAt(handles, fence, root, vault).erase("a", "g1", ownedParts);
+          const after = yield* Effect.promise(() => hashes(path.dirname(storeFile(root, "b", "g1"))));
+          return { removed, left: [...copies, staged].filter((file) => existsSync(file)).map((file) => path.basename(file)), b: JSON.stringify(after) === JSON.stringify(before) };
+        }),
+      ),
+    );
+    expect(result).toEqual({ removed: 2 + copyFiles("x").length + 1, left: [], b: true });
+  });
 
   test("two concurrent erase requests with different selections remove only the selection that won the durable intent, once", async () => {
     const { result } = await scenario(ab, (handles, { fence, root, vault }) =>

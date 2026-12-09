@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import type { CredentialRef } from "../credential.ts";
-import { makeEraser, storeFiles } from "../erase.ts";
+import { makeEraser, ownedParts } from "../erase.ts";
 import { handlesAt, makeLog, markerBody, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step] = Bun.argv.slice(2);
@@ -38,7 +38,8 @@ const eraserOf = (handles: Effect.Success<ReturnType<typeof handlesAt>>, fence: 
   makeEraser({
     handles,
     fence,
-    fileOf: (account, generation, part) => storeFiles(storeFile(root, account, generation))[part],
+    storeOf: (account, generation) => storeFile(root, account, generation),
+    directoryOf: (account) => path.join(root, account),
     removeCredential,
     ...(afterIntent ? { afterIntent: () => kill } : {}),
   });
@@ -59,7 +60,7 @@ await runLifetime(
         const handles = yield* handlesAt(root, fence, refs, log);
         const eraser = eraserOf(handles, fence, step === "erase");
         if (step === "erase") {
-          yield* eraser.erase("a", "g1", ["store", "wal", "shm", "credential"]);
+          yield* eraser.erase("a", "g1", ownedParts);
           return;
         }
         const bRow = handles.borrow("b", ({ mirror }) => Effect.map(mirror.get("message", "marker-b-g1"), (row) => row?.body === markerBody("b", "g1")));
@@ -70,7 +71,7 @@ await runLifetime(
           return;
         }
         const recovered = yield* eraser.recovered;
-        const requested = yield* eraser.erase("a", "g1", ["store", "wal", "shm", "credential"]);
+        const requested = yield* eraser.erase("a", "g1", ownedParts);
         process.stdout.write(`${JSON.stringify({ recovered, requested, removals, aLog: existsSync(path.join(root, "a", "log.txt")), bRow: yield* bRow })}\n`);
       }),
     );

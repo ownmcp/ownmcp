@@ -25,6 +25,8 @@ export type RefusalReason = typeof RefusalReason.Type;
 
 export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefused", { reason: RefusalReason, detail: Schema.String }) {}
 
+export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
+
 export type Migrations = Readonly<Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>>;
 
 export interface StoreOptions {
@@ -34,6 +36,7 @@ export interface StoreOptions {
   readonly generation: "fresh" | "retained";
   readonly journal?: "wal" | "delete";
   readonly migrations: Migrations;
+  readonly atRebuild?: (table: string) => Effect.Effect<void>;
 }
 
 type Rows = <A extends object>(rows: ReadonlyArray<A>) => ReadonlyArray<A>;
@@ -177,7 +180,30 @@ const configured = ({ values }: Opened, journal: "wal" | "delete") =>
     }),
   );
 
-export const open = (options: StoreOptions) =>
+export const pendingOf = (sql: SqlClient.SqlClient, migrations: Migrations) =>
+  Effect.map(sql<{ readonly applied: number }>`SELECT count(*) AS applied FROM ${sql(migrationsTable)}`, ([row]) => knownHistory(migrations).length - (row?.applied ?? 0));
+
+const searchTables = (sql: SqlClient.SqlClient) =>
+  Effect.map(sql<{ readonly name: string; readonly sql: string }>`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%'`, (rows) => new Map(rows.map((row) => [row.name, row.sql])));
+
+export const migrated = (sql: SqlClient.SqlClient, migrations: Migrations, atRebuild: (table: string) => Effect.Effect<void> = () => Effect.void) =>
+  sql
+    .withTransaction(
+      Effect.gen(function* () {
+        const before = yield* searchTables(sql);
+        yield* Migrator.make({})({ loader: Migrator.fromRecord(migrations), table: migrationsTable });
+        for (const [name, definition] of yield* searchTables(sql)) {
+          const known = before.get(name);
+          if (known === undefined || known === definition) continue;
+          yield* sql.unsafe(`INSERT INTO "${name}" ("${name}") VALUES ('rebuild')`);
+          yield* atRebuild(name);
+          yield* sql.unsafe(`INSERT INTO "${name}" ("${name}", rank) VALUES ('integrity-check', 1)`);
+        }
+      }),
+    )
+    .pipe(Effect.provideService(SqlClient.SqlClient, sql));
+
+export const opened = (options: StoreOptions) =>
   Effect.gen(function* () {
     const key = yield* validKey(options.key);
     const carrier = yield* Carrier;
@@ -195,8 +221,9 @@ export const open = (options: StoreOptions) =>
       beginTransaction: "BEGIN IMMEDIATE",
       releaseSavepoint: (name) => `RELEASE SAVEPOINT ${name}`,
     });
-    yield* Migrator.make({})({ loader: Migrator.fromRecord(options.migrations), table: migrationsTable }).pipe(Effect.provideService(SqlClient.SqlClient, client));
     return client;
   });
+
+export const open = (options: StoreOptions) => Effect.tap(opened(options), (client) => migrated(client, options.migrations, options.atRebuild));
 
 export const layer = (options: StoreOptions) => Layer.effect(SqlClient.SqlClient)(open(options)).pipe(Layer.provide(Reactivity.layer));
