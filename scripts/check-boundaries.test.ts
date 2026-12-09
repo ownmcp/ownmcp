@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { realpathSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { checkBoundaries } from "./check-boundaries.ts";
@@ -80,6 +80,24 @@ const installedEffect: Files = {
 };
 
 afterAll(() => Promise.all(roots.map((root) => rm(root, { recursive: true, force: true }))));
+
+const reading = lines("export function read(): string {", '  return "";', "}", "export function write(input: string): void {", "  void input;", "}");
+
+const twoEntries: Files = {
+  "packages/format/package.json": manifest("@fixture/format", { exports: { ".": "./index.ts", "./read": "./read.ts" } }),
+  "packages/format/read.ts": reading,
+};
+
+const declared = async (changes: Files) => {
+  const root = await repository(changes);
+  const directory = await mkdtemp(path.join(temporary, "check-boundaries-reports-"));
+  roots.push(directory);
+  const run = (write: boolean) => checkBoundaries(root, { registry: closedRegistry, timeoutMs: processLimitMs, reports: { directory, write } });
+  const recorded = async () => (await readdir(path.join(directory, "@fixture", "format"))).sort();
+  const edit = (file: string, content: string) => Bun.write(path.join(root, file), content);
+  const baseline = (entry: string) => path.join(directory, "@fixture", "format", `${entry}.api.md`);
+  return { run, recorded, edit, baseline };
+};
 
 describe("checkBoundaries", () => {
   test("passes a repository that keeps every boundary", async () => {
@@ -601,6 +619,68 @@ describe("checkBoundaries", () => {
         "packages/format/internal.ts": "export const internal = 1;\n",
       }),
     ).toEqual([{ kind: "packed-private", unit: "packages/format", specifier: "@fixture/format/internal.ts" }]);
+  });
+
+  test("records one declaration report per public entry of a packed package and passes it unchanged, with Windows line endings too", async () => {
+    const { run, recorded, baseline } = await declared(twoEntries);
+    expect(await run(true)).toEqual([]);
+    expect(await recorded()).toEqual(["index.api.md", "read.api.md"]);
+    const report = await Bun.file(baseline("read")).text();
+    expect(report).toContain("export function read(): string;\n");
+    await Bun.write(baseline("read"), report.replaceAll("\n", "\r\n"));
+    expect(await run(false)).toEqual([]);
+  });
+
+  test("fails a packed entry that no longer exports a declaration and names it", async () => {
+    const { run, edit } = await declared(twoEntries);
+    await run(true);
+    await edit("packages/format/read.ts", lines("export function read(): string {", '  return "";', "}"));
+    expect(await run(false)).toEqual([
+      { kind: "declaration-changed", unit: "packages/format", specifier: "@fixture/format/read", removed: ["export function write(input: string): void;"], added: [] },
+    ]);
+  });
+
+  test("fails the packed entry whose return type changed and shows both types", async () => {
+    const { run, edit } = await declared(twoEntries);
+    await run(true);
+    await edit("packages/format/read.ts", reading.replace('read(): string {\n  return "";', "read(): number {\n  return 0;"));
+    expect(await run(false)).toEqual([
+      {
+        kind: "declaration-changed",
+        unit: "packages/format",
+        specifier: "@fixture/format/read",
+        removed: ["export function read(): string;"],
+        added: ["export function read(): number;"],
+      },
+    ]);
+  });
+
+  test("fails an entry without a baseline report and a baseline report without an entry", async () => {
+    const { run, edit } = await declared(twoEntries);
+    await run(true);
+    await edit("packages/format/package.json", manifest("@fixture/format", { exports: { ".": "./index.ts", "./write": "./write.ts" } }));
+    await edit("packages/format/write.ts", lines("export const written = 1;"));
+    expect(await run(false)).toEqual([
+      { kind: "declaration-unrecorded", unit: "packages/format", specifier: "@fixture/format/write" },
+      { kind: "declaration-stale", unit: "packages/format", specifier: "@fixture/format/read" },
+    ]);
+  });
+
+  test("records the reports of the current entries and removes the report of a removed entry when asked to write", async () => {
+    const { run, recorded, edit } = await declared(twoEntries);
+    await run(true);
+    await edit("packages/format/package.json", manifest("@fixture/format", { exports: { ".": "./index.ts", "./write": "./write.ts" } }));
+    await edit("packages/format/write.ts", lines("export const written = 1;"));
+    expect(await run(true)).toEqual([]);
+    expect(await recorded()).toEqual(["index.api.md", "write.api.md"]);
+    expect(await run(false)).toEqual([]);
+  });
+
+  test("fails a packed entry whose declarations do not compile", async () => {
+    const { run } = await declared({ "packages/format/index.ts": lines('export const format: number = "one";') });
+    expect(await run(false)).toEqual([
+      { kind: "declaration-failed", unit: "packages/format", specifier: "@fixture/format", output: expect.stringContaining("error TS2322") },
+    ]);
   });
 
   test("executes no code of a packed package", async () => {
