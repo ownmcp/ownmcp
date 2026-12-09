@@ -1,7 +1,8 @@
 import { DateTime, Effect, Result } from "effect";
 import type { SessionRequest } from "../executor.ts";
 import type { Budget, Journal } from "../journal.ts";
-import { admitTask, type Balances, type Classes, type Names, type Role, type Task } from "../limits.ts";
+import { admitTask, type Balances, type Names, type Role, type Task } from "../limits.ts";
+import type { Classes } from "../schedule.ts";
 import { writeCall } from "./stand-in.ts";
 
 const keyOf = (names: Names) => JSON.stringify([names.class, names.route]);

@@ -1,5 +1,6 @@
 import { DateTime, Option, Result } from "effect";
 import type { Budget, LimitKey } from "./journal.ts";
+import type { Classes } from "./schedule.ts";
 
 export interface Role {
   readonly class: string;
@@ -14,8 +15,6 @@ export interface Task {
   readonly answer: "origin" | "mirror";
   readonly fresh: boolean;
 }
-
-export type Classes = readonly [string, ...Array<string>];
 
 export interface Balance {
   readonly limit: number;
