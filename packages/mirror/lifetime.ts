@@ -1,0 +1,241 @@
+import { Deferred, Effect, Exit, Fiber, FiberSet, RcMap, Schema, Scope, Semaphore } from "effect";
+import { SqlClient } from "effect/sql";
+import { Credentials, keyFor, type Purpose, type StoreState } from "./credential.ts";
+import type { Fence } from "./fence.ts";
+import { lockOf } from "./gate.ts";
+import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
+import { open } from "./store.ts";
+
+export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
+export type Retirement = typeof Retirement.Type;
+
+export class StoreRetired extends Schema.TaggedError<StoreRetired>()("StoreRetired", { account: Schema.String, reason: Retirement }) {}
+
+export interface Lifetime {
+  readonly sql: SqlClient.SqlClient;
+  readonly mirror: Mirror;
+}
+
+export interface HandleKey {
+  readonly account: string;
+  readonly generation: string;
+  readonly epoch: number;
+}
+
+export const keyText = ({ account, generation, epoch }: HandleKey) => `${account}/${generation}/${epoch}`;
+
+export interface Holder<E> {
+  readonly get: (key: HandleKey) => Effect.Effect<Lifetime, E, Scope.Scope>;
+  readonly release: (key: HandleKey) => Effect.Effect<void>;
+}
+
+export type HolderOf = <E, R>(acquire: (key: HandleKey) => Effect.Effect<Lifetime, E, R | Scope.Scope>) => Effect.Effect<Holder<E>, never, R | Scope.Scope>;
+
+export const idleTimeToLive = "60 seconds";
+
+export const rcmapHolder: HolderOf = (acquire) =>
+  Effect.gen(function* () {
+    const known = new Map<string, HandleKey>();
+    const map = yield* RcMap.make({
+      lookup: (text: string) =>
+        Effect.suspend(() => {
+          const key = known.get(text);
+          return key === undefined ? Effect.die(new Error(`no handle key ${text}`)) : acquire(key);
+        }),
+      idleTimeToLive,
+    });
+    return {
+      get: (key) =>
+        Effect.suspend(() => {
+          known.set(keyText(key), key);
+          return RcMap.get(map, keyText(key));
+        }),
+      release: (key) => RcMap.invalidate(map, keyText(key)),
+    };
+  });
+
+export type LifetimeEvent = "retiring" | "fence" | "interrupt" | "published" | "admitted" | "borrow-end";
+
+export interface HandlesOptions<E, R> {
+  readonly fence: Fence;
+  readonly accounts: ReadonlyArray<readonly [account: string, generation: string]>;
+  readonly acquire: (key: HandleKey) => Effect.Effect<Lifetime, E, R | Scope.Scope>;
+  readonly purpose?: Purpose;
+  readonly holder?: HolderOf;
+  readonly atFence?: (account: string) => Effect.Effect<void>;
+  readonly onEvent?: (event: LifetimeEvent, account: string, detail: string) => void;
+}
+
+type Open = { readonly _tag: "Open"; readonly generation: string; readonly epoch: number; readonly borrowers: FiberSet.FiberSet<unknown, unknown>; readonly scope: Scope.Closeable };
+type State =
+  | Open
+  | { readonly _tag: "Retiring"; readonly generation: string; readonly epoch: number; readonly done: Deferred.Deferred<void> }
+  | { readonly _tag: "Retired"; readonly generation: string; readonly epoch: number; readonly reason: Retirement };
+
+export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
+  Effect.gen(function* () {
+    const { fence } = options;
+    const purpose = options.purpose ?? "mirror";
+    const event = options.onEvent ?? (() => undefined);
+    const atFence = options.atFence ?? (() => Effect.void);
+    const credentials = yield* Credentials;
+    const closed = new Map<string, Deferred.Deferred<void>>();
+
+    const tracked = (key: HandleKey) =>
+      Effect.gen(function* () {
+        const done = yield* Deferred.make<void>();
+        closed.set(keyText(key), done);
+        yield* Effect.addFinalizer(() => Deferred.succeed(done, undefined));
+        return yield* options.acquire(key);
+      });
+
+    const holder = yield* (options.holder ?? rcmapHolder)(tracked);
+
+    const states = new Map<string, State>();
+    const signedOut = new Set<string>();
+    const permits = new Map<string, Semaphore.Semaphore>();
+    const permit = (account: string) => {
+      const known = permits.get(account);
+      if (known !== undefined) return known;
+      const made = Semaphore.makeUnsafe(1);
+      permits.set(account, made);
+      return made;
+    };
+
+    const opened = (generation: string, epoch: number) =>
+      Effect.suspend(() => {
+        const scope = Scope.makeUnsafe();
+        return Effect.map(FiberSet.make<unknown, unknown>().pipe(Scope.provide(scope)), (borrowers): Open => ({ _tag: "Open", generation, epoch, borrowers, scope }));
+      });
+
+    for (const [account, generation] of options.accounts) {
+      const row = yield* fence.registered(account, generation);
+      states.set(account, row.state === "open" ? yield* opened(row.generation, row.epoch) : { _tag: "Retired", generation: row.generation, epoch: row.epoch, reason: "Disconnected" });
+    }
+
+    const reopened = (account: string, generation: string, epoch: number) =>
+      Effect.gen(function* () {
+        yield* Effect.orDie(fence.opened(account, generation, epoch));
+        states.set(account, yield* opened(generation, epoch));
+        event("admitted", account, `${generation} ${epoch}`);
+      });
+
+    const admitted = (account: string): Effect.Effect<Open, StoreRetired> =>
+      Effect.gen(function* () {
+        while (true) {
+          const state = states.get(account);
+          if (state === undefined) return yield* new StoreRetired({ account, reason: "Disconnected" });
+          if (state._tag === "Open") return state;
+          if (state._tag === "Retiring") {
+            yield* Deferred.await(state.done);
+            continue;
+          }
+          if (state.reason !== "Locked") return yield* new StoreRetired({ account, reason: state.reason });
+          const looked = yield* credentials.lookup({ purpose, account, generation: state.generation });
+          if (looked._tag !== "Found") return yield* new StoreRetired({ account, reason: "Locked" });
+          yield* permit(account).withPermits(1)(
+            Effect.suspend(() => {
+              const now = states.get(account);
+              return now?._tag === "Retired" && now.epoch === state.epoch ? reopened(account, state.generation, state.epoch + 1) : Effect.void;
+            }),
+          );
+        }
+      });
+
+    const borrow = <A, E2, R2>(account: string, use: (lifetime: Lifetime) => Effect.Effect<A, E2, R2>) =>
+      Effect.gen(function* () {
+        const state = yield* admitted(account);
+        const key: HandleKey = { account, generation: state.generation, epoch: state.epoch };
+        let produced = false;
+        const fiber = yield* FiberSet.run(
+          state.borrowers,
+          Effect.scoped(
+            Effect.suspend((): Effect.Effect<A, E | E2 | StoreRetired, R2 | Scope.Scope> =>
+              states.get(account) === state
+                ? Effect.flatMap(holder.get(key), (lifetime) => {
+                    produced = true;
+                    return use(lifetime);
+                  })
+                : Effect.fail(new StoreRetired({ account, reason: "Disconnected" })),
+            ),
+          ).pipe(Effect.ensuring(Effect.sync(() => event("borrow-end", account, "")))),
+          { startImmediately: false },
+        );
+        const exit = yield* Fiber.await(fiber).pipe(Effect.onInterrupt(() => Fiber.interrupt(fiber)));
+        const now = states.get(account);
+        if (now?._tag !== "Open" || now.epoch !== state.epoch) return yield* new StoreRetired({ account, reason: now?._tag === "Retired" ? now.reason : "Disconnected" });
+        if (Exit.isFailure(exit) && !produced) yield* holder.release(key);
+        return yield* exit;
+      });
+
+    const retireHeld = (account: string, reason: Retirement) =>
+      Effect.gen(function* () {
+        const state = states.get(account);
+        if (state?._tag !== "Open") return;
+        const done = yield* Deferred.make<void>();
+        states.set(account, { _tag: "Retiring", generation: state.generation, epoch: state.epoch, done });
+        event("retiring", account, reason);
+        if (reason !== "Shutdown") {
+          yield* Effect.orDie(fence.fenced(account, state.epoch));
+          event("fence", account, "");
+          yield* atFence(account);
+        }
+        event("interrupt", account, `${yield* FiberSet.size(state.borrowers)}`);
+        yield* FiberSet.clear(state.borrowers);
+        yield* FiberSet.awaitEmpty(state.borrowers);
+        yield* Scope.close(state.scope, Exit.void);
+        const key: HandleKey = { account, generation: state.generation, epoch: state.epoch };
+        yield* holder.release(key);
+        const physical = closed.get(keyText(key));
+        if (physical !== undefined) yield* Deferred.await(physical);
+        event("published", account, reason);
+        states.set(account, { _tag: "Retired", generation: state.generation, epoch: state.epoch, reason });
+        yield* Deferred.succeed(done, undefined);
+      });
+
+    const retire = (account: string, reason: "Disconnected" | "Locked") => permit(account).withPermits(1)(retireHeld(account, reason));
+
+    const connect = (account: string, generation?: string) =>
+      permit(account).withPermits(1)(
+        Effect.gen(function* () {
+          const state = states.get(account);
+          if (state === undefined) return;
+          if (state._tag === "Open") {
+            if (generation === undefined || generation === state.generation) return;
+            yield* retireHeld(account, "Disconnected");
+          }
+          const now = states.get(account);
+          if (now?._tag !== "Retired") return;
+          yield* reopened(account, generation ?? now.generation, now.epoch + 1);
+        }),
+      );
+
+    const status = (account: string): StoreState => {
+      const state = states.get(account);
+      if (state === undefined) return "unknown";
+      if (state._tag !== "Retired") return "ready";
+      return state.reason === "Locked" ? "locked" : "closed";
+    };
+
+    const signOut = (account: string) => Effect.sync(() => void signedOut.add(account));
+    const signIn = (account: string) => Effect.sync(() => void signedOut.delete(account));
+    const session = (account: string) => (signedOut.has(account) ? "signed_out" : "signed_in");
+
+    yield* Effect.addFinalizer(() => Effect.forEach([...states.keys()], (account) => permit(account).withPermits(1)(retireHeld(account, "Shutdown")), { discard: true }));
+
+    return { borrow, retire, connect, status, signOut, signIn, session };
+  });
+
+export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
+
+export const mirrorAcquire =
+  (pathOf: (account: string, generation: string) => string, platform: string = process.platform) =>
+  (key: HandleKey) =>
+    Effect.gen(function* () {
+      const locked = lockOf(platform);
+      if (locked !== undefined) return yield* locked;
+      const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
+      const sql = yield* open({ path: pathOf(key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations: mirrorMigrations });
+      const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      return { sql, mirror } satisfies Lifetime;
+    });

@@ -7,8 +7,11 @@
   "exports": {
     "./carrier": "./carrier.ts",
     "./credential": "./credential.ts",
+    "./erase": "./erase.ts",
+    "./fence": "./fence.ts",
     "./gate": "./gate.ts",
     "./generation": "./generation.ts",
+    "./lifetime": "./lifetime.ts",
     "./mirror": "./mirror.ts",
     "./search": "./search.ts",
     "./store": "./store.ts",
