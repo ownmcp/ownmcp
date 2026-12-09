@@ -1,0 +1,549 @@
+import { mkdir, rm } from "node:fs/promises";
+import path from "node:path";
+import { buildMarker } from "../targets.ts";
+import { verify } from "../verify.ts";
+import { authorized, buildIds, elfMachine, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, teamId } from "./synthetic.ts";
+
+type Expected = readonly (string | RegExp)[] | { readonly contains: string };
+export type Case = { readonly name: string; readonly staging: () => Staging; readonly expected: (staging: Staging) => Expected; readonly manifest?: (staging: Staging) => string };
+
+const dmg = "OwnMCP_0.1.0_aarch64.dmg";
+const app = "OwnMCP.app.tar.gz";
+const setup = "OwnMCP_0.1.0_x64-setup.exe";
+const deb = "OwnMCP_0.1.0_amd64.deb";
+const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
+const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
+const shellAndEngine = ["Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-engine"];
+const bothMacContainers = (problem: (member: string) => string) => [dmg, app].flatMap((file) => shellAndEngine.map((member) => `${file}: ${problem(member)}`));
+
+const find = <T>(value: T | undefined, what: string): T => {
+  if (value === undefined) throw new Error(`The staging has no ${what}.`);
+  return value;
+};
+
+const artifactOf = (staging: Staging, file: string) =>
+  find(
+    staging.manifest.builds.flatMap((build) => build.artifacts).find((artifact) => artifact.file === file),
+    file,
+  );
+
+const buildOf = (staging: Staging, target: string) =>
+  find(
+    staging.manifest.builds.find((build) => build.target === target),
+    target,
+  );
+
+const boundOf = (staging: Staging, target: string) => {
+  const binding = buildOf(staging, target).binding;
+  if (binding._tag !== "Bound") throw new Error(`The ${target} build has no binding.`);
+  return binding;
+};
+
+const entryOf = (staging: Staging, name: string) => find(staging.feed?.platforms[name], `feed entry ${name}`);
+
+const signatureBox = (encoded: string) => Buffer.from(encoded, "base64").toString("utf8").split("\n");
+const encodeBox = (lines: readonly string[]) => Buffer.from(lines.join("\n")).toString("base64");
+
+const rerecord = (staging: Staging, file: string, bytes: Uint8Array, resign: boolean) => {
+  const artifact = artifactOf(staging, file);
+  staging.files.set(file, bytes);
+  artifact.length = bytes.length;
+  artifact.sha256 = sha256(bytes);
+  if (!resign || artifact.signatures.detached._tag !== "Minisign") return staging;
+  const signature = authorized.sign(bytes, file);
+  staging.files.set(artifact.signatures.detached.file, text(signature));
+  const build = staging.manifest.builds.find((entry) => entry.artifacts.includes(artifact));
+  if (build !== undefined && staging.feed !== undefined) entryOf(staging, `${build.target}-${artifact.kind}`).signature = signature;
+  return staging;
+};
+
+const replaceSignature = (staging: Staging, file: string, change: (lines: string[]) => void) => {
+  const current = Buffer.from(find(staging.files.get(`${file}.sig`), `${file}.sig`)).toString("utf8");
+  const lines = signatureBox(current);
+  change(lines);
+  const signature = encodeBox(lines);
+  staging.files.set(`${file}.sig`, text(signature));
+  entryOf(staging, "linux-x86_64-deb").signature = signature;
+  return staging;
+};
+
+const changed = (staging: Staging, file: string, change: (bytes: Uint8Array) => void) => {
+  const bytes = new Uint8Array(find(staging.files.get(file), file));
+  change(bytes);
+  return rerecord(staging, file, bytes, true);
+};
+
+const unsigned = () => stage({ signed: false });
+
+const resourceLoop = (bytes: Uint8Array) => {
+  const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const pe = data.getUint32(0x3c, true);
+  const optional = pe + 24;
+  const directories = optional + (data.getUint16(optional, true) === 0x20b ? 112 : 96);
+  const address = data.getUint32(directories + 16, true);
+  const sections = optional + data.getUint16(pe + 20, true);
+  for (let index = 0; index < data.getUint16(pe + 6, true); index++) {
+    const section = sections + index * 40;
+    const base = data.getUint32(section + 12, true);
+    if (address < base || address >= base + data.getUint32(section + 8, true)) continue;
+    const root = data.getUint32(section + 20, true) + address - base;
+    const count = data.getUint16(root + 12, true) + data.getUint16(root + 14, true);
+    for (let entry = 0; entry < count; entry++) {
+      if (data.getUint32(root + 16 + entry * 8, true) === 16) data.setUint32(root + 20 + entry * 8, 0x80000000, true);
+    }
+  }
+};
+
+const sameLengthLock = (from: string, to: string) => {
+  const lock = Buffer.from(linuxTree().get("usr/lib/OwnMCP/bridge.lock.json")?.bytes ?? new Uint8Array()).toString("utf8");
+  if (from.length !== to.length || !lock.includes(from)) throw new Error(`The lock fixture holds no ${from} of the same length as ${to}.`);
+  return text(lock.replace(from, to));
+};
+
+export const cases: readonly Case[] = [
+  { name: "a signed release with its feed verifies", staging: () => stage(), expected: () => [] },
+  { name: "an unsigned candidate without a feed verifies", staging: unsigned, expected: () => [] },
+
+  { name: "an unknown top-level property fails to decode", staging: () => stage(), manifest: ({ manifest }) => JSON.stringify({ ...manifest, notes: "extra" }), expected: () => [/manifest\.json: /u] },
+  {
+    name: "an unknown nested property fails to decode",
+    staging: () => stage(),
+    manifest: ({ manifest }) => JSON.stringify({ ...manifest, builds: manifest.builds.map((build) => ({ ...build, artifacts: build.artifacts.map((artifact) => ({ ...artifact, mirror: "x" })) })) }),
+    expected: () => [/manifest\.json: /u],
+  },
+  { name: "another component fails to decode", staging: () => stage(), manifest: ({ manifest }) => JSON.stringify({ ...manifest, component: "cli" }), expected: () => [/manifest\.json: /u] },
+  { name: "another manifest format fails to decode", staging: () => stage(), manifest: ({ manifest }) => JSON.stringify({ ...manifest, format: "ownmcp-release-manifest@2" }), expected: () => [/manifest\.json: /u] },
+  {
+    name: "a tag that names another version fails",
+    staging: () => {
+      const staging = stage();
+      staging.manifest.tag = "v0.1.2";
+      return staging;
+    },
+    expected: () => ["The tag v0.1.2 does not name the version 0.1.0."],
+  },
+  {
+    name: "a staged file the manifest does not name fails",
+    staging: () => {
+      const staging = stage();
+      staging.files.set("notes.txt", new Uint8Array([1]));
+      return staging;
+    },
+    expected: () => ["notes.txt: the manifest does not name this staged entry."],
+  },
+  {
+    name: "one URL for two artifacts fails",
+    staging: () => {
+      const staging = stage();
+      const url = artifactOf(staging, setup).url;
+      artifactOf(staging, deb).url = url;
+      entryOf(staging, "linux-x86_64-deb").url = url;
+      return staging;
+    },
+    expected: (staging) => [`The URL ${artifactOf(staging, setup).url} is assigned to more than one artifact.`],
+  },
+
+  {
+    name: "a missing package fails",
+    staging: () => {
+      const staging = stage();
+      staging.files.delete(deb);
+      return staging;
+    },
+    expected: () => [`${deb}: the file is missing from the staging directory.`],
+  },
+  {
+    name: "a feed without the entry of a released target fails",
+    staging: () => {
+      const staging = stage();
+      delete staging.feed?.platforms["linux-x86_64-deb"];
+      return staging;
+    },
+    expected: () => ["stable.json: the feed lacks the entry linux-x86_64-deb."],
+  },
+
+  {
+    name: "a length that differs from the record fails",
+    staging: () => {
+      const staging = stage();
+      artifactOf(staging, dmg).length += 1;
+      return staging;
+    },
+    expected: (staging) => [`${dmg}: ${artifactOf(staging, dmg).length - 1} bytes, and the manifest records ${artifactOf(staging, dmg).length}.`],
+  },
+  {
+    name: "swapped container digests fail on both containers",
+    staging: () => {
+      const staging = stage();
+      const [disk, archive] = [artifactOf(staging, dmg), artifactOf(staging, app)];
+      [disk.sha256, archive.sha256] = [archive.sha256, disk.sha256];
+      return staging;
+    },
+    expected: (staging) => [
+      `${dmg}: SHA-256 ${artifactOf(staging, app).sha256}, and the manifest records ${artifactOf(staging, dmg).sha256}.`,
+      `${app}: SHA-256 ${artifactOf(staging, dmg).sha256}, and the manifest records ${artifactOf(staging, app).sha256}.`,
+    ],
+  },
+  {
+    name: "a recompressed package fails its recorded length",
+    staging: () => {
+      const staging = stage();
+      staging.files.set(deb, find(stage({ debGzipLevel: 1 }).files.get(deb), deb));
+      return staging;
+    },
+    expected: (staging) => [`${deb}: ${staging.files.get(deb)?.length} bytes, and the manifest records ${artifactOf(staging, deb).length}.`],
+  },
+  {
+    name: "recompressed bytes recorded again without a new signature fail the signature",
+    staging: () => rerecord(stage(), deb, find(stage({ debGzipLevel: 1 }).files.get(deb), deb), false),
+    expected: () => [`${deb}.sig: the signature does not verify the staged bytes.`],
+  },
+
+  {
+    name: "a build ID reused by another target fails",
+    staging: () => stage({ buildIds: { "linux-x86_64": buildIds["windows-x86_64"] } }),
+    expected: () => [`The build ID ${buildIds["windows-x86_64"]} names more than one build.`],
+  },
+  {
+    name: "an engine with another build ID of its own target fails",
+    staging: () => stage({ markers: { "linux-x86_64": buildMarker("linux-x86_64", "linux-x86_64.1002") } }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine embeds ${buildMarker("linux-x86_64", "linux-x86_64.1002")}, and the manifest requires ${buildMarker("linux-x86_64", buildIds["linux-x86_64"])}.`],
+  },
+  {
+    name: "an engine with the identity of another target fails",
+    staging: () => stage({ markers: { "linux-x86_64": buildMarker("darwin-aarch64", buildIds["darwin-aarch64"]) } }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine embeds ${buildMarker("darwin-aarch64", buildIds["darwin-aarch64"])}, and the manifest requires ${buildMarker("linux-x86_64", buildIds["linux-x86_64"])}.`],
+  },
+  {
+    name: "a Windows engine with another build ID fails",
+    staging: () => stage({ markers: { "windows-x86_64": buildMarker("windows-x86_64", "windows-x86_64.1002") } }),
+    expected: () => [`${setup}: ownmcp-engine.exe embeds ${buildMarker("windows-x86_64", "windows-x86_64.1002")}, and the manifest requires ${buildMarker("windows-x86_64", buildIds["windows-x86_64"])}.`],
+  },
+  {
+    name: "an app engine without a build identity fails in both macOS containers",
+    staging: () => stage({ markers: { "darwin-aarch64": "no identity" } }),
+    expected: () => [dmg, app].map((file) => `${file}: Contents/MacOS/ownmcp-engine embeds no build identity.`),
+  },
+
+  {
+    name: "a packaged lock that differs from the binding fails in each bound payload",
+    staging: () => stage({ lock: sameLengthLock('"packages"', '"packagex"') }),
+    expected: (staging) => {
+      const changedLock = sha256(sameLengthLock('"packages"', '"packagex"'));
+      return [
+        [dmg, "Contents/Resources/bridge.lock.json"],
+        [app, "Contents/Resources/bridge.lock.json"],
+        [setup, "bridge.lock.json"],
+        [deb, "usr/lib/OwnMCP/bridge.lock.json"],
+      ].map(([file, member]) => `${file}: ${member} has SHA-256 ${changedLock}, and the binding records ${boundOf(staging, "linux-x86_64").lock.sha256}.`);
+    },
+  },
+  {
+    name: "a binding with another mapping commit fails against the lock",
+    staging: () => {
+      const staging = stage();
+      const [mapping] = boundOf(staging, "linux-x86_64").mappings;
+      mapping.commit = "fedcba9876543210fedcba9876543210fedcba98";
+      return staging;
+    },
+    expected: (staging) => {
+      const [mapping] = boundOf(staging, "linux-x86_64").mappings;
+      const row = (commitId: string) => JSON.stringify([["ownmcp-integrations/whatsapp", commitId, "usr/lib/OwnMCP/mappings/whatsapp.mjs", mapping.sha256]]);
+      return [`${deb}: usr/lib/OwnMCP/bridge.lock.json names the mappings ${row(mappingCommit)}, and the binding records ${row(mapping.commit)}.`];
+    },
+  },
+  {
+    name: "a binding that names a mapping the payload lacks fails",
+    staging: () => {
+      const staging = stage();
+      boundOf(staging, "linux-x86_64").mappings[0].member = "usr/lib/OwnMCP/mappings/telegram.mjs";
+      return staging;
+    },
+    expected: (staging) => {
+      const [mapping] = boundOf(staging, "linux-x86_64").mappings;
+      const row = (member: string) => JSON.stringify([["ownmcp-integrations/whatsapp", mappingCommit, member, mapping.sha256]]);
+      return [
+        `${deb}: usr/lib/OwnMCP/mappings/telegram.mjs is missing from the payload.`,
+        `${deb}: usr/lib/OwnMCP/bridge.lock.json names the mappings ${row("usr/lib/OwnMCP/mappings/whatsapp.mjs")}, and the binding records ${row(mapping.member)}.`,
+      ];
+    },
+  },
+
+  {
+    name: "an engine that lost its execute bit fails",
+    staging: () => stage({ linux: (tree) => tree.set("usr/bin/ownmcp-engine", { ...find(tree.get("usr/bin/ownmcp-engine"), "engine"), mode: 0o644 }) }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine has the mode 0644, and the inventory requires 0755.`],
+  },
+  {
+    name: "a package without the native addon fails",
+    staging: () => stage({ linux: (tree) => tree.delete("usr/lib/ownmcp/ownmcp-sqlcipher.node") }),
+    expected: () => [`${deb}: usr/lib/ownmcp/ownmcp-sqlcipher.node is missing from the payload.`],
+  },
+  {
+    name: "a GStreamer plugin with other bytes fails its pinned digest",
+    staging: () => stage({ linux: (tree) => tree.set("usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so", { bytes: text("another plugin"), mode: 0o644 }) }),
+    expected: (staging) => {
+      const pinned = buildOf(staging, "linux-x86_64").inventory.find((item) => item.member === "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so")?.sha256;
+      return [`${deb}: usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so has SHA-256 ${sha256(text("another plugin"))}, and the inventory requires ${pinned}.`];
+    },
+  },
+  {
+    name: "an app archive whose payload differs from the disk image fails",
+    staging: () => stage({ archive: (tree) => tree.set("Contents/Resources/repair.txt", { bytes: text("another repair text"), mode: 0o644 }) }),
+    expected: () => [new RegExp(`^${dmg.replaceAll(".", "\\.")}: Contents/Resources/repair\\.txt has SHA-256 [0-9a-f]{64} with the mode 0644 in the disk image and SHA-256 [0-9a-f]{64} with the mode 0644 in ${app.replaceAll(".", "\\.")}\\.$`, "u")],
+  },
+  {
+    name: "an app archive without a member of the disk image fails",
+    staging: () => stage({ archive: (tree) => tree.delete("Contents/Resources/repair.txt") }),
+    expected: () => [`${app}: Contents/Resources/repair.txt is missing from the payload.`, `${dmg}: Contents/Resources/repair.txt is in the disk image and missing from ${app}.`],
+  },
+  {
+    name: "an unreadable disk image fails",
+    staging: () => changed(unsigned(), dmg, (bytes) => bytes.fill(0x41, 0, bytes.length - 512)),
+    expected: () => [new RegExp(`^${dmg.replaceAll(".", "\\.")}: the dmg cannot be read: 7z `, "u")],
+  },
+
+  {
+    name: "a missing detached signature fails",
+    staging: () => {
+      const staging = stage();
+      staging.files.delete(`${setup}.sig`);
+      return staging;
+    },
+    expected: () => [`${setup}.sig: the file is missing from the staging directory.`],
+  },
+  {
+    name: "a feed artifact recorded without a detached signature fails",
+    staging: () => {
+      const staging = stage();
+      artifactOf(staging, deb).signatures.detached = { _tag: "Absent", reason: "Unsigned." };
+      staging.files.delete(`${deb}.sig`);
+      return staging;
+    },
+    expected: () => [`${deb}: the feed delivers it without a detached signature.`],
+  },
+  {
+    name: "a feed entry whose signature differs from the staged one fails",
+    staging: () => {
+      const staging = stage();
+      entryOf(staging, "windows-x86_64-nsis").signature = "";
+      return staging;
+    },
+    expected: () => [`stable.json: windows-x86_64-nsis carries another signature than ${setup}.`],
+  },
+  {
+    name: "signatures by another key fail",
+    staging: () => stage({ signer: minisignKey(Buffer.from("0102030405060708", "hex")) }),
+    expected: () => [app, setup, deb].map((file) => `${file}.sig: the signature names the key 0807060504030201, and the authorized key is ${authorized.keyId}.`),
+  },
+  {
+    name: "an authorized signature relabelled with another key ID fails",
+    staging: () =>
+      replaceSignature(stage(), deb, (lines) => {
+        const signature = Buffer.from(lines[1] ?? "", "base64");
+        signature.set(Buffer.from("0102030405060708", "hex"), 2);
+        lines[1] = signature.toString("base64");
+      }),
+    expected: () => [`${deb}.sig: the signature names the key 0807060504030201, and the authorized key is ${authorized.keyId}.`],
+  },
+  {
+    name: "signatures by another key under the authorized key ID fail",
+    staging: () => stage({ signer: minisignKey(Buffer.from(authorized.keyId, "hex").reverse()) }),
+    expected: () => [app, setup, deb].map((file) => `${file}.sig: the signature does not verify the staged bytes.`),
+  },
+  {
+    name: "a signature with an altered trusted comment fails",
+    staging: () =>
+      replaceSignature(stage(), deb, (lines) => {
+        lines[2] = `${lines[2] ?? ""} version:0.1.1`;
+      }),
+    expected: () => [`${deb}.sig: the signature does not verify its trusted comment.`],
+  },
+  {
+    name: "an authorized key ID that does not match its public key fails",
+    staging: () => {
+      const staging = stage();
+      if (staging.manifest.updaterKey._tag === "Minisign") staging.manifest.updaterKey.publicKey = minisignKey(Buffer.from("0102030405060708", "hex")).publicKey;
+      return staging;
+    },
+    expected: () => [
+      `The authorized key ID ${authorized.keyId} does not match its public key.`,
+      ...[app, setup, deb].map((file) => `${file}.sig: the signature names the key ${authorized.keyId}, and the authorized key is 0807060504030201.`),
+    ],
+  },
+  {
+    name: "binaries whose code directory names another team fail",
+    staging: () => stage({ signing: { developer: true, team: "ZZZZZ99999" } }),
+    expected: () => bothMacContainers((member) => `${member} names the team ZZZZZ99999 in its code directory, and the manifest records ${teamId}.`),
+  },
+  {
+    name: "ad hoc signed binaries recorded with a Developer ID fail",
+    staging: () => stage({ signing: { developer: false, team: teamId } }),
+    expected: () => bothMacContainers((member) => `${member} holds no CMS code signature blob, and the manifest records the Developer ID team ${teamId}.`),
+  },
+
+  {
+    name: "an absent CFBundleShortVersionString fails in both macOS containers",
+    staging: () => stage({ plistVersion: null }),
+    expected: () => [dmg, app].map((file) => `${file}: CFBundleShortVersionString is absent.`),
+  },
+  {
+    name: "a CFBundleExecutable that names another file fails",
+    staging: () => stage({ executable: "ownmcq" }),
+    expected: () => [dmg, app].map((file) => `${file}: Contents/MacOS/ownmcq is missing from the payload.`),
+  },
+  { name: "an absent NSIS ProductVersion fails", staging: () => stage({ setupVersion: null }), expected: () => [`${setup}: ProductVersion is absent.`] },
+  {
+    name: "a stale NSIS ProductVersion fails",
+    staging: () => stage({ version: "0.1.1", setupVersion: "0.1.0" }),
+    expected: () => ['OwnMCP_0.1.1_x64-setup.exe: ProductVersion is "0.1.0", and the manifest requires 0.1.1.'],
+  },
+  {
+    name: "a 0.1.1 label around a 0.1.0 DEB fails",
+    staging: () => stage({ version: "0.1.1", debVersion: "0.1.0" }),
+    expected: () => ['OwnMCP_0.1.1_amd64.deb: Version is "0.1.0", and the manifest requires 0.1.1.'],
+  },
+  {
+    name: "a DEB control file with a repeated field fails",
+    staging: () => stage({ debControl: "Package: own-mcp\nVersion: 0.1.0\nArchitecture: amd64\nVersion: 0.1.0\n" }),
+    expected: () => [`${deb}: the deb cannot be read: the control file holds the field Version twice.`],
+  },
+  {
+    name: "a feed that announces a stale version fails",
+    staging: () => {
+      const staging = stage();
+      if (staging.feed !== undefined) staging.feed.version = "0.0.9";
+      return staging;
+    },
+    expected: () => ["stable.json: the feed announces 0.0.9, and the manifest releases 0.1.0."],
+  },
+
+  { name: "a DEB for another architecture fails", staging: () => stage({ debArchitecture: "arm64" }), expected: () => [`${deb}: Architecture is "arm64", and the manifest requires amd64.`] },
+  {
+    name: "a feed entry that points to another target's artifact fails",
+    staging: () => {
+      const staging = stage();
+      const [windows, linux] = [entryOf(staging, "windows-x86_64-nsis"), entryOf(staging, "linux-x86_64-deb")];
+      [windows.url, linux.url] = [linux.url, windows.url];
+      return staging;
+    },
+    expected: (staging) => [
+      `stable.json: windows-x86_64-nsis points to ${artifactOf(staging, deb).url}, and the manifest records ${artifactOf(staging, setup).url}.`,
+      `stable.json: linux-x86_64-deb points to ${artifactOf(staging, setup).url}, and the manifest records ${artifactOf(staging, deb).url}.`,
+    ],
+  },
+  {
+    name: "a feed entry for a target the release lacks fails",
+    staging: () => {
+      const staging = stage();
+      if (staging.feed !== undefined) staging.feed.platforms["linux-aarch64-deb"] = { signature: "", url: "https://ownmcp.dev/releases/0.1.0/x.deb" };
+      return staging;
+    },
+    expected: () => ["stable.json: the entry linux-aarch64-deb delivers no artifact of this release."],
+  },
+  {
+    name: "an artifact kind under another target fails",
+    staging: () => {
+      const staging = stage();
+      artifactOf(staging, deb).kind = "nsis";
+      return staging;
+    },
+    expected: () => ({ contains: `${deb}: the kind nsis does not belong to the target linux-x86_64.` }),
+  },
+  { name: "an AMD64 setup fails", staging: () => stage({ setupMachine: peMachine.x86_64 }), expected: () => [`${setup}: the setup is pe/x86_64, and the NSIS setup must be pe/x86.`] },
+  {
+    name: "an x86 engine in the Windows setup fails",
+    staging: () => stage({ nsisEngineMachine: peMachine.x86 }),
+    expected: () => [`${setup}: ownmcp-engine.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+  },
+  {
+    name: "an arm64 engine in the amd64 DEB fails",
+    staging: () => stage({ debEngineMachine: elfMachine.arm64 }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine is elf/arm64, and the target linux-x86_64 requires elf/x86_64.`],
+  },
+  {
+    name: "an x86_64 app for the arm64 target fails",
+    staging: () => stage({ appCpu: machoCpu.x86_64 }),
+    expected: () => bothMacContainers((member) => `${member} is macho/x86_64, and the target darwin-aarch64 requires macho/arm64.`),
+  },
+
+  {
+    name: "a link that shadows a checked DEB member fails",
+    staging: () => stage({ debLink: "./usr/bin/ownmcp-engine" }),
+    expected: () => [`${deb}: the deb cannot be read: the archive holds usr/bin/ownmcp-engine twice.`],
+  },
+  {
+    name: "an entry below a file of the DEB fails",
+    staging: () => stage({ debLink: "./usr/bin/ownmcp/inner" }),
+    expected: () => [`${deb}: the deb cannot be read: the archive holds usr/bin/ownmcp/inner below the file usr/bin/ownmcp.`],
+  },
+  {
+    name: "a DEB path with an empty segment fails",
+    staging: () => stage({ debLink: "./usr//bin/ownmcp" }),
+    expected: () => [`${deb}: the deb cannot be read: the archive holds the path "./usr//bin/ownmcp".`],
+  },
+  {
+    name: "a DEB with a member dpkg does not expect fails",
+    staging: () => stage({ debExtraMember: true }),
+    expected: () => [`${deb}: the deb cannot be read: the package members are debian-binary, control.tar.gz, data.tar.gz, _gpgbuilder, and a DEB holds debian-binary, control.tar.gz, data.tar.gz in this order.`],
+  },
+  {
+    name: "a DEB whose ar header lacks its terminator fails",
+    staging: () => changed(unsigned(), deb, (bytes) => bytes.set(text("x\n"), 8 + 58)),
+    expected: () => [`${deb}: the deb cannot be read: an ar header is truncated or lacks its terminator.`],
+  },
+  {
+    name: "a tar header that fails its checksum fails",
+    staging: () => {
+      const staging = unsigned();
+      return rerecord(staging, app, Bun.gzipSync(Buffer.from(Bun.gunzipSync(new Uint8Array(find(staging.files.get(app), app)))).fill(0x31, 136, 137)), true);
+    },
+    expected: () => [`${app}: the app cannot be read: a tar header fails its checksum.`],
+  },
+  {
+    name: "a tar archive with data after its end marker fails",
+    staging: () => {
+      const staging = unsigned();
+      const archive = Bun.gunzipSync(new Uint8Array(find(staging.files.get(app), app)));
+      return rerecord(staging, app, Bun.gzipSync(new Uint8Array(Buffer.concat([archive, Buffer.from("trailing")]))), true);
+    },
+    expected: () => [`${app}: the app cannot be read: the tar archive holds data after its end marker.`],
+  },
+  {
+    name: "a Mach-O engine whose load commands run past the file fails",
+    staging: () => stage({ machoCommandsSize: 0x7fffffff }),
+    expected: () => [dmg, app].map((file) => `${file}: the ${file === dmg ? "dmg" : "app"} cannot be read: the Mach-O load commands run past the file.`),
+  },
+  {
+    name: "a setup whose version resource loops fails",
+    staging: () => changed(unsigned(), setup, resourceLoop),
+    expected: () => [`${setup}: the nsis cannot be read: the resource directory loops or holds too many tables.`],
+  },
+];
+
+export const run = async (entry: Case, directory: string) => {
+  const staging = entry.staging();
+  const files = path.join(directory, "staging");
+  await rm(directory, { recursive: true, force: true });
+  await mkdir(files, { recursive: true });
+  for (const [name, bytes] of staging.files) await Bun.write(path.join(files, name), bytes);
+  if (staging.feed !== undefined) await Bun.write(path.join(files, "stable.json"), JSON.stringify(staging.feed));
+  await Bun.write(path.join(directory, "manifest.json"), entry.manifest?.(staging) ?? JSON.stringify(staging.manifest));
+  return { staging, problems: await verify(files, path.join(directory, "manifest.json")) };
+};
+
+export const matches = (problems: readonly string[], expected: Expected) =>
+  "contains" in expected
+    ? problems.includes(expected.contains)
+    : problems.length === expected.length && expected.every((wanted, index) => (typeof wanted === "string" ? problems[index] === wanted : wanted.test(problems[index] ?? "")));
+
+if (import.meta.main) {
+  const [name, directory] = process.argv.slice(2);
+  const entry = cases.find((candidate) => candidate.name === name);
+  if (entry === undefined || directory === undefined) {
+    console.error("Usage: bun release/fixtures/cases.ts <case name> <directory>");
+    process.exit(2);
+  }
+  const { staging, problems } = await run(entry, directory);
+  console.log(JSON.stringify({ exit: problems.length === 0 ? 0 : 1, expected: matches(problems, entry.expected(staging)), problems }));
+}

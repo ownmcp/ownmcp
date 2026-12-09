@@ -1,4 +1,11 @@
 {
-  "format": "fixture",
+  "mappings": [
+    {
+      "repository": "ownmcp-integrations/whatsapp",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "member": "mappings/whatsapp.mjs",
+      "sha256": "940abc45713fd121ca787350ba90d72d35295f4967a1a831e99f6574216d4c82"
+    }
+  ],
   "packages": []
 }
