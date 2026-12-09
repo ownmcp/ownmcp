@@ -2,11 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { signIn, startSite } from "./harness.ts";
 import recorded from "./recipe/cases.json";
+import recipeDocument from "./recipe/recipe.json";
 import { csrfHeader } from "./site.ts";
 
 const directory = fileURLToPath(new URL("./recipe", import.meta.url));
 const main = fileURLToPath(new URL("../../apps/engine/src/main.ts", import.meta.url));
-const recipeOrigin = "http://127.0.0.1:8787";
+const origins = [...new Set(Object.values(recipeDocument.operations).map((operation) => operation.origin))];
+const [recipeOrigin = ""] = origins;
+const recipePort = Number(new URL(recipeOrigin).port);
 
 type RecordedCase = (typeof recorded.cases)[number];
 
@@ -24,7 +27,7 @@ const tokenOf = (value: unknown) => (typeof value === "object" && value !== null
 const swapped = (text: string, pairs: ReadonlyArray<readonly [string, string]>) => pairs.reduce((current, [from, to]) => current.replaceAll(from, to), text);
 
 const replayedLive = async (replayCase: RecordedCase) => {
-  const fixture = await startSite();
+  const fixture = await startSite(recipePort);
   try {
     const session = signedOut(replayCase) ? undefined : await signIn(fixture.site.origin, "a");
     const tokens = new Map<string, string>();
@@ -33,11 +36,11 @@ const replayedLive = async (replayCase: RecordedCase) => {
       const recordedCsrf = "headers" in request ? request.headers[csrfHeader] : undefined;
       const headers = { ...(session === undefined ? {} : { cookie: session.cookie }), ...(recordedCsrf === undefined ? {} : { [csrfHeader]: session?.csrf ?? recordedCsrf }) };
       const body = "body" in request ? swapped(JSON.stringify(request.body.value), [...tokens]) : undefined;
-      const response = await fetch(request.url.replace(recipeOrigin, fixture.site.origin), { method: request.method, headers, ...(body === undefined ? {} : { body }) });
+      const response = await fetch(request.url, { method: request.method, headers, ...(body === undefined ? {} : { body }) });
       const live = await response.text();
       const [recordedToken, liveToken] = [tokenOf(reply.json), tokenOf(live === "" ? null : JSON.parse(live))];
       if (recordedToken !== undefined && liveToken !== undefined) tokens.set(recordedToken, liveToken);
-      const text = swapped(live, [[fixture.site.origin, recipeOrigin], ...[...tokens].map(([recorded, issued]) => [issued, recorded] as const)]);
+      const text = swapped(live, [...tokens].map(([recorded, issued]) => [issued, recorded] as const));
       const json: unknown = text === "" ? null : JSON.parse(text);
       replies.push({ status: response.status, json });
     }
@@ -54,6 +57,15 @@ describe("the fixture recipe", () => {
       validated: { exitCode: 0, json: { recipe: "fixture-site", tools: 6, cases: 7 } },
       diffed: { exitCode: 0, json: { level: "none", changes: [], notes: [], structure: [] } },
     });
+  });
+
+  test("names one origin in every operation, and the fixture site serves on it", async () => {
+    const fixture = await startSite(recipePort);
+    try {
+      expect({ origins: origins.length, site: fixture.site.origin }).toEqual({ origins: 1, site: recipeOrigin });
+    } finally {
+      await fixture.close();
+    }
   });
 
   test("passes every replay case through recipe test", async () => {

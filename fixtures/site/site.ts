@@ -111,7 +111,7 @@ type Tokens = Map<string, { readonly account: AccountId; readonly conversationId
 
 const spends = (tokens: Tokens, token: string | undefined, account: AccountId, conversationId: string) =>
   Effect.sync(() => {
-    if (token === undefined) return true;
+    if (token === undefined) return false;
     const issued = tokens.get(token);
     if (issued === undefined || issued.account !== account || issued.conversationId !== conversationId) return false;
     tokens.delete(token);
@@ -226,7 +226,7 @@ const routes = (state: State, secondOrigin: string, tokens: Tokens) =>
     HttpRouter.route(
       "GET",
       "/api/conversations/:id/compose",
-      (request) => signedIn(state, request, (account) => owned(state, account, ({ id }) => compose(tokens, account, id))),
+      counted(state, "compose", (request) => signedIn(state, request, (account) => owned(state, account, ({ id }) => compose(tokens, account, id)))),
     ),
     HttpRouter.route(
       "GET",
@@ -383,24 +383,29 @@ const serveTransport = (state: State, tokens: Tokens) =>
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
   Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
 
-export const make = Effect.gen(function* () {
-  const state = yield* makeState;
-  const tokens: Tokens = new Map();
-  const secondOrigin = yield* serveOn(secondOriginRoutes(state), BunHttpServer.layer(loopback));
-  const origin = yield* serveOn(routes(state, secondOrigin, tokens), BunHttpServer.layer(loopback));
-  const transportOrigin = yield* serveTransport(state, tokens);
-  return FixtureSite.of({
-    origin,
-    secondOrigin,
-    transportOrigin,
-    count: state.count,
-    secondOriginRequests: state.secondOriginRequests,
-    hold: state.hold,
-    reply: state.reply,
-    misdirect: state.misdirect,
-    dropReply: state.dropReply,
-    messages: state.messages,
+export const makeAt = (port: number) =>
+  Effect.gen(function* () {
+    const state = yield* makeState;
+    const tokens: Tokens = new Map();
+    const secondOrigin = yield* serveOn(secondOriginRoutes(state), BunHttpServer.layer(loopback));
+    const origin = yield* serveOn(routes(state, secondOrigin, tokens), BunHttpServer.layer({ ...loopback, port }));
+    const transportOrigin = yield* serveTransport(state, tokens);
+    return FixtureSite.of({
+      origin,
+      secondOrigin,
+      transportOrigin,
+      count: state.count,
+      secondOriginRequests: state.secondOriginRequests,
+      hold: state.hold,
+      reply: state.reply,
+      misdirect: state.misdirect,
+      dropReply: state.dropReply,
+      messages: state.messages,
+    });
   });
-});
 
-export const layer = Layer.effect(FixtureSite)(make);
+export const make = makeAt(0);
+
+export const layerAt = (port: number) => Layer.effect(FixtureSite)(makeAt(port));
+
+export const layer = layerAt(0);

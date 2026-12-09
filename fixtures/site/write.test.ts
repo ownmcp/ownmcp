@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { signIn, startSite } from "./harness.ts";
+import { composeToken, signIn, startSite } from "./harness.ts";
 import type { Reply } from "./site.ts";
 
 let fixture: Awaited<ReturnType<typeof startSite>>;
@@ -12,8 +12,9 @@ afterEach(async () => {
   await fixture.close();
 });
 
-const send = (headers: Readonly<Record<string, string>>, text: string) =>
-  fetch(`${fixture.site.origin}/api/conversations/a-1/messages`, { method: "POST", headers, body: JSON.stringify({ text }) });
+const post = (headers: Readonly<Record<string, string>>, body: unknown) => fetch(`${fixture.site.origin}/api/conversations/a-1/messages`, { method: "POST", headers, body: JSON.stringify(body) });
+
+const send = async (headers: Readonly<Record<string, string>>, text: string) => post(headers, { text, token: await composeToken(fixture.site.origin, "a-1", headers) });
 
 const texts = async () => (await fixture.run(fixture.site.messages("a-1"))).map((message) => message.text);
 
@@ -29,6 +30,16 @@ describe("fixture site write", () => {
     expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 1, misdirected: 0 });
   });
 
+  test("refuses a write without a compose token and applies nothing", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+
+    const response = await post(ada.headers, { text: "hello" });
+
+    expect({ status: response.status, body: await response.json() }).toEqual({ status: 403, body: { error: "token" } });
+    expect(await texts()).toEqual(["Message 1", "Message 2", "Message 3"]);
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 0, misdirected: 0 });
+  });
+
   test("refuses a write without the session's CSRF token and applies nothing", async () => {
     const ada = await signIn(fixture.site.origin, "a");
 
@@ -39,7 +50,7 @@ describe("fixture site write", () => {
     expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 1, effects: 0, misdirected: 0 });
   });
 
-  test("applies and counts each repeat of the same authenticated request", async () => {
+  test("applies and counts each repeat of the same text with its own compose token", async () => {
     const ada = await signIn(fixture.site.origin, "a");
 
     expect((await send(ada.headers, "same")).status).toBe(201);

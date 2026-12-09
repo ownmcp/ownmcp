@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { signIn, startSite } from "./harness.ts";
+import { composeToken, signIn, startSite } from "./harness.ts";
 
 let fixture: Awaited<ReturnType<typeof startSite>>;
 
@@ -13,10 +13,7 @@ afterEach(async () => {
 
 const get = (path: string, headers: Readonly<Record<string, string>> = {}) => fetch(`${fixture.site.origin}${path}`, { headers });
 
-const tokenFor = async (conversation: string, headers: Readonly<Record<string, string>>) => {
-  const body: unknown = await (await get(`/api/conversations/${conversation}/compose`, headers)).json();
-  return typeof body === "object" && body !== null && "token" in body && typeof body.token === "string" ? body.token : "";
-};
+const tokenFor = (conversation: string, headers: Readonly<Record<string, string>>) => composeToken(fixture.site.origin, conversation, headers);
 
 const send = async (headers: Readonly<Record<string, string>>, text: string, token?: string) => {
   const response = await fetch(`${fixture.site.origin}/api/conversations/a-1/messages`, { method: "POST", headers, body: JSON.stringify(token === undefined ? { text } : { text, token }) });
@@ -25,7 +22,7 @@ const send = async (headers: Readonly<Record<string, string>>, text: string, tok
 };
 
 describe("fixture site compose tokens", () => {
-  test("applies a write with its compose token once and refuses a spent token or one of another conversation or account", async () => {
+  test("applies a write with its compose token once and refuses a missing or spent token or one of another conversation or account", async () => {
     const ada = await signIn(fixture.site.origin, "a");
     const ben = await signIn(fixture.site.origin, "b");
     const token = await tokenFor("a-1", ada.headers);
@@ -39,10 +36,11 @@ describe("fixture site compose tokens", () => {
       { status: 403, body: { error: "token" } },
       { status: 403, body: { error: "token" } },
       { status: 403, body: { error: "token" } },
-      { status: 201, body: { account: "a", conversationId: "a-1", messageId: "a-1-m5" } },
+      { status: 403, body: { error: "token" } },
     ]);
-    expect((await fixture.run(fixture.site.messages("a-1"))).map((message) => message.text)).toEqual(["Message 1", "Message 2", "Message 3", "one", "plain"]);
-    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 5, effects: 2, misdirected: 0 });
+    expect((await fixture.run(fixture.site.messages("a-1"))).map((message) => message.text)).toEqual(["Message 1", "Message 2", "Message 3", "one"]);
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 5, effects: 1, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("compose"))).toEqual({ requests: 3, effects: 0, misdirected: 0 });
   });
 
   test("serves a conversation and its compose token to the owner alone, uncached", async () => {
@@ -66,5 +64,6 @@ describe("fixture site compose tokens", () => {
       composeCache: "no-store",
     });
     expect(await fixture.run(fixture.site.count("conversations"))).toEqual({ requests: 3, effects: 0, misdirected: 0 });
+    expect(await fixture.run(fixture.site.count("compose"))).toEqual({ requests: 3, effects: 0, misdirected: 0 });
   });
 });
