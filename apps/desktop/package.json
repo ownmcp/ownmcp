@@ -25,7 +25,7 @@
     "@playwright/test": "1.65.2",
     "@sveltejs/vite-plugin-svelte": "7.3.2",
     "@tailwindcss/vite": "4.3.5",
-    "@tauri-apps/cli": "2.12.6",
+    "@tauri-apps/cli": "2.13.0",
     "bits-ui": "2.22.0",
     "cn": "0.5.2",
     "shadcn-svelte": "1.8.1",

@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
-import { developmentInputs } from "./build.ts";
+import { build, developmentInputs, engineEntry, executable, hostBuild } from "./build.ts";
 import metafiles from "./test/metafiles.json";
 
 const root = path.join(import.meta.dir, "..", "..");
@@ -20,5 +22,23 @@ describe("the development inputs of a bundle", () => {
 
   test("are empty for the bundle of the main entry", () => {
     expect(developmentInputs(metafiles.release, root)).toEqual([]);
+  });
+});
+
+describe("the compiled engine", () => {
+  test("embeds exactly one build identity, with the host target and OWNMCP_BUILD_ID", async () => {
+    const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-identity-"));
+    const before = process.env.OWNMCP_BUILD_ID;
+    process.env.OWNMCP_BUILD_ID = "run-7.attempt-2";
+    try {
+      const outfile = path.join(directory, executable("ownmcp-engine"));
+      await build(engineEntry, outfile);
+      const found = new Set(readFileSync(outfile).toString("latin1").match(/ownmcp-build:(?:darwin-aarch64|windows-x86_64|linux-x86_64|development):[A-Za-z0-9._-]{1,64}/g));
+      expect([...found]).toEqual([`ownmcp-build:${hostBuild().target}:run-7.attempt-2`]);
+    } finally {
+      if (before === undefined) delete process.env.OWNMCP_BUILD_ID;
+      else process.env.OWNMCP_BUILD_ID = before;
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

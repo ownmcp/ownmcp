@@ -1,9 +1,21 @@
 {
+  "build": {
+    "beforeBuildCommand": "bun run build && bun ../../scripts/release/repair.ts target/ownmcp-repair/repair.txt"
+  },
   "bundle": {
     "active": true,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/macos/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/ownmcp-engine"],
-    "linux": { "deb": { "desktopTemplate": "linux/main.desktop" } },
-    "windows": { "nsis": { "installerHooks": "windows/hooks.nsh" } }
+    "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt" },
+    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "depends": ["libayatana-appindicator3-1"] } },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "template": "windows/installer.nsi",
+        "installerHooks": "windows/hooks.nsh",
+        "installMode": "currentUser",
+        "installerTarget": "x86-unicode"
+      }
+    }
   }
 }

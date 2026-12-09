@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import { expectedControl, expectedDepends, expectedFiles, floor, gstPlugin, highestGlibc, imageProblems, type Inventory, inventoryProblems, parseOsRelease } from "./deb.ts";
+
+const versionReferences = `
+Version References:
+  required from libgcc_s.so.1:
+    0x0b792650 0x00 10 GCC_3.0
+  required from libc.so.6:
+    0x09691a75 0x00 09 GLIBC_2.2.5
+    0x069691b4 0x00 08 GLIBC_2.34
+    0x0d696914 0x00 07 GLIBC_2.4
+`;
+
+const desktopEntry = "[Desktop Entry]\nExec=ownmcp %U\nMimeType=x-scheme-handler/ownmcp\n";
+
+const sound: Inventory = {
+  control: new Map<string, string>([...Object.entries(expectedControl), ["Depends", expectedDepends.join(", ")]]),
+  files: new Map(expectedFiles.map((file) => [file, file === gstPlugin.file ? gstPlugin.sha256 : "0".repeat(64)] as const)),
+  desktopEntry,
+  glibc: new Map([["usr/bin/ownmcp", "2.34"]]),
+};
+
+describe("the DEB inventory", () => {
+  test("accepts the package the release lays out", () => {
+    expect(inventoryProblems(sound)).toEqual([]);
+  });
+
+  test("names a missing repair.txt, a plugin with other bytes, an extra dependency and a binary above the glibc floor", () => {
+    const files = new Map(sound.files);
+    files.delete("usr/lib/OwnMCP/repair.txt");
+    files.set(gstPlugin.file, "f".repeat(64));
+    const problems = inventoryProblems({
+      ...sound,
+      control: new Map([...sound.control, ["Depends", `${expectedDepends.join(", ")}, libfoo1`]]),
+      files,
+      glibc: new Map([["usr/bin/ownmcp-engine", "2.42"]]),
+    });
+    expect(problems).toEqual([
+      `Depends lists ${JSON.stringify([...expectedDepends, "libfoo1"])}, expected ${JSON.stringify(expectedDepends)}`,
+      "usr/lib/OwnMCP/repair.txt is missing",
+      `${gstPlugin.file} has SHA-256 ${"f".repeat(64)}, and the bundler pins ${gstPlugin.sha256}`,
+      `usr/bin/ownmcp-engine needs GLIBC_2.42, above the floor ${floor.glibc}`,
+    ]);
+  });
+
+  test("names a package that leaves out the tray library", () => {
+    expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Depends", "libwebkit2gtk-4.1-0, libgtk-3-0"]]) })).toEqual([
+      `Depends lists ["libwebkit2gtk-4.1-0","libgtk-3-0"], expected ${JSON.stringify(expectedDepends)}`,
+    ]);
+  });
+
+  test("reads the highest GLIBC version a binary references", () => {
+    expect(highestGlibc(versionReferences)).toBe("2.34");
+  });
+});
+
+describe("the build image", () => {
+  test("passes Debian 13 with glibc 2.41 and names an Ubuntu runner", () => {
+    const debian = parseOsRelease('PRETTY_NAME="Debian GNU/Linux 13 (trixie)"\nVERSION_ID="13"\nID=debian\n');
+    const ubuntu = parseOsRelease('PRETTY_NAME="Ubuntu 24.04.3 LTS"\nVERSION_ID="24.04"\nID=ubuntu\n');
+    expect([
+      imageProblems({ system: debian.get("ID") ?? "", release: debian.get("VERSION_ID") ?? "", glibc: "2.41" }),
+      imageProblems({ system: ubuntu.get("ID") ?? "", release: ubuntu.get("VERSION_ID") ?? "", glibc: "2.39" }),
+    ]).toEqual([[], ["the build image is ubuntu 24.04, and the DEB builds on debian 13", "the build image has glibc 2.39, and the floor is glibc 2.41"]]);
+  });
+});

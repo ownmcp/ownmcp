@@ -1,0 +1,38 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { buildMarker, type Target, targets, version } from "../../apps/engine/src/version.ts";
+import { writeRepair } from "./repair.ts";
+
+const main = path.join(import.meta.dir, "..", "..", "apps", "engine", "src", "main.ts");
+
+const help = async (target: Target) => {
+  const child = Bun.spawn([process.execPath, "--define", `OWNMCP_BUILD=${JSON.stringify(buildMarker({ target, id: "r1" }))}`, main, "doctor", "--help"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+  const [stdout, exitCode] = await Promise.all([child.stdout.text(), child.exited]);
+  return { exitCode, lines: stdout.split("\n").map((line) => line.trim()) };
+};
+
+describe("repair.txt", () => {
+  test.each(targets)("for %s holds the release, the target and each line of the engine's doctor --help built for that target", async (target) => {
+    const directory = mkdtempSync(path.join(tmpdir(), "ownmcp-repair-"));
+    try {
+      const file = path.join(directory, "nested", "repair.txt");
+      writeRepair(file, target);
+      const written = readFileSync(file, "utf8").split("\n").filter((line) => line !== "");
+      const shown = await help(target);
+      expect({
+        exitCode: shown.exitCode,
+        first: written[0],
+        keepsData: written.at(-1)?.startsWith("The repair keeps your data in "),
+        missingFromHelp: written.filter((line) => !shown.lines.includes(line)),
+      }).toEqual({ exitCode: 0, first: `OwnMCP ${version} for ${target}: first repair`, keepsData: true, missingFromHelp: [] });
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a target outside the release", () => {
+    expect(() => writeRepair(path.join(tmpdir(), "never", "repair.txt"), "darwin-x86_64")).toThrow('"darwin-x86_64" is no release target.');
+  });
+});

@@ -3,7 +3,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
-import { long, type Removal, read, shown, type Target, targets } from "./installed-targets.ts";
+import { version } from "../src/version.ts";
+import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
 
 const link = "ownmcp://integration/github";
 const pair = ["ownmcp://integration/notion", "ownmcp://integration/linear"] as const;
@@ -104,6 +105,42 @@ const loginItemCase = async (target: Target) => {
   await removal("login item", target, seeded, ordinary(target), [
     ["the app-written login entry after the removal", async () => open(`entry ${JSON.stringify((await target.loginItem()).trim())}; which entries the removal owns comes with the PR 1.5 packages`)],
   ]);
+};
+
+const repairCase = (target: Target) =>
+  row(`repair: ${target.repair} holds the release, the target and each line of the installed engine's first repair`, async () => {
+    const text = read(target.repair);
+    const lines = text.split(/\r?\n/).filter((line) => line !== "");
+    const help = await run([target.engine, "doctor", "--help"], { timeoutMs: 30_000 });
+    const shownLines = help.stdout.split(/\r?\n/).map((line) => line.trim());
+    const missing = lines.filter((line) => !shownLines.includes(line));
+    const heading = `OwnMCP ${version} for ${target.release}: first repair`;
+    return verdict(
+      help.exitCode === 0 && lines[0] === heading && missing.length === 0 && shownLines.some((line) => line.endsWith(` for ${target.release}.`)),
+      `first line ${JSON.stringify(lines[0] ?? null)}, expected ${JSON.stringify(heading)}, help ${shown(help)}, lines missing from help ${JSON.stringify(missing)}`,
+    );
+  });
+
+const startupCase = async (target: Target, startup: Startup) => {
+  const cases = [
+    { label: "login item, own Run value", check: "the removal deletes the Run value that names the installed shell", command: `${target.shell} --background`, kept: false },
+    { label: "login item, replaced Run value", check: "a replaced Run value keeps its command after the removal", command: `${path.join(os.tmpdir(), "elsewhere", "other.exe")} --background`, kept: true },
+  ];
+  for (const { label, check, command, kept } of cases) {
+    const seeded = seed(target);
+    const written = await startup.write(command);
+    if (written.exitCode !== 0) throw new Error(`The Run value was not written: ${shown(written)}`);
+    await removal(label, target, seeded, ordinary(target), [
+      [
+        check,
+        async () => {
+          const left = await startup.read();
+          return verdict(left === (kept ? command : ""), `before ${JSON.stringify(command)}, after ${JSON.stringify(left)}`);
+        },
+      ],
+    ]);
+    await startup.clear();
+  }
 };
 
 const declared = /^MimeType=.*x-scheme-handler\/ownmcp/m;
@@ -282,7 +319,9 @@ await script(async () => {
   for (const [name, reason] of target.open) await row(name, async () => open(reason));
   const installed = await target.install();
   if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
+  await repairCase(target);
   await loginItemCase(target);
+  if (target.startup !== undefined) await startupCase(target, target.startup);
   await deepLinkCase(target);
   await heldShimCase(target);
   if (process.platform === "win32") await heldEngineCase(target);
