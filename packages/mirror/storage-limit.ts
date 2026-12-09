@@ -2,7 +2,8 @@ import { constants } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import type { SqlClient } from "effect/sql";
-import { availableAt, type Bytes, type Host, isKnown, nodeHost, pragmaNumber } from "./storage.ts";
+import { availableAt, type Bytes, type Host, isKnown, nodeHost } from "./storage.ts";
+import { pragmaNumber } from "./store.ts";
 
 export type Limit = "volume" | "quota" | "pageCeiling" | "cannotGrow";
 

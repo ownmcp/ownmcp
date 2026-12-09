@@ -5,6 +5,7 @@ import type { CredentialRef } from "../credential.ts";
 import { makeEraser, ownedParts } from "../erase.ts";
 import { makeMigrator } from "../migrate.ts";
 import { makeRotator, type RotationStep, selected } from "../rotation.ts";
+import { volumeGrowth } from "../storage-authority.ts";
 import { open } from "../store.ts";
 import { mirrorMigrations } from "../mirror.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
@@ -55,7 +56,7 @@ await runLifetime(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, [["a", generation], ["b", "g1"]], log);
-        const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(root, account, target), removeCredential, at: killed });
+        const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(root, account, target), growth: yield* volumeGrowth([root]), removeCredential, at: killed });
         if (step === "rotate" || step === "rotate-b") {
           const rotated = outcome(yield* Effect.exit(rotator.rotate(step === "rotate" ? "a" : "b", "g1", "g2")));
           yield* saved;
@@ -72,7 +73,7 @@ await runLifetime(
             process.stdout.write(`${JSON.stringify({ rotated, connected, write: yield* write })}\n`);
           }
           if (step === "sealed-migrate") {
-            const migrator = makeMigrator({ handles, migrations: mirrorMigrations, fileOf: (account, generation) => storeFile(root, account, generation) });
+            const migrator = makeMigrator({ handles, migrations: mirrorMigrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* volumeGrowth([root]) });
             const migrated = outcome(yield* Effect.exit(migrator.migrate("a", "g1")));
             process.stdout.write(`${JSON.stringify({ rotated, migrated, write: yield* write })}\n`);
           }

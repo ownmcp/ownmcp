@@ -8,6 +8,7 @@ import { keyFor } from "./credential.ts";
 import { type Handles, mirrorAcquire } from "./lifetime.ts";
 import { copyOf, makeMigrator, type MigrationOptions, partialOf } from "./migrate.ts";
 import { digestOf } from "./snapshot.ts";
+import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { baseSet, chainSet, directSet, foldedHits, history, nextSet } from "./test/migration-sets.ts";
@@ -32,7 +33,7 @@ const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
-          return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), ...extra }));
+          return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* volumeGrowth([root]), ...extra }));
         }),
       );
     }),

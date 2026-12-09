@@ -1,7 +1,7 @@
 import { Clock, Effect, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
 import type { Migrations } from "./store.ts";
-import { type AtCommitPoint, type Generation, index, makeGenerations, slotSchema, slots, unindexed } from "./generation.ts";
+import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
 import { Unicode } from "./unicode.ts";
 
 export const Author = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
@@ -118,6 +118,7 @@ const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribut
 
 export interface MirrorOptions {
   readonly atCommitPoint?: AtCommitPoint;
+  readonly growth?: RebuildGrowth;
 }
 
 export const makeMirror = (options: MirrorOptions = {}) =>
@@ -145,7 +146,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     yield* written(Effect.void);
 
-    const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, written);
+    const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, written, options.growth);
     const settled = yield* opened(options.atCommitPoint);
 
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);

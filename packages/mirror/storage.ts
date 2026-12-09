@@ -4,9 +4,9 @@ import { Effect, Exit } from "effect";
 import type { SqlClient } from "effect/sql";
 import type { LifetimeRow } from "./fence.ts";
 import type { Handles } from "./lifetime.ts";
-import { copyOf } from "./migrate.ts";
-import { selected, selectorName } from "./rotation.ts";
-import { storeFiles } from "./store.ts";
+import { copyFiles, copyOf } from "./migrate.ts";
+import { selected, selectorName, stagedSelectorName } from "./rotation.ts";
+import { pragmaNumber, storeFiles } from "./store.ts";
 
 export type UnknownReason = "unreadable" | "notReported" | "storeClosed" | "engineStopped";
 export interface Unknown {
@@ -46,9 +46,6 @@ export interface Pages {
 }
 
 export type PageReader = (account: string, generation: string) => Effect.Effect<Pages | undefined>;
-
-export const pragmaNumber = (sql: SqlClient.SqlClient, name: "page_size" | "page_count" | "freelist_count" | "max_page_count") =>
-  Effect.map(sql.unsafe<Record<string, unknown>>(`PRAGMA ${name}`), ([row]) => Number(Object.values(row ?? {})[0] ?? Number.NaN));
 
 export const pagesOf = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
@@ -167,7 +164,7 @@ export const copyPaths = (root: MirrorRoot, account: string, generation: string)
   return { store, migration: copyOf(store) };
 };
 
-export const stagedSelectorOf = (root: MirrorRoot, account: string) => path.join(root.path, account, `${selectorName}.staged`);
+export const stagedSelectorOf = (root: MirrorRoot, account: string) => path.join(root.path, account, stagedSelectorName);
 
 const placeInGeneration = (root: MirrorRoot, account: string, generation: string, file: string, selected: string | undefined): Placed => {
   const { store, migration } = copyPaths(root, account, generation);
@@ -179,7 +176,7 @@ const placeInGeneration = (root: MirrorRoot, account: string, generation: string
   if (file === own.wal) return { ...base, category: live ? "wal" : "stagedGeneration" };
   if (file === own.shm) return { ...base, category: live ? "shm" : "stagedGeneration" };
   if (file === own.journal) return { ...base, category: live ? "journal" : "stagedGeneration" };
-  if (Object.values(sidecars(migration)).includes(file)) return { ...base, category: "migrationCopy" };
+  if (Object.values(sidecars(migration)).includes(file) || copyFiles(store).includes(file)) return { ...base, category: "migrationCopy" };
   return { ...base, category: "unattributed" };
 };
 

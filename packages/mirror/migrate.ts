@@ -2,8 +2,9 @@ import { renameSync, rmSync } from "node:fs";
 import { Effect, Exit } from "effect";
 import { keyFor } from "./credential.ts";
 import type { Handles } from "./lifetime.ts";
+import type { Growth } from "./storage-authority.ts";
 import { exported, searchChecked } from "./snapshot.ts";
-import { type Migrations, migrated, open, opened, pendingOf, storeFiles } from "./store.ts";
+import { allocatedBytes, type Migrations, migrated, open, opened, pendingOf, storeBytes, storeFiles } from "./store.ts";
 
 export type MigrationStep = "partial" | "copied" | "committed";
 
@@ -11,6 +12,7 @@ export interface MigrationOptions {
   readonly handles: Handles;
   readonly migrations: Migrations;
   readonly fileOf: (account: string, generation: string) => string;
+  readonly growth: Growth;
   readonly atRebuild?: (table: string) => Effect.Effect<void>;
   readonly at?: (step: MigrationStep, account: string) => Effect.Effect<void>;
 }
@@ -42,7 +44,10 @@ export const makeMigrator = (options: MigrationOptions) => {
               Effect.gen(function* () {
                 const sql = yield* opened(store);
                 if ((yield* pendingOf(sql, store.migrations)) === 0) return;
+                const pool = options.growth.poolOf(file);
+                const reservation = yield* options.growth.reserve({ operation: "migration", purpose: "observation", peak: [{ pool, bytes: 2 * storeBytes(file) }] });
                 yield* exported(sql, partialOf(file), key);
+                yield* Effect.orDie(reservation.grew(pool, allocatedBytes(partialOf(file))));
                 const { wal, shm } = storeFiles(copyOf(file));
                 yield* removed([wal, shm]);
                 yield* at("partial", account);

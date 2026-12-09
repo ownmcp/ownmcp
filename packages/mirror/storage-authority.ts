@@ -1,5 +1,7 @@
-import { rmSync } from "node:fs";
-import { Array as Arr, Effect, Exit, Order, Schema, Semaphore } from "effect";
+import { rmSync, statSync } from "node:fs";
+import path from "node:path";
+import { Array as Arr, Effect, Exit, Order, Schema, type Scope, Semaphore } from "effect";
+import { availableAt, isKnown } from "./storage.ts";
 
 export type PoolLimit = "volume" | "quota" | "pageCeiling";
 
@@ -180,3 +182,22 @@ export const makeAuthority = (options: AuthorityOptions) =>
   });
 
 export type Authority = Effect.Success<ReturnType<typeof makeAuthority>>;
+
+export interface Growth {
+  readonly reserve: (request: GrowthRequest) => Effect.Effect<Reservation, GrowthRefused | GrowthDeferred, Scope.Scope>;
+  readonly poolOf: (file: string) => string;
+}
+
+const deviceOf = (directory: string) => String(statSync(directory).dev);
+
+export const volumePool = (directory: string): Pool => {
+  const device = deviceOf(directory);
+  return { id: `volume:${device}`, limit: "volume", target: directory, backing: device };
+};
+
+export const volumeSample = (pool: Pool) => Effect.map(availableAt(pool.target), ({ available }) => (isKnown(available) ? available : undefined));
+
+export const growthOf = (authority: Pick<Authority, "reserve">): Growth => ({ reserve: authority.reserve, poolOf: (file) => `volume:${deviceOf(path.dirname(file))}` });
+
+export const volumeGrowth = (directories: ReadonlyArray<string>) =>
+  Effect.map(makeAuthority({ pools: directories.map(volumePool), sample: volumeSample, recovered: Effect.succeed({ obligations: [], staged: [] }) }), growthOf);
