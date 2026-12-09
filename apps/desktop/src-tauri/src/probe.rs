@@ -66,6 +66,9 @@ enum Step {
     Restart,
     Pause,
     Resume,
+    Engine,
+    Settings,
+    Tray,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -109,6 +112,9 @@ fn step(line: &[u8]) -> Option<Step> {
         b"invoke restart" => Some(Step::Restart),
         b"pause" => Some(Step::Pause),
         b"resume" => Some(Step::Resume),
+        b"engine" => Some(Step::Engine),
+        b"settings" => Some(Step::Settings),
+        b"tray" => Some(Step::Tray),
         _ => {
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -186,6 +192,21 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
             eprintln!("driver pause {}", if paused.is_some() { "held" } else { "refused" });
         }
         Step::Resume => *paused = None,
+        Step::Engine => {
+            let status = app.state::<Supervisor>().status();
+            let report = serde_json::json!({ "phase": format!("{:?}", status.phase), "engine": status.engine, "spawns": status.spawns });
+            eprintln!("driver engine {report}");
+        }
+        Step::Settings => crate::go_to(app, crate::links::Place::Settings),
+        Step::Tray => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                if let Some(tray) = app.tray_by_id("main") {
+                    let _ = tray.with_inner_tray_icon(|inner| inner.show_menu());
+                }
+                eprintln!("driver tray closed");
+            });
+        }
     }
 }
 

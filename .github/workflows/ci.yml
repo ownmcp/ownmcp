@@ -306,6 +306,10 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test tray
+      - name: Pause the engine under the macOS and Windows tray
+        if: runner.os != 'Linux'
+        working-directory: apps/desktop
+        run: cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test pause -- --nocapture
       - *save-bun
       - if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
