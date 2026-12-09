@@ -25,6 +25,8 @@ export type RefusalReason = typeof RefusalReason.Type;
 
 export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefused", { reason: RefusalReason, detail: Schema.String }) {}
 
+export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
+
 export type Migrations = Readonly<Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>>;
 
 export interface StoreOptions {

@@ -1,10 +1,9 @@
 import { rmSync } from "node:fs";
 import { Effect } from "effect";
 import { keyFor } from "./credential.ts";
-import { storeFiles } from "./erase.ts";
 import type { Handles } from "./lifetime.ts";
 import { exported, searchChecked } from "./snapshot.ts";
-import { type Migrations, migrated, open, opened } from "./store.ts";
+import { type Migrations, migrated, open, opened, storeFiles } from "./store.ts";
 
 export type MigrationStep = "copied" | "committed";
 

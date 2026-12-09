@@ -1,24 +1,30 @@
 import { existsSync, rmSync } from "node:fs";
+import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { CredentialRef } from "./credential.ts";
 import type { Erasable, Erasure, Fence } from "./fence.ts";
 import type { Handles } from "./lifetime.ts";
+import { selectorName } from "./rotation.ts";
+import { storeFiles } from "./store.ts";
 
 export class EraseFailed extends Schema.TaggedError<EraseFailed>()("EraseFailed", { account: Schema.String, part: Schema.String, detail: Schema.String }) {}
 
 export interface EraseOptions {
   readonly handles: Handles;
   readonly fence: Fence;
-  readonly fileOf: (account: string, generation: string, part: Exclude<Erasable, "credential">) => string;
+  readonly storeOf: (account: string, generation: string) => string;
+  readonly directoryOf: (account: string) => string;
   readonly removeCredential: (ref: CredentialRef) => Effect.Effect<boolean>;
   readonly afterIntent?: (account: string) => Effect.Effect<void>;
 }
 
-export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
+export const ownedParts: ReadonlyArray<Erasable> = ["store", "wal", "shm", "selector", "credential"];
 
 export const makeEraser = (options: EraseOptions) => {
   const { handles, fence } = options;
   const afterIntent = options.afterIntent ?? (() => Effect.void);
+  const fileOf = (account: string, generation: string, part: Exclude<Erasable, "credential">) =>
+    part === "selector" ? path.join(options.directoryOf(account), selectorName) : storeFiles(options.storeOf(account, generation))[part];
 
   const removedFile = (account: string, part: Exclude<Erasable, "credential">, file: string) =>
     Effect.try({
@@ -34,7 +40,7 @@ export const makeEraser = (options: EraseOptions) => {
     Effect.gen(function* () {
       let removed = 0;
       for (const part of selection) {
-        const done = part === "credential" ? yield* options.removeCredential({ purpose: "mirror", account, generation }) : yield* removedFile(account, part, options.fileOf(account, generation, part));
+        const done = part === "credential" ? yield* options.removeCredential({ purpose: "mirror", account, generation }) : yield* removedFile(account, part, fileOf(account, generation, part));
         if (done) removed++;
       }
       yield* fence.erased(account, generation, removed);

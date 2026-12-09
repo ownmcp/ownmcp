@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, w
 import path from "node:path";
 import { Carrier, layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, unavailable } from "@ownmcp/mirror/credential";
-import { makeEraser, storeFiles } from "@ownmcp/mirror/erase";
+import { makeEraser, ownedParts } from "@ownmcp/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type HandleKey, type Handles, type HolderOf, type Lifetime, type LifetimeEvent, makeHandles } from "@ownmcp/mirror/lifetime";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
@@ -688,7 +688,8 @@ const eraseStep = (root: string, variant: Variant, halt: Halt | undefined, retry
       const eraser = makeEraser({
         handles,
         fence,
-        fileOf: (account, generation, part) => storeFiles(storeFile(root, account, generation))[part],
+        storeOf: (account, generation) => storeFile(root, account, generation),
+        directoryOf: (account) => path.join(root, account),
         removeCredential: (ref) =>
           Effect.sync(() => {
             const file = keyFile(root, ref.account, ref.generation);
@@ -700,7 +701,7 @@ const eraseStep = (root: string, variant: Variant, halt: Halt | undefined, retry
         ...(halt === "after-intent" ? { afterIntent: () => halted(halt) } : {}),
       });
       const recovered = retry ? yield* eraser.recovered : [];
-      const requested = yield* eraser.erase("a", "g1", ["store", "wal", "shm", "credential"]);
+      const requested = yield* eraser.erase("a", "g1", ownedParts);
       const b = yield* marker(handles, "b", "g1");
       const receipt = yield* fence.erasure("a", "g1");
       yield* emit({

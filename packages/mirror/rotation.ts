@@ -2,11 +2,10 @@ import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, r
 import path from "node:path";
 import { Effect, Exit, Redacted, Schema } from "effect";
 import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
-import { storeFiles } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
-import { keyBytes, type Migrations, open } from "./store.ts";
+import { keyBytes, type Migrations, open, storeFiles } from "./store.ts";
 
 export class RotationFailed extends Schema.TaggedError<RotationFailed>()("RotationFailed", { account: Schema.String, step: Schema.String, detail: Schema.String }) {}
 
