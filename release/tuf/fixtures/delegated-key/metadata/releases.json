@@ -50,7 +50,7 @@
       "updater/minisign.pub": {
         "length": 114,
         "hashes": {
-          "sha256": "5f6d9321b328e0c35bd10b4339c57399af390ac24eeae6bfe935072e99e96cde"
+          "sha256": "54b9dc182bd7c8212afbebe2e9afa47a70e74116c709d83acbde1fc48af65346"
         },
         "custom": {
           "keyId": "0807060504030201"
@@ -60,8 +60,8 @@
   },
   "signatures": [
     {
-      "keyid": "dba2b11345ba53d4c6d522388590c299666495c632962ba5f10b50acd85bc4d8",
-      "sig": "5efcf2cf47bcf39cb4cfb095b2b0725c8afe6bf37cb3023bf64b153335d79382d05a9a4a517787791eb0cfe94b7e77871287abe566374c19f3205fdc1e84fb0d"
+      "keyid": "94f7c20029f9da309ef742c3f7da4e890e399c508ccdce19ae18460b62b46797",
+      "sig": "a3913f73e83f147934a263749aa5978dcee8aee8fd5aafb82b2d2335d17bdede672109a0827798f87e47b3e4512aebb174dfc86d3133090e571cc5e5026a2804"
     }
   ]
 }

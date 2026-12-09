@@ -89,6 +89,7 @@ type Repository = {
   readonly targetsSigner?: Signer;
   readonly payload?: (target: Target) => Uint8Array;
   readonly releaseLengthDelta?: number;
+  readonly snapshotVersion?: number;
 };
 
 const write = (directory: string, repository: Repository, keys: Record<Name, Signer>) => {
@@ -116,7 +117,7 @@ const write = (directory: string, repository: Repository, keys: Record<Name, Sig
     },
     [repository.targetsSigner ?? repository.roles.targets],
   );
-  const snapshot = signed({ _type: "snapshot", spec_version: "1.0.0", version: 1, expires: future, meta: { "targets.json": { version: 1 }, "releases.json": { version: 1 } } }, [
+  const snapshot = signed({ _type: "snapshot", spec_version: "1.0.0", version: repository.snapshotVersion ?? 1, expires: future, meta: { "targets.json": { version: 1 }, "releases.json": { version: 1 } } }, [
     repository.roles.snapshot,
   ]);
   const timestamp = signed(
@@ -125,7 +126,7 @@ const write = (directory: string, repository: Repository, keys: Record<Name, Sig
       spec_version: "1.0.0",
       version: repository.timestampVersion ?? 5,
       expires: repository.timestampExpires ?? future,
-      meta: { "snapshot.json": { version: 1, length: Buffer.byteLength(snapshot), hashes: { sha256: sha256(snapshot) } } },
+      meta: { "snapshot.json": { version: repository.snapshotVersion ?? 1, length: Buffer.byteLength(snapshot), hashes: { sha256: sha256(snapshot) } } },
     },
     [repository.roles.timestamp],
   );
@@ -183,6 +184,7 @@ write(path.join(output, "gap"), { ...base, roots: [first, third], roles: rotated
 write(path.join(output, "duplicate-signer"), { ...base, roots: [first, duplicated] }, keys);
 write(path.join(output, "duplicate-expired"), { ...base, roots: [first, duplicated], timestampExpires: past }, keys);
 write(path.join(output, "long-length"), { ...base, releaseLengthDelta: 1 }, keys);
+write(path.join(output, "snapshot-5"), { ...base, snapshotVersion: 5 }, keys);
 write(path.join(output, "wrong-key"), { ...base, targetsSigner: keys.rogue }, keys);
 write(path.join(output, "mislabeled-key"), { ...base, top: [{ ...updaterTarget, custom: { keyId: other.keyId } }] }, keys);
 write(path.join(output, "delegated-key"), { ...base, top: [], releases: [...releases, updaterTarget], releasePaths: ["releases/*", "updater/*"] }, keys);

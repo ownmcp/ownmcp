@@ -57,6 +57,7 @@ enum Successor {
     OneByteOverTheBound,
     NotFoundMidStream,
     BrokenMidStream,
+    ForeignRootAsFourth,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -65,17 +66,20 @@ struct Faulty(Successor);
 #[async_trait]
 impl Transport for Faulty {
     async fn fetch(&self, url: Url) -> Result<TransportStream, TransportError> {
-        if !url.path().ends_with("/2.root.json") {
-            return FilesystemTransport.fetch(url).await;
-        }
         let chunk = |bytes: Vec<u8>| Ok(Bytes::from(bytes));
         let failure = |kind| Err(TransportError::new(kind, url.as_str()));
-        Ok(match self.0 {
-            Successor::OneByteOverTheBound => {
+        let name = url.path().rsplit('/').next().unwrap_or_default();
+        Ok(match (self.0, name) {
+            (Successor::ForeignRootAsFourth, "4.root.json") => {
+                let foreign = fs::read(fixtures().join("duplicate-signer/metadata/2.root.json")).expect("the duplicate-signer root exists");
+                Box::pin(stream::iter([chunk(foreign)]))
+            }
+            (Successor::OneByteOverTheBound, "2.root.json") => {
                 Box::pin(stream::iter((0..16).map(move |_| chunk(vec![b' '; 1 << 16])).chain([chunk(vec![b' '])])).chain(stream::pending()))
             }
-            Successor::NotFoundMidStream => Box::pin(stream::iter([chunk(b"{".to_vec()), failure(TransportErrorKind::FileNotFound)])),
-            Successor::BrokenMidStream => Box::pin(stream::iter([chunk(b"{".to_vec()), failure(TransportErrorKind::Other)])),
+            (Successor::NotFoundMidStream, "2.root.json") => Box::pin(stream::iter([chunk(b"{".to_vec()), failure(TransportErrorKind::FileNotFound)])),
+            (Successor::BrokenMidStream, "2.root.json") => Box::pin(stream::iter([chunk(b"{".to_vec()), failure(TransportErrorKind::Other)])),
+            _ => FilesystemTransport.fetch(url.clone()).await?,
         })
     }
 }
@@ -237,11 +241,19 @@ fn a_restart_after_a_failed_cycle_refuses_the_retired_timestamp_signer() {
 }
 
 #[test]
-fn a_new_timestamp_signer_verifies_after_a_failed_cycle_committed_its_root() {
+fn a_failed_cycle_that_rotates_the_timestamp_signer_drops_both_rollback_records() {
     let (_directory, store) = store();
-    run(&store, "current", &request("0.2.0")).expect("the current release verifies");
+    run(&store, "snapshot-5", &request("0.2.0")).expect("snapshot 5 verifies under root 1");
     run(&store, "chain-expired", &request("0.2.0")).expect_err("the timestamp expired after the chain advanced");
-    run(&store, "chain", &request("0.2.0")).expect("timestamp 1 of the new signer verifies under root 3");
+    run(&store, "chain", &request("0.2.0")).expect("snapshot 1 verifies under root 3 without the snapshot 5 floor");
+}
+
+#[test]
+fn a_rejected_root_after_the_verified_prefix_keeps_root_3() {
+    let (_directory, store) = store();
+    let error = run_with(&store, "chain", Faulty(Successor::ForeignRootAsFourth), &request("0.2.0")).expect_err("4.root.json is not signed by root 3");
+    assert!(matches!(error, Error::Tough(_)), "{error}");
+    assert_eq!(store.root_version().expect("the store reads"), Some(3));
 }
 
 #[test]

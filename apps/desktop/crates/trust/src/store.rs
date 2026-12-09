@@ -116,11 +116,12 @@ impl Store {
         self.write(&state)
     }
 
-    pub(crate) fn commit_root(&self, root: Value, committed: Option<&State>) -> Result<(), Error> {
+    pub(crate) fn commit_root(&self, root: Value, committed: Option<&State>, rotated: bool) -> Result<(), Error> {
+        let kept = |value: Option<&Value>| value.filter(|_| !rotated).cloned();
         let state = State {
             root,
-            timestamp: committed.and_then(|state| state.timestamp.clone()),
-            snapshot: committed.and_then(|state| state.snapshot.clone()),
+            timestamp: kept(committed.and_then(|state| state.timestamp.as_ref())),
+            snapshot: kept(committed.and_then(|state| state.snapshot.as_ref())),
             time: committed.and_then(|state| state.time.clone()),
         };
         self.write(&state)

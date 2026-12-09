@@ -8,7 +8,7 @@ use semver::Version;
 use serde_json::Value;
 use std::fmt;
 use std::path::{Path, PathBuf};
-use tough::schema::{Root, Signed};
+use tough::schema::{RoleType, Root, Signed};
 use tough::{ExpirationEnforcement, IntoVec, Prefix, RepositoryLoader, TargetName, Transport};
 use url::Url;
 
@@ -177,12 +177,17 @@ fn keep_verified_root(store: &Store, committed: Option<&store::State>, trusted: 
     if verified.signed.version <= previous.signed.version {
         return Ok(());
     }
+    let persisted = serde_json::to_value(&verified).map_err(Error::Corrupt)?;
     for root in recorder.roots() {
-        if parse_root(&root).is_ok_and(|fetched| fetched.signed.version <= verified.signed.version) {
-            keys::distinct_root(&root)?;
+        keys::distinct_root(&root)?;
+        if parse_root(&root).ok().and_then(|fetched| serde_json::to_value(fetched).ok()).as_ref() == Some(&persisted) {
+            let rotated = [RoleType::Timestamp, RoleType::Snapshot]
+                .into_iter()
+                .any(|role| previous.signed.keys(role).ne(verified.signed.keys(role)));
+            return store.commit_root(persisted, committed, rotated);
         }
     }
-    store.commit_root(serde_json::to_value(&verified).map_err(Error::Corrupt)?, committed)
+    Ok(())
 }
 
 async fn updater_key(loaded: &tough::Repository) -> Result<UpdaterKey, Error> {
