@@ -19,7 +19,8 @@ tauri = { workspace = true, features = ["tray-icon"] }
 tauri-plugin-autostart.workspace = true
 tauri-plugin-deep-link.workspace = true
 tauri-plugin-single-instance.workspace = true
-tokio = { workspace = true, features = ["io-util", "net"] }
+tauri-plugin-updater.workspace = true
+tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true

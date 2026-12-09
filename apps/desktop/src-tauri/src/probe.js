@@ -24,6 +24,8 @@
     ["rpc_open", () => invoke("rpc_open", { incoming: channel() })],
     ["rpc_send", () => invoke("rpc_send", new Uint8Array([10]), { headers: { "ownmcp-connection": String(connection) } })],
     ["rpc_close", () => invoke("rpc_close", { id: connection })],
+    ["update_check", () => invoke("update_check")],
+    ["update_apply", () => invoke("update_apply", { attempt: "probe", version: "0.0.0" })],
     ["plugin:window|start_dragging", () => invoke("plugin:window|start_dragging", { label: "absent" })],
   ];
 

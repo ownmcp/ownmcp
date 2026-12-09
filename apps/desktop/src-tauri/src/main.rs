@@ -12,6 +12,7 @@ mod links;
 mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
+mod update;
 
 use bridge::Bridge;
 use links::{Delivery, Links, Place};
@@ -370,6 +371,16 @@ impl From<RestartRefused> for Refusal {
 }
 
 #[tauri::command]
+async fn update_check(updates: State<'_, update::Shell>) -> Result<update::Checked, ()> {
+    Ok(updates.check().await)
+}
+
+#[tauri::command]
+async fn update_apply(attempt: update::AttemptId, version: String, updates: State<'_, update::Shell>) -> Result<update::Applied, ()> {
+    Ok(updates.apply(attempt, &version).await)
+}
+
+#[tauri::command]
 async fn restart(episode: u32, supervisor: State<'_, Supervisor>) -> Result<(), Refusal> {
     let supervisor = supervisor.inner().clone();
     tauri::async_runtime::spawn_blocking(move || supervisor.restart_stopped(episode))
@@ -717,6 +728,7 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![BACKGROUND])))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
@@ -739,7 +751,11 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(Presence::default());
             app.manage(Phases::new(app.package_info().version.to_string()));
-            app.manage(supervise(app.handle())?);
+            let supervisor = supervise(app.handle())?;
+            app.manage(update::shell(app.handle(), supervisor.clone())?);
+            app.manage(supervisor);
+            let resuming = app.handle().clone();
+            tauri::async_runtime::spawn(async move { resuming.state::<update::Shell>().resume().await });
             tray(app.handle())?;
             let handle = app.handle().clone();
             app.deep_link()
