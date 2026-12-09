@@ -75,11 +75,9 @@ impl Store {
     }
 
     pub(crate) fn committed(&self) -> Result<Option<State>, Error> {
-        match fs::read(self.directory.join(STATE)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(Error::Corrupt),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(Error::Store(error)),
-        }
+        read_optional(&self.directory.join(STATE))?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(Error::Corrupt))
+            .transpose()
     }
 
     pub(crate) fn scratch(&self, committed: Option<&State>) -> Result<PathBuf, Error> {
@@ -111,19 +109,39 @@ impl Store {
             time: None,
         };
         for (file, field) in DATASTORE_FILES {
-            *state.field(field) = match fs::read(scratch.join(file)) {
-                Ok(bytes) => Some(serde_json::from_slice(&bytes).map_err(Error::Corrupt)?),
-                Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-                Err(error) => return Err(Error::Store(error)),
-            };
+            *state.field(field) = read_optional(&scratch.join(file))?
+                .map(|bytes| serde_json::from_slice(&bytes).map_err(Error::Corrupt))
+                .transpose()?;
         }
-        write_atomic(&self.directory.join(STATE), &serde_json::to_vec(&state).map_err(Error::Corrupt)?).map_err(Error::Store)
+        self.write(&state)
+    }
+
+    pub(crate) fn commit_root(&self, root: Value, committed: Option<&State>) -> Result<(), Error> {
+        let state = State {
+            root,
+            timestamp: committed.and_then(|state| state.timestamp.clone()),
+            snapshot: committed.and_then(|state| state.snapshot.clone()),
+            time: committed.and_then(|state| state.time.clone()),
+        };
+        self.write(&state)
+    }
+
+    fn write(&self, state: &State) -> Result<(), Error> {
+        write_atomic(&self.directory.join(STATE), &serde_json::to_vec(state).map_err(Error::Corrupt)?).map_err(Error::Store)
     }
 
     pub(crate) fn staging(&self) -> Result<PathBuf, Error> {
         let staging = self.directory.join("staged");
         fs::create_dir_all(&staging).map_err(Error::Store)?;
         Ok(staging)
+    }
+}
+
+pub(crate) fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, Error> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(Error::Store(error)),
     }
 }
 
@@ -138,16 +156,23 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)?;
     file.sync_all()?;
     drop(file);
-    fs::rename(&temporary, path)?;
-    sync_directory(directory)
+    publish(&temporary, path, directory)
 }
 
 #[cfg(unix)]
-fn sync_directory(directory: &Path) -> io::Result<()> {
+fn publish(temporary: &Path, path: &Path, directory: &Path) -> io::Result<()> {
+    fs::rename(temporary, path)?;
     File::open(directory)?.sync_all()
 }
 
-#[cfg(not(unix))]
-fn sync_directory(_directory: &Path) -> io::Result<()> {
+#[cfg(windows)]
+fn publish(temporary: &Path, path: &Path, _directory: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain([0]).collect::<Vec<u16>>();
+    let (from, to) = (wide(temporary), wide(path));
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
     Ok(())
 }

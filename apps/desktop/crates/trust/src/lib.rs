@@ -7,7 +7,8 @@ use base64::engine::general_purpose::STANDARD;
 use semver::Version;
 use serde_json::Value;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use tough::schema::{Root, Signed};
 use tough::{ExpirationEnforcement, IntoVec, Prefix, RepositoryLoader, TargetName, Transport};
 use url::Url;
 
@@ -140,12 +141,19 @@ pub async fn select(
     keys::distinct_root(&trusted)?;
     let scratch = store.scratch(committed.as_ref())?;
     let recorder = record::Recorder::new(transport);
-    let loaded = RepositoryLoader::new(&trusted, repository.metadata.clone(), repository.targets.clone())
+    let loaded = match RepositoryLoader::new(&trusted, repository.metadata.clone(), repository.targets.clone())
         .transport(recorder.clone())
         .datastore(&scratch)
         .expiration_enforcement(ExpirationEnforcement::Safe)
         .load()
-        .await?;
+        .await
+    {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            keep_verified_root(store, committed.as_ref(), &trusted, &scratch, &recorder)?;
+            return Err(error.into());
+        }
+    };
     for root in recorder.roots() {
         keys::distinct_root(&root)?;
     }
@@ -154,6 +162,27 @@ pub async fn select(
     store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, &scratch)?;
     let target = release(store, &loaded, request, &key).await?;
     Ok(Selected { key, target })
+}
+
+fn parse_root(bytes: &[u8]) -> Result<Signed<Root>, Error> {
+    serde_json::from_slice(bytes).map_err(Error::Corrupt)
+}
+
+fn keep_verified_root(store: &Store, committed: Option<&store::State>, trusted: &[u8], scratch: &Path, recorder: &record::Recorder) -> Result<(), Error> {
+    let Some(bytes) = store::read_optional(&scratch.join("root.json"))? else {
+        return Ok(());
+    };
+    let verified = parse_root(&bytes)?;
+    let previous = parse_root(trusted)?;
+    if verified.signed.version <= previous.signed.version {
+        return Ok(());
+    }
+    for root in recorder.roots() {
+        if parse_root(&root).is_ok_and(|fetched| fetched.signed.version <= verified.signed.version) {
+            keys::distinct_root(&root)?;
+        }
+    }
+    store.commit_root(serde_json::to_value(&verified).map_err(Error::Corrupt)?, committed)
 }
 
 async fn updater_key(loaded: &tough::Repository) -> Result<UpdaterKey, Error> {

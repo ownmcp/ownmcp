@@ -7,11 +7,11 @@
     "targets": {},
     "delegations": {
       "keys": {
-        "d81616ab79fc1f77aaaa39ed74e225c9727fe052014c1123e3dea4bab76dbb37": {
+        "dba2b11345ba53d4c6d522388590c299666495c632962ba5f10b50acd85bc4d8": {
           "keytype": "ed25519",
           "scheme": "ed25519",
           "keyval": {
-            "public": "63bea1a08b20775cabb7754a8d04aece27f26d770314eb82782be358b48e7f82"
+            "public": "e10bb83512e1788c8c4a967d21f2cbe7e69a7c56b5cee524bb3338cc7693cbd6"
           }
         }
       },
@@ -19,7 +19,7 @@
         {
           "name": "releases",
           "keyids": [
-            "d81616ab79fc1f77aaaa39ed74e225c9727fe052014c1123e3dea4bab76dbb37"
+            "dba2b11345ba53d4c6d522388590c299666495c632962ba5f10b50acd85bc4d8"
           ],
           "threshold": 1,
           "paths": [
@@ -33,8 +33,8 @@
   },
   "signatures": [
     {
-      "keyid": "d63016f2a6d0f6cdb3818506c41b8bb2a60c8ba749af8b8ac1a28c1cd73f6e07",
-      "sig": "2a510e6db39f53f34540fa6fdbb26d7b2920436ec15649809b70238ae2e27654f504c6ccb9ca08dac10636c194ca44db32d2a67d527a284081643cc56358a507"
+      "keyid": "844f7670f4bc8cc1fb96956ec3237a3ec3e518923b9406d0794f557106bd569d",
+      "sig": "61470ba8658f2d374445acc73b058f289733135d0101910bc35e675c6566095d5d5b7786c44f2b58a5e9ae47788e6723cc8a04ac71085ec65386242ed90ab10b"
     }
   ]
 }

@@ -9,15 +9,15 @@
         "version": 1,
         "length": 523,
         "hashes": {
-          "sha256": "619e97c2af46ced93c2b4858550326f1c8b64fa3efb63f1afbbc8767fdb037ab"
+          "sha256": "aeb8ac01af6fb2d43e7ddf4bc2ca7b123e555b8eb39cc1ce6e261bd0753d4a30"
         }
       }
     }
   },
   "signatures": [
     {
-      "keyid": "ba26dc3be151cee2e79b2a3a37faa295c52a1230da857714f4fb18dd6d69bf36",
-      "sig": "ad43501d54e5bb91f9f96223c2fe4e63d89f1efa45a25434e76579a87ca01f3bb0ade1c05f24018aaa9bbf40b4e8e67599e14187a650e66a71436b082196850b"
+      "keyid": "cd4998a4b9bec3b3b73bc220fe2296e9188a6fd6768f962b0c267b27cdd5bf2c",
+      "sig": "3a4a45030a8adb66dc6e66189f8624c526e989d6ac66bcd9a5204499961fc6f2636948f12ab3bcc085d792d0826fd789717ad11d0c98f8256f447e103c4a2a0f"
     }
   ]
 }

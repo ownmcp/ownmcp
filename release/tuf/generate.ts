@@ -66,7 +66,11 @@ const root = (version: number, roles: Readonly<Record<"root" | "targets" | "snap
 
 type Target = { readonly name: string; readonly bytes: Uint8Array; readonly custom: Readonly<Record<string, Json>> };
 
-const descriptor = (target: Target): Json => ({ length: target.bytes.length, hashes: { sha256: sha256(target.bytes) }, custom: target.custom });
+const descriptor = (target: Target, lengthDelta = 0): Json => ({
+  length: target.bytes.length + lengthDelta,
+  hashes: { sha256: sha256(target.bytes) },
+  custom: target.custom,
+});
 
 const minisignKey = (keyNumber: Buffer) => {
   const keyId = Buffer.from(keyNumber).reverse().toString("hex").toUpperCase();
@@ -84,6 +88,7 @@ type Repository = {
   readonly timestampExpires?: string;
   readonly targetsSigner?: Signer;
   readonly payload?: (target: Target) => Uint8Array;
+  readonly releaseLengthDelta?: number;
 };
 
 const write = (directory: string, repository: Repository, keys: Record<Name, Signer>) => {
@@ -94,7 +99,7 @@ const write = (directory: string, repository: Repository, keys: Record<Name, Sig
   const last = repository.roots.at(-1);
   if (last !== undefined) writeFileSync(path.join(metadata, "root.json"), last.text);
   const releases = signed(
-    { _type: "targets", spec_version: "1.0.0", version: 1, expires: future, targets: Object.fromEntries(repository.releases.map((target) => [target.name, descriptor(target)])) },
+    { _type: "targets", spec_version: "1.0.0", version: 1, expires: future, targets: Object.fromEntries(repository.releases.map((target) => [target.name, descriptor(target, repository.releaseLengthDelta)])) },
     [keys.releases],
   );
   const targets = signed(
@@ -176,6 +181,8 @@ write(path.join(output, "chain"), { ...base, roots: [first, second, third], role
 write(path.join(output, "chain-expired"), { ...base, roots: [first, second, third], roles: rotated, timestampVersion: 1, timestampExpires: past }, keys);
 write(path.join(output, "gap"), { ...base, roots: [first, third], roles: rotated, timestampVersion: 1 }, keys);
 write(path.join(output, "duplicate-signer"), { ...base, roots: [first, duplicated] }, keys);
+write(path.join(output, "duplicate-expired"), { ...base, roots: [first, duplicated], timestampExpires: past }, keys);
+write(path.join(output, "long-length"), { ...base, releaseLengthDelta: 1 }, keys);
 write(path.join(output, "wrong-key"), { ...base, targetsSigner: keys.rogue }, keys);
 write(path.join(output, "mislabeled-key"), { ...base, top: [{ ...updaterTarget, custom: { keyId: other.keyId } }] }, keys);
 write(path.join(output, "delegated-key"), { ...base, top: [], releases: [...releases, updaterTarget], releasePaths: ["releases/*", "updater/*"] }, keys);

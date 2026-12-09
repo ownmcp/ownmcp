@@ -8,7 +8,7 @@
       "updater/minisign.pub": {
         "length": 114,
         "hashes": {
-          "sha256": "a8e040450dbb676673008c677a395d0ee9ef3d3417bd4ca701ef47ef42afa9ac"
+          "sha256": "5f6d9321b328e0c35bd10b4339c57399af390ac24eeae6bfe935072e99e96cde"
         },
         "custom": {
           "keyId": "1817161514131211"
@@ -17,11 +17,11 @@
     },
     "delegations": {
       "keys": {
-        "d81616ab79fc1f77aaaa39ed74e225c9727fe052014c1123e3dea4bab76dbb37": {
+        "dba2b11345ba53d4c6d522388590c299666495c632962ba5f10b50acd85bc4d8": {
           "keytype": "ed25519",
           "scheme": "ed25519",
           "keyval": {
-            "public": "63bea1a08b20775cabb7754a8d04aece27f26d770314eb82782be358b48e7f82"
+            "public": "e10bb83512e1788c8c4a967d21f2cbe7e69a7c56b5cee524bb3338cc7693cbd6"
           }
         }
       },
@@ -29,7 +29,7 @@
         {
           "name": "releases",
           "keyids": [
-            "d81616ab79fc1f77aaaa39ed74e225c9727fe052014c1123e3dea4bab76dbb37"
+            "dba2b11345ba53d4c6d522388590c299666495c632962ba5f10b50acd85bc4d8"
           ],
           "threshold": 1,
           "paths": [
@@ -42,8 +42,8 @@
   },
   "signatures": [
     {
-      "keyid": "d63016f2a6d0f6cdb3818506c41b8bb2a60c8ba749af8b8ac1a28c1cd73f6e07",
-      "sig": "b8f4ee082ff58938ec681b4ad6f545333d76cf25ad340ebe217ab56f708585e945524304cccca73057fc0e5488ec12d67993fce0e7d4299ba912c45cd2d6730c"
+      "keyid": "844f7670f4bc8cc1fb96956ec3237a3ec3e518923b9406d0794f557106bd569d",
+      "sig": "90d31f6d9dde05a96974b6c495a283814ade9be579ed5c6569d5335e79d762a68abfa657af76a3eba4f39d0331fc054f341d2da72dbe8d79fe046a29e1ed720f"
     }
   ]
 }
