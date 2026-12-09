@@ -1,0 +1,92 @@
+
+7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20
+ 64-bit locale=en_US.UTF-8 Threads:4 OPEN_MAX:524288
+
+Scanning the drive for archives:
+1 file, 44479079 bytes (43 MiB)
+
+Listing archive: negative-Windows/nsis/OwnMCP_0.1.0_x64-setup.exe
+
+--
+Path = negative-Windows/nsis/OwnMCP_0.1.0_x64-setup.exe
+Type = Nsis
+Physical Size = 44479079
+Method = LZMA:23
+Solid = +
+Headers Size = 74458
+Embedded Stub Size = 52736
+SubType = NSIS-3 Unicode BadCmd=13
+
+----------
+Path = $PLUGINSDIR/System.dll
+Size = 12288
+Packed Size = 44426339
+Modified = 
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 0
+
+Path = $PLUGINSDIR/modern-wizard.bmp
+Size = 26494
+Packed Size = 
+Modified = 2026-12-09 10:54:36.0000000
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 12292
+
+Path = $PLUGINSDIR/nsDialogs.dll
+Size = 9728
+Packed Size = 
+Modified = 
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 38790
+
+Path = $PLUGINSDIR/nsis_tauri_utils.dll
+Size = 34304
+Packed Size = 
+Modified = 
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 48522
+
+Path = $PLUGINSDIR/StartMenu.dll
+Size = 13316
+Packed Size = 
+Modified = 
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 82830
+
+Path = $PLUGINSDIR/NSISdl.dll
+Size = 15360
+Packed Size = 
+Modified = 
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 96150
+
+Path = ownmcp.exe
+Size = 10935808
+Packed Size = 
+Modified = 2026-12-09 10:54:36.0000000
+Attributes = 
+Method = LZMA:23
+Solid = +
+Offset = 111514
+
+Path = ownmcp-engine.exe
+Size = 
+Packed Size = 
+Modified = 2026-12-09 10:51:40.0000000
+Attributes = A
+Method = LZMA:23
+Solid = +
+Offset = 11047326
+
