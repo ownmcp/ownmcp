@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Layer, Option, Predicate, type Scope } from "effec
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "../carrier.ts";
-import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, unavailable } from "../credential.ts";
+import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, removal, unavailable } from "../credential.ts";
 import { type Fence, fenceMigrations, makeFence } from "../fence.ts";
 import { type HandlesOptions, type LifetimeEvent, makeHandles, mirrorAcquire } from "../lifetime.ts";
 import { makeMirror, mirrorMigrations, type Observation } from "../mirror.ts";
@@ -107,6 +107,11 @@ export const vaultCredentials = (vault: Vault) =>
       Effect.sync(() => {
         vault.keys.set(refText(ref.account, ref.generation), key);
         return found(key);
+      }),
+    remove: (ref: CredentialRef) =>
+      Effect.sync(() => {
+        vault.removals.push(refText(ref.account, ref.generation));
+        return vault.keys.delete(refText(ref.account, ref.generation)) ? removal : missing;
       }),
   });
 
