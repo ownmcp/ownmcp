@@ -1,12 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { copyFile, mkdir, readdir, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { addonFile } from "@ownmcp/sqlcipher/build";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { installedAddon, layerAt } from "./carrier.ts";
 import { open } from "./store.ts";
-import { optionsOf, scratch } from "./test/support.ts";
+import { carrier, optionsOf, scratch } from "./test/support.ts";
 
 const outcomeWith = (file: string, store: string) =>
   Effect.runPromise(
@@ -25,15 +24,15 @@ describe("installed carrier", () => {
     expect(installedAddon(executable, platform)).toBe(expected);
   });
 
-  test("the installed layer ignores the working directory, PATH and the environment, and refuses before a store file appears", async () => {
+  test("the installed layer ignores the working directory, PATH, the environment and the test override OWNMCP_TEST_ADDON, and refuses before a store file appears", async () => {
     await scratch(async (directory) => {
       const decoy = path.join(directory, "decoy");
       const stores = path.join(directory, "stores");
       await mkdir(decoy);
       await mkdir(stores);
       const planted = path.join(decoy, "ownmcp-sqlcipher.node");
-      await copyFile(addonFile(), planted);
-      const overrides = Object.fromEntries(["OWNMCP_SQLCIPHER_ADDON", "OWNMCP_SQLCIPHER", "OWNMCP_ADDON", "OWNMCP_NATIVE_DIR", "SQLCIPHER_ADDON"].map((name) => [name, planted]));
+      await copyFile(carrier.path, planted);
+      const overrides = Object.fromEntries(["OWNMCP_TEST_ADDON", "OWNMCP_SQLCIPHER_ADDON", "OWNMCP_SQLCIPHER", "OWNMCP_ADDON", "OWNMCP_NATIVE_DIR", "SQLCIPHER_ADDON"].map((name) => [name, planted]));
       const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "installed-open.ts"), path.join(stores, "store.db")], {
         cwd: decoy,
         env: { ...process.env, ...overrides, PATH: `${decoy}${path.delimiter}${process.env["PATH"] ?? ""}` },
@@ -58,7 +57,7 @@ describe("installed carrier", () => {
       expect(await outcomeWith(garbage, store)).toMatchObject({ _tag: "CarrierUnavailable", reason: "Unloadable", path: garbage });
       expect(await outcomeWith(directory, store)).toMatchObject({ _tag: "CarrierUnavailable", reason: "Unloadable" });
       expect(await readdir(stores)).toEqual([]);
-      expect(await outcomeWith(addonFile(), store)).toEqual({ _tag: "Opened" });
+      expect(await outcomeWith(carrier.path, store)).toEqual({ _tag: "Opened" });
     });
   });
 });

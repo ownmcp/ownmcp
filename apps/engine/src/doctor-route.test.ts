@@ -66,7 +66,7 @@ const serve = async (socket: string, peer: Peer | "end") => {
 };
 
 const support = (engine: string, engineVersion: string | null) =>
-  `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: "unknown", relay_link: "unknown" })}\n`;
+  `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: engine === "answering" && process.platform === "darwin" ? "locked" : "unknown", relay_link: "unknown" })}\n`;
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
   test("reports answering only for a valid reply, not answering at its bound for silence and a wrong correlation, and not answering at once for an end of input, a corrupt reply and an invalid release", async () => {

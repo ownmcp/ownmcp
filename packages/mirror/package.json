@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./carrier": "./carrier.ts",
+    "./gate": "./gate.ts",
     "./store": "./store.ts"
   },
   "dependencies": {

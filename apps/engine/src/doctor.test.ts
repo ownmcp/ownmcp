@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Clock, Duration, Effect, Exit, Fiber } from "effect";
 import { TestClock } from "effect/testing";
-import { decodeSupport, type Observation, observe } from "./doctor.ts";
+import { decodeSupport, type Observation, observe, supportOf } from "./doctor.ts";
 import { socketIn } from "./endpoint.ts";
 import { EndpointAbsent, EndpointForeign, EndpointUnavailable, EndpointUnsafe } from "./errors.ts";
 
@@ -144,5 +144,21 @@ describe("the ownmcp-support@1 codec", () => {
       { ...answering, format: "ownmcp-support@2" },
     ];
     expect(await Promise.all(rejected.map(decoded))).toEqual(rejected.map(() => false));
+  });
+});
+
+describe("the store state of the support document", () => {
+  test("reads locked on darwin for an answering engine and stays unknown on linux, win32 and for an engine that does not answer", async () => {
+    const answered: Observation = { engine: "answering", release: "0.1.0" };
+    const silent: Observation = { engine: "not_answering" };
+    const stores = await Promise.all(
+      [
+        { observation: answered, platform: "darwin" },
+        { observation: answered, platform: "linux" },
+        { observation: answered, platform: "win32" },
+        { observation: silent, platform: "darwin" },
+      ].map(({ observation, platform }) => Effect.runPromise(Effect.map(supportOf(observation, platform), ({ store }) => store))),
+    );
+    expect(stores).toEqual(["locked", "unknown", "unknown", "unknown"]);
   });
 });

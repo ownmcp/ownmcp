@@ -1,4 +1,5 @@
 import { actions } from "@ownmcp/actions/registry";
+import { lockOf } from "@ownmcp/mirror/gate";
 import { Clock, Console, Duration, Effect, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { type Endpoint, endpoint } from "./endpoint.ts";
@@ -81,7 +82,7 @@ export const observe = <E extends { readonly _tag: string }, R, F, Q>(resolved: 
     }),
   );
 
-const supportOf = (observation: Observation) =>
+export const supportOf = (observation: Observation, platform: string = process.platform) =>
   decodeSupport({
     format: "ownmcp-support@1",
     doctor_version: version,
@@ -89,7 +90,7 @@ const supportOf = (observation: Observation) =>
     engine_version: observation.engine === "answering" ? observation.release : null,
     managed_registration: "unknown",
     provider_session: "unknown",
-    store: "unknown",
+    store: observation.engine === "answering" && lockOf(platform) !== undefined ? "locked" : "unknown",
     relay_link: "unknown",
   });
 
