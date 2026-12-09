@@ -287,6 +287,9 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
+      - name: Switch the display to its largest mode
+        if: runner.os == 'macOS'
+        run: swift .github/largest-display.swift
       - name: Check the macOS title bar over the app
         if: runner.os == 'macOS'
         working-directory: apps/desktop

@@ -16,7 +16,6 @@ const DELIVERY: Duration = Duration::from_secs(3);
 const DESIGN: [Rect; 3] = [Rect::button(17.0), Rect::button(40.0), Rect::button(63.0)];
 const WIDE: (f64, f64) = (1120.0, 720.0);
 const NARROW: f64 = 720.0;
-const DOCKED: f64 = 768.0;
 const MARGIN: f64 = 24.0;
 const DRAG: (f64, f64) = (40.0, 30.0);
 
@@ -183,36 +182,28 @@ impl Click {
 }
 
 #[derive(Clone, Copy, Debug, Default)]
-struct Fit {
+struct Room {
     screen: Rect,
     at: (f64, f64),
-    height: f64,
-    width: f64,
 }
 
-impl Fit {
-    fn on(screens: &[Rect]) -> Fit {
+impl Room {
+    fn on(screens: &[Rect]) -> Room {
         let asked = requested();
         let screen = asked
             .and_then(|at| screens.iter().copied().find(|screen| screen.holds(at)))
             .or_else(|| screens.first().copied())
             .unwrap_or_else(|| panic!("no screen holds the test window: asked {asked:?}, screens {screens:?}"));
-        let at = asked.unwrap_or((screen.x + MARGIN, screen.y + MARGIN));
-        let room = (
-            screen.x + screen.width - at.0 - DRAG.0 - MARGIN,
-            screen.y + screen.height - at.1 - DRAG.1 - MARGIN,
-        );
-        let fit = Fit {
+        let room = Room {
             screen,
-            at,
-            width: WIDE.0.min(room.0).floor(),
-            height: WIDE.1.min(room.1).floor(),
+            at: asked.unwrap_or((screen.x + MARGIN, screen.y + MARGIN)),
         };
         assert!(
-            fit.width >= DOCKED && fit.height >= 480.0,
-            "the screen {screen:?} leaves {room:?} at {at:?}, too little for a docked sidebar and both drags"
+            room.holds(room.wide()),
+            "the screen {screen:?} has no room for a {WIDE:?} window and both drags at {:?}",
+            room.at
         );
-        fit
+        room
     }
 
     fn frame(self, width: f64) -> Rect {
@@ -220,12 +211,12 @@ impl Fit {
             x: self.at.0,
             y: self.at.1,
             width,
-            height: self.height,
+            height: WIDE.1,
         }
     }
 
     fn wide(self) -> Rect {
-        self.frame(self.width)
+        self.frame(WIDE.0)
     }
 
     fn narrow(self) -> Rect {
@@ -246,7 +237,7 @@ struct Shell {
     input: ChildStdin,
     lines: Arc<Mutex<Vec<String>>>,
     home: PathBuf,
-    fit: Fit,
+    room: Room,
 }
 
 impl Drop for Shell {
@@ -292,18 +283,18 @@ impl Shell {
             input,
             lines,
             home,
-            fit: Fit::default(),
+            room: Room::default(),
         };
         shell.wait_for(COLD_START, "a rendered first view", |seen| seen.iter().any(|line| line.starts_with("shown ")));
-        shell.fit = Fit::on(&shell.state().screens);
-        let frame = shell.fit.wide();
+        shell.room = Room::on(&shell.state().screens);
+        let frame = shell.room.wide();
         shell.place(frame);
         shell.send("show");
         let shown = shell.until(&format!("a visible window placed at {frame:?}"), |window| window.at_rest(frame));
         assert!(
-            shell.fit.holds(shown.frame()),
+            shell.room.holds(shown.frame()),
             "the window {shown:?} and its drag room leave the screen {:?}",
-            shell.fit.screen
+            shell.room.screen
         );
         assert_eq!(shown.buttons.len(), 3, "the window has no three buttons: {shown:?}");
         shell
@@ -315,7 +306,7 @@ impl Shell {
     }
 
     fn narrow(&mut self) -> Rect {
-        let frame = self.fit.narrow();
+        let frame = self.room.narrow();
         self.place(frame);
         self.until(&format!("a narrow window at {frame:?}"), |window| window.at_rest(frame));
         frame
@@ -498,7 +489,7 @@ fn shows(header: &Header, mode: &str, expanded: &str) -> bool {
 fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
-    let frame = shell.fit.wide();
+    let frame = shell.room.wide();
     shell.settled(frame, "the docked open sidebar", |header| shows(header, "docked", "true"));
     expect_design(&mut shell, "with the sidebar open");
     shell.send("click sidebar");
@@ -601,7 +592,7 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
         return;
     }
     let mut shell = Shell::start();
-    let frame = shell.fit.wide();
+    let frame = shell.room.wide();
     shell.send("focus");
     if let Err(evidence) = shell.gate(frame) {
         eprintln!("OPEN-RUNNER: {evidence}");
