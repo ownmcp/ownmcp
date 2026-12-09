@@ -299,6 +299,10 @@ jobs:
       - name: Install, remove and reinstall the package
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
+      - name: Quit the app from the menu bar, then move it to the Trash in Finder
+        if: runner.os == 'macOS'
+        timeout-minutes: 10
+        run: bun apps/engine/test/installed-quit.ts apps/desktop/target/release/bundle
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
