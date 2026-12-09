@@ -57,7 +57,7 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
     }
   });
 
-export type StoreState = "ready" | "locked" | "key_missing" | "unknown";
+export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
 
 export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
   if (!current) return "unknown";
