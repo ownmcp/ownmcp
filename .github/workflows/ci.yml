@@ -217,9 +217,11 @@ jobs:
         run: bun run test apps/desktop
       - name: Test the sidebar in WebKit and Chromium
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         working-directory: apps/desktop
         run: |
-          bunx playwright install --with-deps webkit chromium
+          sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165
+          bunx playwright install webkit chromium
           bun run e2e
       - name: Check the format
         if: runner.os == 'Linux'
