@@ -1,0 +1,33 @@
+import type { Page } from "@playwright/test";
+import { expect, test } from "./fixture.ts";
+
+const pages = [
+  { path: "/", name: "Activity" },
+  { path: "/assistants", name: "Assistants" },
+  { path: "/settings", name: "Settings" },
+  { path: "/integration/linkedin", name: "linkedin" },
+  { path: "/tool/linkedin/search_people", name: "search_people" },
+] as const;
+
+const visibleNames = (page: Page, name: string) =>
+  page.locator('[data-slot="sidebar-inset"]').evaluate(
+    (inset, text) => [...inset.querySelectorAll("*")].filter((element) => element.children.length === 0 && element.textContent?.trim() === text && element.checkVisibility()).length,
+    name,
+  );
+
+for (const { path, name } of pages) {
+  test(`${path} names its page once, in its only level one heading`, async ({ page }) => {
+    await page.goto(path);
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(name);
+    expect(await visibleNames(page, name)).toBe(1);
+  });
+}
+
+test("a sidebar link moves focus to the heading of the page it opens", async ({ page }) => {
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+  await page.getByRole("link", { name: "Assistants" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
+});
