@@ -76,20 +76,47 @@ jobs:
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
       - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Start the Debian 13 build container that builds the DEB
+        if: runner.os == 'Linux'
+        env:
+          IMAGE: debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+        run: |
+          docker run -d --name build -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE" -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$HOME/.cargo:$HOME/.cargo" -v "$HOME/.rustup:$HOME/.rustup" -v "$(readlink -f "$(command -v bun)"):/usr/local/bin/bun:ro" "$IMAGE" sleep infinity
+          docker exec -e DEBIAN_FRONTEND=noninteractive build sh -c 'apt-get update -qq && apt-get install -y -qq --no-install-recommends ca-certificates curl git gnupg unzip xz-utils build-essential binutils pkg-config file libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev > /dev/null && git config --global --add safe.directory "*"'
+          cat > "$RUNNER_TEMP/in-image" <<'EOF'
+          #!/bin/bash
+          docker exec -w "$PWD" -e HOME -e CI -e RUNNER_OS -e RUNNER_TEMP -e GITHUB_ENV -e GITHUB_WORKSPACE -e TRIPLE -e CARGO_TERM_COLOR -e CARGO_INCREMENTAL \
+            -e CARGO_HOME="$HOME/.cargo" -e RUSTUP_HOME="$HOME/.rustup" -e PATH="$HOME/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin" build "$@"
+          status=$?
+          docker exec build chown -R "$(id -u):$(id -g)" "$GITHUB_WORKSPACE" "$HOME/.cargo" "$HOME/.rustup"
+          exit $status
+          EOF
+          chmod +x "$RUNNER_TEMP/in-image"
+          echo "IN_IMAGE=$RUNNER_TEMP/in-image" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/in-image" bun scripts/release/deb.ts image
+      - name: Install the pinned NSIS 3.13 and hand it to the bundler through NSIS_PATH
+        if: runner.os == 'Windows'
+        run: |
+          nsis=$(bun scripts/release/nsis.ts install "$RUNNER_TEMP")
+          echo "NSIS_PATH=$nsis" >> "$GITHUB_ENV"
       - name: Build the SQLCipher addon twice and keep the matching build
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
-          bun packages/sqlcipher/build.ts build --repeat
+          ${IN_IMAGE:-} bun packages/sqlcipher/build.ts build --repeat
       - name: Fetch the ICU4C 79.1 assets, check them and build the ICU library twice
         run: |
-          bun packages/icu/build.ts fetch
-          bun packages/icu/build.ts build --repeat
+          ${IN_IMAGE:-} bun packages/icu/build.ts fetch
+          ${IN_IMAGE:-} bun packages/icu/build.ts build --repeat
       - name: Compare the addon digest with the carrier selection
         run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
       - name: Compare the ICU library and data digests with the ICU selection
         run: bun packages/mirror/selection.ts check-unicode packages/icu/build/*-*/build-record.json
-      - name: Build the engine
-        run: bun run build:engine
+      - name: Build the engine with the build ID of this run
+        env:
+          OWNMCP_BUILD_ID: run-${{ github.run_id }}.attempt-${{ github.run_attempt }}.${{ env.TRIPLE }}
+        run: |
+          echo "Build ID: $OWNMCP_BUILD_ID" | tee -a "$GITHUB_STEP_SUMMARY"
+          bun run build:engine
       - name: Place the engine as the shell's sidecar
         run: |
           triple=$(cd apps/desktop && rustc -vV | sed -n 's/^host: //p')
@@ -141,7 +168,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" -- --locked
+          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" -- --locked
           mkdir -p "$RUNNER_TEMP/negative"
           for kind in dmg nsis deb; do
             if [ -d "target/release/bundle/$kind" ]; then mv "target/release/bundle/$kind" "$RUNNER_TEMP/negative/$kind"; fi
@@ -157,7 +184,13 @@ jobs:
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" -- --locked
+          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" -- --locked
+      - name: Record the makensis that built both setups and refuse a fallback toolchain
+        if: runner.os == 'Windows'
+        run: bun scripts/release/nsis.ts record "$LOCALAPPDATA/tauri" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Check the DEB against its inventory and the glibc floor of Debian 13
+        if: runner.os == 'Linux'
+        run: $IN_IMAGE bun scripts/release/deb.ts inventory apps/desktop/target/release/bundle/deb/*.deb
       - name: Check that each package holds the shell and the engine side by side
         working-directory: apps/desktop/target/release/bundle
         run: |
@@ -236,6 +269,15 @@ jobs:
             (cd ../../../../.. && bun packages/icu/build.ts describe "$ICU_LIBRARY_MEMBER" "$ICU_DATA_MEMBER")
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: positive-${{ runner.os }}
+          path: |
+            apps/desktop/target/release/bundle/dmg/*.dmg
+            apps/desktop/target/release/bundle/nsis/*-setup.exe
+            apps/desktop/target/release/bundle/deb/*.deb
+          if-no-files-found: error
+          retention-days: 7
       - name: Run the installed store matrix on the positive package
         timeout-minutes: 15
         run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"
