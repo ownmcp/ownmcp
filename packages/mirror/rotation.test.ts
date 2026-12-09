@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { copyFiles } from "./migrate.ts";
 import type { RotationStep } from "./rotation.ts";
 import { scratch } from "./test/support.ts";
 
@@ -56,6 +57,25 @@ describe("key rotation with selector publication (row 1467)", () => {
       const keys = Object.keys(JSON.parse(readFileSync(path.join(root, "vault.json"), "utf8")) as Record<string, string>).filter((ref) => ref.startsWith("a/"));
       expect({ failed: sealed.code !== 0, g1: existsSync(path.join(directory, "g1", "mirror.db")), g2: existsSync(path.join(directory, "g2", "mirror.db")), keys: keys.toSorted() }).toEqual({ failed: true, g1: true, g2: true, keys: ["a/g1", "a/g2"] });
       expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
+
+  test.skipIf(process.platform === "win32")("after a rotation fails its directory sync, connect and a write are refused until recovery settles the pending rotation on the new pair", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      const sealed = await run(root, "sealed");
+      expect(sealed.last).toBe(JSON.stringify({ rotated: "RotationFailed", connected: "StoreRetired", write: "StoreRetired" }));
+      expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
+
+  test("a completed rotation also removes the migration copy and partial export of the old generation", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      const copies = copyFiles(path.join(root, "a", "g1", "mirror.db"));
+      for (const file of copies) writeFileSync(file, "copy bytes");
+      expect((await run(root, "rotate")).last).toBe(JSON.stringify({ rotated: "success" }));
+      expect(copies.filter((file) => existsSync(file)).map((file) => path.basename(file))).toEqual([]);
     });
   });
 

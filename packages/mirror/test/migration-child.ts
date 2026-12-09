@@ -9,8 +9,8 @@ import { handlesAt, makeLog, markerBody, openFence, runLifetime, seeded, storeFi
 import { chainSet, foldedHits, history } from "./migration-sets.ts";
 
 const [root, step] = Bun.argv.slice(2);
-if (root === undefined || (step !== "seed" && step !== "kill-inside" && step !== "kill-after" && step !== "inspect" && step !== "migrate")) {
-  process.stderr.write("usage: bun migration-child.ts <root> seed|kill-inside|kill-after|inspect|migrate\n");
+if (root === undefined || (step !== "seed" && step !== "kill-inside" && step !== "kill-partial" && step !== "kill-after" && step !== "inspect" && step !== "migrate")) {
+  process.stderr.write("usage: bun migration-child.ts <root> seed|kill-inside|kill-partial|kill-after|inspect|migrate\n");
   process.exit(2);
 }
 
@@ -49,7 +49,7 @@ await runLifetime(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
-        const migrator = makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), at: (point) => (point === "committed" && step === "kill-after" ? kill("after") : Effect.void) });
+        const migrator = makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), at: (point) => (point === "committed" && step === "kill-after" ? kill("after") : point === "partial" && step === "kill-partial" ? kill("partial") : Effect.void) });
         yield* migrator.migrate("a", "g1");
         const read = yield* handles.borrow("a", ({ mirror, sql }) =>
           Effect.gen(function* () {

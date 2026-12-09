@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import type { CredentialRef } from "../credential.ts";
@@ -8,8 +8,8 @@ import { mirrorMigrations } from "../mirror.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step, kill = "none"] = Bun.argv.slice(2);
-if (root === undefined || (step !== "seed" && step !== "rotate" && step !== "write" && step !== "check")) {
-  process.stderr.write("usage: bun rotation-child.ts <root> seed|rotate|write|check [kill step]\n");
+if (root === undefined || (step !== "seed" && step !== "rotate" && step !== "sealed" && step !== "write" && step !== "check")) {
+  process.stderr.write("usage: bun rotation-child.ts <root> seed|rotate|sealed|write|check [kill step]\n");
   process.exit(2);
 }
 
@@ -57,6 +57,16 @@ await runLifetime(
           const rotated = outcome(yield* Effect.exit(rotator.rotate("a", "g1", "g2")));
           yield* saved;
           process.stdout.write(`${JSON.stringify({ rotated })}\n`);
+          return;
+        }
+        if (step === "sealed") {
+          chmodSync(path.join(root, "a"), 0o300);
+          const rotated = outcome(yield* Effect.exit(rotator.rotate("a", "g1", "g2")));
+          chmodSync(path.join(root, "a"), 0o700);
+          const connected = outcome(yield* Effect.exit(handles.connect("a")));
+          const write = outcome(yield* Effect.exit(handles.borrow("a", ({ mirror }) => mirror.put(observation("marker-late", "late change zebra")))));
+          yield* saved;
+          process.stdout.write(`${JSON.stringify({ rotated, connected, write })}\n`);
           return;
         }
         if (step === "write") {

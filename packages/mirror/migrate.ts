@@ -5,7 +5,7 @@ import type { Handles } from "./lifetime.ts";
 import { exported, searchChecked } from "./snapshot.ts";
 import { type Migrations, migrated, open, opened, pendingOf, storeFiles } from "./store.ts";
 
-export type MigrationStep = "copied" | "committed";
+export type MigrationStep = "partial" | "copied" | "committed";
 
 export interface MigrationOptions {
   readonly handles: Handles;
@@ -43,7 +43,9 @@ export const makeMigrator = (options: MigrationOptions) => {
                 const sql = yield* opened(store);
                 if ((yield* pendingOf(sql, store.migrations)) === 0) return;
                 yield* exported(sql, partialOf(file), key);
-                yield* removed(Object.values(storeFiles(copyOf(file))));
+                const { wal, shm } = storeFiles(copyOf(file));
+                yield* removed([wal, shm]);
+                yield* at("partial", account);
                 yield* Effect.sync(() => renameSync(partialOf(file), copyOf(file)));
                 yield* at("copied", account);
                 yield* migrated(sql, store.migrations, store.atRebuild);

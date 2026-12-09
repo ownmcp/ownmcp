@@ -4,6 +4,7 @@ import { Effect, Exit, Redacted, Schema } from "effect";
 import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
+import { copyFiles } from "./migrate.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
 import { keyBytes, type Migrations, open, storeFiles } from "./store.ts";
 
@@ -74,7 +75,7 @@ export const makeRotator = (options: RotationOptions) => {
   const removedPair = (account: string, generation: string) =>
     Effect.gen(function* () {
       yield* Effect.sync(() => {
-        for (const file of Object.values(storeFiles(options.fileOf(account, generation)))) rmSync(file, { force: true });
+        for (const file of [...Object.values(storeFiles(options.fileOf(account, generation))), ...copyFiles(options.fileOf(account, generation))]) rmSync(file, { force: true });
       });
       yield* options.removeCredential(refOf(account, generation));
     });

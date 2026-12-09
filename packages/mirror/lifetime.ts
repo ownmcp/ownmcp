@@ -223,7 +223,10 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         yield* reopened(account, target, now.epoch + 1);
       });
 
-    const connect = (account: string, generation?: string) => permit(account).withPermits(1)(connectHeld(account, generation));
+    const rotating = (account: string) => Effect.map(Effect.orDie(fence.rotations), (rows) => rows.some((row) => row.account === account));
+
+    const connect = (account: string, generation?: string) =>
+      permit(account).withPermits(1)(Effect.flatMap(rotating(account), (pending) => (pending ? Effect.fail(new StoreRetired({ account, reason: "Disconnected" })) : connectHeld(account, generation))));
 
     type Reopen = (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>;
 

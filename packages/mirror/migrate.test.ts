@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, type Scope } from "effect";
 import { SqlClient } from "effect/sql";
 import { keyFor } from "./credential.ts";
 import { type Handles, mirrorAcquire } from "./lifetime.ts";
-import { copyOf, makeMigrator, type MigrationOptions } from "./migrate.ts";
+import { copyOf, makeMigrator, type MigrationOptions, partialOf } from "./migrate.ts";
 import { digestOf } from "./snapshot.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
@@ -118,6 +118,18 @@ describe("store migration N to N+1 and N+2 under the gate (row 1466)", () => {
         }),
       );
       expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2], folded: 0, sensitive: 1, copy: true });
+    });
+  });
+
+  test("a run killed between removing the old copy's side files and renaming its fresh export over the old copy leaves the old copy complete", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "kill-inside")).code).not.toBe(0);
+      const killed = await run(root, "kill-partial");
+      expect(killed.stdout).toContain("killed-partial");
+      const copy = copyOf(storeFile(root, "a", "g1"));
+      expect({ copy: existsSync(copy), partial: existsSync(partialOf(storeFile(root, "a", "g1"))) }).toEqual({ copy: true, partial: true });
+      expect(await inspected(root, baseSet, history, copy)).toEqual([1, 2]);
     });
   });
 
