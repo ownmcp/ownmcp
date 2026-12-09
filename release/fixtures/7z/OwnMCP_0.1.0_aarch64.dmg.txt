@@ -1,0 +1,188 @@
+
+7-Zip 23.01 (x64) : Copyright (c) 1999-2023 Igor Pavlov : 2023-06-20
+ 64-bit locale=en_US.UTF-8 Threads:4 OPEN_MAX:524288
+
+Scanning the drive for archives:
+1 file, 44879511 bytes (43 MiB)
+
+Listing archive: negative-macOS/dmg/OwnMCP_0.1.0_aarch64.dmg
+
+--
+Path = negative-macOS/dmg/OwnMCP_0.1.0_aarch64.dmg
+Type = Dmg
+Physical Size = 44879511
+Method = Zero2 ZLIB CRC
+Blocks = 113
+----
+Path = 4.hfs
+Size = 134217728
+Packed Size = 44864450
+Comment = disk image (Apple_HFS : 4)
+Method = Zero2 ZLIB CRC
+--
+Path = 4.hfs
+Type = HFS
+Physical Size = 134217728
+Method = HFS+
+Cluster Size = 4096
+Free Space = 29954048
+Created = 2026-12-09 11:00:53
+Modified = 2026-12-09 11:01:10
+
+----------
+Path = OwnMCP
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:53
+Modified = 2026-12-09 11:01:08
+Accessed = 2026-12-09 11:01:10
+Metadata Changed = 2026-12-09 11:01:10
+Mode = drwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/.HFS+ Private Directory Data
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:53
+Modified = 2026-12-09 11:00:53
+Accessed = 2026-12-09 11:00:53
+Metadata Changed = 2026-12-09 11:00:53
+Mode = dr-xr-xr-t
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/.VolumeIcon.icns
+Folder = -
+Size = 203446
+Packed Size = 204800
+Created = 2026-12-09 11:01:08
+Modified = 2026-12-09 11:01:08
+Accessed = 2026-12-09 11:01:08
+Metadata Changed = 2026-12-09 11:01:10
+Mode = -rw-r--r--
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/Applications
+Folder = -
+Size = 13
+Packed Size = 4096
+Created = 2026-12-09 11:01:08
+Modified = 2026-12-09 11:01:08
+Accessed = 2026-12-09 11:01:08
+Metadata Changed = 2026-12-09 11:01:08
+Mode = lrwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:51
+Modified = 2026-12-09 11:00:51
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = drwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/[HFS+ Private Data]
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:53
+Modified = 2026-12-09 11:00:53
+Accessed = 2026-12-09 11:00:53
+Metadata Changed = 2026-12-09 11:00:53
+Mode = d---------
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:51
+Modified = 2026-12-09 11:00:51
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = drwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/Info.plist
+Folder = -
+Size = 1243
+Packed Size = 4096
+Created = 2026-12-09 11:00:51
+Modified = 2026-12-09 11:00:51
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = -rw-r--r--
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/MacOS
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:51
+Modified = 2026-12-09 11:00:51
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = drwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/Resources
+Folder = +
+Size = 
+Packed Size = 
+Created = 2026-12-09 11:00:51
+Modified = 2026-12-09 11:00:51
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = drwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/MacOS/ownmcp
+Folder = -
+Size = 12279024
+Packed Size = 12279808
+Created = 2026-12-09 11:00:50
+Modified = 2026-12-09 11:00:50
+Accessed = 2026-12-09 11:00:51
+Metadata Changed = 2026-12-09 11:00:54
+Mode = -rwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/MacOS/ownmcp-engine
+Folder = -
+Size = 91158018
+Packed Size = 91160576
+Created = 2026-12-09 10:56:55
+Modified = 2026-12-09 10:56:55
+Accessed = 2026-12-09 10:56:55
+Metadata Changed = 2026-12-09 11:00:54
+Mode = -rwxr-xr-x
+Alternate Stream = -
+Method = 
+
+Path = OwnMCP/OwnMCP.app/Contents/Resources/icon.icns
+Folder = -
+Size = 203446
+Packed Size = 204800
+Created = 2026-12-09 10:56:59
+Modified = 2026-12-09 10:56:59
+Accessed = 2026-12-09 10:56:59
+Metadata Changed = 2026-12-09 11:00:54
+Mode = -rw-r--r--
+Alternate Stream = -
+Method = 
+

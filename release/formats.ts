@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, type Stats } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -8,8 +8,12 @@ export class Unreadable extends Error {}
 
 export const limits = { expanded: 2 ** 30, entries: 100_000, depth: 8 } as const;
 
-export type Entry = { readonly bytes: Uint8Array; readonly mode: number | undefined };
+export type Entry =
+  | { readonly type: "file"; readonly bytes: Uint8Array; readonly mode: number | undefined }
+  | { readonly type: "directory"; readonly mode: number | undefined }
+  | { readonly type: "link"; readonly target: string };
 export type Payload = ReadonlyMap<string, Entry>;
+type Type = Entry["type"];
 
 export const view = (bytes: Uint8Array) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 export const latin1 = (bytes: Uint8Array, start = 0, length = bytes.length) => Buffer.from(bytes.subarray(start, start + length)).toString("latin1");
@@ -36,17 +40,25 @@ export const canonical = (raw: string) => {
   return name;
 };
 
-type Kinds = { readonly kinds: Map<string, "file" | "directory" | "link">; readonly parents: Set<string> };
+type Kinds = { readonly kinds: Map<string, Type>; readonly parents: Set<string>; readonly folded?: Map<string, string> };
 
-const record = ({ kinds, parents }: Kinds, name: string, kind: "file" | "directory" | "link") => {
+const fold = (folded: Map<string, string> | undefined, name: string) => {
+  const other = folded?.get(name.toLowerCase()) ?? name;
+  within(other === name, `the container holds ${other} and ${name}, which differ only by case`);
+  folded?.set(name.toLowerCase(), name);
+};
+
+const record = ({ kinds, parents, folded }: Kinds, name: string, kind: Type) => {
   within(kinds.size < limits.entries, `the archive holds more than ${limits.entries} entries`);
   within(!kinds.has(name), `the archive holds ${name} twice`);
   within(kind === "directory" || !parents.has(name), `the archive holds ${name} as a ${kind} and as a directory`);
+  fold(folded, name);
   const segments = name.split("/");
   for (let end = 1; end < segments.length; end++) {
     const parent = segments.slice(0, end).join("/");
     const existing = kinds.get(parent);
     within(existing === undefined || existing === "directory", `the archive holds ${name} below the ${existing} ${parent}`);
+    fold(folded, parent);
     parents.add(parent);
   }
   kinds.set(name, kind);
@@ -77,7 +89,7 @@ const paxPath = (data: Uint8Array) => {
 };
 
 export const untar = (archive: Uint8Array): Payload => {
-  const files = new Map<string, Entry>();
+  const entries = new Map<string, Entry>();
   const seen: Kinds = { kinds: new Map(), parents: new Set() };
   let offset = 0;
   let pending: { readonly name: string | undefined } | undefined;
@@ -86,7 +98,7 @@ export const untar = (archive: Uint8Array): Payload => {
     const header = archive.subarray(offset, offset + 512);
     if (header.every(zero)) {
       within(archive.subarray(offset).every(zero), "the tar archive holds data after its end marker");
-      return files;
+      return entries;
     }
     const sum = header.reduce((total, byte, index) => total + (index >= 148 && index < 156 ? 0x20 : byte), 0);
     within(octal(header.subarray(148, 156), "checksum") === sum, "a tar header fails its checksum");
@@ -104,13 +116,13 @@ export const untar = (archive: Uint8Array): Payload => {
     const prefix = latin1(header, 257, 8) === "ustar\u000000" ? cString(header, 345, 155) : "";
     const raw = pending?.name ?? (prefix ? `${prefix}/${cString(header, 0, 100)}` : cString(header, 0, 100));
     pending = undefined;
-    const kind = type === "0" || type === "\0" ? "file" : type === "5" ? "directory" : type === "1" || type === "2" ? "link" : undefined;
-    within(kind !== undefined, `the tar archive holds the entry type ${JSON.stringify(type)}`);
+    const kind = type === "0" || type === "\0" ? "file" : type === "5" ? "directory" : type === "2" ? "link" : undefined;
+    if (kind === undefined) throw new Unreadable(`the tar archive holds the entry type ${JSON.stringify(type)}`);
     const name = canonical(raw);
     if (name === "" && kind === "directory") continue;
-    if (kind === undefined) continue;
     record(seen, name, kind);
-    if (kind === "file") files.set(name, { bytes: data, mode: octal(header.subarray(100, 108), "mode") & 0o7777 });
+    const mode = octal(header.subarray(100, 108), "mode") & 0o7777;
+    entries.set(name, kind === "file" ? { type: kind, bytes: data, mode } : kind === "directory" ? { type: kind, mode } : { type: kind, target: cString(header, 157, 100) });
   }
 };
 
@@ -136,61 +148,119 @@ export const unar = (archive: Uint8Array): ReadonlyMap<string, Uint8Array> => {
 };
 
 const permissions = (text: string) => {
-  const match = /([-dlpscb])([r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-])/u.exec(text);
-  if (match?.[1] === undefined || match[2] === undefined) return undefined;
-  const bits = [...match[2]].reduce((mode, flag) => mode * 2 + (flag === "-" || flag === "S" || flag === "T" ? 0 : 1), 0);
-  return { type: match[1], mode: bits };
+  const match = /^([-dl])([r-][w-][xsS-][r-][w-][xsS-][r-][w-][xtT-])$/u.exec(text);
+  within(match?.[1] !== undefined && match[2] !== undefined, `7z lists the mode ${JSON.stringify(text)}`);
+  const type = match?.[1] === "d" ? "directory" : match?.[1] === "l" ? "link" : "file";
+  const mode = [...(match?.[2] ?? "")].reduce((bits, flag) => bits * 2 + (flag === "-" || flag === "S" || flag === "T" ? 0 : 1), 0);
+  return { type, mode } as const;
 };
 
-type Listed = { readonly raw: string; readonly name: string; readonly type: "file" | "directory" | "link"; readonly size: number; readonly mode: number | undefined };
+export type Listed = { readonly name: string; readonly type: Type; readonly size: number | undefined; readonly mode: number | undefined };
 
-const sevenZip = (args: readonly string[]) => {
-  const result = spawnSync("7z", args, { maxBuffer: 1 << 26 });
-  within(result.error === undefined, `7z cannot start: ${result.error?.message ?? ""}`);
-  within(result.status === 0, `7z exits with ${result.status ?? result.signal}: ${result.stderr.toString("utf8").trim().split("\n").at(-1) ?? ""}`);
-  return result.stdout.toString("utf8");
-};
-
-const listing = (file: string): readonly Listed[] => {
-  const output = sevenZip(["l", "-slt", "-sns-", file]).replaceAll("\r\n", "\n");
-  const start = output.lastIndexOf("\n----------\n");
+export const parseListing = (output: string): readonly Listed[] => {
+  const text = output.replaceAll("\r\n", "\n");
+  const start = text.lastIndexOf("\n----------\n");
   within(start >= 0, "7z lists no members");
-  const seen: Kinds = { kinds: new Map(), parents: new Set() };
+  const seen: Kinds = { kinds: new Map(), parents: new Set(), folded: new Map() };
   let total = 0;
-  return output
+  return text
     .slice(start + 12)
     .split(/\n\n+/u)
     .filter((block) => block.trim() !== "")
     .map((block) => {
-      const fields = new Map(block.split("\n").flatMap((line) => (line.includes(" = ") ? [[line.slice(0, line.indexOf(" = ")), line.slice(line.indexOf(" = ") + 3)] as const] : [])));
+      const fields = new Map<string, string>();
+      for (const line of block.split("\n").filter((entry) => entry !== "")) {
+        const match = /^([A-Za-z][A-Za-z ]*?) =(?: (.*))?$/u.exec(line);
+        const key = match?.[1];
+        if (key === undefined) throw new Unreadable(`7z lists the line ${JSON.stringify(line)}`);
+        within(!fields.has(key), `7z lists the field ${key} twice for one member`);
+        fields.set(key, match?.[2] ?? "");
+      }
       const raw = fields.get("Path") ?? "";
-      const listed = permissions(fields.get("Mode") ?? fields.get("Attributes") ?? "");
-      const type = fields.get("Folder") === "+" || listed?.type === "d" ? "directory" : listed?.type === "l" ? "link" : "file";
-      const size = Number(fields.get("Size") || "0");
-      within(Number.isSafeInteger(size) && size >= 0, `7z lists ${raw} with the size ${fields.get("Size")}`);
-      total += size;
-      within(total <= limits.expanded, `the container expands to more than ${limits.expanded} bytes`);
+      within(raw !== "", "7z lists a member without a path");
+      const mode = fields.get("Mode");
+      const listed = mode === undefined || mode === "" ? undefined : permissions(mode);
+      const folder = fields.get("Folder");
+      const type = listed?.type ?? (folder === "+" ? "directory" : "file");
+      within(folder === undefined || folder === "" || (folder === "+") === (type === "directory"), `7z lists ${raw} as a folder and as a ${type}`);
+      const sizeText = fields.get("Size") ?? "";
+      within(/^\d*$/u.test(sizeText), `7z lists ${raw} with the size ${JSON.stringify(sizeText)}`);
+      const size = sizeText === "" ? undefined : Number(sizeText);
+      total += size ?? 0;
+      within(Number.isSafeInteger(total) && total <= limits.expanded, `the container expands to more than ${limits.expanded} bytes`);
       const name = canonical(raw.replaceAll("\\", "/"));
       record(seen, name, type);
-      return { raw, name, type, size, mode: listed === undefined ? undefined : listed.mode };
+      return { name, type, size, mode: listed?.mode };
     });
 };
 
-export const extract = (file: string, select: (members: readonly Listed[]) => string | undefined): Payload => {
-  const members = listing(file);
-  const root = select(members);
+export type Extractor = {
+  readonly list: (file: string) => string;
+  readonly extract: (file: string, directory: string, include: readonly string[]) => void;
+};
+
+const run7z = (args: readonly string[]) => {
+  const result = spawnSync("7z", args, { maxBuffer: 1 << 26, timeout: 600_000, killSignal: "SIGKILL" });
+  within(result.error === undefined, `7z cannot run: ${result.error?.message ?? ""}`);
+  within(result.status === 0, `7z exits with ${result.status ?? result.signal}: ${result.stderr.toString("utf8").trim().split("\n").at(-1) ?? ""}`);
+  return result.stdout.toString("utf8");
+};
+
+export const sevenZip: Extractor = {
+  list: (file) => run7z(["l", "-slt", "-sns-", "--", file]),
+  extract: (file, directory, include) => {
+    run7z(["x", "-y", "-sns-", `-o${directory}`, "--", file, ...include]);
+  },
+};
+
+export type Layout = {
+  readonly include: readonly string[];
+  readonly root: (members: readonly Listed[]) => string | undefined;
+  readonly skip?: string;
+  readonly sizes: boolean;
+};
+
+const walk = (base: string, prefix: string, found: Map<string, Stats>) => {
+  for (const name of readdirSync(path.join(base, ...prefix.split("/").filter(Boolean)))) {
+    const relative = prefix === "" ? name : `${prefix}/${name}`;
+    within(found.size < limits.entries, `the container holds more than ${limits.entries} entries`);
+    const stats = lstatSync(path.join(base, ...relative.split("/")));
+    found.set(relative, stats);
+    if (stats.isDirectory()) walk(base, relative, found);
+  }
+  return found;
+};
+
+export const unpack = (extractor: Extractor, file: string, layout: Layout): Payload => {
+  const members = parseListing(extractor.list(file));
+  const root = layout.root(members);
+  const relative = (name: string) => (root === undefined ? name : name.slice(root.length + 1));
+  const inside = (name: string) => (root === undefined || name.startsWith(`${root}/`)) && !(layout.skip !== undefined && (relative(name) === layout.skip || relative(name).startsWith(`${layout.skip}/`)));
+  const listed = new Map(members.filter((member) => inside(member.name)).map((member) => [relative(member.name), member]));
+  const implied = new Set([...listed.keys()].flatMap((name) => name.split("/").slice(0, -1).map((_, index, segments) => segments.slice(0, index + 1).join("/"))));
   const directory = mkdtempSync(path.join(tmpdir(), "release-verify-"));
   try {
-    const selected = root === undefined ? members : members.filter((member) => member.name.startsWith(`${root}/`));
-    sevenZip(["x", "-y", "-sns-", `-o${directory}`, file, ...(root === undefined ? [] : [members.find((member) => member.name === root)?.raw ?? root])]);
-    return new Map(
-      selected
-        .filter((member) => member.type === "file")
-        .map((member) => {
-          const bytes = new Uint8Array(readFileSync(path.join(directory, ...member.name.split("/"))));
-          return [root === undefined ? member.name : member.name.slice(root.length + 1), { bytes, mode: member.mode }] as const;
-        }),
-    );
+    extractor.extract(file, directory, layout.include);
+    const base = root === undefined ? directory : path.join(directory, ...root.split("/"));
+    within(lstatSync(base, { throwIfNoEntry: false })?.isDirectory() === true, `the extraction holds no directory ${root}`);
+    const payload = new Map<string, Entry>();
+    let total = 0;
+    for (const [name, stats] of walk(base, "", new Map())) {
+      if (layout.skip !== undefined && (name === layout.skip || name.startsWith(`${layout.skip}/`))) continue;
+      const member = listed.get(name);
+      const type = stats.isFile() ? "file" : stats.isDirectory() ? "directory" : stats.isSymbolicLink() ? "link" : undefined;
+      within(type !== undefined && (member?.type ?? (implied.has(name) ? "directory" : undefined)) === type, `the extraction holds ${name} as a ${type ?? "special file"}, and 7z lists ${member === undefined ? "no such member" : `a ${member.type}`}`);
+      const at = path.join(base, ...name.split("/"));
+      if (type === "file") {
+        total += stats.size;
+        within(total <= limits.expanded, `the container expands to more than ${limits.expanded} bytes`);
+        within(!layout.sizes || member?.size === stats.size, `the extraction holds ${name} with ${stats.size} bytes, and 7z lists ${member?.size ?? "no size"}`);
+        payload.set(name, { type, bytes: new Uint8Array(readFileSync(at)), mode: member?.mode });
+      } else if (type === "link") payload.set(name, { type, target: readlinkSync(at) });
+      else payload.set(name, { type: "directory", mode: member?.mode });
+    }
+    for (const name of listed.keys()) within(payload.has(name), `7z lists ${name}, and the extraction does not hold it`);
+    return payload;
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -297,8 +367,8 @@ export const controlFields = (text: string): ReadonlyMap<string, string> => {
     const match = /^([A-Za-z0-9][A-Za-z0-9-]*):[ \t]*(.*)$/u.exec(line);
     within(match?.[1] !== undefined, `the control file holds the line ${JSON.stringify(line)}`);
     const field = match?.[1] ?? "";
-    within(!fields.has(field), `the control file holds the field ${field} twice`);
-    fields.set(field, match?.[2] ?? "");
+    within(!fields.has(field.toLowerCase()), `the control file holds the field ${field} twice`);
+    fields.set(field.toLowerCase(), match?.[2] ?? "");
     last = field;
   }
   return fields;

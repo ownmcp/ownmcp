@@ -2,7 +2,7 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { buildMarker } from "../targets.ts";
 import { verify } from "../verify.ts";
-import { authorized, buildIds, elfMachine, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, teamId } from "./synthetic.ts";
+import { authorized, buildIds, darwinTree, directory, elfMachine, fakeExtractor, file, link, linuxTree, machoCpu, mappingCommit, minisignKey, peMachine, type Staging, stage, syntheticRequired, teamId, type Tree } from "./synthetic.ts";
 
 type Expected = readonly (string | RegExp)[] | { readonly contains: string };
 export type Case = { readonly name: string; readonly staging: () => Staging; readonly expected: (staging: Staging) => Expected; readonly manifest?: (staging: Staging) => string };
@@ -75,6 +75,21 @@ const changed = (staging: Staging, file: string, change: (bytes: Uint8Array) => 
 
 const unsigned = () => stage({ signed: false });
 
+const fileIn = (tree: Tree, name: string) => {
+  const entry = tree.get(name);
+  if (entry?.type !== "file") throw new Error(`The tree holds no file ${name}.`);
+  return entry;
+};
+
+const withMode = (tree: Tree, name: string, mode: number) => tree.set(name, file(fileIn(tree, name).bytes, mode));
+
+const inventoryOf = (staging: Staging, target: string) => buildOf(staging, target).inventory;
+
+const addon = "usr/lib/ownmcp/ownmcp-sqlcipher.node";
+const plugin = "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so";
+const repair = "Contents/Resources/repair.txt";
+const longer = text("a repair text longer than the listed one, which the extraction holds");
+
 const resourceLoop = (bytes: Uint8Array) => {
   const data = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const pe = data.getUint32(0x3c, true);
@@ -95,7 +110,7 @@ const resourceLoop = (bytes: Uint8Array) => {
 };
 
 const sameLengthLock = (from: string, to: string) => {
-  const lock = Buffer.from(linuxTree().get("usr/lib/OwnMCP/bridge.lock.json")?.bytes ?? new Uint8Array()).toString("utf8");
+  const lock = Buffer.from(fileIn(linuxTree(), "usr/lib/OwnMCP/bridge.lock.json").bytes).toString("utf8");
   if (from.length !== to.length || !lock.includes(from)) throw new Error(`The lock fixture holds no ${from} of the same length as ${to}.`);
   return text(lock.replace(from, to));
 };
@@ -200,6 +215,11 @@ export const cases: readonly Case[] = [
   },
 
   {
+    name: "the placeholder build ID development fails",
+    staging: () => stage({ buildIds: { "linux-x86_64": "development" } }),
+    expected: () => ["The build ID of linux-x86_64 is the placeholder development."],
+  },
+  {
     name: "a build ID reused by another target fails",
     staging: () => stage({ buildIds: { "linux-x86_64": buildIds["windows-x86_64"] } }),
     expected: () => [`The build ID ${buildIds["windows-x86_64"]} names more than one build.`],
@@ -271,36 +291,121 @@ export const cases: readonly Case[] = [
 
   {
     name: "an engine that lost its execute bit fails",
-    staging: () => stage({ linux: (tree) => tree.set("usr/bin/ownmcp-engine", { ...find(tree.get("usr/bin/ownmcp-engine"), "engine"), mode: 0o644 }) }),
-    expected: () => [`${deb}: usr/bin/ownmcp-engine has the mode 0644, and the inventory requires 0755.`],
+    staging: () => stage({ linux: (tree) => withMode(tree, "usr/bin/ownmcp-engine", 0o644) }),
+    expected: () => [`${deb}: usr/bin/ownmcp-engine has the mode 0644, and the release requires 0755.`, `${deb}: usr/bin/ownmcp-engine has the mode 0644, and the inventory requires 0755.`],
+  },
+  {
+    name: "a lost execute bit that the inventory records fails the release",
+    staging: () => {
+      const staging = stage({ linux: (tree) => withMode(tree, "usr/bin/ownmcp-engine", 0o644) });
+      const item = find(
+        inventoryOf(staging, "linux-x86_64").find((entry) => entry.member === "usr/bin/ownmcp-engine"),
+        "engine item",
+      );
+      item.mode = "0644";
+      return staging;
+    },
+    expected: () => [`${deb}: usr/bin/ownmcp-engine has the mode 0644, and the release requires 0755.`],
   },
   {
     name: "a package without the native addon fails",
-    staging: () => stage({ linux: (tree) => tree.delete("usr/lib/ownmcp/ownmcp-sqlcipher.node") }),
-    expected: () => [`${deb}: usr/lib/ownmcp/ownmcp-sqlcipher.node is missing from the payload.`],
+    staging: () => stage({ linux: (tree) => tree.delete(addon) }),
+    expected: () => [`${deb}: ${addon} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the native addon fail the release",
+    staging: () => {
+      const staging = stage({ linux: (tree) => tree.delete(addon) });
+      const build = buildOf(staging, "linux-x86_64");
+      const [first, ...rest] = build.inventory.filter((entry) => entry.member !== addon);
+      build.inventory = [find(first, "inventory item"), ...rest];
+      return staging;
+    },
+    expected: () => [`${deb}: ${addon} is missing from the payload.`],
   },
   {
     name: "a GStreamer plugin with other bytes fails its pinned digest",
-    staging: () => stage({ linux: (tree) => tree.set("usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so", { bytes: text("another plugin"), mode: 0o644 }) }),
+    staging: () => stage({ linux: (tree) => tree.set(plugin, file(text("another plugin"))) }),
     expected: (staging) => {
-      const pinned = buildOf(staging, "linux-x86_64").inventory.find((item) => item.member === "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so")?.sha256;
-      return [`${deb}: usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so has SHA-256 ${sha256(text("another plugin"))}, and the inventory requires ${pinned}.`];
+      const pinned = inventoryOf(staging, "linux-x86_64").find((item) => item.member === plugin)?.sha256;
+      return [`${deb}: ${plugin} has SHA-256 ${sha256(text("another plugin"))}, and the release requires ${pinned}.`, `${deb}: ${plugin} has SHA-256 ${sha256(text("another plugin"))}, and the inventory requires ${pinned}.`];
     },
   },
   {
+    name: "a GStreamer plugin that the inventory records with its other digest fails the release",
+    staging: () => {
+      const staging = stage({ linux: (tree) => tree.set(plugin, file(text("another plugin"))) });
+      find(
+        inventoryOf(staging, "linux-x86_64").find((item) => item.member === plugin),
+        "plugin item",
+      ).sha256 = sha256(text("another plugin"));
+      return staging;
+    },
+    expected: () => {
+      const pinned = syntheticRequired["linux-x86_64"].find((item) => item.member === plugin)?.sha256;
+      return [`${deb}: ${plugin} has SHA-256 ${sha256(text("another plugin"))}, and the release requires ${pinned}.`];
+    },
+  },
+  {
+    name: "a payload file that the inventory does not list fails",
+    staging: () => stage({ linux: (tree) => tree.set("usr/lib/OwnMCP/helper", file(text("fetched helper"), 0o755)) }),
+    expected: () => [`${deb}: usr/lib/OwnMCP/helper is in the payload, and the inventory does not list it.`],
+  },
+  {
     name: "an app archive whose payload differs from the disk image fails",
-    staging: () => stage({ archive: (tree) => tree.set("Contents/Resources/repair.txt", { bytes: text("another repair text"), mode: 0o644 }) }),
-    expected: () => [new RegExp(`^${dmg.replaceAll(".", "\\.")}: Contents/Resources/repair\\.txt has SHA-256 [0-9a-f]{64} with the mode 0644 in the disk image and SHA-256 [0-9a-f]{64} with the mode 0644 in ${app.replaceAll(".", "\\.")}\\.$`, "u")],
+    staging: () => stage({ archive: (tree) => tree.set(repair, file(text("another repair text"))) }),
+    expected: () => {
+      const before = sha256(fileIn(darwinTree(), repair).bytes);
+      return [`${dmg}: ${repair} is a file with SHA-256 ${before} and the mode 0644 in the disk image and a file with SHA-256 ${sha256(text("another repair text"))} and the mode 0644 in ${app}.`];
+    },
   },
   {
     name: "an app archive without a member of the disk image fails",
-    staging: () => stage({ archive: (tree) => tree.delete("Contents/Resources/repair.txt") }),
-    expected: () => [`${app}: Contents/Resources/repair.txt is missing from the payload.`, `${dmg}: Contents/Resources/repair.txt is in the disk image and missing from ${app}.`],
+    staging: () => stage({ archive: (tree) => tree.delete(repair) }),
+    expected: () => [`${app}: ${repair} is missing from the payload.`, `${dmg}: ${repair} is in the disk image and missing from ${app}.`],
+  },
+  {
+    name: "an app archive whose link target differs from the disk image fails",
+    staging: () => stage({ disk: (tree) => tree.set("Contents/Frameworks/Current", link("A")), archive: (tree) => tree.set("Contents/Frameworks/Current", link("B")) }),
+    expected: () => [`${dmg}: Contents/Frameworks/Current is a link to "A" in the disk image and a link to "B" in ${app}.`],
+  },
+  {
+    name: "an app archive without a link of the disk image fails",
+    staging: () => stage({ disk: (tree) => tree.set("Contents/Frameworks/Current", link("A")), archive: (tree) => tree.delete("Contents/Frameworks/Current") }),
+    expected: () => [`${dmg}: Contents/Frameworks/Current is in the disk image and missing from ${app}.`],
+  },
+  {
+    name: "an app archive whose directory mode differs from the disk image fails",
+    staging: () => stage({ archive: (tree) => tree.set("Contents/Resources", directory(0o700)) }),
+    expected: () => [`${dmg}: Contents/Resources is a directory with the mode 0755 in the disk image and a directory with the mode 0700 in ${app}.`],
   },
   {
     name: "an unreadable disk image fails",
     staging: () => changed(unsigned(), dmg, (bytes) => bytes.fill(0x41, 0, bytes.length - 512)),
-    expected: () => [new RegExp(`^${dmg.replaceAll(".", "\\.")}: the dmg cannot be read: 7z `, "u")],
+    expected: () => [`${dmg}: the dmg cannot be read: the test extractor finds no container in the file.`],
+  },
+  {
+    name: "disk image names that differ only by case fail",
+    staging: () => {
+      const staging = stage({ disk: (tree) => tree.set("Contents/Resources/Repair.txt", file(text("second repair text"))) });
+      inventoryOf(staging, "darwin-aarch64").push({ member: "Contents/Resources/Repair.txt", mode: "0644" });
+      return staging;
+    },
+    expected: () => [`${dmg}: the dmg cannot be read: the container holds OwnMCP/OwnMCP.app/Contents/Resources/Repair.txt and OwnMCP/OwnMCP.app/${repair}, which differ only by case.`],
+  },
+  {
+    name: "an extracted file whose size differs from the listing fails",
+    staging: () => stage({ written: (tree) => tree.set(repair, file(longer)), archive: (tree) => tree.set(repair, file(longer)) }),
+    expected: () => [`${dmg}: the dmg cannot be read: the extraction holds ${repair} with ${longer.length} bytes, and 7z lists ${fileIn(darwinTree(), repair).bytes.length}.`],
+  },
+  {
+    name: "an extracted file that the listing does not name fails",
+    staging: () => {
+      const staging = stage({ written: (tree) => tree.set("Contents/Resources/extra.txt", file(text("extra"))), archive: (tree) => tree.set("Contents/Resources/extra.txt", file(text("extra"))) });
+      inventoryOf(staging, "darwin-aarch64").push({ member: "Contents/Resources/extra.txt", mode: "0644" });
+      return staging;
+    },
+    expected: () => [`${dmg}: the dmg cannot be read: the extraction holds Contents/Resources/extra.txt as a file, and 7z lists no such member.`],
   },
 
   {
@@ -407,6 +512,11 @@ export const cases: readonly Case[] = [
     name: "a DEB control file with a repeated field fails",
     staging: () => stage({ debControl: "Package: own-mcp\nVersion: 0.1.0\nArchitecture: amd64\nVersion: 0.1.0\n" }),
     expected: () => [`${deb}: the deb cannot be read: the control file holds the field Version twice.`],
+  },
+  {
+    name: "a DEB control file that repeats a field in another case fails",
+    staging: () => stage({ debControl: "Package: own-mcp\nVersion: 0.1.0\nArchitecture: amd64\nVERSION: 0.1.0\n" }),
+    expected: () => [`${deb}: the deb cannot be read: the control file holds the field VERSION twice.`],
   },
   {
     name: "a feed that announces a stale version fails",
@@ -529,7 +639,7 @@ export const run = async (entry: Case, directory: string) => {
   for (const [name, bytes] of staging.files) await Bun.write(path.join(files, name), bytes);
   if (staging.feed !== undefined) await Bun.write(path.join(files, "stable.json"), JSON.stringify(staging.feed));
   await Bun.write(path.join(directory, "manifest.json"), entry.manifest?.(staging) ?? JSON.stringify(staging.manifest));
-  return { staging, problems: await verify(files, path.join(directory, "manifest.json")) };
+  return { staging, problems: await verify(files, path.join(directory, "manifest.json"), { extractor: fakeExtractor, required: syntheticRequired }) };
 };
 
 export const matches = (problems: readonly string[], expected: Expected) =>

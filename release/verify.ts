@@ -2,12 +2,12 @@ import { createPublicKey, verify as verifyEd25519 } from "node:crypto";
 import { readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { Result, Schema } from "effect";
-import { appRoot, codeDirectoryOf, controlFields, extract, gunzip, latin1, machineOf, type Payload, peOf, plistDict, unar, untar } from "./formats.ts";
+import { appRoot, codeDirectoryOf, controlFields, type Entry, type Extractor, gunzip, latin1, machineOf, type Payload, peOf, plistDict, sevenZip, unar, unpack, untar } from "./formats.ts";
 import { type Artifact, type Build, decodeManifest, type Manifest } from "./manifest.ts";
-import { buildMarker, type Kind, kindsOf, updaterKinds } from "./targets.ts";
+import { buildMarker, type Kind, kindsOf, type Requirement, type Required, required, updaterKinds } from "./targets.ts";
 
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
-const octalMode = (mode: number) => `0${mode.toString(8).padStart(3, "0")}`;
+const octalMode = (mode: number | undefined) => (mode === undefined ? "none" : `0${mode.toString(8).padStart(3, "0")}`);
 
 const spki = Buffer.from("302a300506032b6570032100", "hex");
 const ed25519 = (key: Uint8Array, message: Uint8Array, signature: Uint8Array) =>
@@ -53,15 +53,20 @@ const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.ma
 
 type Layout = { readonly shell: string; readonly engine: string; readonly machine: string };
 
-const payloadProblems = (payload: Payload, layout: Layout, build: Build): string[] => {
+const fileOf = (payload: Payload, member: string) => {
+  const entry = payload.get(member);
+  return entry?.type === "file" ? entry : undefined;
+};
+
+const payloadProblems = (payload: Payload, layout: Layout, build: Build, release: readonly Requirement[]): string[] => {
   const problems: string[] = [];
   for (const member of [layout.shell, layout.engine]) {
-    const entry = payload.get(member);
+    const entry = fileOf(payload, member);
     const machine = entry === undefined ? undefined : machineOf(entry.bytes);
     if (machine === undefined) problems.push(`${member} is missing from the payload.`);
     else if (machine !== layout.machine) problems.push(`${member} is ${machine}, and the target ${build.target} requires ${layout.machine}.`);
   }
-  const engine = payload.get(layout.engine);
+  const engine = fileOf(payload, layout.engine);
   if (engine !== undefined) {
     const markers = [...new Set(latin1(engine.bytes).match(markerPattern))];
     const wanted = buildMarker(build.target, build.buildId);
@@ -69,26 +74,32 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build): string
     else if (markers.length > 1) problems.push(`${layout.engine} embeds several build identities: ${markers.join(", ")}.`);
     else if (markers[0] !== wanted) problems.push(`${layout.engine} embeds ${markers[0]}, and the manifest requires ${wanted}.`);
   }
-  for (const item of build.inventory) {
-    const entry = payload.get(item.member);
+  const listed = new Map(build.inventory.map((item) => [item.member, item]));
+  const demanded = new Map(release.map((item) => [item.member, item]));
+  for (const member of new Set([...demanded.keys(), ...listed.keys()])) {
+    const entry = fileOf(payload, member);
     if (entry === undefined) {
-      problems.push(`${item.member} is missing from the payload.`);
+      problems.push(`${member} is missing from the payload.`);
       continue;
     }
-    const mode = entry.mode === undefined ? "none" : octalMode(entry.mode);
-    if (item.mode !== undefined && mode !== item.mode) problems.push(`${item.member} has the mode ${mode}, and the inventory requires ${item.mode}.`);
-    const digest = item.sha256 === undefined ? undefined : sha256(entry.bytes);
-    if (digest !== item.sha256) problems.push(`${item.member} has SHA-256 ${digest}, and the inventory requires ${item.sha256}.`);
+    for (const [source, item] of [["release", demanded.get(member)], ["inventory", listed.get(member)]] as const) {
+      if (item?.mode !== undefined && octalMode(entry.mode) !== item.mode) problems.push(`${member} has the mode ${octalMode(entry.mode)}, and the ${source} requires ${item.mode}.`);
+      const digest = item?.sha256 === undefined ? undefined : sha256(entry.bytes);
+      if (digest !== item?.sha256) problems.push(`${member} has SHA-256 ${digest}, and the ${source} requires ${item?.sha256}.`);
+    }
+  }
+  for (const [member, entry] of payload) {
+    if (entry.type === "file" && !listed.has(member)) problems.push(`${member} is in the payload, and the inventory does not list it.`);
   }
   if (build.binding._tag === "Bound") {
     const { lock, mappings } = build.binding;
     for (const pinned of [lock, ...mappings]) {
-      const entry = payload.get(pinned.member);
+      const entry = fileOf(payload, pinned.member);
       const digest = entry === undefined ? undefined : sha256(entry.bytes);
       if (digest === undefined) problems.push(`${pinned.member} is missing from the payload.`);
       else if (digest !== pinned.sha256) problems.push(`${pinned.member} has SHA-256 ${digest}, and the binding records ${pinned.sha256}.`);
     }
-    const entry = payload.get(lock.member);
+    const entry = fileOf(payload, lock.member);
     const decoded = entry === undefined ? undefined : decodeLock(Buffer.from(entry.bytes).toString("utf8"));
     if (decoded !== undefined && Result.isFailure(decoded)) problems.push(`${lock.member} is no bridge lock: ${decoded.failure.message}`);
     else if (decoded !== undefined) {
@@ -100,8 +111,8 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build): string
   return problems;
 };
 
-const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifest: Manifest): string[] => {
-  const plist = payload.get("Contents/Info.plist");
+const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifest: Manifest, release: readonly Requirement[]): string[] => {
+  const plist = fileOf(payload, "Contents/Info.plist");
   if (plist === undefined) return ["Contents/Info.plist is missing from the payload."];
   const fields = plistDict(Buffer.from(plist.bytes).toString("utf8"));
   const executable = fields.get("CFBundleExecutable");
@@ -110,11 +121,11 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
   const problems = [
     ...compare("CFBundleShortVersionString", fields.get("CFBundleShortVersionString"), manifest.version),
     ...compare("CFBundleIdentifier", fields.get("CFBundleIdentifier"), build.identity),
-    ...payloadProblems(payload, layout, build),
+    ...payloadProblems(payload, layout, build, release),
   ];
   const native = artifact.signatures.native;
   for (const member of [layout.shell, layout.engine]) {
-    const binary = payload.get(member);
+    const binary = fileOf(payload, member);
     if (binary === undefined || machineOf(binary.bytes) !== layout.machine) continue;
     const directory = codeDirectoryOf(binary.bytes);
     const developer = directory !== undefined && directory.cms && !directory.adhoc;
@@ -127,57 +138,68 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
   return problems;
 };
 
+export type Tools = { readonly extractor: Extractor; readonly required: Required };
+
 type Inspection = { readonly problems: readonly string[]; readonly payload?: Payload };
 type Inspect = (file: string, bytes: Uint8Array, build: Build, artifact: Artifact, manifest: Manifest) => Inspection;
 
-const inspect: Record<Kind, Inspect> = {
+const inspectors = ({ extractor, required: release }: Tools): Record<Kind, Inspect> => ({
   dmg: (file, bytes, build, artifact, manifest) => {
     if (latin1(bytes, bytes.length - 512, 4) !== "koly") return { problems: ["the file is no UDIF disk image."] };
-    const payload = extract(file, appRoot);
-    return { problems: appProblems(payload, build, artifact, manifest), payload };
+    const payload = unpack(extractor, file, { include: ["*/*.app"], root: appRoot, sizes: true });
+    return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
   },
   app: (_file, bytes, build, artifact, manifest) => {
     const entries = untar(gunzip(bytes));
     const roots = [...new Set([...entries.keys()].map((name) => name.split("/", 1)[0] ?? ""))];
     const [root] = roots;
-    if (roots.length !== 1 || root === undefined || !root.endsWith(".app")) return { problems: ["the archive does not hold exactly one .app bundle."] };
-    const payload = new Map([...entries].map(([name, entry]) => [name.slice(root.length + 1), entry]));
-    return { problems: appProblems(payload, build, artifact, manifest), payload };
+    if (roots.length !== 1 || root === undefined || !root.endsWith(".app") || entries.get(root)?.type === "file" || entries.get(root)?.type === "link") {
+      return { problems: ["the archive does not hold exactly one .app bundle."] };
+    }
+    const payload = new Map([...entries].flatMap(([name, entry]) => (name === root ? [] : [[name.slice(root.length + 1), entry] as const])));
+    return { problems: appProblems(payload, build, artifact, manifest, release[build.target]), payload };
   },
   nsis: (file, bytes, build, _artifact, manifest) => {
     const pe = peOf(bytes);
-    const payload = extract(file, () => undefined);
+    const payload = unpack(extractor, file, { include: [], root: () => undefined, skip: "$PLUGINSDIR", sizes: false });
     return {
       problems: [
         ...(pe.machine === "pe/x86" ? [] : [`the setup is ${pe.machine}, and the NSIS setup must be pe/x86.`]),
         ...compare("ProductVersion", pe.strings.get("ProductVersion"), manifest.version),
         ...compare("ProductName", pe.strings.get("ProductName"), build.identity),
         ...(pe.authenticode ? ["the setup carries an Authenticode signature that the manifest does not record."] : []),
-        ...payloadProblems(payload, { shell: "ownmcp.exe", engine: "ownmcp-engine.exe", machine: "pe/x86_64" }, build),
+        ...payloadProblems(payload, { shell: "ownmcp.exe", engine: "ownmcp-engine.exe", machine: "pe/x86_64" }, build, release[build.target]),
       ],
     };
   },
   deb: (_file, bytes, build, _artifact, manifest) => {
     const members = unar(bytes);
     if (latin1(members.get("debian-binary") ?? new Uint8Array()) !== "2.0\n") return { problems: ["the package holds no debian-binary 2.0."] };
-    const control = untar(gunzip(members.get("control.tar.gz") ?? new Uint8Array())).get("control");
+    const control = fileOf(untar(gunzip(members.get("control.tar.gz") ?? new Uint8Array())), "control");
     if (control === undefined) return { problems: ["the package holds no control file."] };
     const fields = controlFields(Buffer.from(control.bytes).toString("utf8"));
+    const payload = untar(gunzip(members.get("data.tar.gz") ?? new Uint8Array()));
     return {
       problems: [
-        ...compare("Package", fields.get("Package"), build.identity),
-        ...compare("Version", fields.get("Version"), manifest.version),
-        ...compare("Architecture", fields.get("Architecture"), "amd64"),
-        ...payloadProblems(untar(gunzip(members.get("data.tar.gz") ?? new Uint8Array())), { shell: "usr/bin/ownmcp", engine: "usr/bin/ownmcp-engine", machine: "elf/x86_64" }, build),
+        ...compare("Package", fields.get("package"), build.identity),
+        ...compare("Version", fields.get("version"), manifest.version),
+        ...compare("Architecture", fields.get("architecture"), "amd64"),
+        ...payloadProblems(payload, { shell: "usr/bin/ownmcp", engine: "usr/bin/ownmcp-engine", machine: "elf/x86_64" }, build, release[build.target]),
       ],
     };
   },
-};
+});
 
 type Identity = ReadonlyMap<string, string>;
 
-const identityOf = (payload: Payload): Identity =>
-  new Map([...payload].map(([member, entry]) => [member, `SHA-256 ${sha256(entry.bytes)} with the mode ${entry.mode === undefined ? "none" : octalMode(entry.mode)}`]));
+const describe = (entry: Entry) =>
+  entry.type === "file"
+    ? `a file with SHA-256 ${sha256(entry.bytes)} and the mode ${octalMode(entry.mode)}`
+    : entry.type === "directory"
+      ? `a directory with the mode ${octalMode(entry.mode)}`
+      : `a link to ${JSON.stringify(entry.target)}`;
+
+const identityOf = (payload: Payload): Identity => new Map([...payload].map(([member, entry]) => [member, describe(entry)]));
 
 const identityProblems = (dmg: Artifact, dmgIdentity: Identity, app: Artifact, appIdentity: Identity) =>
   [...new Set([...dmgIdentity.keys(), ...appIdentity.keys()])].sort().flatMap((member) => {
@@ -185,7 +207,7 @@ const identityProblems = (dmg: Artifact, dmgIdentity: Identity, app: Artifact, a
     if (left === right) return [];
     if (left === undefined) return [`${dmg.file}: ${member} is in ${app.file} and missing from the disk image.`];
     if (right === undefined) return [`${dmg.file}: ${member} is in the disk image and missing from ${app.file}.`];
-    return [`${dmg.file}: ${member} has ${left} in the disk image and ${right} in ${app.file}.`];
+    return [`${dmg.file}: ${member} is ${left} in the disk image and ${right} in ${app.file}.`];
   });
 
 const duplicates = <T>(values: readonly T[]) => [...new Set(values.filter((value, index) => values.indexOf(value) !== index))];
@@ -197,6 +219,7 @@ const manifestProblems = (manifest: Manifest, key: PublicKey | undefined): strin
     ...(manifest.tag === `v${manifest.version}` ? [] : [`The tag ${manifest.tag} does not name the version ${manifest.version}.`]),
     ...duplicates(manifest.builds.map((build) => build.target)).map((target) => `The target ${target} appears in more than one build.`),
     ...duplicates(manifest.builds.map((build) => build.buildId)).map((id) => `The build ID ${id} names more than one build.`),
+    ...manifest.builds.filter((build) => build.buildId === "development").map((build) => `The build ID of ${build.target} is the placeholder development.`),
     ...duplicates([...pairs.map(({ artifact }) => artifact.file), ...signatureFiles]).map((file) => `The file ${file} is named more than once.`),
     ...duplicates(pairs.map(({ artifact }) => artifact.url)).map((url) => `The URL ${url} is assigned to more than one artifact.`),
     ...manifest.builds.flatMap((build) => duplicates(build.artifacts.map((artifact) => artifact.kind)).map((kind) => `The target ${build.target} has more than one ${kind}.`)),
@@ -258,12 +281,15 @@ const feedProblems = (manifest: Manifest, name: string, text: string, signatures
   return problems;
 };
 
-export const verify = async (staging: string, manifestFile: string): Promise<readonly string[]> => {
+export const production: Tools = { extractor: sevenZip, required };
+
+export const verify = async (staging: string, manifestFile: string, tools: Tools = production): Promise<readonly string[]> => {
   const decoded = decodeManifest(await Bun.file(manifestFile).text());
   if (Result.isFailure(decoded)) return [`${manifestFile}: ${decoded.failure.message}`];
   const manifest = decoded.success;
   const key = manifest.updaterKey._tag === "Minisign" ? publicKeyOf(manifest.updaterKey.publicKey) : undefined;
   const problems = manifestProblems(manifest, key);
+  const inspect = inspectors(tools);
   const staged = new Map((await readdir(staging, { withFileTypes: true })).map((entry) => [entry.name, entry.isFile()] as const));
   const read = async (name: string, length?: number) => {
     if (staged.get(name) !== true) {
