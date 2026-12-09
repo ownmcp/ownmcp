@@ -3,11 +3,11 @@ import path from "node:path";
 import { Effect } from "effect";
 import type { CredentialRef } from "../credential.ts";
 import { makeEraser, storeFiles } from "../erase.ts";
-import { handlesAt, makeLog, markerBody, openFence, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
+import { handlesAt, makeLog, markerBody, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step] = Bun.argv.slice(2);
-if (root === undefined || (step !== "seed" && step !== "erase" && step !== "retry")) {
-  process.stderr.write("usage: bun erase-child.ts <root> seed|erase|retry\n");
+if (root === undefined || (step !== "seed" && step !== "erase" && step !== "connect" && step !== "retry")) {
+  process.stderr.write("usage: bun erase-child.ts <root> seed|erase|connect|retry\n");
   process.exit(2);
 }
 
@@ -62,10 +62,16 @@ await runLifetime(
           yield* eraser.erase("a", "g1", ["store", "wal", "shm", "credential"]);
           return;
         }
+        const bRow = handles.borrow("b", ({ mirror }) => Effect.map(mirror.get("message", "marker-b-g1"), (row) => row?.body === markerBody("b", "g1")));
+        if (step === "connect") {
+          const connect = outcome(yield* Effect.exit(handles.connect("a")));
+          const borrow = outcome(yield* Effect.exit(handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"))));
+          process.stdout.write(`${JSON.stringify({ connect, borrow, bRow: yield* bRow })}\n`);
+          return;
+        }
         const recovered = yield* eraser.recovered;
         const requested = yield* eraser.erase("a", "g1", ["store", "wal", "shm", "credential"]);
-        const bRow = yield* handles.borrow("b", ({ mirror }) => Effect.map(mirror.get("message", "marker-b-g1"), (row) => row?.body === markerBody("b", "g1")));
-        process.stdout.write(`${JSON.stringify({ recovered, requested, removals, aLog: existsSync(path.join(root, "a", "log.txt")), bRow })}\n`);
+        process.stdout.write(`${JSON.stringify({ recovered, requested, removals, aLog: existsSync(path.join(root, "a", "log.txt")), bRow: yield* bRow })}\n`);
       }),
     );
   }),

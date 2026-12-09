@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
+import { makeEraser, storeFiles } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { type Handles, type HandlesOptions, StoreRetired } from "./lifetime.ts";
 import { search } from "./search.ts";
@@ -16,6 +17,7 @@ import {
   openFence,
   outcome,
   type Provided,
+  removeCredential,
   runLifetime,
   seeded,
   seqs,
@@ -28,7 +30,9 @@ import { scratch } from "./test/support.ts";
 type Refs = ReadonlyArray<readonly [string, string]>;
 type Body<A> = (handles: Handles, context: { readonly log: Log; readonly vault: Vault; readonly fence: Fence; readonly root: string }) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
 
-const scenario = <A>(refs: Refs, body: Body<A>, overrides: Partial<HandlesOptions<unknown, Provided>> = {}) =>
+type Overrides = (context: { readonly fence: Fence; readonly log: Log }) => Partial<HandlesOptions<unknown, Provided>>;
+
+const scenario = <A>(refs: Refs, body: Body<A>, overrides: Overrides = () => ({})) =>
   scratch(async (root) => {
     const log = makeLog();
     const vault = vaultOf(refs);
@@ -39,7 +43,7 @@ const scenario = <A>(refs: Refs, body: Body<A>, overrides: Partial<HandlesOption
         yield* seeded(root, refs);
         const fence = yield* openFence(root, "fresh");
         log.events.splice(0);
-        return yield* Effect.scoped(Effect.flatMap(handlesAt(root, fence, refs, log, overrides), (handles) => body(handles, { log, vault, fence, root })));
+        return yield* Effect.scoped(Effect.flatMap(handlesAt(root, fence, refs, log, overrides({ fence, log })), (handles) => body(handles, { log, vault, fence, root })));
       }),
     );
     return { result, log };
@@ -66,19 +70,47 @@ const held = (handles: Handles, account: string, ready: Deferred.Deferred<void>,
       : Effect.andThen(mirror.get("message", `marker-${account}-g1`), Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)),
   );
 
-const sibling = (handles: Handles, account: string, stop: { stopped: boolean }) =>
+type Progress = { started: number; failed: number; readonly done: Array<number> };
+
+const sibling = (handles: Handles, account: string, stop: { stopped: boolean }, progress: Progress = { started: 0, failed: 0, done: [] }) =>
   Effect.gen(function* () {
-    let ok = 0;
-    let failed = 0;
     let n = 0;
     while (!stop.stopped) {
+      const round = progress.started++;
       const id = `sibling-${n++}`;
       const exit = yield* Effect.exit(handles.borrow(account, ({ mirror }) => Effect.andThen(mirror.put(observation(id, "sibling write")), mirror.get("message", id))));
-      if (outcome(exit) === "success") ok++;
-      else failed++;
+      if (outcome(exit) === "success") progress.done.push(round);
+      else progress.failed++;
       yield* Effect.sleep("1 millis");
     }
-    return { ok, failed };
+    return { ok: progress.done.length, failed: progress.failed };
+  });
+
+const advanced = (progress: Progress) =>
+  Effect.gen(function* () {
+    const mark = progress.started;
+    const deadline = Date.now() + 5000;
+    while (!progress.done.some((round) => round >= mark) && Date.now() < deadline) yield* Effect.sleep("1 millis");
+    return progress.done.some((round) => round >= mark) && progress.failed === 0;
+  });
+
+const slowBorrower = (handles: Handles, account: string) =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const release = yield* Deferred.make<void>();
+    const fiber = yield* Effect.forkDetach(handles.borrow(account, () => Effect.uninterruptible(Effect.andThen(Deferred.succeed(started, undefined), Deferred.await(release)))));
+    yield* Deferred.await(started);
+    return { fiber, release: Effect.asVoid(Deferred.succeed(release, undefined)) };
+  });
+
+const read = (handles: Handles, account: string) => Effect.map(Effect.exit(handles.borrow(account, ({ mirror }) => mirror.get("message", `marker-${account}-g1`))), outcome);
+
+const eraserAt = (handles: Handles, fence: Fence, root: string, vault: Vault, removing: Effect.Effect<void> = Effect.void) =>
+  makeEraser({
+    handles,
+    fence,
+    fileOf: (account, generation, part) => storeFiles(storeFile(root, account, generation))[part],
+    removeCredential: (ref) => Effect.andThen(removing, removeCredential(vault)(ref)),
   });
 
 const exits = <A, E>(fibers: ReadonlyArray<Fiber.Fiber<A, E>>) => Effect.forEach(fibers, (fiber) => Effect.map(Fiber.await(fiber), outcome));
@@ -87,19 +119,29 @@ const bounded = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.map(Effect.t
 
 describe("mirror handle lifetimes under the admission gate", () => {
   test("two concurrent borrowers of one account share one native handle per open lifetime (P2.3 L1)", async () => {
-    const { result, log } = await scenario(ab, (handles) =>
-      Effect.all([handles.borrow("a", ({ sql }) => Effect.succeed(sql)), handles.borrow("a", ({ sql }) => Effect.succeed(sql))], { concurrency: 2 }),
+    let observed: (seen: { readonly same: boolean; readonly opens: number }) => void = () => undefined;
+    const seen = new Promise<{ readonly same: boolean; readonly opens: number }>((resolve) => {
+      observed = resolve;
+    });
+    const ran = scenario(ab, (handles, { log }) =>
+      Effect.map(Effect.all([handles.borrow("a", ({ sql }) => Effect.succeed(sql)), handles.borrow("a", ({ sql }) => Effect.succeed(sql))], { concurrency: 2 }), ([one, two]) =>
+        observed({ same: one === two, opens: seqs(log, "open", "a").length }),
+      ),
     );
-    expect(result[0]).toBe(result[1]);
-    expect(seqs(log, "open", "a").length).toBe(1);
+    expect(await seen).toEqual({ same: true, opens: 1 });
+    await ran;
   });
 
   test("a disconnect retires two held borrowers and a racing read, closes the one connection before it publishes closed, and a reconnect reads the marker and its hit while B keeps working (P2.3 L2, L6, L7; row 1456 store half)", async () => {
-    const { result, log } = await scenario(ab, (handles) =>
+    const progress: Progress = { started: 0, failed: 0, done: [] };
+    const during: Array<boolean> = [];
+    const { result, log } = await scenario(
+      ab,
+      (handles) =>
       Effect.gen(function* () {
         yield* marker(handles, "a");
         const stop = { stopped: false };
-        const b = yield* Effect.forkChild(sibling(handles, "b", stop));
+        const b = yield* Effect.forkChild(sibling(handles, "b", stop, progress));
         const ready = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
         const one = yield* Effect.forkChild(held(handles, "a", ready[0], false));
         yield* Deferred.await(ready[0]);
@@ -117,6 +159,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
         stop.stopped = true;
         return { status, borrowers, reopened, heldWrite, sibling: yield* Fiber.join(b), statusAfter: handles.status("a") };
       }),
+      () => ({ atFence: (account) => (account === "a" ? Effect.map(advanced(progress), (moved) => void during.push(moved)) : Effect.void) }),
     );
     const fence = first(log, "fence", "a");
     const interrupt = first(log, "interrupt", "a");
@@ -130,8 +173,8 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result.statusAfter).toBe("ready");
     expect(result.reopened).toEqual({ row: true, hits: ["marker-a-g1"] });
     expect(result.heldWrite).toBeUndefined();
+    expect(during).toEqual([true]);
     expect(result.sibling.failed).toBe(0);
-    expect(result.sibling.ok).toBeGreaterThan(0);
     expect(seqs(log, "open", "b").length).toBe(1);
   });
 
@@ -242,24 +285,23 @@ describe("mirror handle lifetimes under the admission gate", () => {
 
   test("the fence row is committed while the held borrower still runs, before any interrupt (P2.3 L11)", async () => {
     const seen: Array<{ readonly fenced: boolean; readonly running: boolean }> = [];
-    const probe = { fence: undefined as Fence | undefined, fiber: undefined as Fiber.Fiber<unknown, unknown> | undefined };
+    const probe: { fiber: Fiber.Fiber<unknown, unknown> | undefined } = { fiber: undefined };
     await scenario(
       [["a", "g1"]],
-      (handles, { fence }) =>
+      (handles) =>
         Effect.gen(function* () {
-          probe.fence = fence;
           const ready = yield* Deferred.make<void>();
           probe.fiber = yield* Effect.forkChild(held(handles, "a", ready, false));
           yield* Deferred.await(ready);
           yield* handles.retire("a", "Disconnected");
         }),
-      {
+      ({ fence }) => ({
         atFence: () =>
           Effect.gen(function* () {
-            const rows = probe.fence === undefined ? [] : yield* Effect.orDie(probe.fence.lifetimes);
+            const rows = yield* Effect.orDie(fence.lifetimes);
             seen.push({ fenced: rows.some(({ account, state }) => account === "a" && state === "fenced"), running: probe.fiber?.pollUnsafe() === undefined });
           }),
-      },
+      }),
     );
     expect(seen).toEqual([{ fenced: true, running: true }]);
   });
@@ -284,6 +326,107 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result.a[1]).toBeUndefined();
     expect(result.b?.body).toBe("B conversation");
   });
+  test("a disconnect after a lock retirement, or queued behind one, keeps the store closed after the unlock until connect (row 1456)", async () => {
+    const { result } = await scenario(ab, (handles, { vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          vault.locked.add("a");
+          yield* handles.retire("a", "Locked");
+          yield* handles.retire("a", "Disconnected");
+          vault.locked.delete("a");
+          const slow = yield* slowBorrower(handles, "b");
+          vault.locked.add("b");
+          const locking = yield* Effect.forkChild(handles.retire("b", "Locked"));
+          yield* Effect.sleep("20 millis");
+          const disconnecting = yield* Effect.forkChild(handles.retire("b", "Disconnected"));
+          yield* Effect.sleep("20 millis");
+          yield* slow.release;
+          yield* Fiber.join(locking);
+          yield* Fiber.join(disconnecting);
+          vault.locked.delete("b");
+          const unlocked = { a: yield* read(handles, "a"), b: yield* read(handles, "b"), status: [handles.status("a"), handles.status("b")] };
+          yield* handles.connect("a");
+          return { unlocked, connected: yield* marker(handles, "a") };
+        }),
+      ),
+    );
+    expect(result).toEqual({ unlocked: { a: "StoreRetired", b: "StoreRetired", status: ["closed", "closed"] }, connected: { row: true, hits: ["marker-a-g1"] } });
+  });
+
+  test("a disconnect whose caller is interrupted while a held borrower finishes still closes the store, and connect reopens it (row 1456)", async () => {
+    const fenced = Deferred.makeUnsafe<void>();
+    const { result } = await scenario(
+      ab,
+      (handles) =>
+        bounded(
+          Effect.gen(function* () {
+            const slow = yield* slowBorrower(handles, "a");
+            const retiring = yield* Effect.forkChild(handles.retire("a", "Disconnected"));
+            yield* Deferred.await(fenced);
+            yield* Effect.sleep("20 millis");
+            const interrupting = yield* Effect.forkChild(Fiber.interrupt(retiring));
+            yield* Effect.sleep("20 millis");
+            yield* slow.release;
+            yield* Fiber.join(interrupting);
+            const slowOutcome = outcome(yield* Fiber.await(slow.fiber));
+            const status = handles.status("a");
+            yield* handles.connect("a");
+            return { slowOutcome, status, reopened: yield* marker(handles, "a") };
+          }),
+        ),
+      () => ({ atFence: () => Effect.asVoid(Deferred.succeed(fenced, undefined)) }),
+    );
+    expect(result).toEqual({ slowOutcome: "StoreRetired", status: "closed", reopened: { row: true, hits: ["marker-a-g1"] } });
+  });
+
+  test("a disconnect whose fence write fails leaves the store open for the next borrow and for a later disconnect (row 1456)", async () => {
+    const failures = { left: 1 };
+    const { result } = await scenario(
+      ab,
+      (handles) =>
+        bounded(
+          Effect.gen(function* () {
+            const failed = outcome(yield* Effect.exit(handles.retire("a", "Disconnected")));
+            const after = yield* read(handles, "a");
+            yield* handles.retire("a", "Disconnected");
+            return { failed, after, status: handles.status("a") };
+          }),
+        ),
+      ({ fence }) => ({ fence: { ...fence, fenced: (account, epoch) => (failures.left-- > 0 ? Effect.die(new Error("fence write failed")) : fence.fenced(account, epoch)) } }),
+    );
+    expect(result).toEqual({ failed: "defect", after: "success", status: "closed" });
+  });
+
+  test("from the start of a shutdown a connect and a borrow of an already retired account are refused while another account drains (P2.3 L10)", async () => {
+    const late: Array<string> = [];
+    let draining: () => void = () => undefined;
+    const drained = new Promise<void>((resolve) => {
+      draining = resolve;
+    });
+    const { log } = await scenario(
+      ab,
+      (handles) =>
+        Effect.gen(function* () {
+          const slow = yield* slowBorrower(handles, "b");
+          yield* Effect.forkDetach(
+            Effect.gen(function* () {
+              yield* Effect.promise(() => drained);
+              late.push(outcome(yield* Effect.exit(handles.connect("a"))));
+              late.push(yield* read(handles, "a"));
+              yield* slow.release;
+            }),
+          );
+        }),
+      ({ log }) => ({
+        onEvent: (event, account, detail) => {
+          log.push(event, account, detail);
+          if (event === "interrupt" && account === "b") draining();
+        },
+      }),
+    );
+    expect(late).toEqual(["StoreRetired", "StoreRetired"]);
+    expect(seqs(log, "open", "a")).toEqual([]);
+  });
 });
 
 describe("the erasure seam (row 1457)", () => {
@@ -293,6 +436,68 @@ describe("the erasure seam (row 1457)", () => {
     const [stdout, stderr, code] = await Promise.all([new Response(spawned.stdout).text(), new Response(spawned.stderr).text(), spawned.exited]);
     return { code, stdout, stderr };
   };
+
+  test("a connect that arrives while an erase removes the selected files waits and is refused, A gets no new open, and B keeps working", async () => {
+    const { result, log } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const removing = yield* Deferred.make<void>();
+          const proceed = yield* Deferred.make<void>();
+          const eraser = eraserAt(handles, fence, root, vault, Effect.andThen(Deferred.succeed(removing, undefined), Deferred.await(proceed)));
+          const erasing = yield* Effect.forkChild(eraser.erase("a", "g1", ["credential", "store", "wal", "shm"]));
+          yield* Deferred.await(removing);
+          const connecting = yield* Effect.forkChild(Effect.andThen(handles.connect("a"), handles.borrow("a", ({ mirror }) => mirror.get("message", "marker-a-g1"))));
+          yield* Effect.sleep("50 millis");
+          const b = yield* marker(handles, "b");
+          yield* Deferred.succeed(proceed, undefined);
+          const removed = yield* Fiber.join(erasing);
+          return { removed, connect: outcome(yield* Fiber.await(connecting)), b, store: existsSync(storeFile(root, "a", "g1")) };
+        }),
+      ),
+    );
+    expect(result).toEqual({ removed: 2, connect: "StoreErased", b: { row: true, hits: ["marker-b-g1"] }, store: false });
+    expect(seqs(log, "open", "a")).toEqual([]);
+  });
+
+  test("two concurrent erase requests with different selections remove only the selection that won the durable intent, once", async () => {
+    const { result } = await scenario(ab, (handles, { fence, root, vault }) =>
+      bounded(
+        Effect.gen(function* () {
+          const arrived = { count: 0 };
+          const both = yield* Deferred.make<void>();
+          const raced: Fence = {
+            ...fence,
+            erasure: (account, generation) =>
+              Effect.gen(function* () {
+                const row = yield* fence.erasure(account, generation);
+                if (++arrived.count >= 2) yield* Deferred.succeed(both, undefined);
+                yield* Effect.timeoutOption(Deferred.await(both), "300 millis");
+                return row;
+              }),
+          };
+          const eraser = eraserAt(handles, raced, root, vault);
+          const removed = yield* Effect.all([eraser.erase("a", "g1", ["store", "wal", "shm"]), eraser.erase("a", "g1", ["credential"])], { concurrency: 2 });
+          const mutated = [...(existsSync(storeFile(root, "a", "g1")) ? [] : ["store"]), ...vault.removals.map(() => "credential")];
+          const receipt = yield* fence.erasure("a", "g1");
+          return { removed: [...removed].sort((x, y) => x - y), mutated, receipt: receipt === undefined ? undefined : { selection: receipt.selection.includes("credential") ? ["credential"] : ["store"], removed: receipt.removed } };
+        }),
+      ),
+    );
+    expect(result?.removed).toEqual([0, 1]);
+    expect(result?.receipt).toEqual({ selection: result?.mutated ?? [], removed: 1 });
+  });
+
+  test("a connect after a restart with a pending erase intent is refused before recovery, A stays retired, and B reads its marker", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "erase")).stdout).toContain("after-intent");
+      const connected = await run(root, "connect");
+      expect(connected.code).toBe(0);
+      const report: unknown = JSON.parse(connected.stdout.trim().split("\n").at(-1) ?? "{}");
+      expect(report).toEqual({ connect: "StoreErased", borrow: "StoreRetired", bRow: true });
+      expect(existsSync(storeFile(root, "a", "g1"))).toBe(true);
+    });
+  });
 
   test("an erase killed after its durable intent completes at the next start after the release, and the retry repeats zero removals (P2.3 L13)", async () => {
     await scratch(async (root) => {

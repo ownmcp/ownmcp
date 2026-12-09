@@ -11,6 +11,8 @@ export type Retirement = typeof Retirement.Type;
 
 export class StoreRetired extends Schema.TaggedError<StoreRetired>()("StoreRetired", { account: Schema.String, reason: Retirement }) {}
 
+export class StoreErased extends Schema.TaggedError<StoreErased>()("StoreErased", { account: Schema.String, generation: Schema.String }) {}
+
 export interface Lifetime {
   readonly sql: SqlClient.SqlClient;
   readonly mirror: Mirror;
@@ -92,6 +94,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const holder = yield* (options.holder ?? rcmapHolder)(tracked);
 
     const states = new Map<string, State>();
+    let closing = false;
     const signedOut = new Set<string>();
     const permits = new Map<string, Semaphore.Semaphore>();
     const permit = (account: string) => {
@@ -115,6 +118,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
     const reopened = (account: string, generation: string, epoch: number) =>
       Effect.gen(function* () {
+        if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
         yield* Effect.orDie(fence.opened(account, generation, epoch));
         states.set(account, yield* opened(generation, epoch));
         event("admitted", account, `${generation} ${epoch}`);
@@ -123,6 +127,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const admitted = (account: string): Effect.Effect<Open, StoreRetired> =>
       Effect.gen(function* () {
         while (true) {
+          if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
           const state = states.get(account);
           if (state === undefined) return yield* new StoreRetired({ account, reason: "Disconnected" });
           if (state._tag === "Open") return state;
@@ -169,29 +174,32 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       });
 
     const retireHeld = (account: string, reason: Retirement) =>
-      Effect.gen(function* () {
-        const state = states.get(account);
-        if (state?._tag !== "Open") return;
-        const done = yield* Deferred.make<void>();
-        states.set(account, { _tag: "Retiring", generation: state.generation, epoch: state.epoch, done });
-        event("retiring", account, reason);
-        if (reason !== "Shutdown") {
-          yield* Effect.orDie(fence.fenced(account, state.epoch));
-          event("fence", account, "");
-          yield* atFence(account);
-        }
-        event("interrupt", account, `${yield* FiberSet.size(state.borrowers)}`);
-        yield* FiberSet.clear(state.borrowers);
-        yield* FiberSet.awaitEmpty(state.borrowers);
-        yield* Scope.close(state.scope, Exit.void);
-        const key: HandleKey = { account, generation: state.generation, epoch: state.epoch };
-        yield* holder.release(key);
-        const physical = closed.get(keyText(key));
-        if (physical !== undefined) yield* Deferred.await(physical);
-        event("published", account, reason);
-        states.set(account, { _tag: "Retired", generation: state.generation, epoch: state.epoch, reason });
-        yield* Deferred.succeed(done, undefined);
-      });
+      Effect.uninterruptible(
+        Effect.gen(function* () {
+          const state = states.get(account);
+          if (state?._tag === "Retired" && state.reason === "Locked" && reason === "Disconnected") states.set(account, { ...state, reason });
+          if (state?._tag !== "Open") return;
+          const done = yield* Deferred.make<void>();
+          states.set(account, { _tag: "Retiring", generation: state.generation, epoch: state.epoch, done });
+          event("retiring", account, reason);
+          if (reason !== "Shutdown") {
+            yield* Effect.orDie(fence.fenced(account, state.epoch)).pipe(Effect.onError(() => Effect.andThen(Effect.sync(() => states.set(account, state)), Deferred.succeed(done, undefined))));
+            event("fence", account, "");
+            yield* atFence(account);
+          }
+          event("interrupt", account, `${yield* FiberSet.size(state.borrowers)}`);
+          yield* FiberSet.clear(state.borrowers);
+          yield* FiberSet.awaitEmpty(state.borrowers);
+          yield* Scope.close(state.scope, Exit.void);
+          const key: HandleKey = { account, generation: state.generation, epoch: state.epoch };
+          yield* holder.release(key);
+          const physical = closed.get(keyText(key));
+          if (physical !== undefined) yield* Deferred.await(physical);
+          event("published", account, reason);
+          states.set(account, { _tag: "Retired", generation: state.generation, epoch: state.epoch, reason });
+          yield* Deferred.succeed(done, undefined);
+        }),
+      );
 
     const retire = (account: string, reason: "Disconnected" | "Locked") => permit(account).withPermits(1)(retireHeld(account, reason));
 
@@ -200,15 +208,19 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         Effect.gen(function* () {
           const state = states.get(account);
           if (state === undefined) return;
-          if (state._tag === "Open") {
-            if (generation === undefined || generation === state.generation) return;
-            yield* retireHeld(account, "Disconnected");
-          }
+          if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
+          const target = generation ?? state.generation;
+          if (state._tag === "Open" && target === state.generation) return;
+          if ((yield* Effect.orDie(fence.erasure(account, target))) !== undefined) return yield* new StoreErased({ account, generation: target });
+          yield* retireHeld(account, "Disconnected");
           const now = states.get(account);
           if (now?._tag !== "Retired") return;
-          yield* reopened(account, generation ?? now.generation, now.epoch + 1);
+          yield* reopened(account, target, now.epoch + 1);
         }),
       );
+
+    const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>) => Effect.Effect<A, E2, R2>) =>
+      permit(account).withPermits(1)(Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> => (closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected")))));
 
     const status = (account: string): StoreState => {
       const state = states.get(account);
@@ -221,9 +233,14 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
     const signIn = (account: string) => Effect.sync(() => void signedOut.delete(account));
     const session = (account: string) => (signedOut.has(account) ? "signed_out" : "signed_in");
 
-    yield* Effect.addFinalizer(() => Effect.forEach([...states.keys()], (account) => permit(account).withPermits(1)(retireHeld(account, "Shutdown")), { discard: true }));
+    yield* Effect.addFinalizer(() =>
+      Effect.suspend(() => {
+        closing = true;
+        return Effect.forEach([...states.keys()], (account) => permit(account).withPermits(1)(retireHeld(account, "Shutdown")), { discard: true });
+      }),
+    );
 
-    return { borrow, retire, connect, status, signOut, signIn, session };
+    return { borrow, retire, connect, exclusive, status, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;

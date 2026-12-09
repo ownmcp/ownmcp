@@ -258,26 +258,44 @@ const held = (handles: Handles, account: string, ready: Deferred.Deferred<void>,
       : Effect.andThen(mirror.get("message", `marker-${account}-g1`), Effect.andThen(Deferred.succeed(ready, undefined), Effect.never)),
   );
 
-const sibling = (handles: Handles, account: string, stop: { stopped: boolean }) =>
+type Progress = { started: number; failed: number; readonly done: Array<number> };
+
+const sibling = (handles: Handles, account: string, stop: { stopped: boolean }, progress: Progress) =>
   Effect.gen(function* () {
-    let ok = 0;
-    let failed = 0;
     let n = 0;
     while (!stop.stopped) {
+      const round = progress.started++;
       const id = `sibling-${n++}`;
       const exit = yield* Effect.exit(handles.borrow(account, ({ mirror }) => Effect.andThen(mirror.put(observation(id, "sibling write")), mirror.get("message", id))));
-      if (Exit.isSuccess(exit) && exit.value !== undefined) ok++;
-      else failed++;
+      if (Exit.isSuccess(exit) && exit.value !== undefined) progress.done.push(round);
+      else progress.failed++;
       yield* Effect.sleep("1 millis");
     }
-    return { ok, failed };
+    return { ok: progress.done.length, failed: progress.failed };
   });
+
+const whileRetiring = (progress: Progress, during: Array<boolean>): Observe => (account) =>
+  account !== "a"
+    ? Effect.void
+    : Effect.gen(function* () {
+        const mark = progress.started;
+        const deadline = Date.now() + 5000;
+        while (!progress.done.some((round) => round >= mark) && Date.now() < deadline) yield* Effect.sleep("1 millis");
+        during.push(progress.done.some((round) => round >= mark) && progress.failed === 0);
+      });
 
 type Provided = Carrier | Unicode | Reactivity.Reactivity;
 
 const latest: { log: Log | undefined } = { log: undefined };
 
-const scenario = <A, E>(root: string, variant: Variant, refs: ReadonlyArray<readonly [string, string]>, accounts: ReadonlyArray<readonly [string, string]>, body: (handles: Handles, log: Log, vault: Vault) => Effect.Effect<A, E, Scope.Scope | Provided | Credentials>) =>
+const scenario = <A, E>(
+  root: string,
+  variant: Variant,
+  refs: ReadonlyArray<readonly [string, string]>,
+  accounts: ReadonlyArray<readonly [string, string]>,
+  body: (handles: Handles, log: Log, vault: Vault) => Effect.Effect<A, E, Scope.Scope | Provided | Credentials>,
+  atFence?: Observe,
+) =>
   Effect.gen(function* () {
     rmSync(root, { recursive: true, force: true });
     const log = makeLog();
@@ -288,19 +306,21 @@ const scenario = <A, E>(root: string, variant: Variant, refs: ReadonlyArray<read
       yield* Effect.forEach(refs, ([account, generation]) => seedStore(root, account, generation), { discard: true });
       log.events.splice(0);
       const fence = yield* openFence(root);
-      const result = yield* Effect.scoped(Effect.flatMap(handlesOf(root, variant, log, fence, accounts), (handles) => body(handles, log, vault)));
+      const result = yield* Effect.scoped(Effect.flatMap(handlesOf(root, variant, log, fence, accounts, atFence), (handles) => body(handles, log, vault)));
       return { result, log, vault };
     }).pipe(Effect.scoped, Effect.provideService(Carrier, counted(native, log)), Effect.provideService(Credentials, vaultCredentials(vault)));
   });
 
 const exits = <A, E>(fibers: ReadonlyArray<Fiber.Fiber<A, E>>) => Effect.forEach(fibers, (fiber) => Effect.map(Fiber.await(fiber), outcome));
 
-const cellDisconnect = (root: string, variant: Variant) =>
-  scenario(root, variant, [["a", "g1"], ["b", "g1"]], [["a", "g1"], ["b", "g1"]], (handles, log) =>
+const cellDisconnect = (root: string, variant: Variant) => {
+  const progress: Progress = { started: 0, failed: 0, done: [] };
+  const during: Array<boolean> = [];
+  return scenario(root, variant, [["a", "g1"], ["b", "g1"]], [["a", "g1"], ["b", "g1"]], (handles, log) =>
     Effect.gen(function* () {
       const shared = yield* Effect.all([handles.borrow("a", (lifetime) => Effect.succeed(lifetime.sql)), handles.borrow("a", (lifetime) => Effect.succeed(lifetime.sql))], { concurrency: 2 });
       const stop = { stopped: false };
-      const b = yield* Effect.forkChild(sibling(handles, "b", stop));
+      const b = yield* Effect.forkChild(sibling(handles, "b", stop, progress));
       const ready = [yield* Deferred.make<void>(), yield* Deferred.make<void>()] as const;
       const one = yield* Effect.forkChild(held(handles, "a", ready[0], false));
       yield* Deferred.await(ready[0]);
@@ -337,10 +357,12 @@ const cellDisconnect = (root: string, variant: Variant) =>
           liveAtMost: liveAtMost(log, "a"),
         },
         L6: { passed: reopened.row && reopened.hits.includes("marker-a-g1") && heldWrite === undefined, reopened, heldWriteRolledBack: heldWrite === undefined },
-        L7: { passed: siblingResult.failed === 0 && siblingResult.ok > 0 && count(log, "open", "b") === 1, sibling: siblingResult, opensB: count(log, "open", "b") },
+        L7: { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
       };
     }),
+    whileRetiring(progress, during),
   );
+};
 
 const cellLock = (root: string, variant: Variant) =>
   scenario(root, variant, [["a", "g1"]], [["a", "g1"]], (handles, log, vault) =>
@@ -388,8 +410,10 @@ const cellLock = (root: string, variant: Variant) =>
     }),
   );
 
-const cellWriter = (root: string, variant: Variant) =>
-  scenario(root, variant, [["a", "g1"], ["b", "g1"]], [["a", "g1"], ["b", "g1"]], (handles, log) =>
+const cellWriter = (root: string, variant: Variant) => {
+  const progress: Progress = { started: 0, failed: 0, done: [] };
+  const during: Array<boolean> = [];
+  return scenario(root, variant, [["a", "g1"], ["b", "g1"]], [["a", "g1"], ["b", "g1"]], (handles, log) =>
     Effect.gen(function* () {
       yield* handles.borrow("a", ({ mirror }) => mirror.put(observation("wal-probe", "wal probe")));
       const file = storeFile(root, "a", "g1");
@@ -411,7 +435,7 @@ const cellWriter = (root: string, variant: Variant) =>
         ),
       );
       const stop = { stopped: false };
-      const b = yield* Effect.forkChild(sibling(handles, "b", stop));
+      const b = yield* Effect.forkChild(sibling(handles, "b", stop, progress));
       yield* Deferred.await(enough);
       yield* handles.retire("a", "Disconnected");
       const [writerOutcome] = yield* exits([writer]);
@@ -425,10 +449,12 @@ const cellWriter = (root: string, variant: Variant) =>
       return {
         L4: { passed: whileOpen.wal > 0 && whileOpen.shm > 0, whileOpen, afterClose },
         L5: { passed: writerOutcome === "StoreRetired" && missingAcks.length === 0 && extra.length <= 1, writerOutcome, acks: acks.length, present: present.length, missingAcks, extra },
-        L7: { passed: siblingResult.failed === 0 && siblingResult.ok > 0 && count(log, "open", "b") === 1, sibling: siblingResult, opensB: count(log, "open", "b") },
+        L7: { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
       };
     }),
+    whileRetiring(progress, during),
   );
+};
 
 const retainedReadable = (root: string, vault: Vault) =>
   Effect.scoped(

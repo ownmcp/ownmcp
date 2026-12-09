@@ -60,8 +60,11 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
   const intended = (account: string, generation: string, selection: ReadonlyArray<Erasable>) =>
     sql.withTransaction(
       Effect.gen(function* () {
-        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(selection)}, NULL) ON CONFLICT (account, generation) DO NOTHING`;
+        const known = yield* erasure(account, generation);
+        if (known !== undefined) return known;
+        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(selection)}, NULL)`;
         yield* sql`UPDATE lifetime SET state = 'fenced' WHERE account = ${account} AND generation = ${generation}`;
+        return { account, generation, selection, removed: null } satisfies Erasure;
       }),
     );
 
