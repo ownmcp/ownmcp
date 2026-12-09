@@ -97,6 +97,12 @@ const registry = async (key: string, value: readonly string[]) => {
   throw new Error(`The registry lookup of ${key} failed: ${shown(ran)}`);
 };
 
+const uninstallerCopies = async () => {
+  const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", "@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like '*\\~nsu*.tmp\\*' }).Count"]);
+  if (ran.exitCode !== 0) throw new Error(`The process lookup failed: ${shown(ran)}`);
+  return Number(ran.stdout.trim());
+};
+
 const windows = async (bundle: string): Promise<Target> => {
   const setup = only(path.join(bundle, "nsis"), "-setup.exe");
   const root = path.join(process.env.LOCALAPPDATA ?? "", "OwnMCP");
@@ -107,6 +113,7 @@ const windows = async (bundle: string): Promise<Target> => {
   const uninstall = async (...flags: readonly string[]) => {
     const ran = await run([path.join(root, "uninstall.exe"), "/S", ...flags], { timeoutMs: long });
     await until(async () => payload.every((file) => !fs.existsSync(file)), 120_000, "The removal of the payload").catch(() => undefined);
+    await until(async () => (await uninstallerCopies()) === 0, 120_000, "The end of the uninstaller copy in %TEMP%");
     return ran;
   };
   return {
