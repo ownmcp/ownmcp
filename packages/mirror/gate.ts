@@ -16,6 +16,7 @@ export const LockCause = Schema.Literals([
   "PromptRequired",
   "Malformed",
   "Indeterminate",
+  "ErrorLost",
   "FirstKeyUnqualified",
 ]);
 export type LockCause = typeof LockCause.Type;

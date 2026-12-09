@@ -43,12 +43,13 @@ const persistLocalMachine = 2;
 const waitObject = 0;
 const waitAbandoned = 0x80;
 
-export const errors = { accessDenied: 5, notFound: 1168, noSuchLogonSession: 1312 } as const;
+export const errors = { lost: 0, accessDenied: 5, notFound: 1168, noSuchLogonSession: 1312 } as const;
 
 export const lookupOfError = (code: number): Lookup => {
   if (code === errors.notFound) return missing;
   if (code === errors.noSuchLogonSession) return unavailable("LogonSetAbsent");
   if (code === errors.accessDenied) return unavailable("Denied");
+  if (code === errors.lost) return unavailable("ErrorLost");
   return unavailable("Indeterminate");
 };
 
@@ -59,9 +60,15 @@ export interface Stored {
   readonly persist: number | undefined;
 }
 
-export const stored = (api: Win32, target: string): Stored => {
+const readAttempts = 3;
+
+export const stored = (api: Win32, target: string, attempts = readAttempts): Stored => {
   const out = new BigUint64Array(1);
-  if (api.CredReadW(wide(target), generic, 0, out) === 0) return { lookup: lookupOfError(api.GetLastError()), persist: undefined };
+  if (api.CredReadW(wide(target), generic, 0, out) === 0) {
+    const code = api.GetLastError();
+    if (code === errors.lost && attempts > 1) return stored(api, target, attempts - 1);
+    return { lookup: lookupOfError(code), persist: undefined };
+  }
   const credential = Number(out[0]);
   try {
     const size = read.u32(credential, 32);

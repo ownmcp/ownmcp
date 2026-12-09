@@ -38,6 +38,20 @@ const refusedRetained = async (directory: string, ref: CredentialRef, layer: Lay
 
 const failing = (code: number): Win32 => ({ ...win32(), CredReadW: () => 0, GetLastError: () => code });
 
+const losing = (reads: number): Win32 => {
+  const real = win32();
+  let left = reads;
+  let lost = false;
+  return {
+    ...real,
+    CredReadW: (...args) => {
+      lost = left-- > 0;
+      return lost ? 0 : real.CredReadW(...args);
+    },
+    GetLastError: () => (lost ? 0 : real.GetLastError()),
+  };
+};
+
 describe.skipIf(process.platform !== "win32")("the WinCred credential service (row 1470)", () => {
   test("a confirmed missing credential reads key-missing and leaves the database files byte for byte", async () => {
     await scratch(async (directory) => {
@@ -57,6 +71,16 @@ describe.skipIf(process.platform !== "win32")("the WinCred credential service (r
       [unavailable("Denied"), { failure: { _tag: "StoreLocked", cause: "Denied" }, same: true }],
       [unavailable("LogonSetAbsent"), { failure: { _tag: "StoreLocked", cause: "LogonSetAbsent" }, same: true }],
     ]);
+  });
+
+  test("a read whose error code is lost reads again, and a code lost on every read reads ErrorLost", async () => {
+    const ref = refOf("lost");
+    created.push(ref);
+    const once = losing(1);
+    const always = losing(Number.POSITIVE_INFINITY);
+    const made = await ask(layerWindows({ api: () => once }), Effect.flatMap(Credentials, (credentials) => credentials.create(ref, keyOf(14))));
+    const read = await ask(layerWindows({ api: () => always }), lookupOf(ref));
+    expect([made._tag === "Found" ? Buffer.from(Redacted.value(made.key)).equals(keyOf(14)) : made, read]).toEqual([true, unavailable("ErrorLost")]);
   });
 
   test("accounts that differ in case alone keep distinct credentials, and each persists with CRED_PERSIST_LOCAL_MACHINE", async () => {
