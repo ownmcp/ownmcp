@@ -6,6 +6,10 @@ When you submit a contribution to this repository, you agree that OwnMCP may use
 
 Run the unit tests with `bun run test` from the repository root. The command gives each test a default of 60,000 ms. A test or a file can set its own timeout, and an explicit `--timeout` after the command takes precedence over the default. From a subdirectory, run `bun run --cwd <absolute-repository-root> test telemetry` to run the tests whose path contains `telemetry`. A direct `bun test` gets Bun's default of 5,000 ms.
 
+## Pull request checks
+
+GitHub may skip `pull_request_target` for a branch whose name looks like a commit SHA, so `attribution` and `changelog` never appear and the pull request cannot merge. Push the branch under another name and open a new pull request from it.
+
 ## Changelog fragments
 
 The author of a pull request with a `feat`, `fix` or `perf` title, or a breaking one (`type!:`), adds one fragment for each published package that the pull request changes. A pull request with the scope `deps` needs none.
