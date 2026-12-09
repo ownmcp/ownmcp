@@ -71,7 +71,7 @@ jobs:
           fi
       - name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
+        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
         working-directory: apps/desktop
         run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
@@ -305,7 +305,7 @@ jobs:
           path: ${{ runner.temp }}/negative
       - name: Refresh the package index for the dependencies of the DEB
         if: runner.os == 'Linux'
-        run: sudo apt-get update
+        run: bun scripts/apt-sources.ts && sudo apt-get update
       - name: Install the negative package on a fresh runner and check that the store refuses typed
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
