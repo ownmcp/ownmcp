@@ -16,6 +16,7 @@ const ENGINE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine/dist/own
 const COLD_START: Duration = Duration::from_secs(600);
 const ITEM: &str = "/org/ayatana/NotificationItem/tray_icon_tray_app_main";
 const FOCUS: Duration = Duration::from_secs(10);
+const PAUSED: &str = "An update is installing. Restart returns when it finishes.";
 const RC: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <openbox_config xmlns="http://openbox.org/3.4/rc">
   <focus><focusNew>no</focusNew><followMouse>no</followMouse></focus>
@@ -314,7 +315,15 @@ impl Desk {
         self.commands += 1;
         writeln!(self.input, "{step}").unwrap_or_else(|error| panic!("the driver takes no {step}: {error}"));
         let dispatched = format!("driver {} dispatched", self.commands);
-        self.line(Duration::from_secs(10), 0, |line| line == dispatched);
+        self.line(Duration::from_secs(15), 0, |line| line == dispatched);
+    }
+
+    fn recovery(&mut self) -> serde_json::Value {
+        let before = self.seen().len();
+        self.drive("recovery");
+        let at = self.line(FOCUS, before, |line| line.starts_with("driver recovery "));
+        let report = self.seen()[at].trim_start_matches("driver recovery ").to_owned();
+        serde_json::from_str(&report).unwrap_or_else(|error| panic!("the recovery report {report} is no JSON: {error}"))
     }
 
     fn pid(&self) -> u32 {
@@ -548,6 +557,58 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     });
     assert!(!tray.marked(), "the menu bar icon keeps the stop mark after the restart");
 
+    let before = desk.seen().len();
+    desk.drive("pause");
+    desk.line(FOCUS, before, |line| line == "driver pause held");
+    until(FOCUS, "end of the paused engine", || (!alive(restarted)).then_some(()));
+    until(FOCUS, "paused label", || (tray.state() == "Engine paused").then_some(()));
+    let rows: Vec<Row> = tray.rows().into_iter().map(|(_, row)| row).collect();
+    assert_eq!(rows, menu("Engine paused"), "the paused menu has other entries");
+    assert!(!tray.marked(), "the menu bar icon carries the stop mark while the engine is paused");
+    let deadline = Instant::now() + FOCUS;
+    let row = loop {
+        let row = desk.recovery();
+        if row["lines"][1] == PAUSED || Instant::now() > deadline {
+            break row;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(row["lines"][1], PAUSED, "Settings shows another recovery row while paused: {row}");
+    assert_eq!(row["visible"], true, "Settings hides the restart while paused: {row}");
+    assert_eq!(row["disabled"], true, "Settings offers the restart while paused: {row}");
+
+    let before = desk.seen().len();
+    desk.drive("click restart-engine");
+    let settle = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < settle {
+        assert_eq!(generations(desk.pid()), Vec::new(), "an engine runs during the pause");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let seen = desk.seen();
+    assert!(
+        !seen[before..].iter().any(|line| line == "entered restart"),
+        "the paused restart button reached the shell: {seen:#?}"
+    );
+    let before = seen.len();
+    desk.drive("invoke restart");
+    let answer = desk.line(FOCUS, before, |line| line.starts_with("shown probe restart "));
+    assert_eq!(
+        desk.seen()[answer],
+        r#"shown probe restart 1 refused {"refused":"not_stopped"}"#,
+        "the shell admitted a restart during the pause"
+    );
+    assert_eq!(generations(desk.pid()), Vec::new(), "an engine runs after the refused restart");
+    assert_eq!(tray.state(), "Engine paused", "the refused restart left the pause");
+
+    desk.drive("resume");
+    let resumed = until(Duration::from_secs(15), "engine after the pause", || generations(desk.pid()).into_iter().next());
+    until(Duration::from_secs(15), "answering engine after the pause", || {
+        qualified(&desk.home, resumed).then_some(())
+    });
+    until(Duration::from_secs(15), "running engine after the pause", || {
+        (tray.state() == "Engine running").then_some(())
+    });
+
     desk.drive("hide");
     until(FOCUS, "hidden window", || (!desk.viewable()).then_some(()));
     desk.yield_focus();
@@ -561,10 +622,10 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     let exit = until(Duration::from_secs(15), "shell exit after Quit", || desk.shell.0.try_wait().ok().flatten());
     let seen = desk.seen();
     assert!(exit.success(), "the shell ended with {exit}: {seen:#?}");
-    assert_eq!(last, vec![restarted], "another engine ran before Quit");
+    assert_eq!(last, vec![resumed], "another engine ran before Quit");
     assert!(
-        seen.contains(&format!("engine retired {}", restarted.pid)) && !seen.iter().any(|line| line.starts_with("engine not retired")),
-        "the shell did not retire the restarted engine: {seen:#?}"
+        seen.contains(&format!("engine retired {}", resumed.pid)) && !seen.iter().any(|line| line.starts_with("engine not retired")),
+        "the shell did not retire the resumed engine: {seen:#?}"
     );
-    assert!(!alive(restarted), "the restarted engine outlived the shell");
+    assert!(!alive(resumed), "the resumed engine outlived the shell");
 }

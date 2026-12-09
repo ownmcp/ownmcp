@@ -1,3 +1,4 @@
+use ownmcp_supervisor::{Paused, Supervisor};
 use std::io::{BufRead, Read};
 use tauri::ipc::Invoke;
 use tauri::plugin::TauriPlugin;
@@ -61,6 +62,10 @@ enum Step {
     Burst(u32, u64),
     State,
     Press(Button),
+    Recovery,
+    Restart,
+    Pause,
+    Resume,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,6 +105,10 @@ fn step(line: &[u8]) -> Option<Step> {
         b"press close" => Some(Step::Press(Button::Close)),
         b"press minimize" => Some(Step::Press(Button::Minimize)),
         b"press zoom" => Some(Step::Press(Button::Zoom)),
+        b"recovery" => Some(Step::Recovery),
+        b"invoke restart" => Some(Step::Restart),
+        b"pause" => Some(Step::Pause),
+        b"resume" => Some(Step::Resume),
         _ => {
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
@@ -128,6 +137,14 @@ fn on_window(app: &AppHandle, act: impl FnOnce(&WebviewWindow) + Send + 'static)
     });
 }
 
+fn page(app: &AppHandle, script: &str) {
+    if let Some(window) = app.get_webview_window(crate::WINDOW)
+        && window.url().is_ok_and(|url| crate::bundled(&url))
+    {
+        let _ = window.eval(script);
+    }
+}
+
 fn evaluate(app: &AppHandle, name: &'static str, script: &str) {
     if let Some(window) = app.get_webview_window(crate::WINDOW)
         && window.url().is_ok_and(|url| crate::bundled(&url))
@@ -139,7 +156,7 @@ fn evaluate(app: &AppHandle, name: &'static str, script: &str) {
     }
 }
 
-fn run(app: &AppHandle, step: Step) {
+fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
     match step {
         Step::Hide => crate::present(app, false),
         Step::Show => on_window(app, |window| drop(window.show())),
@@ -148,13 +165,7 @@ fn run(app: &AppHandle, step: Step) {
         Step::Restore => on_window(app, restore),
         Step::Size(width, height) => on_window(app, move |window| drop(window.set_size(LogicalSize::new(width, height)))),
         Step::Move(x, y) => on_window(app, move |window| drop(window.set_position(LogicalPosition::new(x, y)))),
-        Step::Click(target) => {
-            if let Some(window) = app.get_webview_window(crate::WINDOW)
-                && window.url().is_ok_and(|url| crate::bundled(&url))
-            {
-                let _ = window.eval(format!("document.querySelector('{}')?.click()", target.selector()));
-            }
-        }
+        Step::Click(target) => page(app, &format!("document.querySelector('{}')?.click()", target.selector())),
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
         Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
         Step::Hit(x, y) => evaluate(app, "hit", &format!("JSON.stringify(window.__OWNMCP_PROBE__.hit({x}, {y}))")),
@@ -168,6 +179,13 @@ fn run(app: &AppHandle, step: Step) {
         }
         Step::State => on_window(app, |window| eprintln!("driver state {}", state(window))),
         Step::Press(button) => on_window(app, move |window| press(window, button)),
+        Step::Recovery => evaluate(app, "recovery", "JSON.stringify(window.__OWNMCP_PROBE__.recovery())"),
+        Step::Restart => page(app, "void window.__OWNMCP_PROBE__.restart()"),
+        Step::Pause => {
+            *paused = app.state::<Supervisor>().pause().ok();
+            eprintln!("driver pause {}", if paused.is_some() { "held" } else { "refused" });
+        }
+        Step::Resume => *paused = None,
     }
 }
 
@@ -284,6 +302,7 @@ fn drive(app: AppHandle) {
     std::thread::spawn(move || {
         let mut input = std::io::stdin().lock();
         let mut number = 0_u32;
+        let mut paused = None;
         loop {
             let mut line = Vec::new();
             match (&mut input).take(LINE + 1).read_until(b'\n', &mut line) {
@@ -300,7 +319,7 @@ fn drive(app: AppHandle) {
             }
             match step(&line) {
                 Some(step) => {
-                    run(&app, step);
+                    run(&app, step, &mut paused);
                     eprintln!("driver {number} dispatched");
                 }
                 None => eprintln!("driver {number} refused"),

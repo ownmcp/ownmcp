@@ -111,6 +111,23 @@
       const element = document.elementFromPoint(x, y);
       return { target: named(element), drag: element?.hasAttribute("data-tauri-drag-region") ?? false };
     },
+    recovery: () => {
+      const button = document.querySelector('[data-test="restart-engine"]');
+      return {
+        visible: button !== null && button.getClientRects().length > 0 && getComputedStyle(button).visibility !== "hidden",
+        disabled: button?.disabled ?? null,
+        lines: [...(button?.parentElement?.querySelectorAll("p") ?? [])].map((line) => line.textContent),
+      };
+    },
+    restart: async () => {
+      let opened;
+      const snapshot = new Promise((resolve) => {
+        opened = invoke("phases", { listener: `__CHANNEL__:${internals().transformCallback((raw) => resolve(raw?.message ?? raw))}` });
+      });
+      const { episode } = await snapshot;
+      await invoke("phases_close", { id: await opened });
+      await report(`restart ${episode} ${await settle(invoke("restart", { episode }))}`);
+    },
   };
 
   window.addEventListener("load", () =>
