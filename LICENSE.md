@@ -17,6 +17,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `packages/mirror/` | Elastic-2.0 |
 | `packages/protocol/` | Apache-2.0 |
 | `packages/sqlcipher/` | Elastic-2.0 |
+| `release/` | Apache-2.0 |
 | `scripts/` | Apache-2.0 |
 | `telemetry/` | Apache-2.0 |
 

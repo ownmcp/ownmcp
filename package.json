@@ -23,6 +23,7 @@
     "guardrails:verify": "bun scripts/guardrails-verify.ts",
     "generate:telemetry-schema": "bun scripts/telemetry-schema.ts",
     "lint": "bun --bun eslint .",
+    "release:verify": "bun release/verify.ts",
     "test": "bun test --timeout 60000",
     "test:telemetry-schema": "bun run test telemetry",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit"
@@ -31,6 +32,7 @@
     "@effect/tsgo": "0.74.1",
     "ajv": "8.20.0",
     "bun-types": "1.4.5",
+    "effect": "4.2.0",
     "eslint": "10.16.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0"
