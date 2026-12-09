@@ -126,7 +126,6 @@ jobs:
       - name: Describe the inputs of the ICU library
         id: icu
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then export CC=clang CXX=clang++; fi
           echo "key=icu-$(bun packages/icu/build.ts key)" >> "$GITHUB_OUTPUT"
       - id: icu-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -137,7 +136,6 @@ jobs:
         env:
           HIT: ${{ steps.icu-cache.outputs.cache-hit }}
         run: |
-          if [ "$RUNNER_OS" = Windows ]; then export CC=clang CXX=clang++; fi
           if [ "$HIT" = true ]; then
             bun packages/icu/build.ts verify
           else

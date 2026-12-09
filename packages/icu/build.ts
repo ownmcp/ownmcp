@@ -19,6 +19,7 @@ export interface BuildRecord {
   readonly data: string;
   readonly manifest: string;
   readonly compiler: string;
+  readonly compilerPath: string;
   readonly exports: ReadonlyArray<string>;
   readonly libraries: ReadonlyArray<string>;
 }
@@ -223,8 +224,19 @@ export const assetKey = async (root = packageRoot) => {
 
 const isCpp = (source: string) => source.endsWith(".cpp");
 
-export const compilerOf = () => process.env["CC"] ?? (process.platform === "win32" ? "clang" : "cc");
-export const cxxCompilerOf = () => process.env["CXX"] ?? (process.platform === "win32" ? "clang++" : "c++");
+const resolveVisualStudioClang = () => {
+  const vswhere = path.join(process.env["ProgramFiles(x86)"] ?? "C:\\Program Files (x86)", "Microsoft Visual Studio", "Installer", "vswhere.exe");
+  const found = Bun.spawnSync([vswhere, "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Llvm.Clang", "-property", "installationPath"]);
+  const installation = lines(found.stdout.toString())[0];
+  if (found.exitCode !== 0 || installation === undefined) throw new Error(`vswhere finds no Visual Studio with its bundled Clang: ${found.stderr.toString().trim()}`);
+  return path.join(installation, "VC", "Tools", "Llvm", "x64", "bin", "clang.exe");
+};
+
+let bundledClang: string | undefined;
+const visualStudioClang = () => (bundledClang ??= resolveVisualStudioClang());
+
+export const compilerOf = () => process.env["CC"] ?? (process.platform === "win32" ? visualStudioClang() : "cc");
+export const cxxCompilerOf = () => process.env["CXX"] ?? (process.platform === "win32" ? visualStudioClang() : "c++");
 
 const flagsOf = (manifest: Manifest, root: string, source: string) => [...manifest.defines, "-I", path.join(root, "upstream", "common"), ...(isCpp(source) ? ["-std=c++17"] : [])];
 
@@ -239,7 +251,7 @@ const linkArguments = (work: string, output: string, objects: ReadonlyArray<stri
   }
 };
 
-const positionFlags = () => (process.platform === "win32" ? ["-fms-runtime-lib=static", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"] : ["-fPIC", "-fvisibility=hidden"]);
+const positionFlags = () => (process.platform === "win32" ? ["-fms-runtime-lib=static"] : ["-fPIC", "-fvisibility=hidden"]);
 
 export const inspect = async (file: string, cwd = path.dirname(file)): Promise<Pick<BuildRecord, "exports" | "libraries">> => {
   const named = (text: string) => lines(text).flatMap((line) => /^Name: (\S+)$/u.exec(line)?.[1] ?? []);
@@ -312,7 +324,7 @@ export const build = async (root = packageRoot, output = outputDirectory(root)):
     await mkdir(output, { recursive: true });
     const library = path.join(output, libraryName());
     await copyFile(linked, library);
-    const record: BuildRecord = { target, sha256: await digestFile(library), data, manifest: await manifestDigest(root), compiler: await compilerVersion(cxxCompilerOf(), work), ...shape };
+    const record: BuildRecord = { target, sha256: await digestFile(library), data, manifest: await manifestDigest(root), compiler: await compilerVersion(cxxCompilerOf(), work), compilerPath: cxxCompilerOf(), ...shape };
     await writeFile(recordFile(output), `${JSON.stringify(record, null, 2)}\n`);
     return record;
   } finally {

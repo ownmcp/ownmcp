@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { contained, dataFile, inspect, libraryFile } from "./build.ts";
+import { contained, cxxCompilerOf, dataFile, inspect, libraryFile, toolchainOf } from "./build.ts";
 import { expectedTotals, graphemeCheck, loadFixtures, normalizationCheck, offsetCheck, unlistedCheck } from "./conformance.ts";
 import { loadIcu } from "./index.ts";
 
@@ -25,6 +25,11 @@ describe("the engine-owned ICU4C 79.1 library", () => {
 
   test("maps each literal match of the offset corpus back to its original range", () => {
     expect(offsetCheck(icu, fixtures)).toEqual({ check: "offsets", total: fixtures.offsets.length, failed: 0, firstFailure: undefined });
+  });
+
+  test("keys the build cache on the version output of the compiler that builds it", async () => {
+    const version = Bun.spawnSync([cxxCompilerOf(), "--version"]).stdout.toString().trim();
+    expect(await toolchainOf()).toContain(version);
   });
 
   test("exports only its own functions and imports no ICU and no C++ runtime library", async () => {
