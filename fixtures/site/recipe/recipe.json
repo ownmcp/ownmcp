@@ -1,0 +1,467 @@
+{
+  "format": "ownmcp.recipe",
+  "version": 1,
+  "id": "fixture-site",
+  "name": "Fixture site",
+  "logo": "icon.svg",
+  "brandColor": "#2F6FDB",
+  "operations": {
+    "session": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/session",
+      "input": {
+        "type": "object",
+        "properties": {}
+      },
+      "projection": {
+        "id": "#/account/id",
+        "name": "#/account/name"
+      },
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ]
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "conversationMessages": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}/messages",
+      "input": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "request": {
+        "slots": {
+          "conversation": {
+            "from": "input",
+            "field": "conversation"
+          }
+        }
+      },
+      "projection": "#/items",
+      "output": {
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "text"
+            ]
+          }
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api",
+      "cache": {
+        "maxAge": 0
+      }
+    },
+    "listConversations": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations",
+      "input": {
+        "type": "object",
+        "properties": {}
+      },
+      "paging": {
+        "kind": "nextLink",
+        "next": "#/next"
+      },
+      "projection": "#/items",
+      "output": {
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ]
+          }
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "latestConversation": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations",
+      "input": {
+        "type": "object",
+        "properties": {}
+      },
+      "projection": {
+        "id": "#/items/0/id"
+      },
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id"
+          ]
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "lookupMessages": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{id}/messages",
+      "input": {
+        "type": "object",
+        "properties": {}
+      },
+      "request": {
+        "slots": {
+          "id": {
+            "from": "role",
+            "role": "lookup",
+            "field": "id"
+          }
+        }
+      },
+      "projection": "#/items",
+      "output": {
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "text"
+            ]
+          }
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "detailMessages": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{id}/messages",
+      "input": {
+        "type": "object",
+        "properties": {}
+      },
+      "request": {
+        "slots": {
+          "id": {
+            "from": "role",
+            "role": "list",
+            "field": "id"
+          }
+        }
+      },
+      "projection": "#/items",
+      "output": {
+        "schema": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "author": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "text"
+            ]
+          }
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
+    "sendMessage": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "POST",
+      "path": "/api/conversations/{conversation}/messages",
+      "input": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "conversation",
+          "text"
+        ]
+      },
+      "request": {
+        "headers": {
+          "x-csrf-token": "{csrf}"
+        },
+        "body": {
+          "kind": "json",
+          "value": {
+            "text": "{text}"
+          }
+        },
+        "slots": {
+          "conversation": {
+            "from": "input",
+            "field": "conversation"
+          },
+          "text": {
+            "from": "input",
+            "field": "text"
+          },
+          "csrf": {
+            "from": "auth",
+            "value": "csrf"
+          }
+        }
+      },
+      "projection": {
+        "conversationId": "#/conversationId",
+        "messageId": "#/messageId"
+      },
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "conversationId": {
+              "type": "string"
+            },
+            "messageId": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "conversationId",
+            "messageId"
+          ]
+        }
+      },
+      "effect": "write",
+      "class": "message",
+      "weight": 1,
+      "route": "api",
+      "invalidates": [
+        {
+          "entity": "conversation",
+          "key": "conversation"
+        }
+      ]
+    }
+  },
+  "tools": {
+    "whoami": {
+      "description": "Returns the signed-in account of the fixture site.",
+      "task": {
+        "kind": "single",
+        "operation": "session"
+      }
+    },
+    "read_conversation": {
+      "description": "Reads the first page of messages of a conversation.",
+      "task": {
+        "kind": "single",
+        "operation": "conversationMessages"
+      }
+    },
+    "read_latest_conversation": {
+      "description": "Finds the latest conversation and reads its first page of messages.",
+      "task": {
+        "kind": "lookupThenRead",
+        "lookup": "latestConversation",
+        "read": "lookupMessages"
+      }
+    },
+    "list_conversations": {
+      "description": "Lists one page of conversations.",
+      "task": {
+        "kind": "listPaged",
+        "list": "listConversations"
+      }
+    },
+    "list_conversation_details": {
+      "description": "Lists the first page of conversations with the first messages of each.",
+      "task": {
+        "kind": "listThenDetail",
+        "list": "listConversations",
+        "detail": "detailMessages",
+        "cap": 2
+      }
+    },
+    "send_message": {
+      "description": "Sends a message to a conversation.",
+      "task": {
+        "kind": "single",
+        "operation": "sendMessage"
+      }
+    }
+  },
+  "entities": {
+    "conversation": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title"
+        ]
+      },
+      "key": "id",
+      "class": "cache",
+      "maxAge": 60
+    },
+    "message": {
+      "schema": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "author": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "author",
+          "text"
+        ]
+      },
+      "key": "id",
+      "class": "log",
+      "maxAge": 0
+    }
+  },
+  "auth": {
+    "kind": "browserSession",
+    "probe": "session",
+    "derived": {
+      "csrf": {
+        "cookie": "csrf",
+        "transform": "raw"
+      }
+    },
+    "errors": [
+      {
+        "status": 401,
+        "error": "SignedOut"
+      }
+    ]
+  },
+  "limits": {
+    "classes": {
+      "read": {
+        "window": "utcDay",
+        "recommended": 500,
+        "maximum": 1000
+      },
+      "message": {
+        "window": "utcWeek",
+        "recommended": 20,
+        "maximum": 50
+      }
+    },
+    "routes": {
+      "api": {
+        "perMinute": 30
+      }
+    },
+    "accountPerDay": 2000
+  }
+}
