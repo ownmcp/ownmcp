@@ -320,6 +320,43 @@ jobs:
     env: *desktop-env
     steps: *desktop
 
+  desktop_sessions:
+    name: desktop sessions ubuntu-24.04
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env: *desktop-env
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *setup-bun
+      - *compare-bun
+      - name: Install the system libraries of the WebView and the GNOME window manager
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick
+      - name: Install the pinned Rust toolchain
+        working-directory: apps/desktop
+        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+      - *restore-bun
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
+          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+      - *install
+      - name: Build the interface
+        run: bun run --cwd apps/desktop build
+      - name: Build the engine for the shell
+        run: bun run build:engine
+      - name: Check the GNOME window frame, its actions and tiling
+        working-directory: apps/desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test sessions mutter -- --nocapture
+      - *record
+
   workflow_lint:
     name: workflow lint
     runs-on: ubuntu-latest

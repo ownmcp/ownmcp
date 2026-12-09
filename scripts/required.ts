@@ -4,8 +4,7 @@ export type Check = { readonly workflow: string; readonly expectedJobs: readonly
 
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
-  expectedJobs: ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "workflow lint"],
-  introducedJobs: ["desktop sessions ubuntu-24.04"],
+  expectedJobs: ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
 };
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", expectedJobs: ["dependency review"] };
 
