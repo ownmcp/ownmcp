@@ -1,11 +1,12 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import { grantDenied, isWrite } from "@ownmcp/core/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { admission, PlatformDispatch } from "./admission.ts";
+import { readAttempt } from "@ownmcp/core/attempt";
+import { admit, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -62,6 +63,16 @@ const handlers: Handlers = {
       const profiles = yield* Profiles;
       return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
     }),
+  "client grant": (grant) =>
+    Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      return yield* profiles.setGrant(grant).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
+    }),
+  "attempt show": (request) =>
+    Effect.gen(function* () {
+      const current = yield* callerAuthorities;
+      return yield* readAttempt(current, request, yield* WriteJournal);
+    }),
 };
 
 export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
@@ -85,7 +96,6 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
 };
 
 export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
-  const admit = yield* admission;
   const { dispatch } = yield* PlatformDispatch;
   const run = (input: Schema.Json) =>
     admit(definition.name, input).pipe(
@@ -101,15 +111,16 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
   return tool;
 });
 
-const tools: { readonly [A in ActionName]: EngineTool } = {
+const tools: { readonly [A in Exclude<ActionName, "attempt show">]: EngineTool } = {
   schema: toolOf(schema, handlers.schema),
   "status show": toolOf(statusShow, handlers["status show"]),
   "settings show": toolOf(settingsShow, handlers["settings show"]),
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
+  "client grant": toolOf(clientGrant, handlers["client grant"]),
 };
 
-export const actionTools = [...actions.requests.values()].filter((rpc) => mcpOf(rpc) === "desktopControl").map((rpc) => tools[rpc._tag]);
+export const actionTools = [...actions.requests.values()].flatMap((rpc) => (rpc._tag !== "attempt show" && mcpOf(rpc) === "desktopControl" ? [tools[rpc._tag]] : []));
 
 export const statusTool = tools["status show"];
