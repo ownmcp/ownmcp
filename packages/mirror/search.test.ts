@@ -156,6 +156,18 @@ describe("stored search", () => {
     });
   });
 
+  test("a terminal page under a 606-byte allowance verifies its one 606-byte body once", async () => {
+    await scratch(async (directory) => {
+      const verified: number[] = [];
+      const counting = { ...unicode, literalRanges: (body: string, query: string, limit?: number) => {
+        verified.push(Buffer.byteLength(body, "utf8"));
+        return unicode.literalRanges(body, query, limit);
+      } };
+      const page = await runMirror(Effect.flatMap(withBodies(directory, [`needle${"x".repeat(600)}`]), (mirror) => search({ query: "needle", responseBytes: 1_000, bytes: 606, rows: 2, accounts: [account(mirror)] })).pipe(Effect.provideService(Unicode, counting)));
+      expect({ ids: page.hits.map(({ id }) => id), cursor: page.cursor, verified }).toEqual({ ids: ["m0"], cursor: null, verified: [606] });
+    });
+  });
+
   test("a 1 MiB body of a with the query a stops producing ranges once the page is full and yields ResultTooLarge", async () => {
     await scratch(async (directory) => {
       const produced: number[] = [];

@@ -199,115 +199,120 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
 
     const { positions } = resumed;
 
-    const collect = (terminal: boolean): Effect.Effect<SearchPage | undefined, SearchError> =>
-      Effect.gen(function* () {
-        let { found, uncertain } = resumed;
-        const started = yield* Clock.currentTimeMillis;
-        const hits: Hit[] = [];
-        const skipped: Skipped[] = [];
-        const progress: Progress[] = [];
-        const next: Position[] = [];
-        let rowsLeft = rows;
-        let bytesLeft = bytes;
-        let responseLeft = responseBytes - reserved(request.accounts, positions, digest, terminal);
-        let read = 0;
-        const spentAt = (now: number) => read > 0 && (rowsLeft === 0 || now - started >= timeMs);
+    const page = yield* Effect.gen(function* () {
+      let { found, uncertain } = resumed;
+      const started = yield* Clock.currentTimeMillis;
+      const hits: Hit[] = [];
+      const skipped: Skipped[] = [];
+      const progress: Progress[] = [];
+      const next: Position[] = [];
+      let rowsLeft = rows;
+      let bytesLeft = bytes;
+      let responseLeft = responseBytes - reserved(request.accounts, positions, digest, true);
+      const cursorRoom = reserved(request.accounts, positions, digest, false) - reserved(request.accounts, positions, digest, true);
+      let terminalOnly = false;
+      let read = 0;
+      const spentAt = (now: number) => read > 0 && (rowsLeft === 0 || now - started >= timeMs);
+      const admitted = (size: number) => {
+        if (size <= responseLeft - (terminalOnly ? 0 : cursorRoom) || (read === 0 && size <= responseLeft)) {
+          terminalOnly = terminalOnly || size > responseLeft - cursorRoom;
+          responseLeft -= size;
+          return true;
+        }
+        return false;
+      };
 
-        for (const [index, target] of request.accounts.entries()) {
-          const position = positions[index];
-          const generation = generations[index];
-          if (position === undefined || generation === undefined) continue;
-          if (position.done) {
-            progress.push({ account: target.account, state: "complete" });
-            next.push(position);
-            continue;
-          }
-          let after = position.after;
-          let state: Progress["state"] = spentAt(yield* Clock.currentTimeMillis) ? "unchecked" : "partial";
-          while (state === "partial") {
-            const limit = Math.min(rowsLeft, batchRows);
-            const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
-            let stopped = false;
-            for (const candidate of batch) {
-              const now = yield* Clock.currentTimeMillis;
-              if (spentAt(now) || (candidate.bytes <= bytes && candidate.bytes > bytesLeft)) {
-                stopped = true;
-                break;
-              }
-              if (candidate.expiresAt !== null && candidate.expiresAt <= now) {
-                rowsLeft -= 1;
-                read += 1;
-                after = candidate.entry;
-                continue;
-              }
-              if (candidate.bytes > bytes) {
-                const skip: Skipped = { account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" };
-                const size = utf8(JSON.stringify(skip)) + 1;
-                if (size > responseLeft) {
-                  if (read === 0) return undefined;
-                  stopped = true;
-                  break;
-                }
-                responseLeft -= size;
-                skipped.push(skip);
-                uncertain = true;
-              } else {
-                const body = yield* target.mirror.body(candidate, target.scopes);
-                if (body === undefined) uncertain = true;
-                else {
-                  const ranges = unicode.literalRanges(body, needle, Math.floor(Math.max(0, responseLeft) / smallestHit) + 1);
-                  const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(body));
-                  const rowHits: Hit[] = [];
-                  let rowBytes = 0;
-                  for (const match of ranges) {
-                    const snippet = snippetOf(unicode, body, match, snippetBytes, boundaries);
-                    if (snippet === undefined) return yield* Effect.fail(tooLarge);
-                    const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
-                    rowBytes += utf8(JSON.stringify(hit)) + 1;
-                    if (rowBytes > responseLeft) break;
-                    rowHits.push(hit);
-                  }
-                  if (rowBytes > responseLeft) {
-                    if (read === 0) return undefined;
-                    stopped = true;
-                    break;
-                  }
-                  bytesLeft -= candidate.bytes;
-                  responseLeft -= rowBytes;
-                  hits.push(...rowHits);
-                }
-              }
+      for (const [index, target] of request.accounts.entries()) {
+        const position = positions[index];
+        const generation = generations[index];
+        if (position === undefined || generation === undefined) continue;
+        if (position.done) {
+          progress.push({ account: target.account, state: "complete" });
+          next.push(position);
+          continue;
+        }
+        let after = position.after;
+        let state: Progress["state"] = spentAt(yield* Clock.currentTimeMillis) ? "unchecked" : "partial";
+        while (state === "partial") {
+          const limit = Math.min(rowsLeft, batchRows);
+          const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
+          let stopped = false;
+          for (const candidate of batch) {
+            const now = yield* Clock.currentTimeMillis;
+            if (spentAt(now) || (candidate.bytes <= bytes && candidate.bytes > bytesLeft)) {
+              stopped = true;
+              break;
+            }
+            if (candidate.expiresAt !== null && candidate.expiresAt <= now) {
               rowsLeft -= 1;
               read += 1;
               after = candidate.entry;
+              continue;
             }
-            if (stopped) break;
-            if (batch.length < limit) state = "complete";
-            else if (spentAt(yield* Clock.currentTimeMillis)) break;
+            if (candidate.bytes > bytes) {
+              const skip: Skipped = { account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" };
+              if (!admitted(utf8(JSON.stringify(skip)) + 1)) {
+                if (read === 0) return yield* Effect.fail(tooLarge);
+                stopped = true;
+                break;
+              }
+              skipped.push(skip);
+              uncertain = true;
+            } else {
+              const body = yield* target.mirror.body(candidate, target.scopes);
+              if (body === undefined) uncertain = true;
+              else {
+                const ranges = unicode.literalRanges(body, needle, Math.floor(Math.max(0, responseLeft) / smallestHit) + 1);
+                const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(body));
+                const rowHits: Hit[] = [];
+                let rowBytes = 0;
+                for (const match of ranges) {
+                  const snippet = snippetOf(unicode, body, match, snippetBytes, boundaries);
+                  if (snippet === undefined) return yield* Effect.fail(tooLarge);
+                  const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
+                  rowBytes += utf8(JSON.stringify(hit)) + 1;
+                  if (rowBytes > responseLeft) break;
+                  rowHits.push(hit);
+                }
+                bytesLeft -= candidate.bytes;
+                if (rowBytes > responseLeft || !admitted(rowBytes)) {
+                  if (read === 0) return yield* Effect.fail(tooLarge);
+                  stopped = true;
+                  break;
+                }
+                hits.push(...rowHits);
+              }
+            }
+            rowsLeft -= 1;
+            read += 1;
+            after = candidate.entry;
           }
-          progress.push({ account: target.account, state });
-          next.push({ ...position, after, done: state === "complete" });
+          if (stopped) break;
+          if (batch.length < limit) state = "complete";
+          else if (spentAt(yield* Clock.currentTimeMillis)) break;
         }
+        progress.push({ account: target.account, state });
+        next.push({ ...position, after, done: state === "complete" });
+      }
 
-        found = found || hits.length > 0;
-        const exhausted = progress.every(({ state }) => state === "complete");
-        if (terminal && !exhausted) return undefined;
-        const interval = request.interval;
-        const covered =
-          interval !== undefined &&
-          request.accounts.every(({ scopes }) => scopes.length > 0) &&
-          (yield* Effect.forEach(request.accounts, ({ mirror, scopes }) => Effect.forEach(scopes, (scope) => mirror.covers(scope, interval.start, interval.end)))).flat().every(Boolean);
-        return {
-          hits,
-          skipped,
-          progress,
-          cursor: exhausted ? null : encodeCursor({ query: digest, found, uncertain, positions: next }),
-          exhausted,
-          negative: exhausted && !found && !uncertain && covered,
-        };
-      });
+      found = found || hits.length > 0;
+      const exhausted = progress.every(({ state }) => state === "complete");
+      if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
+      const interval = request.interval;
+      const covered =
+        interval !== undefined &&
+        request.accounts.every(({ scopes }) => scopes.length > 0) &&
+        (yield* Effect.forEach(request.accounts, ({ mirror, scopes }) => Effect.forEach(scopes, (scope) => mirror.covers(scope, interval.start, interval.end)))).flat().every(Boolean);
+      return {
+        hits,
+        skipped,
+        progress,
+        cursor: exhausted ? null : encodeCursor({ query: digest, found, uncertain, positions: next }),
+        exhausted,
+        negative: exhausted && !found && !uncertain && covered,
+      } satisfies SearchPage;
+    });
 
-    const page = (yield* collect(false)) ?? (yield* collect(true));
-    if (page === undefined || utf8(JSON.stringify(page)) > responseBytes) return yield* Effect.fail(tooLarge);
+    if (utf8(JSON.stringify(page)) > responseBytes) return yield* Effect.fail(tooLarge);
     return page;
   });
