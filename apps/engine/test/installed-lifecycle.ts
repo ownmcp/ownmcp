@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs";
 import path from "node:path";
 import { Schema } from "effect";
 import { type Environment, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
-import { type Ran, shown, type Target, targets } from "./installed-targets.ts";
+import { identifier, type Ran, shown, type Target, targets } from "./installed-targets.ts";
 
 const variants = ["rcmap", "scope"] as const;
 
@@ -43,6 +45,34 @@ const RotationChecked = Schema.Struct({
   keys: Schema.Struct({ g1: Schema.Boolean, g2: Schema.Boolean }),
   b: Marker,
 });
+
+const StorageReport = Schema.Struct({
+  roots: Schema.Array(Schema.String),
+  destinations: Schema.Array(Schema.Struct({ quota: Schema.Unknown, available: Schema.Unknown })),
+  items: Schema.Array(Schema.Struct({ file: Schema.String, category: Schema.String, payload: Schema.Unknown })),
+  leases: Schema.Unknown,
+  reclaim: Schema.Unknown,
+});
+
+const treeHashes = (directory: string) => {
+  const found: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const name of fs.readdirSync(current).toSorted()) {
+      const file = path.join(current, name);
+      if (fs.statSync(file).isDirectory()) walk(file);
+      else found[path.relative(directory, file)] = createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+    }
+  };
+  walk(directory);
+  return found;
+};
+
+const dataHome = (work: string): { readonly env: Record<string, string>; readonly data: string } => {
+  const home = path.join(work, "doctor-home");
+  if (process.platform === "darwin") return { env: { HOME: home }, data: path.join(home, "Library", "Application Support", identifier) };
+  if (process.platform === "win32") return { env: { LOCALAPPDATA: home }, data: path.join(home, identifier) };
+  return { env: { XDG_DATA_HOME: home }, data: path.join(home, identifier) };
+};
 
 const rotationHalts = ["credential", "exported", "reopened", "verified", "renamed", "published", "removed"] as const;
 
@@ -181,5 +211,35 @@ await script(async () => {
   const [served] = pick(RotationChecked, afterRotation);
   await row("1467 a completed rotation serves the new pair after a restart, and the old key fails on the new file", async () =>
     verdict(rotated?.rotated === "success" && rotated.oldKeyOnNew === "KeyRejected" && served?.recovered.length === 0 && serves(served, "g2"), `rotate ${JSON.stringify(rotated)}, check ${JSON.stringify(served)}, ${completed.shown}`),
+  );
+
+  const doctorHome = dataHome(work);
+  const seededMirror = await probe(path.join(path.relative(work, doctorHome.data), "mirror"), "seed");
+  for (const [name, body] of [["profile/Default/Preferences", "{}"], ["staging/download-1.part", "z".repeat(5000)], ["media/photo-1.jpg", "w".repeat(9000)]] as const) {
+    const file = path.join(doctorHome.data, ...name.split("/"));
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, body);
+  }
+  const beforeDoctor = treeHashes(doctorHome.data);
+  const doctored = await run([target.engine, "doctor", "--storage", "--json"], { env: { ...env, ...doctorHome.env }, cwd: work, timeoutMs: 120_000 });
+  const report = doctored.stdout.split(/\r?\n/u).flatMap((line) => (line.startsWith("{") ? [JSON.parse(line) as unknown] : [])).find(Schema.is(StorageReport));
+  const database = report?.items.find((item) => item.file === path.join("mirror", "a", "g1", "mirror.db"));
+  const engineStopped = JSON.stringify({ unknown: "engineStopped" });
+  await row("1455 doctor --storage on the installed engine reads the stopped installation's mirror, profile, staging and media, marks quota, leases and reclaim unknown and changes no byte", async () =>
+    verdict(
+      seededMirror.ran.exitCode === 0 &&
+        doctored.exitCode === 0 &&
+        report !== undefined &&
+        JSON.stringify(report.roots) === JSON.stringify(["mirror", "profile", "staging", "media"]) &&
+        database?.category === "database" &&
+        JSON.stringify(database.payload) === JSON.stringify({ unknown: "storeClosed" }) &&
+        report.items.some((item) => item.file === path.join("media", "photo-1.jpg") && item.category === "media") &&
+        report.destinations.length > 0 &&
+        report.destinations.every((destination) => JSON.stringify(destination.quota) === engineStopped && typeof destination.available === "number") &&
+        JSON.stringify(report.leases) === engineStopped &&
+        JSON.stringify(report.reclaim) === engineStopped &&
+        JSON.stringify(treeHashes(doctorHome.data)) === JSON.stringify(beforeDoctor),
+      `report ${JSON.stringify(report).slice(0, 1_500)}, seed ${seededMirror.shown}, ${shown(doctored)}`,
+    ),
   );
 });
