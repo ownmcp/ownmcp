@@ -86,6 +86,8 @@ jobs:
           bun packages/icu/build.ts build --repeat
       - name: Compare the addon digest with the carrier selection
         run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
+      - name: Compare the ICU library and data digests with the ICU selection
+        run: bun packages/mirror/selection.ts check-unicode packages/icu/build/*-*/build-record.json
       - name: Build the engine
         run: bun run build:engine
       - name: Place the engine as the shell's sidecar
@@ -243,6 +245,9 @@ jobs:
       - name: Run P2.4 on the installed ICU library and data
         timeout-minutes: 20
         run: bun apps/engine/test/installed-unicode.ts positive apps/desktop/target/release/bundle packages/icu/test packages/icu/build/*-*/build-record.json
+      - name: Run B4 stored search generations on the installed ICU library and data
+        timeout-minutes: 30
+        run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
       - name: Install, remove and reinstall the package in the stage 1 cases
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle

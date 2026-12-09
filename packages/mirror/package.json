@@ -7,6 +7,9 @@
   "exports": {
     "./carrier": "./carrier.ts",
     "./gate": "./gate.ts",
+    "./generation": "./generation.ts",
+    "./mirror": "./mirror.ts",
+    "./search": "./search.ts",
     "./store": "./store.ts",
     "./unicode": "./unicode.ts"
   },
