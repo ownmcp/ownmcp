@@ -152,6 +152,19 @@ describe("stored search", () => {
     });
   });
 
+  test("a page stops before a row whose hits overflow the response ceiling, and that row alone yields ResultTooLarge", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const mirror = yield* withBodies(directory, ["a b", "a".repeat(3_000)]);
+          const first = yield* search({ query: "a", accounts: [account(mirror)] });
+          return { first: { hits: first.hits.length, state: first.progress[0]?.state }, second: yield* outcomeOf({ query: "a", accounts: [account(mirror)], cursor: first.cursor ?? "" }) };
+        }),
+      );
+      expect(outcome).toEqual({ first: { hits: 1, state: "partial" }, second: { error: "ResultTooLarge" } });
+    });
+  });
+
   test("a whole-request negative needs a verified interval for every account, and an unchecked account gives none (row 1398)", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(

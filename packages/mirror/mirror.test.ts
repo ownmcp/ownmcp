@@ -92,6 +92,31 @@ describe("the mirror store", () => {
     });
   });
 
+  test("an expired cache copy is deleted with its posting at the next write and at the next open", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const count = (sql: SqlClient.SqlClient) => Effect.map(sql<{ readonly entities: number; readonly texts: number }>`SELECT (SELECT count(*) FROM entity) AS entities, (SELECT count(*) FROM search_text_a) AS texts`, (rows) => rows[0]);
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const written = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { mirror, sql } = yield* mirrorAt(file, "fresh");
+              yield* mirror.put(observation("c1", "first copy", { retention: cache(1_000) }));
+              yield* mirror.put(observation("c2", "second copy", { retention: cache(3_000) }));
+              yield* TestClock.setTime(2_000);
+              yield* mirror.put(observation("l1", "kept log"));
+              return yield* count(sql);
+            }),
+          );
+          yield* TestClock.setTime(4_000);
+          const { sql } = yield* mirrorAt(file, "retained");
+          return { written, opened: yield* count(sql) };
+        }),
+      );
+      expect(outcome).toEqual({ written: { entities: 2, texts: 2 }, opened: { entities: 1, texts: 1 } });
+    });
+  });
+
   test("an update replaces its term, and an older replay after a removal keeps the tombstone (row 1395)", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(

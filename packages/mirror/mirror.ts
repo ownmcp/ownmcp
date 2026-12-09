@@ -195,12 +195,23 @@ export const makeMirror = Effect.gen(function* () {
 
   const unindexed = (entry: number) => Effect.forEach(slots, (slot) => sql`DELETE FROM ${sql(text(slot))} WHERE entry = ${entry}`, { discard: true });
 
+  const purged = Effect.gen(function* () {
+    const expired = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE class = 'cache' AND read_at + max_age_ms <= ${yield* now}`;
+    for (const { entry } of expired) {
+      yield* unindexed(entry);
+      yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
+    }
+  });
+
+  yield* sql.withTransaction(purged);
+
   const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
 
   const put = (observation: Observation): Effect.Effect<Written, SqlError.SqlError> =>
     sql.withTransaction(
       Effect.gen(function* () {
         const { kind, id, retention, revision, body } = observation;
+        yield* purged;
         const known = yield* existing(kind, id);
         if (stale(known, revision)) return "stale";
         if (known !== undefined && revision === known.revision) {

@@ -98,10 +98,9 @@ export const validQuery = (query: string): InputInvalid | undefined => {
   return undefined;
 };
 
-export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: Range, allowance: number): Snippet | undefined => {
+export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: Range, allowance: number, boundaries: ReadonlyArray<number> = Array.from(unicode.graphemes(body))): Snippet | undefined => {
   let used = utf8(body.slice(start, end));
   if (used > allowance) return undefined;
-  const boundaries = Array.from(unicode.graphemes(body));
   let left = boundaries.indexOf(start);
   let right = boundaries.indexOf(end);
   const cost = (from: number | undefined, to: number | undefined) => (from === undefined || to === undefined ? Number.POSITIVE_INFINITY : utf8(body.slice(from, to)));
@@ -169,6 +168,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const next: Position[] = [];
     let rowsLeft = rows;
     let bytesLeft = bytes;
+    let responseLeft = responseBytes;
     let read = 0;
     const spent = Effect.map(Clock.currentTimeMillis, (now) => read > 0 && (rowsLeft === 0 || now - started >= timeMs));
 
@@ -195,12 +195,26 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
           }
           if (size > bytes) skipped.push({ account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" });
           else {
-            bytesLeft -= size;
-            for (const match of unicode.literalRanges(candidate.body, needle)) {
-              const snippet = snippetOf(unicode, candidate.body, match, snippetBytes);
+            const ranges = unicode.literalRanges(candidate.body, needle);
+            const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(candidate.body));
+            const rowHits: Hit[] = [];
+            let rowBytes = 0;
+            for (const match of ranges) {
+              const snippet = snippetOf(unicode, candidate.body, match, snippetBytes, boundaries);
               if (snippet === undefined) return yield* Effect.fail(tooLarge);
-              hits.push({ account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution });
+              const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
+              rowBytes += utf8(JSON.stringify(hit)) + 1;
+              if (rowBytes > responseLeft) break;
+              rowHits.push(hit);
             }
+            if (rowBytes > responseLeft) {
+              if (read === 0) return yield* Effect.fail(tooLarge);
+              stopped = true;
+              break;
+            }
+            bytesLeft -= size;
+            responseLeft -= rowBytes;
+            hits.push(...rowHits);
           }
           rowsLeft -= 1;
           read += 1;
