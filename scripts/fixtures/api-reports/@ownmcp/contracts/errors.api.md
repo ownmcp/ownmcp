@@ -18,6 +18,7 @@ export const catalog: {
         readonly code: "input_invalid";
         readonly summary: "The input is invalid.";
         readonly details: (error: {
+            readonly _tag: "InputInvalid";
             readonly details: readonly [{
                 readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
                 readonly text: string;
@@ -25,45 +26,22 @@ export const catalog: {
                 readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
                 readonly text: string;
             }[]];
-            readonly _tag: "InputInvalid";
+            readonly read?: "schedule show" | "limit show";
             readonly paths?: readonly string[];
-        }) => readonly [{
+        }) => {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
             readonly text: string;
-        }, ...{
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
-            readonly text: string;
-        }[]];
+        }[];
         readonly next: () => NextAction;
     };
     readonly RateLimited: {
         readonly code: "rate_limited";
         readonly summary: "The call reached a limit of its action class.";
-        readonly next: (input: {
-            readonly until: DateTime.Utc;
-            readonly untilOrigin: Origin;
-        }) => NextAction;
-    };
-    readonly OutsideSchedule: {
-        readonly code: "outside_schedule";
-        readonly summary: "The call is outside the working times of its action class.";
-        readonly details: (error: {
-            readonly _tag: "OutsideSchedule";
-            readonly opensAt?: {
-                readonly until: DateTime.Utc;
-                readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
-            };
-        }) => {
-            origin: "core";
-            text: string;
+        readonly details: (error: Member<"RateLimited">) => readonly {
+            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly text: string;
         }[];
-        readonly next: (error: {
-            readonly _tag: "OutsideSchedule";
-            readonly opensAt?: {
-                readonly until: DateTime.Utc;
-                readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
-            };
-        }) => {
+        readonly next: (error: Member<"RateLimited">) => {
             readonly kind: "sign_in_again";
         } | {
             readonly kind: "correct_input";
@@ -77,6 +55,35 @@ export const catalog: {
             readonly kind: "check_outcome";
         } | {
             readonly kind: "ask_the_user";
+        } | {
+            readonly read: "schedule show" | "limit show";
+            readonly kind: "read_current_settings";
+        };
+    };
+    readonly OutsideSchedule: {
+        readonly code: "outside_schedule";
+        readonly summary: "The call is outside the working times of its action class.";
+        readonly details: (error: Member<"OutsideSchedule">) => readonly {
+            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly text: string;
+        }[];
+        readonly next: (error: Member<"OutsideSchedule">) => {
+            readonly kind: "sign_in_again";
+        } | {
+            readonly kind: "correct_input";
+        } | {
+            readonly until: DateTime.Utc;
+            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly kind: "wait_until";
+        } | {
+            readonly kind: "repair_integration";
+        } | {
+            readonly kind: "check_outcome";
+        } | {
+            readonly kind: "ask_the_user";
+        } | {
+            readonly read: "schedule show" | "limit show";
+            readonly kind: "read_current_settings";
         };
     };
     readonly Cooldown: {
@@ -189,10 +196,69 @@ export const catalog: {
         }[];
         readonly next: () => NextAction;
     };
+    readonly StorageFull: {
+        readonly code: "storage_full";
+        readonly summary: "A store could not grow to hold this change.";
+        readonly details: (error: {
+            readonly _tag: "StorageFull";
+            readonly store: string;
+            readonly limit: "volume" | "quota" | "pageCeiling" | "cannotGrow";
+        }) => readonly {
+            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly text: string;
+        }[];
+        readonly next: () => NextAction;
+    };
+    readonly StoreLocked: {
+        readonly code: "store_locked";
+        readonly summary: "A store this call needs is locked.";
+        readonly next: () => NextAction;
+    };
+    readonly NetworkUnavailable: {
+        readonly code: "network_unavailable";
+        readonly summary: "A connection this call needs failed.";
+        readonly next: () => NextAction;
+    };
+    readonly SettingsConflict: {
+        readonly code: "settings_conflict";
+        readonly summary: "The edit names a revision that is no longer current or belongs to another target.";
+        readonly next: (input: {
+            readonly read: SettingsRead;
+        }) => NextAction;
+    };
+    readonly SettingHistoryUnavailable: {
+        readonly code: "setting_history_unavailable";
+        readonly summary: "No earlier value of this setting is kept for the restore.";
+        readonly next: (input: {
+            readonly read: SettingsRead;
+        }) => NextAction;
+    };
+    readonly SessionChanged: {
+        readonly code: "session_changed";
+        readonly summary: "The browser session of this call was lost before the write was sent.";
+        readonly next: () => NextAction;
+    };
+    readonly SessionUnavailable: {
+        readonly code: "session_unavailable";
+        readonly summary: "No browser session of this account can be reached.";
+        readonly next: () => NextAction;
+    };
 };
 
 // @public (undocumented)
-export const CatalogError: Schema.TaggedUnion<{
+export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimited", {
+    until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
+    untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
+}>, Schema.TaggedStruct<"RateLimited", {
+    readonly reason: Schema.Literals<readonly ["shareExpired", "shareTimeUnavailable"]>;
+}>, Schema.TaggedStruct<"OutsideSchedule", {
+    readonly opensAt: Schema.Struct<{
+        until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
+        untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
+    }>;
+}>, Schema.TaggedStruct<"OutsideSchedule", {
+    readonly reason: Schema.Literals<readonly ["noRule", "noJointOpening"]>;
+}>, Schema.TaggedUnion<{
     readonly SignedOut: Schema.TaggedStruct<"SignedOut", {}>;
     readonly InputInvalid: Schema.TaggedStruct<"InputInvalid", {
         readonly details: Schema.NonEmptyArray<Schema.Struct<{
@@ -200,12 +266,7 @@ export const CatalogError: Schema.TaggedUnion<{
             readonly text: Schema.String;
         }>>;
         readonly paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
-    }>;
-    readonly OutsideSchedule: Schema.TaggedStruct<"OutsideSchedule", {
-        readonly opensAt: Schema.optionalKey<Schema.Struct<{
-            until: Schema.DateTimeUtcFromString;
-            untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
-        }>>;
+        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
     }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
     readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {}>;
@@ -228,15 +289,25 @@ export const CatalogError: Schema.TaggedUnion<{
     readonly SettingRefused: Schema.TaggedStruct<"SettingRefused", {
         readonly setting: Schema.String;
     }>;
-    readonly RateLimited: Schema.TaggedStruct<"RateLimited", {
-        until: Schema.DateTimeUtcFromString;
-        untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
+    readonly StorageFull: Schema.TaggedStruct<"StorageFull", {
+        readonly store: Schema.String;
+        readonly limit: Schema.Literals<readonly ["volume", "quota", "pageCeiling", "cannotGrow"]>;
     }>;
+    readonly StoreLocked: Schema.TaggedStruct<"StoreLocked", {}>;
+    readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
+    readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
+    readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {}>;
     readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
-        until: Schema.DateTimeUtcFromString;
+        until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
     }>;
-}>;
+    readonly SettingsConflict: Schema.TaggedStruct<"SettingsConflict", {
+        read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+    }>;
+    readonly SettingHistoryUnavailable: Schema.TaggedStruct<"SettingHistoryUnavailable", {
+        read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+    }>;
+}>]>;
 
 // @public (undocumented)
 export type CatalogError = typeof CatalogError.Type;
@@ -254,15 +325,16 @@ export type Detail = typeof Detail.Type;
 export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     readonly details: Schema.Struct<{
         readonly paths: Schema.$Array<Schema.String>;
+        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
-    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused">;
+    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable">;
     readonly nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"correct_input">;
     }>, Schema.Struct<{
-        readonly until: Schema.DateTimeUtcFromString;
+        readonly until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         readonly untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
         readonly kind: Schema.Literal<"wait_until">;
     }>, Schema.Struct<{
@@ -271,16 +343,19 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"check_outcome">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
+    }>, Schema.Struct<{
+        readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"SignedOut" | "OutsideSchedule" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "RateLimited" | "Cooldown">;
-    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
+    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"correct_input">;
     }>, Schema.Struct<{
-        readonly until: Schema.DateTimeUtcFromString;
+        readonly until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         readonly untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
         readonly kind: Schema.Literal<"wait_until">;
     }>, Schema.Struct<{
@@ -289,6 +364,9 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"check_outcome">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
+    }>, Schema.Struct<{
+        readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>[]]>;
 
@@ -307,7 +385,7 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"correct_input">;
 }>, Schema.Struct<{
-    readonly until: Schema.DateTimeUtcFromString;
+    readonly until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
     readonly untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
     readonly kind: Schema.Literal<"wait_until">;
 }>, Schema.Struct<{
@@ -316,6 +394,9 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"check_outcome">;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_the_user">;
+}>, Schema.Struct<{
+    readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+    readonly kind: Schema.Literal<"read_current_settings">;
 }>]>;
 
 // @public (undocumented)
@@ -331,6 +412,12 @@ export type Origin = typeof Origin.Type;
 export const pointerOf: (path: ReadonlyArray<PropertyKey | {
     readonly key: PropertyKey;
 }>) => string;
+
+// @public (undocumented)
+export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit show"]>;
+
+// @public (undocumented)
+export type SettingsRead = typeof SettingsRead.Type;
 
 // @public (undocumented)
 export type ToolResult = {
