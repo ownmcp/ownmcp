@@ -56,7 +56,6 @@ function Start-Fixture($Directory) {
     $arguments = { param($Pipe, $Path) '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', $copy, '-Action', 'Serve', '-Name', $Pipe, '-Result', $Path }
     $foreignChild = Start-Process -FilePath $executable -Credential $credential -WorkingDirectory $Directory -PassThru -ArgumentList (& $arguments $foreign.Pipe $foreign.Result)
     $controlChild = Start-Process -FilePath $executable -WorkingDirectory $Directory -PassThru -ArgumentList (& $arguments $control.Pipe $control.Result)
-    @{ foreign = $foreignChild.Id; control = $controlChild.Id } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $Directory 'state.json')
     $reported = Wait-Ready -Child $foreignChild -Path "$($foreign.Result).ready" -Label 'foreign'
     Confirm-Identity -Child $foreignChild -Reported $reported -Expected $user.SID.Value -Label 'foreign'
     $reported = Wait-Ready -Child $controlChild -Path "$($control.Result).ready" -Label 'control'
@@ -101,20 +100,21 @@ function Invoke-PipeServer($Name, $Result) {
     Set-Content -LiteralPath $Result -Value $total
 }
 
+function Get-FixtureChild($Directory) {
+    $copy = Join-Path $Directory 'foreign-pipe.ps1'
+    @(Get-CimInstance -ClassName Win32_Process | Where-Object { $_.CommandLine -and $_.CommandLine.Contains($copy) })
+}
+
 function Stop-Fixture($Directory) {
-    $state = Join-Path $Directory 'state.json'
-    if (Test-Path -LiteralPath $state) {
-        $children = Get-Content -LiteralPath $state -Raw | ConvertFrom-Json
-        foreach ($id in @($children.foreign, $children.control)) {
-            Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
-            Wait-Process -Id $id -Timeout 30 -ErrorAction SilentlyContinue
-            if (Get-Process -Id $id -ErrorAction SilentlyContinue) { throw "The fixture child $id still runs." }
-        }
-    }
-    if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { Remove-LocalUser -Name $account }
-    if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { throw "The account $account still exists." }
-    if (Test-Path -LiteralPath $Directory) { Remove-Item -LiteralPath $Directory -Recurse -Force }
-    if (Test-Path -LiteralPath $Directory) { throw "The directory $Directory still exists." }
+    $children = Get-FixtureChild -Directory $Directory
+    foreach ($child in $children) { Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue }
+    foreach ($child in $children) { Wait-Process -Id $child.ProcessId -Timeout 30 -ErrorAction SilentlyContinue }
+    Remove-LocalUser -Name $account -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue
+    $left = @(Get-FixtureChild -Directory $Directory | ForEach-Object { "the child $($_.ProcessId)" })
+    if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { $left += "the account $account" }
+    if (Test-Path -LiteralPath $Directory) { $left += "the directory $Directory" }
+    if ($left.Count -gt 0) { throw "The fixture still has $($left -join ', ')." }
 }
 
 switch ($Action) {
