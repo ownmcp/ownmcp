@@ -82,7 +82,7 @@ const withoutHostIcu = async (target: Target, deb: string, fixtures: string) => 
   const [hostIcu = "", ...rest] = ran.stdout.split(/\r?\n/u);
   const checks = reports(rest.join("\n")).flatMap((report) => (Schema.is(Check)(report) ? [report] : []));
   const info = reports(rest.join("\n")).flatMap((report) => (Schema.is(Info)(report) ? [report.info] : []))[0];
-  const passed = ran.exitCode === 0 && hostIcu.trim() === "0" && info?.library === "/package/usr/lib/ownmcp/libownmcp-icu.so" && checks.length === 4 && checks.every((check) => check.failed === 0 && check.total === totals[check.check]);
+  const passed = ran.exitCode === 0 && hostIcu.trim() === "0" && info?.library === "/package/usr/lib/ownmcp/libownmcp-icu.so" && checks.length === Object.keys(totals).length && checks.every((check) => check.failed === 0 && check.total === totals[check.check]);
   return verdict(passed, `host ICU files ${hostIcu.trim()}, ${shown(ran)}, checks ${JSON.stringify(checks)}, library ${info?.library}, member ${target.unicode.library}`);
 };
 
