@@ -9,6 +9,7 @@ import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime 
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
+import { layerNoAccounts } from "./admission.ts";
 import { callEngine } from "./cli.ts";
 import { daemon, layerMirror, type MirrorPlace } from "./daemon.ts";
 import { dataDirectory, profilesFile } from "./endpoint.ts";
@@ -76,7 +77,7 @@ const daemonServices = (daemonLayer: Layer.Layer<never>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const mirror = layerMirror(installedMirror(yield* dataDirectory));
-      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions).pipe(Layer.provideMerge(mirror));
+      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions.pipe(Layer.provide(layerNoAccounts))).pipe(Layer.provideMerge(mirror));
     }),
   );
 
