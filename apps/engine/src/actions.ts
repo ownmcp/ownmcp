@@ -6,7 +6,7 @@ import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
-import { admit, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
+import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -25,9 +25,9 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
+type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices> };
 
-const handlers: Handlers = {
+const handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
   "status show": showStatus,
   "settings show": ({ effectiveFor }) =>
@@ -73,7 +73,7 @@ const handlers: Handlers = {
       const current = yield* callerAuthorities;
       return yield* readAttempt(current, request, yield* WriteJournal);
     }),
-};
+} satisfies Handlers;
 
 export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
 
@@ -97,8 +97,10 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
 
 export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
   const { dispatch } = yield* PlatformDispatch;
+  const services = yield* Effect.context<AdmissionServices>();
   const run = (input: Schema.Json) =>
     admit(definition.name, input).pipe(
+      Effect.provideContext(services),
       Effect.catchTag("Unlisted", () => Effect.fail(grantDenied)),
       Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError> => {
         if (admitted._tag === "Recorded") return Effect.succeed(admitted.record);

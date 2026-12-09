@@ -2,14 +2,22 @@ import { IntentId } from "@ownmcp/contracts/attempt";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
 import type { AttemptRecord, Authorities, Journal } from "@ownmcp/core/attempt";
 import { type Account, type Authority, checkGrant, type CurrentTool, grantDenied, type GrantDenied, isWrite, type Unlisted } from "@ownmcp/core/grant";
-import { Context, Effect, Option, Schema } from "effect";
+import { Context, Effect, Layer, Option, Schema } from "effect";
 import { Principal, Profiles } from "./profiles.ts";
 
-export const Accounts = Context.Reference<{ readonly current: Effect.Effect<ReadonlyArray<Account>> }>("ownmcp/engine/Accounts", { defaultValue: () => ({ current: Effect.succeed([]) }) });
+export class Accounts extends Context.Service<Accounts, { readonly current: Effect.Effect<ReadonlyArray<Account>> }>()("ownmcp/engine/Accounts") {}
 
-export const PlatformTools = Context.Reference<{ readonly current: Effect.Effect<ReadonlyArray<CurrentTool>> }>("ownmcp/engine/PlatformTools", { defaultValue: () => ({ current: Effect.succeed([]) }) });
+export class PlatformTools extends Context.Service<PlatformTools, { readonly current: Effect.Effect<ReadonlyArray<CurrentTool>> }>()("ownmcp/engine/PlatformTools") {}
 
-export const WriteJournal = Context.Reference<Journal>("ownmcp/engine/WriteJournal", { defaultValue: () => ({ find: () => Effect.die(new Error("The engine holds no write journal.")) }) });
+export class WriteJournal extends Context.Service<WriteJournal, Journal>()("ownmcp/engine/WriteJournal") {}
+
+export type AdmissionServices = Accounts | PlatformTools | WriteJournal;
+
+export const layerNoAccounts: Layer.Layer<AdmissionServices> = Layer.mergeAll(
+  Layer.succeed(Accounts)({ current: Effect.succeed([]) }),
+  Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
+  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()) }),
+);
 
 export class PlatformDispatch extends Context.Service<PlatformDispatch, { readonly dispatch: (authority: Authority, input: Schema.Json) => Effect.Effect<Schema.Json, CatalogError> }>()("ownmcp/engine/PlatformDispatch") {}
 
@@ -19,13 +27,13 @@ type Refusal = Unlisted | GrantDenied | Extract<CatalogError, { readonly _tag: "
 
 const decodeControls = Schema.decodeUnknownEffect(Schema.Struct({ account: Schema.String, intentId: Schema.optionalKey(IntentId) }));
 
-export const callerAuthorities: Effect.Effect<Authorities, GrantDenied> = Effect.gen(function* () {
+export const callerAuthorities: Effect.Effect<Authorities, GrantDenied, Accounts | PlatformTools> = Effect.gen(function* () {
   const principal = yield* Principal;
   if (Option.isNone(principal)) return yield* Effect.fail(grantDenied);
   return { grant: yield* (yield* Profiles).grant(principal.value), accounts: yield* (yield* Accounts).current, tools: yield* (yield* PlatformTools).current };
 });
 
-export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission, Refusal> =>
+export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission, Refusal, AdmissionServices> =>
   Effect.gen(function* () {
     const controls = yield* Effect.mapError(decodeControls(input), invalidInput);
     const current = yield* callerAuthorities;
