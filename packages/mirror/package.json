@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./carrier": "./carrier.ts",
+    "./credential": "./credential.ts",
     "./gate": "./gate.ts",
     "./generation": "./generation.ts",
     "./mirror": "./mirror.ts",

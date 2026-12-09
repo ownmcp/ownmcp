@@ -9,6 +9,7 @@ import { callEngine } from "./cli.ts";
 import { daemon } from "./daemon.ts";
 import { profilesFile } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
+import { probeLifecycle } from "./probe-lifecycle.ts";
 import { probeSearch } from "./probe-search.ts";
 import { probeUnicode } from "./probe-unicode.ts";
 import { probeTime } from "./probe-time.ts";
@@ -58,7 +59,7 @@ export const productCommands = actionCommands(actions, callEngine(actions));
 
 type Commands = typeof productCommands;
 
-const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, probeCarrier, probeStore, probeUnicode, probeSearch]));
+const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, probeCarrier, probeStore, probeUnicode, probeSearch, probeLifecycle]));
 
 const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
