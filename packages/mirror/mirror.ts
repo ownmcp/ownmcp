@@ -50,6 +50,7 @@ export interface Candidate {
   readonly expiresAt: number | null;
   readonly attribution: Attribution;
   readonly bytes: number;
+  readonly revision: number;
 }
 
 type CandidateRow = Omit<Candidate, "attribution"> & { readonly attribution: string };
@@ -222,6 +223,7 @@ export const makeMirror = Effect.gen(function* () {
       Effect.gen(function* () {
         const { kind, id, retention, revision, body } = observation;
         const known = yield* existing(kind, id);
+        if (stale(known, revision)) return "stale";
         if (retention.class === "cache" && (retention.maxAgeMs <= 0 || observation.readAt + retention.maxAgeMs <= (yield* now))) {
           if (known !== undefined && known.removedAt === null) {
             yield* unindexed(known.entry);
@@ -229,7 +231,6 @@ export const makeMirror = Effect.gen(function* () {
           }
           return "discarded";
         }
-        if (stale(known, revision)) return "stale";
         if (known !== undefined && revision === known.revision) {
           if (known.body === body) {
             yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)} WHERE entry = ${known.entry}`;
@@ -289,7 +290,7 @@ export const makeMirror = Effect.gen(function* () {
     Effect.gen(function* () {
       const at = yield* now;
       const filter = `e.entry > ? AND ${live} AND e.scope IN (SELECT value FROM json_each(?))`;
-      const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes";
+      const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision";
       const rows = yield* ([...options.needle].length >= 3
         ? sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${index(generation.slot)} JOIN entity e ON e.entry = ${index(generation.slot)}.rowid WHERE ${index(generation.slot)} MATCH ? AND ${filter} ORDER BY e.entry LIMIT ?`, [
             `"${options.needle.replaceAll('"', '""')}"`,
@@ -302,7 +303,11 @@ export const makeMirror = Effect.gen(function* () {
       return rows.map((row): Candidate => ({ ...row, attribution: decodeAttribution(row.attribution) }));
     });
 
-  const body = (entry: number) => Effect.map(sql<{ readonly body: string }>`SELECT body FROM entity WHERE entry = ${entry} AND removed_at IS NULL`, (rows) => rows[0]?.body);
+  const body = (candidate: Candidate, scopes: ReadonlyArray<string>) =>
+    Effect.map(
+      sql<{ readonly body: string }>`SELECT body FROM entity WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
+      (rows) => rows[0]?.body,
+    );
 
   const occurrence = (scope: string, occurrenceId: string, kind: string, id: string) =>
     written(

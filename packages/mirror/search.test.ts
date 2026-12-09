@@ -5,7 +5,7 @@ import { TestClock } from "effect/testing";
 import type { Mirror } from "./mirror.ts";
 import { type AccountSearch, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
-import { cache, mirrorAt, observation, runMirror, ticking, unicode } from "./test/mirror-support.ts";
+import { beforeFirstBody, cache, mirrorAt, observation, runMirror, ticking, unicode } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
 import { scratch } from "./test/support.ts";
 
@@ -149,6 +149,13 @@ describe("stored search", () => {
     });
   });
 
+  test("one 606-byte match under a 1,000-byte ceiling returns as a terminal page without a cursor", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(Effect.flatMap(withBodies(directory, [`needle${"x".repeat(600)}`]), (mirror) => search({ query: "needle", responseBytes: 1_000, accounts: [account(mirror)] })));
+      expect({ ids: page.hits.map(({ id }) => id), cursor: page.cursor, fit: Buffer.byteLength(JSON.stringify(page), "utf8") <= 1_000 }).toEqual({ ids: ["m0"], cursor: null, fit: true });
+    });
+  });
+
   test("a 1 MiB body of a with the query a stops producing ranges once the page is full and yields ResultTooLarge", async () => {
     await scratch(async (directory) => {
       const produced: number[] = [];
@@ -195,6 +202,21 @@ describe("stored search", () => {
         { negative: false, exhausted: false, skipped: 1 },
         { negative: false, exhausted: true, skipped: 0 },
       ]);
+    });
+  });
+
+  test("a put that moves the selected row to another scope before its body read leaves that scope's text out and gives no whole-request negative", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(
+        Effect.gen(function* () {
+          const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(observation("m1", "needle", { scope: "g1" }));
+          yield* mirror.verified("g1", 0, 100);
+          const moved = beforeFirstBody(mirror, mirror.put(observation("m1", "needle private", { scope: "g2", revision: 2 })));
+          return yield* search({ query: "needle", interval: { start: 0, end: 100 }, accounts: [account(moved, ["g1"])] });
+        }),
+      );
+      expect({ snippets: page.hits.map(({ snippet }) => snippet.text), negative: page.negative }).toEqual({ snippets: [], negative: false });
     });
   });
 

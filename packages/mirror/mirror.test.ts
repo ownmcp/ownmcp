@@ -134,6 +134,22 @@ describe("the mirror store", () => {
     });
   });
 
+  test("an expired replay of an older revision leaves the newer live revision, its read and its hit", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* TestClock.setTime(2_000);
+          yield* mirror.put(observation("m1", "new token", { retention: cache(1_000), readAt: 2_000, revision: 2 }));
+          const replay = yield* mirror.put(observation("m1", "old token", { retention: cache(1_000), readAt: 0, revision: 1 }));
+          const read = yield* mirror.get("message", "m1");
+          return { replay, read: { body: read?.body, revision: read?.revision }, hits: yield* found(mirror, "new") };
+        }),
+      );
+      expect(outcome).toEqual({ replay: "stale", read: { body: "new token", revision: 2 }, hits: ["m1"] });
+    });
+  });
+
   test("cache expiry keeps a removal marker, so an older replay stays rejected after expiry and after a restart", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");

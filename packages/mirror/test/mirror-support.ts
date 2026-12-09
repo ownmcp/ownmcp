@@ -1,10 +1,10 @@
 import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { type Clock, Effect, Layer, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { SqlClient } from "effect/sql";
+import { SqlClient, type SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "../carrier.ts";
-import { makeMirror, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
+import { makeMirror, type Mirror, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
 import { type Migrations, open } from "../store.ts";
 import { Unicode, unicodeAt } from "../unicode.ts";
 import { carrier, keyOf } from "./support.ts";
@@ -46,5 +46,18 @@ export const ticking = (step: number): Clock.Clock => {
     monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
     monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
     sleep: () => Effect.void,
+  };
+};
+
+export const beforeFirstBody = (mirror: Mirror, write: Effect.Effect<unknown, SqlError.SqlError>): Mirror => {
+  let pending = true;
+  return {
+    ...mirror,
+    body: (candidate, scopes) =>
+      Effect.suspend(() => {
+        const first = pending;
+        pending = false;
+        return first ? Effect.andThen(write, mirror.body(candidate, scopes)) : mirror.body(candidate, scopes);
+      }),
   };
 };
