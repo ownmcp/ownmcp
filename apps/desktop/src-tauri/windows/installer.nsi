@@ -630,9 +630,7 @@ Section Uninstall
 
   ${If} $UpdateMode <> 1
     ReadRegStr $StartupCommand HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
-    ${If} $StartupCommand == "$INSTDIR\${MAINBINARYNAME}.exe --background"
-      DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
-    ${EndIf}
+    DeleteRegValue HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "${PRODUCTNAME}"
   ${EndIf}
 
   !ifmacrodef NSIS_HOOK_POSTUNINSTALL
