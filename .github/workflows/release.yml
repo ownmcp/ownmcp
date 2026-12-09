@@ -80,6 +80,10 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Windows ]; then export CC=clang; fi
           bun packages/sqlcipher/build.ts build --repeat
+      - name: Fetch the ICU4C 79.1 assets, check them and build the ICU library twice
+        run: |
+          bun packages/icu/build.ts fetch
+          bun packages/icu/build.ts build --repeat
       - name: Compare the addon digest with the carrier selection
         run: bun packages/mirror/selection.ts check packages/sqlcipher/build/*/build-record.json
       - name: Build the engine
@@ -94,23 +98,38 @@ jobs:
           suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
           mkdir -p apps/desktop/src-tauri/binaries
           cp "apps/engine/dist/ownmcp-engine$suffix" "apps/desktop/src-tauri/binaries/ownmcp-engine-$triple$suffix"
-      - name: Stage the addon as a native member of the positive package
+      - name: Stage the addon, the ICU library and the ICU data as members of the positive package
         run: |
           case "$RUNNER_OS" in
             macOS)
               member=Contents/Frameworks/ownmcp-sqlcipher.node
-              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node"}}}}' ;;
+              library=libownmcp-icu.dylib
+              icu_library=Contents/Frameworks/libownmcp-icu.dylib
+              icu_data=Contents/Resources/icudt79l.dat
+              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat"}}}}' ;;
             Windows)
               member=ownmcp-sqlcipher.node
-              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node"}}}' ;;
+              library=ownmcp-icu.dll
+              icu_library=ownmcp-icu.dll
+              icu_data=icudt79l.dat
+              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat"}}}' ;;
             Linux)
               member=usr/lib/ownmcp/ownmcp-sqlcipher.node
-              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node"}}}}}' ;;
+              library=libownmcp-icu.so
+              icu_library=usr/lib/ownmcp/libownmcp-icu.so
+              icu_data=usr/lib/ownmcp/icudt79l.dat
+              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat"}}}}}' ;;
           esac
           mkdir -p apps/desktop/src-tauri/native
           cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
+          cp packages/icu/build/*-*/"$library" "apps/desktop/src-tauri/native/$library"
+          cp packages/icu/build/assets/icudt79l.dat apps/desktop/src-tauri/native/icudt79l.dat
           echo "$overlay" > "$RUNNER_TEMP/native.json"
-          echo "ADDON_MEMBER=$member" >> "$GITHUB_ENV"
+          {
+            echo "ADDON_MEMBER=$member"
+            echo "ICU_LIBRARY_MEMBER=$icu_library"
+            echo "ICU_DATA_MEMBER=$icu_data"
+          } >> "$GITHUB_ENV"
       - name: Turn the macOS app icon into icon.icns
         working-directory: apps/desktop
         run: |
@@ -177,6 +196,13 @@ jobs:
           echo "negative: ${negative:-none}"
           [ "$positive" = "$ADDON_MEMBER" ] || { echo "::error::The positive package holds the addons '$positive', and its member is $ADDON_MEMBER."; exit 1; }
           [ -z "$negative" ] || { echo "::error::The negative package holds '$negative'."; exit 1; }
+          positive_icu=$(listing apps/desktop/target/release/bundle | grep -E '(ownmcp-icu[^/]*|icudt[0-9]+[lb]\.dat)$' | sort || true)
+          negative_icu=$(listing "$RUNNER_TEMP/negative" | grep -E '(ownmcp-icu[^/]*|icudt[0-9]+[lb]\.dat)$' || true)
+          expected_icu=$(printf '%s\n' "$ICU_LIBRARY_MEMBER" "$ICU_DATA_MEMBER" | sort)
+          echo "positive ICU: ${positive_icu:-none}"
+          echo "negative ICU: ${negative_icu:-none}"
+          [ "$positive_icu" = "$expected_icu" ] || { echo "::error::The positive package holds the ICU members '$positive_icu', and its members are $ICU_LIBRARY_MEMBER and $ICU_DATA_MEMBER."; exit 1; }
+          [ -z "$negative_icu" ] || { echo "::error::The negative package holds '$negative_icu'."; exit 1; }
       - name: Check that the desktop entry passes the link to the shell
         if: runner.os == 'Linux'
         working-directory: apps/desktop/target/release/bundle
@@ -201,13 +227,22 @@ jobs:
             echo '```json'
             (cd ../../../../.. && bun packages/sqlcipher/build.ts describe "$ADDON_MEMBER")
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+            echo
+            echo "ICU library \`$ICU_LIBRARY_MEMBER\` and data \`$ICU_DATA_MEMBER\`:"
+            echo
+            echo '```json'
+            (cd ../../../../.. && bun packages/icu/build.ts describe "$ICU_LIBRARY_MEMBER" "$ICU_DATA_MEMBER")
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Run the installed store matrix on the positive package
         timeout-minutes: 15
         run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"
       - name: Run the mirror suite on the installed addon
         timeout-minutes: 20
         run: bun apps/engine/test/installed-store.ts mirror apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json
+      - name: Run P2.4 on the installed ICU library and data
+        timeout-minutes: 20
+        run: bun apps/engine/test/installed-unicode.ts positive apps/desktop/target/release/bundle packages/icu/test packages/icu/build/*-*/build-record.json
       - name: Install, remove and reinstall the package in the stage 1 cases
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
@@ -266,6 +301,9 @@ jobs:
       - name: Install the negative package on a fresh runner and check that the store refuses typed
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
+      - name: Install the negative package again and check that the Unicode service refuses typed
+        timeout-minutes: 10
+        run: bun apps/engine/test/installed-unicode.ts negative "$RUNNER_TEMP/negative" packages/icu/test
 
   negative_windows:
     name: negative windows-latest

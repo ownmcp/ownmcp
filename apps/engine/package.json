@@ -11,6 +11,7 @@
     "@ownmcp/core": "workspace:*",
     "@ownmcp/format": "workspace:*",
     "@ownmcp/front": "workspace:*",
+    "@ownmcp/icu": "workspace:*",
     "@ownmcp/mirror": "workspace:*",
     "@ownmcp/protocol": "workspace:*",
     "clockworktz": "1.0.2",
