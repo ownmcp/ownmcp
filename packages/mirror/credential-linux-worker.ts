@@ -1,5 +1,5 @@
 import { CString, dlopen, FFIType, type Pointer, read, toArrayBuffer } from "bun:ffi";
-import { closeSync, openSync, readlinkSync } from "node:fs";
+import { closeSync, constants, openSync, readlinkSync } from "node:fs";
 import path from "node:path";
 import type { Lookup } from "./credential.ts";
 import type { Provider, Reply, Request } from "./credential-linux.ts";
@@ -204,8 +204,9 @@ const lookupIn = (service: Address, request: Request, cancellable: bigint): Look
   }
 };
 
-const locked = (file: string, cancellable: bigint) => {
-  const descriptor = openSync(file, "a", 0o600);
+const locked = (file: string | undefined, cancellable: bigint) => {
+  if (file === undefined) throw new Stopped(unavailable("Indeterminate"));
+  const descriptor = openSync(file, constants.O_WRONLY | constants.O_CREAT | constants.O_NOFOLLOW, 0o600);
   const idle = new Int32Array(new SharedArrayBuffer(4));
   while (libc.flock(descriptor, lockExclusive | lockNonBlocking) !== 0) {
     if (gio.g_cancellable_is_cancelled(cancellable) !== 0) {

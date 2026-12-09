@@ -1,6 +1,5 @@
 import { dlopen, FFIType, type Pointer } from "bun:ffi";
-import { mkdirSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { type Duration, Effect, Layer, Option } from "effect";
 import { credentialAttributes, type CredentialRef, Credentials, type Lookup, unavailable } from "./credential.ts";
@@ -18,7 +17,7 @@ export interface Request {
   readonly attributes: Readonly<Record<string, string>>;
   readonly key: Uint8Array | undefined;
   readonly cancellable: number;
-  readonly lockFile: string;
+  readonly lockFile: string | undefined;
   readonly pauses: readonly Pause[];
   readonly gate: SharedArrayBuffer;
   readonly dropCreateReply: boolean;
@@ -33,7 +32,6 @@ export interface Settled {
 
 export interface LinuxOptions {
   readonly bound?: Duration.Input;
-  readonly lockFile?: string;
   readonly pause?: Partial<Record<Pause, Effect.Effect<void>>>;
   readonly dropCreateReply?: boolean;
   readonly provider?: (provider: Provider) => void;
@@ -51,10 +49,16 @@ let opened: ReturnType<typeof openGio> | undefined;
 
 const gio = () => (opened ??= openGio());
 
-const defaultLockFile = () => {
-  const directory = path.join(process.env["XDG_RUNTIME_DIR"] ?? tmpdir(), "ownmcp");
+const privateDirectory = (directory: string) => {
+  const found = lstatSync(directory, { throwIfNoEntry: false });
+  return found !== undefined && found.isDirectory() && found.uid === process.getuid?.() && (found.mode & 0o077) === 0;
+};
+
+const lockFileOf = (runtime = process.env["XDG_RUNTIME_DIR"]) => {
+  if (runtime === undefined || !path.isAbsolute(runtime) || !privateDirectory(runtime)) return undefined;
+  const directory = path.join(runtime, "ownmcp");
   mkdirSync(directory, { recursive: true, mode: 0o700 });
-  return path.join(directory, "credential.lock");
+  return privateDirectory(directory) ? path.join(directory, "credential.lock") : undefined;
 };
 
 const workerUrl = new URL("./credential-linux-worker.ts", import.meta.url);
@@ -107,7 +111,7 @@ const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined,
       op,
       attributes: credentialAttributes(ref),
       key,
-      lockFile: options.lockFile ?? defaultLockFile(),
+      lockFile: lockFileOf(),
       pauses: pausesOf(options.pause),
       dropCreateReply: options.dropCreateReply ?? false,
     };

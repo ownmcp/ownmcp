@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Cause, Effect, Exit, Layer } from "effect";
@@ -215,6 +215,16 @@ const cells: Readonly<Record<string, (directory: string) => Promise<Verdict>>> =
       await Bun.sleep(500);
     });
     return refusal(directory, await seededStore(directory), "retained", { pause: { afterSearch: replace } }, ["OwnerChanged"]);
+  },
+  "lock: creation without a private runtime directory reads locked": async (directory) => {
+    await keyring("unlocked");
+    const shared = path.join(work, "shared-runtime");
+    mkdirSync(shared, { mode: 0o755 });
+    chmodSync(shared, 0o755);
+    process.env["XDG_RUNTIME_DIR"] = shared;
+    const verdict = await refusal(directory, path.join(directory, "store.db"), "fresh", {}, "Indeterminate");
+    const items = await python("count", attributes);
+    return { pass: verdict.pass && items === "0", observed: { ...verdict.observed, items } };
   },
   "1480 a lost reply recovers the winner with no replacement": async (directory) => {
     await keyring("unlocked");
