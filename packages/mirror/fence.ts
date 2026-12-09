@@ -15,7 +15,7 @@ export const fenceMigrations = {
   }),
 } satisfies Migrations;
 
-export const Erasable = Schema.Literals(["store", "wal", "shm", "selector", "credential"]);
+export const Erasable = Schema.Literals(["store", "wal", "shm", "migrationCopy", "selector", "stagedSelector", "credential"]);
 export type Erasable = typeof Erasable.Type;
 const Selection = Schema.fromJsonString(Schema.Array(Erasable));
 const decodeSelection = Schema.decodeUnknownSync(Selection);

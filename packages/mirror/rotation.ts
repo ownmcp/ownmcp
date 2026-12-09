@@ -33,16 +33,25 @@ const synced = (file: string, flags: string, write: (handle: number) => void = (
   }
 };
 
-export const published = (directory: string, selector: Selector) =>
+export const stagedSelectorName = `${selectorName}.staged`;
+
+const renamed = (directory: string, selector: Selector) =>
   Effect.sync(() => {
-    const file = path.join(directory, selectorName);
-    const staged = `${file}.staged`;
+    const staged = path.join(directory, stagedSelectorName);
     synced(staged, "w", (handle) => writeSync(handle, encodeSelector(selector)));
-    renameSync(staged, file);
-    if (process.platform !== "win32") synced(directory, "r");
+    renameSync(staged, path.join(directory, selectorName));
   });
 
-export type RotationStep = "credential" | "exported" | "reopened" | "verified" | "published" | "removed";
+const syncedDirectory = (directory: string) => {
+  if (process.platform !== "win32") synced(directory, "r");
+};
+
+const durable = (account: string, directory: string) =>
+  Effect.try({ try: () => syncedDirectory(directory), catch: (cause) => new RotationFailed({ account, step: "published", detail: cause instanceof Error ? cause.message : String(cause) }) });
+
+export const published = (directory: string, selector: Selector) => Effect.andThen(renamed(directory, selector), Effect.sync(() => syncedDirectory(directory)));
+
+export type RotationStep = "credential" | "exported" | "reopened" | "verified" | "renamed" | "published" | "removed";
 
 export interface RotationOptions {
   readonly handles: Handles;
@@ -72,7 +81,9 @@ export const makeRotator = (options: RotationOptions) => {
 
   const settled = (account: string, source: string, target: string, reopen: (generation: string) => Effect.Effect<void, StoreRetired | StoreErased>) =>
     Effect.gen(function* () {
-      const current = (yield* selected(options.directoryOf(account)))?.generation ?? source;
+      const selector = yield* selected(options.directoryOf(account));
+      if (selector !== undefined) yield* durable(account, options.directoryOf(account));
+      const current = selector?.generation ?? source;
       yield* removedPair(account, current === target ? source : target);
       yield* at("removed", account);
       yield* reopen(current);
@@ -109,7 +120,9 @@ export const makeRotator = (options: RotationOptions) => {
         }),
       );
       yield* at("verified", account);
-      yield* published(options.directoryOf(account), { generation: target, file: path.relative(options.directoryOf(account), options.fileOf(account, target)) });
+      yield* renamed(options.directoryOf(account), { generation: target, file: path.relative(options.directoryOf(account), options.fileOf(account, target)) });
+      yield* at("renamed", account);
+      yield* durable(account, options.directoryOf(account));
       yield* at("published", account);
     });
 

@@ -44,7 +44,7 @@ const RotationChecked = Schema.Struct({
   b: Marker,
 });
 
-const rotationHalts = ["credential", "exported", "reopened", "verified", "published", "removed"] as const;
+const rotationHalts = ["credential", "exported", "reopened", "verified", "renamed", "published", "removed"] as const;
 
 type Probed = { readonly ran: Ran; readonly lines: ReadonlyArray<unknown>; readonly shown: string };
 
@@ -161,7 +161,7 @@ await script(async () => {
 
   for (const step of rotationHalts) {
     const store = `rot-${step}`;
-    const generation = step === "published" || step === "removed" ? "g2" : "g1";
+    const generation = step === "renamed" || step === "published" || step === "removed" ? "g2" : "g1";
     await probe(store, "seed");
     const killed = await probe(store, "rotate", `--halt=after-${step}`);
     const restarted = await probe(store, "rotate-check");

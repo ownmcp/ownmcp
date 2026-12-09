@@ -180,6 +180,9 @@ const configured = ({ values }: Opened, journal: "wal" | "delete") =>
     }),
   );
 
+export const pendingOf = (sql: SqlClient.SqlClient, migrations: Migrations) =>
+  Effect.map(sql<{ readonly applied: number }>`SELECT count(*) AS applied FROM ${sql(migrationsTable)}`, ([row]) => knownHistory(migrations).length - (row?.applied ?? 0));
+
 const searchTables = (sql: SqlClient.SqlClient) =>
   Effect.map(sql<{ readonly name: string; readonly sql: string }>`SELECT name, sql FROM sqlite_master WHERE type = 'table' AND sql LIKE 'CREATE VIRTUAL TABLE%USING fts5%'`, (rows) => new Map(rows.map((row) => [row.name, row.sql])));
 

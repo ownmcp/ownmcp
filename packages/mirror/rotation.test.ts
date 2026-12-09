@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { chmodSync, existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import type { RotationStep } from "./rotation.ts";
 import { scratch } from "./test/support.ts";
@@ -25,6 +26,7 @@ const cases: ReadonlyArray<readonly [RotationStep, typeof before | typeof after]
   ["exported", before],
   ["reopened", before],
   ["verified", before],
+  ["renamed", after],
   ["published", after],
   ["removed", after],
 ];
@@ -41,6 +43,21 @@ describe("key rotation with selector publication (row 1467)", () => {
       });
     });
   }
+
+  test.skipIf(process.platform === "win32")("a restart after a kill between the selector rename and the directory sync removes no pair while the directory cannot be synced, and settles on the new pair once it can", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      const killed = await run(root, "rotate", "renamed");
+      expect(killed.stdout).toContain("killed-after-renamed");
+      const directory = path.join(root, "a");
+      chmodSync(directory, 0o300);
+      const sealed = await run(root, "check");
+      chmodSync(directory, 0o700);
+      const keys = Object.keys(JSON.parse(readFileSync(path.join(root, "vault.json"), "utf8")) as Record<string, string>).filter((ref) => ref.startsWith("a/"));
+      expect({ failed: sealed.code !== 0, g1: existsSync(path.join(directory, "g1", "mirror.db")), g2: existsSync(path.join(directory, "g2", "mirror.db")), keys: keys.toSorted() }).toEqual({ failed: true, g1: true, g2: true, keys: ["a/g1", "a/g2"] });
+      expect(await report(root)).toEqual({ recovered: ["g2"], ...after });
+    });
+  });
 
   test("a completed rotation serves the new pair, the old key fails on the new file, and a change acknowledged before a kill with the WAL open survives the restart", async () => {
     await scratch(async (root) => {

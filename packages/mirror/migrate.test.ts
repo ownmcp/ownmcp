@@ -38,13 +38,13 @@ const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra
     }),
   );
 
-const inspected = <A>(root: string, migrations: Migrations, read: Effect.Effect<A, unknown, SqlClient.SqlClient>) =>
+const inspected = <A>(root: string, migrations: Migrations, read: Effect.Effect<A, unknown, SqlClient.SqlClient>, file = storeFile(root, "a", "g1")) =>
   runLifetime(
     makeLog(),
     vaultOf(refs),
     Effect.gen(function* () {
       const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
-      const sql = yield* opened({ path: storeFile(root, "a", "g1"), key, identity: "a", generation: "retained", migrations });
+      const sql = yield* opened({ path: file, key, identity: "a", generation: "retained", migrations });
       return yield* Effect.provideService(read, SqlClient.SqlClient, sql);
     }),
   );
@@ -104,7 +104,7 @@ describe("store migration N to N+1 and N+2 under the gate (row 1466)", () => {
     });
   });
 
-  test("a failure planted inside the index rebuild rolls the whole migration set back, and the copy is removed", async () => {
+  test("a failure planted inside the index rebuild rolls the whole migration set back, and the copy stays", async () => {
     await scratch(async (root) => {
       await seed(root);
       const failed = await migrating(root, chainSet(), (_, migrator) => Effect.map(Effect.exit(migrator.migrate("a", "g1")), outcome), { atRebuild: () => Effect.die(new Error("planted rebuild failure")) });
@@ -117,7 +117,27 @@ describe("store migration N to N+1 and N+2 under the gate (row 1466)", () => {
           return { history: yield* history, folded: yield* foldedHits, sensitive: sensitive.length };
         }),
       );
-      expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2], folded: 0, sensitive: 1, copy: false });
+      expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2], folded: 0, sensitive: 1, copy: true });
+    });
+  });
+
+  test("a failure after the commit keeps the migration copy with the history before the migration", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const failed = await migrating(root, chainSet(), (_, migrator) => Effect.map(Effect.exit(migrator.migrate("a", "g1")), outcome), { at: (step) => (step === "committed" ? Effect.die(new Error("planted failure after the commit")) : Effect.void) });
+      const copied = await inspected(root, baseSet, history, copyOf(storeFile(root, "a", "g1")));
+      expect({ failed, history: await inspected(root, chainSet(), history), copied }).toEqual({ failed: "defect", history: [1, 2, 3, 4], copied: [1, 2] });
+    });
+  });
+
+  test("a run that finds the copy of a committed migration and refuses a future schema leaves that copy unchanged", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "kill-after")).code).not.toBe(0);
+      const copy = copyOf(storeFile(root, "a", "g1"));
+      const before = fileHash(copy);
+      const refused = await migrating(root, baseSet, (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => (error._tag === "StoreRefused" ? error.reason : error._tag), onSuccess: () => "migrated" }));
+      expect({ refused, copy: existsSync(copy) && fileHash(copy) === before }).toEqual({ refused: "FutureSchema", copy: true });
     });
   });
 

@@ -4,7 +4,8 @@ import { Effect, Schema } from "effect";
 import type { CredentialRef } from "./credential.ts";
 import type { Erasable, Erasure, Fence } from "./fence.ts";
 import type { Handles } from "./lifetime.ts";
-import { selectorName } from "./rotation.ts";
+import { copyFiles } from "./migrate.ts";
+import { selectorName, stagedSelectorName } from "./rotation.ts";
 import { storeFiles } from "./store.ts";
 
 export class EraseFailed extends Schema.TaggedError<EraseFailed>()("EraseFailed", { account: Schema.String, part: Schema.String, detail: Schema.String }) {}
@@ -18,13 +19,17 @@ export interface EraseOptions {
   readonly afterIntent?: (account: string) => Effect.Effect<void>;
 }
 
-export const ownedParts: ReadonlyArray<Erasable> = ["store", "wal", "shm", "selector", "credential"];
+export const ownedParts: ReadonlyArray<Erasable> = ["store", "wal", "shm", "migrationCopy", "selector", "stagedSelector", "credential"];
 
 export const makeEraser = (options: EraseOptions) => {
   const { handles, fence } = options;
   const afterIntent = options.afterIntent ?? (() => Effect.void);
-  const fileOf = (account: string, generation: string, part: Exclude<Erasable, "credential">) =>
-    part === "selector" ? path.join(options.directoryOf(account), selectorName) : storeFiles(options.storeOf(account, generation))[part];
+  const filesOf = (account: string, generation: string, part: Exclude<Erasable, "credential">): ReadonlyArray<string> => {
+    if (part === "selector") return [path.join(options.directoryOf(account), selectorName)];
+    if (part === "stagedSelector") return [path.join(options.directoryOf(account), stagedSelectorName)];
+    if (part === "migrationCopy") return copyFiles(options.storeOf(account, generation));
+    return [storeFiles(options.storeOf(account, generation))[part]];
+  };
 
   const removedFile = (account: string, part: Exclude<Erasable, "credential">, file: string) =>
     Effect.try({
@@ -40,8 +45,11 @@ export const makeEraser = (options: EraseOptions) => {
     Effect.gen(function* () {
       let removed = 0;
       for (const part of selection) {
-        const done = part === "credential" ? yield* options.removeCredential({ purpose: "mirror", account, generation }) : yield* removedFile(account, part, fileOf(account, generation, part));
-        if (done) removed++;
+        if (part === "credential") {
+          if (yield* options.removeCredential({ purpose: "mirror", account, generation })) removed++;
+          continue;
+        }
+        for (const file of filesOf(account, generation, part)) if (yield* removedFile(account, part, file)) removed++;
       }
       yield* fence.erased(account, generation, removed);
       return removed;

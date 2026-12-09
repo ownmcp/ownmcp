@@ -29,6 +29,7 @@ const halts = [
   "after-exported",
   "after-reopened",
   "after-verified",
+  "after-renamed",
   "after-published",
   "after-removed",
 ] as const satisfies ReadonlyArray<string | `after-${RotationStep}`>;

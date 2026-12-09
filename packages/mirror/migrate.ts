@@ -1,9 +1,9 @@
-import { rmSync } from "node:fs";
-import { Effect } from "effect";
+import { renameSync, rmSync } from "node:fs";
+import { Effect, Exit } from "effect";
 import { keyFor } from "./credential.ts";
 import type { Handles } from "./lifetime.ts";
 import { exported, searchChecked } from "./snapshot.ts";
-import { type Migrations, migrated, open, opened, storeFiles } from "./store.ts";
+import { type Migrations, migrated, open, opened, pendingOf, storeFiles } from "./store.ts";
 
 export type MigrationStep = "copied" | "committed";
 
@@ -16,10 +16,13 @@ export interface MigrationOptions {
 }
 
 export const copyOf = (file: string) => `${file}.migration`;
+export const partialOf = (file: string) => `${copyOf(file)}.partial`;
+const partialFiles = (file: string) => [...Object.values(storeFiles(partialOf(file))), `${partialOf(file)}-journal`];
+export const copyFiles = (file: string) => [...Object.values(storeFiles(copyOf(file))), ...partialFiles(file)];
 
-const removedCopy = (file: string) =>
+const removed = (files: ReadonlyArray<string>) =>
   Effect.sync(() => {
-    for (const part of Object.values(storeFiles(copyOf(file)))) rmSync(part, { force: true });
+    for (const file of files) rmSync(file, { force: true });
   });
 
 export const makeMigrator = (options: MigrationOptions) => {
@@ -32,13 +35,16 @@ export const makeMigrator = (options: MigrationOptions) => {
         const file = options.fileOf(account, generation);
         const key = yield* keyFor({ purpose: "mirror", account, generation }, "retained");
         const store = { path: file, key, identity: account, generation: "retained" as const, migrations: options.migrations, ...(options.atRebuild === undefined ? {} : { atRebuild: options.atRebuild }) };
-        yield* removedCopy(file);
+        yield* removed(partialFiles(file));
         const outcome = yield* Effect.exit(
           Effect.gen(function* () {
             yield* Effect.scoped(
               Effect.gen(function* () {
                 const sql = yield* opened(store);
-                yield* exported(sql, copyOf(file), key);
+                if ((yield* pendingOf(sql, store.migrations)) === 0) return;
+                yield* exported(sql, partialOf(file), key);
+                yield* removed(Object.values(storeFiles(copyOf(file))));
+                yield* Effect.sync(() => renameSync(partialOf(file), copyOf(file)));
                 yield* at("copied", account);
                 yield* migrated(sql, store.migrations, store.atRebuild);
               }),
@@ -47,7 +53,7 @@ export const makeMigrator = (options: MigrationOptions) => {
             yield* Effect.scoped(Effect.flatMap(open(store), searchChecked));
           }),
         );
-        yield* removedCopy(file);
+        if (Exit.isSuccess(outcome)) yield* removed(copyFiles(file));
         yield* reopen(generation);
         return yield* outcome;
       }),
