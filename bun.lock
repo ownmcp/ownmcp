@@ -124,6 +124,7 @@
       "name": "@ownmcp/mirror",
       "version": "0.0.0",
       "dependencies": {
+        "@ownmcp/contracts": "workspace:*",
         "@ownmcp/icu": "workspace:*",
         "@ownmcp/sqlcipher": "workspace:*",
         "effect": "4.2.0",

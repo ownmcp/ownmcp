@@ -1,0 +1,50 @@
+import { dataFile, libraryFile } from "@ownmcp/icu/build";
+import { type Clock, Effect, Layer, type Scope } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
+import { Carrier } from "../carrier.ts";
+import { makeMirror, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
+import { type Migrations, open } from "../store.ts";
+import { Unicode, unicodeAt } from "../unicode.ts";
+import { carrier, keyOf } from "./support.ts";
+
+export const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
+
+export const mirrorAt = (file: string, generation: "fresh" | "retained", migrations: Migrations = mirrorMigrations) =>
+  Effect.gen(function* () {
+    const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation, migrations });
+    const mirror = yield* makeMirror.pipe(Effect.provideService(SqlClient.SqlClient, sql));
+    return { mirror, sql };
+  });
+
+export const runMirror = <A, E>(effect: Effect.Effect<A, E, Scope.Scope | Carrier | Unicode | Reactivity.Reactivity>) =>
+  Effect.runPromise(effect.pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provideService(Unicode, unicode), Effect.provide(Layer.merge(Reactivity.layer, TestClock.layer()))));
+
+export const observation = (id: string, body: string, overrides: Partial<Observation> = {}): Observation => ({
+  kind: "message",
+  id,
+  scope: "granted",
+  retention: { class: "log" },
+  readAt: 0,
+  attribution: { author: { id: "author-1", name: null } },
+  body,
+  revision: 1,
+  ...overrides,
+});
+
+export const cache = (maxAgeMs: number): Retention => ({ class: "cache", maxAgeMs });
+
+export const ticking = (step: number): Clock.Clock => {
+  let now = 0;
+  const millis = () => (now += step);
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => BigInt(now) * 1_000_000n,
+    monotonicTimeNanos: Effect.sync(() => BigInt(now) * 1_000_000n),
+    sleep: () => Effect.void,
+  };
+};

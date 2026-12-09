@@ -54,6 +54,7 @@ const settings = (journal: "wal" | "delete") => [
   { set: `PRAGMA journal_mode = ${journal.toUpperCase()}`, read: "PRAGMA journal_mode", expected: journal },
   { set: "PRAGMA synchronous = FULL", read: "PRAGMA synchronous", expected: 2 },
   { set: "PRAGMA temp_store = MEMORY", read: "PRAGMA temp_store", expected: 2 },
+  { set: "PRAGMA secure_delete = ON", read: "PRAGMA secure_delete", expected: 1 },
   ...(process.platform === "darwin" ? [{ set: "PRAGMA fullfsync = ON", read: "PRAGMA fullfsync", expected: 1 }] : []),
 ];
 

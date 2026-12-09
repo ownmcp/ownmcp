@@ -1,0 +1,234 @@
+import { createHash } from "node:crypto";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Range } from "@ownmcp/icu";
+import { Clock, Effect, Schema } from "effect";
+import type { SqlError } from "effect/sql";
+import type { Attribution, Mirror, SearchUnavailable } from "./mirror.ts";
+import { Unicode, type UnicodeService } from "./unicode.ts";
+
+export const limits = {
+  queryScalars: 256,
+  rows: 200,
+  bytes: 1_048_576,
+  timeMs: 250,
+  snippetBytes: 4_096,
+  responseBytes: 262_144,
+} as const;
+
+const batchRows = 64;
+
+export interface AccountSearch {
+  readonly account: string;
+  readonly scopes: ReadonlyArray<string>;
+  readonly mirror: Mirror;
+}
+
+export interface Interval {
+  readonly start: number;
+  readonly end: number;
+}
+
+export interface SearchRequest {
+  readonly query: string;
+  readonly accounts: ReadonlyArray<AccountSearch>;
+  readonly rows?: number;
+  readonly bytes?: number;
+  readonly timeMs?: number;
+  readonly snippetBytes?: number;
+  readonly responseBytes?: number;
+  readonly cursor?: string;
+  readonly interval?: Interval;
+}
+
+export interface Snippet {
+  readonly start: number;
+  readonly end: number;
+  readonly text: string;
+}
+
+export interface Hit {
+  readonly account: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly match: Range;
+  readonly snippet: Snippet;
+  readonly source: "mirror";
+  readonly readAt: number;
+  readonly attribution: Attribution;
+}
+
+export interface Skipped {
+  readonly account: string;
+  readonly kind: string;
+  readonly id: string;
+  readonly reason: "ResultTooLarge";
+}
+
+export interface Progress {
+  readonly account: string;
+  readonly state: "complete" | "partial" | "unchecked";
+}
+
+export interface SearchPage {
+  readonly hits: ReadonlyArray<Hit>;
+  readonly skipped: ReadonlyArray<Skipped>;
+  readonly progress: ReadonlyArray<Progress>;
+  readonly cursor: string | null;
+  readonly exhausted: boolean;
+  readonly negative: boolean;
+}
+
+type InputInvalid = Extract<CatalogError, { readonly _tag: "InputInvalid" }>;
+type ResultTooLarge = Extract<CatalogError, { readonly _tag: "ResultTooLarge" }>;
+type CursorExpired = Extract<CatalogError, { readonly _tag: "CursorExpired" }>;
+
+export type SearchError = InputInvalid | ResultTooLarge | CursorExpired | SearchUnavailable | SqlError.SqlError;
+
+const invalid = (path: string, text: string): InputInvalid => ({ _tag: "InputInvalid", details: [{ origin: "caller", text }], paths: [path] });
+const tooLarge: ResultTooLarge = { _tag: "ResultTooLarge" };
+const expired: CursorExpired = { _tag: "CursorExpired" };
+
+const utf8 = (text: string) => Buffer.byteLength(text, "utf8");
+
+export const validQuery = (query: string): InputInvalid | undefined => {
+  if (!query.isWellFormed()) return invalid("/query", "The query holds an unpaired surrogate.");
+  if (query.includes("\0")) return invalid("/query", "The query holds U+0000.");
+  const scalars = [...query].length;
+  if (scalars === 0 || scalars > limits.queryScalars) return invalid("/query", `The query has ${scalars} scalars, and the limit is 1 to ${limits.queryScalars}.`);
+  return undefined;
+};
+
+export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: Range, allowance: number): Snippet | undefined => {
+  let used = utf8(body.slice(start, end));
+  if (used > allowance) return undefined;
+  const boundaries = Array.from(unicode.graphemes(body));
+  let left = boundaries.indexOf(start);
+  let right = boundaries.indexOf(end);
+  const cost = (from: number | undefined, to: number | undefined) => (from === undefined || to === undefined ? Number.POSITIVE_INFINITY : utf8(body.slice(from, to)));
+  for (let leftTurn = true; ; leftTurn = !leftTurn) {
+    const leftCost = left > 0 ? cost(boundaries[left - 1], boundaries[left]) : Number.POSITIVE_INFINITY;
+    const rightCost = right !== -1 && right < boundaries.length - 1 ? cost(boundaries[right], boundaries[right + 1]) : Number.POSITIVE_INFINITY;
+    const leftFits = left !== -1 && used + leftCost <= allowance;
+    const rightFits = used + rightCost <= allowance;
+    if (!leftFits && !rightFits) break;
+    if ((leftTurn && leftFits) || !rightFits) {
+      used += leftCost;
+      left -= 1;
+    } else {
+      used += rightCost;
+      right += 1;
+    }
+  }
+  const from = boundaries[left] ?? start;
+  const to = boundaries[right] ?? end;
+  return { start: from, end: to, text: body.slice(from, to) };
+};
+
+const Position = Schema.Struct({ account: Schema.String, slot: Schema.String, data: Schema.String, after: Schema.Number, done: Schema.Boolean });
+const Cursor = Schema.Struct({ query: Schema.String, found: Schema.Boolean, positions: Schema.Array(Position) });
+type Position = typeof Position.Type;
+const cursorJson = Schema.fromJsonString(Cursor);
+const encodeCursor = (cursor: typeof Cursor.Type) => Buffer.from(Schema.encodeSync(cursorJson)(cursor)).toString("base64url");
+const decodeCursor = (text: string) => Schema.decodeUnknownOption(cursorJson)(Buffer.from(text, "base64url").toString("utf8"));
+
+const positive = (path: string, value: number | undefined, fallback: number) =>
+  value === undefined ? Effect.succeed(fallback) : Number.isSafeInteger(value) && value > 0 ? Effect.succeed(value) : Effect.fail(invalid(path, `${path.slice(1)} must be a positive integer.`));
+
+export const search = (request: SearchRequest): Effect.Effect<SearchPage, SearchError, Unicode> =>
+  Effect.gen(function* () {
+    const unicode = yield* Unicode;
+    const wrong = validQuery(request.query);
+    if (wrong !== undefined) return yield* Effect.fail(wrong);
+    const rows = yield* positive("/rows", request.rows, limits.rows);
+    const bytes = yield* positive("/bytes", request.bytes, limits.bytes);
+    const timeMs = yield* positive("/timeMs", request.timeMs, limits.timeMs);
+    const snippetBytes = yield* positive("/snippetBytes", request.snippetBytes, limits.snippetBytes);
+    const responseBytes = yield* positive("/responseBytes", request.responseBytes, limits.responseBytes);
+    const needle = unicode.nfc(request.query).text;
+    const digest = createHash("sha256").update(needle).digest("base64url");
+
+    const generations = yield* Effect.forEach(request.accounts, ({ mirror }) => mirror.active);
+    const fresh: ReadonlyArray<Position> = request.accounts.map(({ account }, index) => ({ account, slot: generations[index]?.slot ?? "a", data: generations[index]?.dataSha256 ?? "", after: 0, done: false }));
+    let found = false;
+    let positions = fresh;
+    if (request.cursor !== undefined) {
+      const decoded = decodeCursor(request.cursor);
+      if (decoded._tag === "None") return yield* Effect.fail(invalid("/cursor", "The cursor is malformed."));
+      const cursor = decoded.value;
+      const sameRequest = cursor.query === digest && cursor.positions.length === fresh.length && cursor.positions.every((position, index) => position.account === fresh[index]?.account);
+      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query or account list."));
+      if (cursor.positions.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
+      found = cursor.found;
+      positions = cursor.positions;
+    }
+
+    const started = yield* Clock.currentTimeMillis;
+    const hits: Hit[] = [];
+    const skipped: Skipped[] = [];
+    const progress: Progress[] = [];
+    const next: Position[] = [];
+    let rowsLeft = rows;
+    let bytesLeft = bytes;
+    let read = 0;
+    const spent = Effect.map(Clock.currentTimeMillis, (now) => read > 0 && (rowsLeft === 0 || now - started >= timeMs));
+
+    for (const [index, target] of request.accounts.entries()) {
+      const position = positions[index];
+      const generation = generations[index];
+      if (position === undefined || generation === undefined) continue;
+      if (position.done) {
+        progress.push({ account: target.account, state: "complete" });
+        next.push(position);
+        continue;
+      }
+      let after = position.after;
+      let state: Progress["state"] = (yield* spent) ? "unchecked" : "partial";
+      while (state === "partial") {
+        const limit = Math.min(rowsLeft, batchRows);
+        const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
+        let stopped = false;
+        for (const candidate of batch) {
+          const size = utf8(candidate.body);
+          if ((yield* spent) || (size <= bytes && size > bytesLeft)) {
+            stopped = true;
+            break;
+          }
+          if (size > bytes) skipped.push({ account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" });
+          else {
+            bytesLeft -= size;
+            for (const match of unicode.literalRanges(candidate.body, needle)) {
+              const snippet = snippetOf(unicode, candidate.body, match, snippetBytes);
+              if (snippet === undefined) return yield* Effect.fail(tooLarge);
+              hits.push({ account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution });
+            }
+          }
+          rowsLeft -= 1;
+          read += 1;
+          after = candidate.entry;
+        }
+        if (stopped) break;
+        if (batch.length < limit) state = "complete";
+        else if (yield* spent) break;
+      }
+      progress.push({ account: target.account, state });
+      next.push({ ...position, after, done: state === "complete" });
+    }
+
+    found = found || hits.length > 0;
+    const exhausted = progress.every(({ state }) => state === "complete");
+    const interval = request.interval;
+    const covered =
+      interval !== undefined &&
+      request.accounts.every(({ scopes }) => scopes.length > 0) &&
+      (yield* Effect.forEach(request.accounts, ({ mirror, scopes }) => Effect.forEach(scopes, (scope) => mirror.covers(scope, interval.start, interval.end)))).flat().every(Boolean);
+    const page: SearchPage = {
+      hits,
+      skipped,
+      progress,
+      cursor: exhausted ? null : encodeCursor({ query: digest, found, positions: next }),
+      exhausted,
+      negative: exhausted && !found && covered,
+    };
+    if (utf8(JSON.stringify(page)) > responseBytes) return yield* Effect.fail(tooLarge);
+    return page;
+  });

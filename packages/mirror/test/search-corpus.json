@@ -1,0 +1,369 @@
+{
+ "bodies": [
+  {
+   "id": "taipei",
+   "body": "我們明天在台北車站見"
+  },
+  {
+   "id": "taipei-variant",
+   "body": "我們在臺北車站見面"
+  },
+  {
+   "id": "taipei-simplified",
+   "body": "我们明天在台北车站见"
+  },
+  {
+   "id": "cafe-composed",
+   "body": "Café au lait"
+  },
+  {
+   "id": "cafe-decomposed",
+   "body": "Café au lait"
+  },
+  {
+   "id": "cafe-emoji",
+   "body": "🧑🏾‍🔬Café🍵"
+  },
+  {
+   "id": "family",
+   "body": "👨‍👩‍👧‍👦"
+  },
+  {
+   "id": "family-park",
+   "body": "I met the 👨‍👩‍👧‍👦 at the park."
+  },
+  {
+   "id": "nul",
+   "body": "ab\u0000cd"
+  },
+  {
+   "id": "noel",
+   "body": "noël"
+  },
+  {
+   "id": "changed",
+   "body": "old harbour notes",
+   "changedTo": "new harbour notes"
+  },
+  {
+   "id": "expired",
+   "body": "expiring lantern copy",
+   "maxAgeMs": 1000
+  },
+  {
+   "id": "revoked",
+   "body": "revoked orchid memo",
+   "scope": "revoked"
+  },
+  {
+   "id": "invalidated",
+   "body": "invalidated quartz entry",
+   "maxAgeMs": 1000000,
+   "invalidated": true
+  },
+  {
+   "id": "accent",
+   "body": "\ń"
+  }
+ ],
+ "queries": [
+  {
+   "query": "台北",
+   "hits": [
+    {
+     "id": "taipei",
+     "match": [
+      5,
+      7
+     ]
+    },
+    {
+     "id": "taipei-simplified",
+     "match": [
+      5,
+      7
+     ]
+    }
+   ]
+  },
+  {
+   "query": "北車站",
+   "hits": [
+    {
+     "id": "taipei",
+     "match": [
+      6,
+      9
+     ]
+    },
+    {
+     "id": "taipei-variant",
+     "match": [
+      4,
+      7
+     ]
+    }
+   ]
+  },
+  {
+   "query": "台北车站",
+   "hits": [
+    {
+     "id": "taipei-simplified",
+     "match": [
+      5,
+      9
+     ]
+    }
+   ]
+  },
+  {
+   "query": "臺北",
+   "hits": [
+    {
+     "id": "taipei-variant",
+     "match": [
+      3,
+      5
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Café",
+   "hits": [
+    {
+     "id": "cafe-composed",
+     "match": [
+      0,
+      4
+     ]
+    },
+    {
+     "id": "cafe-decomposed",
+     "match": [
+      0,
+      5
+     ]
+    },
+    {
+     "id": "cafe-emoji",
+     "match": [
+      7,
+      12
+     ]
+    }
+   ]
+  },
+  {
+   "query": "Café",
+   "hits": [
+    {
+     "id": "cafe-composed",
+     "match": [
+      0,
+      4
+     ]
+    },
+    {
+     "id": "cafe-decomposed",
+     "match": [
+      0,
+      5
+     ]
+    },
+    {
+     "id": "cafe-emoji",
+     "match": [
+      7,
+      12
+     ]
+    }
+   ]
+  },
+  {
+   "query": "au lait",
+   "hits": [
+    {
+     "id": "cafe-composed",
+     "match": [
+      5,
+      12
+     ]
+    },
+    {
+     "id": "cafe-decomposed",
+     "match": [
+      6,
+      13
+     ]
+    }
+   ]
+  },
+  {
+   "query": "👨‍👩",
+   "hits": []
+  },
+  {
+   "query": "👨‍👩‍👧‍👦",
+   "hits": [
+    {
+     "id": "family",
+     "match": [
+      0,
+      11
+     ]
+    },
+    {
+     "id": "family-park",
+     "match": [
+      10,
+      21
+     ]
+    }
+   ]
+  },
+  {
+   "query": "abcd",
+   "hits": []
+  },
+  {
+   "query": "cd",
+   "hits": [
+    {
+     "id": "nul",
+     "match": [
+      3,
+      5
+     ]
+    }
+   ]
+  },
+  {
+   "query": "noe",
+   "hits": []
+  },
+  {
+   "query": "noël",
+   "hits": [
+    {
+     "id": "noel",
+     "match": [
+      0,
+      5
+     ]
+    }
+   ]
+  },
+  {
+   "query": "́",
+   "hits": [
+    {
+     "id": "accent",
+     "match": [
+      1,
+      2
+     ]
+    }
+   ]
+  },
+  {
+   "query": "old harbour",
+   "hits": []
+  },
+  {
+   "query": "new harbour",
+   "hits": [
+    {
+     "id": "changed",
+     "match": [
+      0,
+      11
+     ]
+    }
+   ]
+  },
+  {
+   "query": "lantern",
+   "hits": []
+  },
+  {
+   "query": "orchid",
+   "hits": []
+  },
+  {
+   "query": "quartz",
+   "hits": []
+  },
+  {
+   "query": "notes",
+   "hits": [
+    {
+     "id": "changed",
+     "match": [
+      12,
+      17
+     ]
+    }
+   ]
+  },
+  {
+   "query": "𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜",
+   "hits": []
+  },
+  {
+   "query": "𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜𝒜",
+   "error": "InputInvalid"
+  },
+  {
+   "query": "a\u0000b",
+   "error": "InputInvalid"
+  },
+  {
+   "query": "\ud800",
+   "error": "InputInvalid"
+  },
+  {
+   "query": "",
+   "error": "InputInvalid"
+  },
+  {
+   "query": "lait",
+   "hits": [
+    {
+     "id": "cafe-composed",
+     "match": [
+      8,
+      12
+     ]
+    },
+    {
+     "id": "cafe-decomposed",
+     "match": [
+      9,
+      13
+     ]
+    }
+   ]
+  },
+  {
+   "query": "車站見",
+   "hits": [
+    {
+     "id": "taipei",
+     "match": [
+      7,
+      10
+     ]
+    },
+    {
+     "id": "taipei-variant",
+     "match": [
+      5,
+      8
+     ]
+    }
+   ]
+  }
+ ]
+}
