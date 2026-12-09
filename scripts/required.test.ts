@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Get } from "./github.ts";
-import { ci, headOf, type Job, report, verdict } from "./required.ts";
+import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts";
 
 const passing: readonly Job[] = ci.expectedJobs.map((name) => ({ name, conclusion: "success" }));
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
@@ -14,6 +14,8 @@ describe("the verdict of ci", () => {
     ["a cancelled job", passing.map((job) => (job.name === "workflow lint" ? { ...job, conclusion: "cancelled" } : job)), "workflow lint ended with cancelled."],
     ["a skipped job", passing.map((job) => (job.name === "macos-latest" ? { ...job, conclusion: "skipped" } : job)), "macos-latest ended with skipped."],
     ["a missing job", passing.filter((job) => job.name !== "desktop macos-latest"), "desktop macos-latest did not run."],
+    ["a skipped sessions job", passing.map((job) => (job.name === "desktop sessions ubuntu-24.04" ? { ...job, conclusion: "skipped" } : job)), "desktop sessions ubuntu-24.04 ended with skipped."],
+    ["a missing sessions job", passing.filter((job) => job.name !== "desktop sessions ubuntu-24.04"), "desktop sessions ubuntu-24.04 did not run."],
     ["a repeated job", [...passing, { name: "ubuntu-latest", conclusion: "success" }], "ubuntu-latest ran 2 times."],
     ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which main does not expect."],
   ])("fails on %s", (_, jobs, message) => {
@@ -22,18 +24,19 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  const sessions = (conclusion: string): Job => ({ name: "desktop sessions ubuntu-24.04", conclusion });
+  const introducing: Check = { ...ci, introducedJobs: ["desktop linux-arm"] };
+  const arm = (conclusion: string): Job => ({ name: "desktop linux-arm", conclusion });
 
-  test("passes a run that holds the new sessions job and one that predates it", () => {
-    expect(verdict(ci, [...passing, sessions("success")])).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
-    expect(verdict(ci, passing).state).toBe("success");
+  test("passes a run that holds an introduced job and one that predates it", () => {
+    expect(verdict(introducing, [...passing, arm("success")])).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(introducing, passing).state).toBe("success");
   });
 
   test.each([
-    ["skipped", [sessions("skipped")], "desktop sessions ubuntu-24.04 ended with skipped."],
-    ["repeated", [sessions("success"), sessions("success")], "desktop sessions ubuntu-24.04 ran 2 times."],
-  ])("fails on a %s sessions job", (_, extra, message) => {
-    const result = verdict(ci, [...passing, ...extra]);
+    ["skipped", [arm("skipped")], "desktop linux-arm ended with skipped."],
+    ["repeated", [arm("success"), arm("success")], "desktop linux-arm ran 2 times."],
+  ])("fails on a %s introduced job", (_, extra, message) => {
+    const result = verdict(introducing, [...passing, ...extra]);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
   });
@@ -98,7 +101,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, []);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
