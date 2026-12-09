@@ -647,3 +647,103 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
         "the drag from the opener or the click on it moved the window"
     );
 }
+
+fn scratch_drag_late(from: CGPoint, by: (f64, f64), head: u32, tail: Option<u32>) -> std::thread::JoinHandle<()> {
+    post(CGEventType::MouseMoved, from);
+    post(CGEventType::LeftMouseDown, from);
+    let at = move |step: u32| CGPoint::new(from.x + by.0 * f64::from(step) / 10.0, from.y + by.1 * f64::from(step) / 10.0);
+    for step in 1..=head {
+        post(CGEventType::LeftMouseDragged, at(step));
+    }
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(400));
+        let last = tail.unwrap_or(head);
+        for step in head + 1..=last {
+            post(CGEventType::LeftMouseDragged, at(step));
+        }
+        post(CGEventType::LeftMouseUp, at(last));
+    })
+}
+
+fn scratch_shell() -> Option<(Shell, Rect, Rect)> {
+    if !CGPreflightPostEventAccess() {
+        eprintln!("SCRATCH: no post access");
+        return None;
+    }
+    let mut shell = Shell::start();
+    let frame = shell.room.wide();
+    shell.send("focus");
+    if let Err(evidence) = shell.gate(frame) {
+        eprintln!("SCRATCH: open runner {evidence}");
+        return None;
+    }
+    let (_, header) = shell.poised(frame, "the docked open sidebar before a drag", |header| shows(header, "docked", "true"));
+    let sidebar = header.sidebar.unwrap_or_else(|| panic!("no sidebar: {header:?}"));
+    Some((shell, frame, sidebar))
+}
+
+#[test]
+fn scratch_a_old_wait_with_a_late_drag_tail() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((mut shell, _, sidebar)) = scratch_shell() else { return };
+    let before = shell.state();
+    let tail = scratch_drag_late(before.point((sidebar.x + sidebar.width / 2.0, 20.0)), DRAG, 6, Some(10));
+    let after = shell.until("a drag on the sidebar's top bar", |window| window.x != before.x || window.y != before.y);
+    let _ = tail.join();
+    let settled = shell.state();
+    eprintln!(
+        "SCRATCH A: before x {} y {}, first change x {} y {}, settled x {} y {}",
+        before.x, before.y, after.x, after.y, settled.x, settled.y
+    );
+    assert!(
+        (after.x - before.x - DRAG.0).abs() <= 2.0 && (after.y - before.y - DRAG.1).abs() <= 2.0,
+        "a drag on the sidebar's top bar moved the window from {before:?} to {after:?}"
+    );
+}
+
+#[test]
+fn scratch_b_fixed_wait_with_a_late_drag_tail() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((mut shell, frame, sidebar)) = scratch_shell() else { return };
+    let before = shell.state();
+    let tail = scratch_drag_late(before.point((sidebar.x + sidebar.width / 2.0, 20.0)), DRAG, 6, Some(10));
+    let (x, y) = (before.x + DRAG.0, before.y + DRAG.1);
+    let after = shell.until(
+        &format!("a drag on the sidebar's top bar that moves the window from {before:?} to x {x} y {y}"),
+        |window| (window.x - x).abs() <= 2.0 && (window.y - y).abs() <= 2.0,
+    );
+    let _ = tail.join();
+    eprintln!("SCRATCH B: before x {} y {}, after x {} y {}", before.x, before.y, after.x, after.y);
+    shell.place(frame);
+}
+
+#[test]
+fn scratch_c_fault_the_drag_stops_short() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((mut shell, frame, sidebar)) = scratch_shell() else { return };
+    let before = shell.state();
+    let tail = scratch_drag_late(before.point((sidebar.x + sidebar.width / 2.0, 20.0)), (DRAG.0 * 0.6, DRAG.1 * 0.6), 10, None);
+    let _ = tail.join();
+    eprintln!("SCRATCH C: planted a drag of 60 percent");
+    let (x, y) = (before.x + DRAG.0, before.y + DRAG.1);
+    shell.until(
+        &format!("a drag on the sidebar's top bar that moves the window from {before:?} to x {x} y {y}"),
+        |window| (window.x - x).abs() <= 2.0 && (window.y - y).abs() <= 2.0,
+    );
+    shell.place(frame);
+}
+
+#[test]
+fn scratch_d_fault_the_bar_no_longer_drags() {
+    let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let Some((mut shell, frame, _)) = scratch_shell() else { return };
+    let header = shell.header();
+    let content = header.content.unwrap_or_else(|| panic!("no content: {header:?}"));
+    eprintln!("SCRATCH D: planted a drag from the content at the sidebar bar's height instead of the bar");
+    moved(
+        &mut shell,
+        frame,
+        (content.x + content.width / 2.0, content.y + 12.0),
+        "a drag on the sidebar's top bar",
+    );
+}
