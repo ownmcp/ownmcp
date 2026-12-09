@@ -43,6 +43,12 @@ describe("the DEB inventory", () => {
     ]);
   });
 
+  test("names a package that leaves out the tray library", () => {
+    expect(inventoryProblems({ ...sound, control: new Map([...sound.control, ["Depends", "libwebkit2gtk-4.1-0, libgtk-3-0"]]) })).toEqual([
+      `Depends lists ["libwebkit2gtk-4.1-0","libgtk-3-0"], expected ${JSON.stringify(expectedDepends)}`,
+    ]);
+  });
+
   test("reads the highest GLIBC version a binary references", () => {
     expect(highestGlibc(versionReferences)).toBe("2.34");
   });

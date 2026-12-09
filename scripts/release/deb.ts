@@ -10,7 +10,7 @@ export const gstPlugin = { file: "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.
 
 export const expectedControl = { Package: "own-mcp", Version: version, Architecture: "amd64" } as const;
 
-export const expectedDepends = ["libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
+export const expectedDepends = ["libayatana-appindicator3-1", "libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
 
 export const expectedFiles = [
   "usr/bin/ownmcp",

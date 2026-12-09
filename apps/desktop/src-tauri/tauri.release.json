@@ -7,7 +7,7 @@
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/macos/icon.icns", "icons/icon.ico"],
     "externalBin": ["binaries/ownmcp-engine"],
     "resources": { "../target/ownmcp-repair/repair.txt": "repair.txt" },
-    "linux": { "deb": { "desktopTemplate": "linux/main.desktop" } },
+    "linux": { "deb": { "desktopTemplate": "linux/main.desktop", "depends": ["libayatana-appindicator3-1"] } },
     "windows": {
       "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
       "nsis": {
