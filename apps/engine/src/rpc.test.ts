@@ -61,6 +61,8 @@ const engine = Effect.gen(function* () {
       ),
     "client list": () => Effect.succeed({ profiles: [] }),
     "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
+    "client grant": (grant) => Effect.succeed(grant),
+    "attempt show": () => Effect.succeed({ state: "absent" as const }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

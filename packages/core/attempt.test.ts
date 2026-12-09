@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { Effect, Result, Schema } from "effect";
-import { type AttemptRecord, type Authorities, deliver, IntentId, lookupWrite, readAttempt } from "./attempt.ts";
-import type { CurrentTool, Grant, Level } from "./grant.ts";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
+import { Effect, Result } from "effect";
+import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt } from "./attempt.ts";
+import type { CurrentTool } from "./grant.ts";
 import { journalOf, type Scope } from "./test/attempt-journal.ts";
 
 const owner = { entry: "stdio", profile: "default" } as const;
@@ -73,10 +74,5 @@ describe("the attempt read", () => {
       lookupsBefore: 0,
       delivered: Result.fail({ _tag: "GrantDenied" }),
     });
-  });
-
-  test("takes intent ids of 1 to 128 ASCII letters, digits, underscores and hyphens", () => {
-    const valid = Schema.is(IntentId);
-    expect(["a", "A-z_09", "x".repeat(128), "", "x".repeat(129), "é", "a b", "a.b"].map(valid)).toEqual([true, true, true, false, false, false, false, false]);
   });
 });

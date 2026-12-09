@@ -3,7 +3,7 @@ import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { Grant } from "@ownmcp/core/grant";
+import { Grant } from "@ownmcp/contracts/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 
 export type Profiles = {

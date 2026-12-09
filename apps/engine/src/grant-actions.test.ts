@@ -1,0 +1,86 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import type { AttemptState } from "@ownmcp/contracts/attempt";
+import type { Grant } from "@ownmcp/contracts/grant";
+import type { CurrentTool } from "@ownmcp/core/grant";
+import { Effect, Layer, Option, Result } from "effect";
+import { RpcClient, RpcServer } from "effect/rpc";
+import { scratch } from "../test/harness.ts";
+import { actionTools, layerActions } from "./actions.ts";
+import { Accounts, PlatformTools, WriteJournal } from "./admission.ts";
+import { layerProfiles, Principal, Profiles } from "./profiles.ts";
+
+const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
+
+const committed: AttemptState = { state: "committed", receipt: "r-1", value: { id: "m-1" }, continuation: { read: "site_messages_list", id: "m-1" } };
+
+const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+
+const store = () => {
+  const file = path.join(scratch("grant-actions"), "profiles.json");
+  fs.writeFileSync(file, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true }] }));
+  return file;
+};
+
+const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
+
+const connected = Effect.gen(function* () {
+  const onRequest = yield* wholeWrite(actions);
+  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
+  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
+  return client;
+});
+
+const served = <A, E>(file: string, principal: Option.Option<string>, seams: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActions, seams, Layer.succeed(Principal)(principal), layerProfiles(file)))));
+
+describe("client grant", () => {
+  test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
+    const file = store();
+    const answers = await served(file, Option.none(), Layer.empty, (client) =>
+      Effect.all({
+        written: Effect.map(Effect.result(client["client grant"](grantOf("work", "readWrite"))), outcome),
+        unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
+      }),
+    );
+    const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant("work")).pipe(Effect.provide(layerProfiles(file))));
+    const listed = actionTools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant" || name === "ownmcp_attempt_show");
+    expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknown: ["/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
+  });
+});
+
+describe("attempt show", () => {
+  test("reads a committed write and a verified absence under the caller's write grant, denies without a lookup after a reduction, and denies a caller without a profile", async () => {
+    const file = store();
+    let lookups = 0;
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({
+        find: (authority, intentId) =>
+          Effect.sync(() => {
+            lookups += 1;
+            return authority.principal.profile === "default" && intentId === "k1" ? Option.some(committed) : Option.none();
+          }),
+      }),
+    );
+    const read = (intentId: string) => ({ tool: send.name, account: "a1", intentId });
+    const asCaller = await served(file, Option.some("default"), seams, (client) =>
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        const settled = outcome(yield* Effect.result(client["attempt show"](read("k1"))));
+        const unused = outcome(yield* Effect.result(client["attempt show"](read("k9"))));
+        const before = lookups;
+        yield* profiles.setGrant(grantOf("default", "read"));
+        const reduced = outcome(yield* Effect.result(client["attempt show"](read("k1"))));
+        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        return { settled, unused, reduced, lookupsAfterReduction: lookups - before };
+      }),
+    );
+    const withoutProfile = await served(file, Option.none(), seams, (client) => Effect.map(Effect.result(client["attempt show"](read("k1"))), outcome));
+    expect({ ...asCaller, withoutProfile }).toEqual({ settled: committed, unused: { state: "absent" }, reduced: "GrantDenied", lookupsAfterReduction: 0, withoutProfile: "GrantDenied" });
+  });
+});

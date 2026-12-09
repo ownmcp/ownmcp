@@ -1,26 +1,7 @@
-import { Effect, Option, Result, Schema } from "effect";
-import { type Account, type Authority, type Call, checkGrant, type CurrentTool, type Grant, grantDenied, type GrantDenied, isWrite, type Unlisted } from "./grant.ts";
-
-export const IntentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u));
-
-export const AttemptRequest = Schema.Struct({ tool: Schema.String, account: Schema.String, intentId: IntentId });
-
-export type AttemptRequest = typeof AttemptRequest.Type;
-
-export const attemptRead = { command: "attempt show", mcpName: "ownmcp_attempt_show" } as const;
-
-const Retry = Schema.Literals(["as_is", "never"]);
-
-export const AttemptState = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("not_sent"), retry: Retry }),
-  Schema.Struct({ state: Schema.Literal("maybe_committed"), retry: Schema.Literal("check_first") }),
-  Schema.Struct({ state: Schema.Literal("committed"), receipt: Schema.String, value: Schema.Json, continuation: Schema.Json }),
-  Schema.Struct({ state: Schema.Literal("rejected"), retry: Retry }),
-  Schema.Struct({ state: Schema.Literal("absent") }),
-]);
-
-export type AttemptState = typeof AttemptState.Type;
+import type { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
+import type { Grant } from "@ownmcp/contracts/grant";
+import { Effect, Option, Result } from "effect";
+import { type Account, type Authority, type Call, checkGrant, type CurrentTool, grantDenied, type GrantDenied, isWrite, type Unlisted } from "./grant.ts";
 
 export type AttemptRecord = Exclude<AttemptState, { readonly state: "absent" }>;
 
