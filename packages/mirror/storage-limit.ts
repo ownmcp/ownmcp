@@ -1,0 +1,70 @@
+import { constants } from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import type { SqlClient } from "effect/sql";
+import { availableAt, type Bytes, type Host, isKnown, nodeHost, pragmaNumber } from "./storage.ts";
+
+export type Limit = "volume" | "quota" | "pageCeiling" | "cannotGrow";
+
+export interface Ceiling {
+  readonly pageSize: number;
+  readonly pageCount: number;
+  readonly maxPageCount: number;
+}
+
+export interface Evidence {
+  readonly ceiling: Ceiling | undefined;
+  readonly available: Bytes;
+}
+
+const sqliteFull = 13;
+export const defaultMaxPageCount = 4_294_967_294;
+
+const windowsVolume = [112, 39];
+const windowsQuota = [1295];
+
+const errnos = (platform: string) => ({
+  volume: platform === "win32" ? windowsVolume : [constants.errno.ENOSPC],
+  quota: platform === "win32" ? windowsQuota : constants.errno.EDQUOT === undefined ? [] : [constants.errno.EDQUOT],
+});
+
+interface Native {
+  readonly code: number;
+  readonly osErrno: number;
+}
+
+const nativeOf = (cause: unknown, depth = 0): Native | undefined => {
+  if (depth > 6 || typeof cause !== "object" || cause === null) return undefined;
+  if ("code" in cause && typeof cause.code === "number" && "osErrno" in cause && typeof cause.osErrno === "number") return { code: cause.code, osErrno: cause.osErrno };
+  if ("reason" in cause) {
+    const found = nativeOf(cause.reason, depth + 1);
+    if (found !== undefined) return found;
+  }
+  return "cause" in cause ? nativeOf(cause.cause, depth + 1) : undefined;
+};
+
+export const limitOf = (cause: unknown, evidence: Evidence, platform: string = process.platform): Limit | undefined => {
+  const native = nativeOf(cause);
+  if (native === undefined) return undefined;
+  const known = errnos(platform);
+  if (known.volume.includes(native.osErrno)) return "volume";
+  if (known.quota.includes(native.osErrno)) return "quota";
+  if (native.code !== sqliteFull) return undefined;
+  const { ceiling, available } = evidence;
+  const pageSize = ceiling?.pageSize ?? 4096;
+  if (isKnown(available) && available < pageSize) return "volume";
+  if (ceiling !== undefined && ceiling.maxPageCount < defaultMaxPageCount && (!isKnown(available) || (ceiling.maxPageCount - ceiling.pageCount) * pageSize < available)) return "pageCeiling";
+  return "cannotGrow";
+};
+
+export const ceilingOf = (sql: SqlClient.SqlClient) =>
+  Effect.gen(function* () {
+    return { pageSize: yield* pragmaNumber(sql, "page_size"), pageCount: yield* pragmaNumber(sql, "page_count"), maxPageCount: yield* pragmaNumber(sql, "max_page_count") } satisfies Ceiling;
+  });
+
+export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) =>
+  Effect.gen(function* () {
+    const ceiling = yield* Effect.orElseSucceed(ceilingOf(sql), () => undefined);
+    const { available } = yield* availableAt(path.dirname(file), host);
+    return limitOf(cause, { ceiling, available });
+  });

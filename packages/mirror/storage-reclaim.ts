@@ -1,0 +1,284 @@
+import { createHmac } from "node:crypto";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import path from "node:path";
+import { Effect, Exit, Schema } from "effect";
+import type { Fence } from "./fence.ts";
+import type { StoreRetired } from "./lifetime.ts";
+import { availableAt, type Bytes, type Copy, type CopyKind, copyPaths, type Host, identityOf, type Inventory, inventory, type MirrorRoot, nodeHost, stagedSelectorOf, unknownAs } from "./storage.ts";
+
+export interface Lease {
+  readonly exclusive: <A, E, R>(account: string, work: () => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreRetired, R>;
+}
+
+export type SkipReason = "Leased" | "Unverifiable" | "Replaced" | "Unknown";
+
+export interface Selection {
+  readonly id: string;
+  readonly kind: CopyKind;
+  readonly account: string;
+  readonly destination: string;
+  readonly releases: Bytes;
+  readonly exclusive: "known" | "unknown";
+}
+
+export interface ReclaimResult {
+  readonly completed: ReadonlyArray<string>;
+  readonly remaining: ReadonlyArray<string>;
+  readonly skipped: ReadonlyArray<{ readonly id: string; readonly reason: SkipReason }>;
+  readonly capacity: { readonly destination: string | undefined; readonly available: Bytes };
+}
+
+export class ReclaimIoFailed extends Schema.TaggedError<ReclaimIoFailed>()("ReclaimIoFailed", { operation: Schema.Literals(["readIntent", "writeIntent", "unlink"]), detail: Schema.String }) {}
+
+const ioFailed = (operation: ReclaimIoFailed["operation"]) => (cause: unknown) => new ReclaimIoFailed({ operation, detail: cause instanceof Error ? cause.message : String(cause) });
+
+export class ReclaimRefused extends Schema.TaggedError<ReclaimRefused>()("ReclaimRefused", { reason: Schema.Literals(["MixedDestinations"]) }) {}
+
+export interface ReclaimOptions {
+  readonly root: MirrorRoot;
+  readonly secret: Uint8Array;
+  readonly ledger: string;
+  readonly lease: Lease;
+  readonly owners: Pick<Fence, "rotations" | "pending">;
+  readonly selected: (account: string) => Effect.Effect<string | undefined>;
+  readonly usable: (account: string, generation: string) => Effect.Effect<boolean>;
+  readonly host?: Host;
+  readonly at?: (file: string) => Effect.Effect<void>;
+}
+
+const Recorded = Schema.Struct({ file: Schema.String, identity: Schema.String });
+type Recorded = typeof Recorded.Type;
+
+const Intent = Schema.Struct({
+  slot: Schema.String,
+  kind: Schema.Literals(["migrationCopy", "stagedGeneration", "stagedSelector"]),
+  account: Schema.String,
+  generation: Schema.NullOr(Schema.String),
+  destination: Schema.String,
+  primary: Schema.String,
+  files: Schema.Array(Recorded),
+  done: Schema.Boolean,
+});
+type Intent = typeof Intent.Type;
+const intentJson = Schema.fromJsonString(Intent);
+const decodeIntent = Schema.decodeUnknownSync(intentJson);
+const encodeIntent = Schema.encodeSync(intentJson);
+
+const idPattern = /^([A-Za-z0-9_-]{22})\.([A-Za-z0-9_-]{22})$/u;
+
+const synced = (file: string, flags: string, write: (handle: number) => void = () => undefined) => {
+  const handle = openSync(file, flags, 0o600);
+  try {
+    write(handle);
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
+};
+
+const absent = (cause: unknown) => typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
+
+export const makeReclaimer = (options: ReclaimOptions) => {
+  const { root } = options;
+  const host = options.host ?? nodeHost;
+  const at = options.at ?? (() => Effect.void);
+
+  const mac = (parts: ReadonlyArray<string>) => createHmac("sha256", options.secret).update(JSON.stringify(parts)).digest("base64url").slice(0, 22);
+  const slotAt = (account: string, primary: string) => mac(["slot", account, path.relative(path.join(root.path, account), primary)]);
+  const idOf = (copy: Copy) => `${slotAt(copy.account, copy.primary)}.${mac(["check", ...copy.items.map((item) => item.identity ?? "unreadable").toSorted()])}`;
+
+  const scanned = inventory({ roots: [root], selected: options.selected, host });
+
+  const eligible = (found: Inventory, copy: Copy) => {
+    const selected = found.selected.get(copy.account);
+    if (selected === undefined) return false;
+    if (copy.items.some((item) => item.identity === undefined)) return false;
+    return found.items.some((item) => item.category === "database" && item.account === copy.account && item.generation === selected);
+  };
+
+  const selections = Effect.map(scanned, (found) =>
+    found.copies
+      .filter((copy) => eligible(found, copy))
+      .map((copy): Selection => ({ id: idOf(copy), kind: copy.kind, account: copy.account, destination: copy.destination, releases: copy.releases, exclusive: copy.exclusive })),
+  );
+
+  const intentFile = (slot: string) => path.join(options.ledger, `${slot}.json`);
+
+  const intentOf = (slot: string) =>
+    Effect.try({
+      try: (): Intent | undefined => {
+        const file = intentFile(slot);
+        return existsSync(file) ? decodeIntent(readFileSync(file, "utf8")) : undefined;
+      },
+      catch: ioFailed("readIntent"),
+    });
+
+  const written = (intent: Intent) =>
+    Effect.try({
+      try: () => {
+        mkdirSync(options.ledger, { recursive: true });
+        const file = intentFile(intent.slot);
+        const staged = `${file}.staged`;
+        synced(staged, "w", (handle) => writeSync(handle, encodeIntent(intent)));
+        renameSync(staged, file);
+        if (process.platform !== "win32") synced(options.ledger, "r");
+      },
+      catch: ioFailed("writeIntent"),
+    });
+
+  const knownSlots = (found: Inventory) => {
+    const slots = new Map<string, "Leased" | "Absent">();
+    for (const [account, selected] of found.selected) {
+      slots.set(slotAt(account, stagedSelectorOf(root, account)), "Absent");
+      let generations: ReadonlyArray<string> = [];
+      try {
+        generations = host.readdir(path.join(root.path, account));
+      } catch {
+        generations = [];
+      }
+      for (const generation of generations) {
+        const { store, migration } = copyPaths(root, account, generation);
+        slots.set(slotAt(account, migration), "Absent");
+        slots.set(slotAt(account, store), generation === selected ? "Leased" : "Absent");
+      }
+    }
+    return slots;
+  };
+
+  const identityAt = (file: string) => {
+    try {
+      return identityOf(host.lstat(file));
+    } catch (cause) {
+      if (absent(cause)) return undefined;
+      throw cause;
+    }
+  };
+
+  const unlinked = (recorded: Recorded, slot: string) =>
+    Effect.try({
+      try: (): "done" | "replaced" => {
+        const tomb = `${recorded.file}.reclaim-${slot}`;
+        if (identityAt(tomb) === recorded.identity) {
+          rmSync(tomb);
+          return "done";
+        }
+        const now = identityAt(recorded.file);
+        if (now === undefined) return "done";
+        if (now !== recorded.identity) return "replaced";
+        renameSync(recorded.file, tomb);
+        if (identityAt(tomb) !== recorded.identity) {
+          try {
+            linkSync(tomb, recorded.file);
+            rmSync(tomb);
+          } catch {
+            return "replaced";
+          }
+          return "replaced";
+        }
+        rmSync(tomb);
+        return "done";
+      },
+      catch: ioFailed("unlink"),
+    });
+
+  type Outcome = { readonly id: string; readonly outcome: "completed" | "remaining" } | { readonly id: string; readonly outcome: "skipped"; readonly reason: SkipReason };
+  type Plan = { readonly id: string; readonly intent: Intent; readonly recorded: boolean };
+
+  const removed = (plan: Plan) =>
+    Effect.gen(function* () {
+      const { intent } = plan;
+      if (!plan.recorded && Exit.isFailure(yield* Effect.exit(written(intent)))) return { id: plan.id, outcome: "remaining" } satisfies Outcome;
+      const ordered = intent.files.toSorted((left, right) => Number(left.file === intent.primary) - Number(right.file === intent.primary));
+      let replaced = false;
+      for (const recorded of ordered) {
+        const exit = yield* Effect.exit(unlinked(recorded, intent.slot));
+        if (Exit.isFailure(exit)) return { id: plan.id, outcome: "remaining" } satisfies Outcome;
+        if (exit.value === "replaced" && !plan.recorded) replaced = true;
+        yield* at(recorded.file);
+      }
+      if (replaced) return { id: plan.id, outcome: "skipped", reason: "Replaced" } satisfies Outcome;
+      yield* Effect.ignore(written({ ...intent, done: true }));
+      return { id: plan.id, outcome: "completed" } satisfies Outcome;
+    });
+
+  const owned = (account: string, plans: ReadonlyArray<Plan>) =>
+    Effect.gen(function* () {
+      const all = (reason: SkipReason) => plans.map((plan): Outcome => ({ id: plan.id, outcome: "skipped", reason }));
+      const rotations = yield* Effect.orElseSucceed(options.owners.rotations, () => undefined);
+      const pending = yield* Effect.orElseSucceed(options.owners.pending, () => undefined);
+      if (rotations === undefined || pending === undefined) return all("Unverifiable");
+      if (rotations.some((row) => row.account === account) || pending.some((row) => row.account === account)) return all("Leased");
+      const selected = yield* options.selected(account);
+      if (selected === undefined || !(yield* options.usable(account, selected))) return all("Unverifiable");
+      const outcomes: Array<Outcome> = [];
+      for (const plan of plans) {
+        if (plan.intent.kind === "stagedGeneration" && plan.intent.generation === selected) outcomes.push({ id: plan.id, outcome: "skipped", reason: "Leased" });
+        else outcomes.push(yield* removed(plan));
+      }
+      return outcomes;
+    });
+
+  const reclaim = (ids: ReadonlyArray<string>) =>
+    Effect.gen(function* () {
+      const found = yield* scanned;
+      const offered = new Map(found.copies.filter((copy) => eligible(found, copy)).map((copy) => [idOf(copy), copy]));
+      const bySlot = new Map(found.copies.map((copy) => [slotAt(copy.account, copy.primary), copy]));
+      const slots = knownSlots(found);
+      const outcomes: Array<Outcome> = [];
+      const plans: Array<Plan> = [];
+      for (const id of new Set(ids)) {
+        const slot = idPattern.exec(id)?.[1];
+        if (slot === undefined) {
+          outcomes.push({ id, outcome: "skipped", reason: "Unknown" });
+          continue;
+        }
+        const read = yield* Effect.exit(intentOf(slot));
+        if (Exit.isFailure(read)) {
+          outcomes.push({ id, outcome: "skipped", reason: "Unverifiable" });
+          continue;
+        }
+        const intent = read.value;
+        if (intent?.done === true) {
+          outcomes.push({ id, outcome: "completed" });
+          continue;
+        }
+        if (intent !== undefined) {
+          plans.push({ id, intent, recorded: true });
+          continue;
+        }
+        const copy = offered.get(id);
+        if (copy !== undefined) {
+          const files = copy.items.flatMap((item) => (item.identity === undefined ? [] : [{ file: item.file, identity: item.identity }]));
+          plans.push({ id, recorded: false, intent: { slot, kind: copy.kind, account: copy.account, generation: copy.generation ?? null, destination: copy.destination, primary: copy.primary, files, done: false } });
+          continue;
+        }
+        const other = bySlot.get(slot);
+        if (other !== undefined) {
+          outcomes.push({ id, outcome: "skipped", reason: eligible(found, other) ? "Replaced" : "Unverifiable" });
+          continue;
+        }
+        const known = slots.get(slot);
+        if (known === "Absent") outcomes.push({ id, outcome: "completed" });
+        else outcomes.push({ id, outcome: "skipped", reason: known ?? "Unknown" });
+      }
+      const destinations = new Set(plans.map((plan) => plan.intent.destination));
+      if (destinations.size > 1) return yield* new ReclaimRefused({ reason: "MixedDestinations" });
+      const accounts = new Map<string, Array<Plan>>();
+      for (const plan of plans) accounts.set(plan.intent.account, [...(accounts.get(plan.intent.account) ?? []), plan]);
+      for (const [account, members] of accounts) {
+        const exit = yield* Effect.exit(options.lease.exclusive(account, () => owned(account, members)));
+        if (Exit.isSuccess(exit)) outcomes.push(...exit.value);
+        else outcomes.push(...members.map((plan): Outcome => ({ id: plan.id, outcome: "skipped", reason: "Leased" })));
+      }
+      const first = plans[0]?.intent.primary;
+      const capacity = first === undefined ? { destination: undefined, available: unknownAs("notReported") } : { destination: plans[0]?.intent.destination, available: (yield* availableAt(path.dirname(first), host)).available };
+      return {
+        completed: outcomes.flatMap((entry) => (entry.outcome === "completed" ? [entry.id] : [])),
+        remaining: outcomes.flatMap((entry) => (entry.outcome === "remaining" ? [entry.id] : [])),
+        skipped: outcomes.flatMap((entry) => (entry.outcome === "skipped" ? [{ id: entry.id, reason: entry.reason }] : [])),
+        capacity,
+      } satisfies ReclaimResult;
+    });
+
+  return { selections, reclaim };
+};

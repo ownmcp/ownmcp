@@ -1,0 +1,156 @@
+import { describe, expect, test } from "bun:test";
+import { linkSync, lstatSync, statSync, symlinkSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import { keyFor } from "./credential.ts";
+import { mirrorMigrations } from "./mirror.ts";
+import { type Host, type Inventory, inventory, nodeHost, type Root } from "./storage.ts";
+import { open } from "./store.ts";
+import { makeLog, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
+import { installed, migrationCopyOf, pageReader, refs, rootsOf, selectedIn, treeHashes } from "./test/storage-support.ts";
+
+const scratch = async <A>(use: (directory: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-storage-test-"));
+  try {
+    return await use(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+const extra = process.env["OWNMCP_TEST_DESTINATIONS"]?.split(",").filter((entry) => entry.length > 0) ?? [];
+
+const itemAt = (found: Inventory, file: string) => found.items.find((item) => item.file === file);
+
+describe("storage inventory", () => {
+  test("each file of an installation is counted on its destination in its category, with payload, apparent, allocated and reusable apart", () =>
+    scratch(async (installation) => {
+      const vault = vaultOf(refs);
+      const mirror = path.join(installation, "mirror");
+      const found = await runLifetime(
+        makeLog(),
+        vault,
+        Effect.gen(function* () {
+          yield* installed(installation);
+          return yield* Effect.scoped(
+            Effect.gen(function* () {
+              const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+              const sql = yield* open({ path: storeFile(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations });
+              yield* sql`INSERT INTO entity (kind, id, scope, class, read_at, attribution, body, body_bytes, revision) VALUES ('note', 'held', 'granted', 'log', 1, '{"author":null}', 'held open', 9, 1)`;
+              return yield* inventory({ roots: rootsOf(installation), selected: selectedIn(mirror), pages: pageReader(mirror, vault) });
+            }),
+          );
+        }),
+      );
+      const categoryOf = (file: string) => itemAt(found, file)?.category;
+      const database = storeFile(mirror, "a", "g1");
+      expect({
+        database: categoryOf(database),
+        wal: categoryOf(`${database}-wal`),
+        shm: categoryOf(`${database}-shm`),
+        copy: categoryOf(migrationCopyOf(mirror, "a", "g1")),
+        staged: categoryOf(storeFile(mirror, "a", "g2")),
+        selector: categoryOf(path.join(mirror, "a", "selector.json")),
+        temporary: categoryOf(path.join(mirror, "a", "selector.json.staged")),
+        other: categoryOf(storeFile(mirror, "b", "g1")),
+        profile: categoryOf(path.join(installation, "profile", "Default", "Cookies")),
+        staging: categoryOf(path.join(installation, "staging", "download-1.part")),
+        media: categoryOf(path.join(installation, "media", "photo-1.jpg")),
+      }).toEqual({
+        database: "database",
+        wal: "wal",
+        shm: "shm",
+        copy: "migrationCopy",
+        staged: "stagedGeneration",
+        selector: "selector",
+        temporary: "temporary",
+        other: "database",
+        profile: "profile",
+        staging: "staging",
+        media: "media",
+      });
+      const db = itemAt(found, database);
+      const size = lstatSync(database).size;
+      expect(db?.apparent).toBe(size);
+      expect(typeof db?.allocated).toBe("number");
+      expect(typeof db?.payload).toBe("number");
+      expect(typeof db?.reusable).toBe("number");
+      expect(Number(db?.payload)).toBeGreaterThan(0);
+      expect(itemAt(found, `${database}-wal`)?.payload).toEqual({ unknown: "notReported" });
+      expect(found.copies.map(({ kind, account, generation }) => [kind, account, generation ?? null]).toSorted()).toEqual([
+        ["migrationCopy", "a", "g1"],
+        ["stagedGeneration", "a", "g2"],
+        ["stagedSelector", "a", null],
+      ]);
+      const destination = found.destinations[0];
+      expect(found.destinations.length).toBe(1);
+      expect(typeof destination?.available).toBe("number");
+      expect(destination?.quota).toEqual({ unknown: "notReported" });
+    }));
+
+  test("a hard link and a second root over the same tree are counted once", () =>
+    scratch(async (installation) => {
+      const mirror = path.join(installation, "mirror");
+      await runLifetime(makeLog(), vaultOf(refs), installed(installation));
+      const copy = migrationCopyOf(mirror, "a", "g1");
+      const linked = path.join(installation, "staging", "copy-link");
+      linkSync(copy, linked);
+      symlinkSync(mirror, path.join(installation, "mirror-again"));
+      const roots: ReadonlyArray<Root> = [...rootsOf(installation), { kind: "mirror", path: path.join(installation, "mirror-again"), storeName: "mirror.db" }];
+      const found = await Effect.runPromise(inventory({ roots, selected: selectedIn(mirror) }));
+      const inode = lstatSync(copy).ino;
+      expect(found.items.filter((item) => item.identity?.split(":")[1] === String(inode)).length).toBe(1);
+      expect(itemAt(found, copy)?.shared).toBe(true);
+      expect(itemAt(found, linked)).toBeUndefined();
+      expect(found.items.filter((item) => item.file.includes("mirror-again")).length).toBe(0);
+      expect(found.copies.find((entry) => entry.kind === "migrationCopy")?.releases).toBe(0);
+      const apparent = found.items.reduce((total, item) => total + Number(item.apparent), 0);
+      expect(found.destinations[0]?.apparent).toBe(apparent);
+    }));
+
+  test("a file whose allocation cannot be read is marked unknown and offers no release estimate", () =>
+    scratch(async (installation) => {
+      const mirror = path.join(installation, "mirror");
+      await runLifetime(makeLog(), vaultOf(refs), installed(installation));
+      const hidden = storeFile(mirror, "a", "g2");
+      const denied: Host = {
+        ...nodeHost,
+        lstat: (file) => {
+          if (file === hidden) throw Object.assign(new Error(`EACCES: permission denied, lstat '${file}'`), { code: "EACCES", errno: -13, syscall: "lstat", path: file });
+          return nodeHost.lstat(file);
+        },
+      };
+      const found = await Effect.runPromise(inventory({ roots: rootsOf(installation), selected: selectedIn(mirror), host: denied }));
+      expect(itemAt(found, hidden)).toMatchObject({ category: "stagedGeneration", apparent: { unknown: "unreadable" }, allocated: { unknown: "unreadable" }, destination: "unknown" });
+      expect(found.copies.find((entry) => entry.kind === "stagedGeneration")?.releases).toEqual({ unknown: "unreadable" });
+    }));
+
+  test("the doctor reads three roots of a stopped installation, marks the live fields unknown and changes no byte", () =>
+    scratch(async (installation) => {
+      const media = extra[0] === undefined ? path.join(installation, "elsewhere", "media") : path.join(extra[0], path.basename(installation));
+      const staging = extra[1] === undefined ? path.join(installation, "staging") : path.join(extra[1], path.basename(installation));
+      await runLifetime(makeLog(), vaultOf(refs), installed(installation, { media, ...(extra[1] === undefined ? {} : { staging }) }));
+      const before = { installation: treeHashes(installation), media: treeHashes(media), staging: treeHashes(staging) };
+      const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "storage-doctor.ts"), installation], { stdout: "pipe", stderr: "pipe" });
+      const [stdout, stderr, code] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+      expect({ code, stderr }).toEqual({ code: 0, stderr: "" });
+      const report = JSON.parse(stdout) as {
+        readonly roots: ReadonlyArray<string>;
+        readonly destinations: ReadonlyArray<{ readonly id: string; readonly quota: unknown; readonly available: unknown }>;
+        readonly items: ReadonlyArray<{ readonly file: string; readonly category: string; readonly payload: unknown; readonly reusable: unknown }>;
+        readonly leases: unknown;
+        readonly reclaim: unknown;
+      };
+      expect(report.roots).toEqual(["mirror", "profile", "staging", "media"]);
+      const devices = new Set([installation, media, staging].map((directory) => String(statSync(directory).dev)));
+      expect(new Set(report.destinations.map(({ id }) => id))).toEqual(devices);
+      expect(report.destinations.every(({ quota }) => JSON.stringify(quota) === JSON.stringify({ unknown: "engineStopped" }))).toBe(true);
+      expect(report.items.find((item) => item.file === path.join("media", "photo-1.jpg"))?.category).toBe("media");
+      expect(report.items.find((item) => item.file === path.join("mirror", "a", "g1", "mirror.db"))).toMatchObject({ category: "database", payload: { unknown: "storeClosed" }, reusable: { unknown: "storeClosed" } });
+      expect({ leases: report.leases, reclaim: report.reclaim }).toEqual({ leases: { unknown: "engineStopped" }, reclaim: { unknown: "engineStopped" } });
+      expect({ installation: treeHashes(installation), media: treeHashes(media), staging: treeHashes(staging) }).toEqual(before);
+      if (extra.length >= 2) expect(devices.size).toBeGreaterThanOrEqual(3);
+    }));
+});

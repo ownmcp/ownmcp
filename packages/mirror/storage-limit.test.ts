@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { constants } from "node:os";
+import path from "node:path";
+import { Effect } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { SqlClient, SqlError } from "effect/sql";
+import { Carrier } from "./carrier.ts";
+import { availableAt, isKnown } from "./storage.ts";
+import { diagnosed, limitOf } from "./storage-limit.ts";
+import { open } from "./store.ts";
+import { carrier, optionsOf, scratch } from "./test/support.ts";
+
+const fullVolume = process.env["OWNMCP_TEST_FULL_VOLUME"];
+
+const filled = (file: string, ceiling: number | undefined) =>
+  Effect.runPromise(
+    Effect.gen(function* () {
+      const sql = yield* open(optionsOf(file, { generation: "fresh" }));
+      if (ceiling !== undefined) {
+        const [count] = yield* sql<{ readonly page_count: number }>`PRAGMA page_count`;
+        yield* sql.unsafe(`PRAGMA max_page_count = ${(count?.page_count ?? 0) + ceiling}`);
+      }
+      const failure = yield* Effect.flip(
+        Effect.forever(
+          Effect.gen(function* () {
+            const client = yield* SqlClient.SqlClient;
+            yield* client`INSERT INTO messages (body) VALUES (${"p".repeat(64 * 1024)})`;
+          }).pipe(Effect.provideService(SqlClient.SqlClient, sql)),
+        ),
+      );
+      const limit = yield* diagnosed(sql, file, failure);
+      const { available } = yield* availableAt(path.dirname(file));
+      return { limit, available };
+    }).pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
+  );
+
+const nativeFull = (osErrno: number) => Object.assign(new Error("database or disk is full"), { code: 13, extendedCode: 13, errno: 13, osErrno, operation: "step" });
+const asSqlError = (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: "database or disk is full", operation: "execute" }) });
+const ample = { ceiling: { pageSize: 4096, pageCount: 10, maxPageCount: 1_073_741_823 }, available: 1 << 30 };
+
+describe("storage limit diagnosis", () => {
+  test("a store at its page ceiling with an ample volume reports the page ceiling and no volume exhaustion", () =>
+    scratch(async (directory) => {
+      const { limit, available } = await filled(path.join(directory, "ceiling.db"), 40);
+      expect(limit).toBe("pageCeiling");
+      expect(isKnown(available) && available > 64 * 1024 * 1024).toBe(true);
+    }));
+
+  test.skipIf(fullVolume === undefined)("a store on a full volume reports the volume", () =>
+    Effect.runPromise(
+      Effect.acquireUseRelease(
+        Effect.promise(() => mkdtemp(path.join(fullVolume ?? "", "full-"))),
+        (directory) => Effect.promise(async () => expect((await filled(path.join(directory, "full.db"), undefined)).limit).toBe("volume")),
+        (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
+      ),
+    ));
+
+  test("the OS cause of a full store names the volume or the quota, and SQLITE_FULL alone names only that the store could not grow", () => {
+    const unidentified = { ceiling: ample.ceiling, available: 1 << 30 };
+    expect({
+      volume: limitOf(asSqlError(nativeFull(constants.errno.ENOSPC)), ample, "linux"),
+      quota: limitOf(asSqlError(nativeFull(constants.errno.EDQUOT)), ample, "linux"),
+      windowsVolume: limitOf(asSqlError(nativeFull(112)), ample, "win32"),
+      windowsQuota: limitOf(asSqlError(nativeFull(1295)), ample, "win32"),
+      cannotGrow: limitOf(asSqlError(nativeFull(0)), unidentified, "linux"),
+    }).toEqual({ volume: "volume", quota: "quota", windowsVolume: "volume", windowsQuota: "quota", cannotGrow: "cannotGrow" });
+  });
+
+  test("I/O and integrity errors keep their own path and name no storage limit", () => {
+    const native = (code: number, osErrno: number) => Object.assign(new Error("disk I/O error"), { code, extendedCode: code, errno: code, osErrno, operation: "step" });
+    expect({
+      io: limitOf(asSqlError(native(10, constants.errno.EIO)), ample, "linux"),
+      corrupt: limitOf(asSqlError(native(11, 0)), ample, "linux"),
+      plain: limitOf(new Error("unrelated"), ample, "linux"),
+    }).toEqual({ io: undefined, corrupt: undefined, plain: undefined });
+  });
+});
