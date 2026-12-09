@@ -3,7 +3,24 @@ import { type Carrier, type CarrierUnavailable, layerInstalled } from "./carrier
 import { choiceOf } from "./selection.ts";
 import { open, type StoreOptions } from "./store.ts";
 
-export class StoreLocked extends Schema.TaggedError<StoreLocked>()("StoreLocked", { cause: Schema.Literal("BLOCKED-MAC-CARRIER") }) {}
+export const LockCause = Schema.Literals([
+  "BLOCKED-MAC-CARRIER",
+  "ServiceAbsent",
+  "Denied",
+  "LogonSetAbsent",
+  "ItemLocked",
+  "DefaultAbsent",
+  "DefaultLocked",
+  "Duplicate",
+  "OwnerChanged",
+  "PromptRequired",
+  "Malformed",
+  "Indeterminate",
+  "FirstKeyUnqualified",
+]);
+export type LockCause = typeof LockCause.Type;
+
+export class StoreLocked extends Schema.TaggedError<StoreLocked>()("StoreLocked", { cause: LockCause }) {}
 
 export const lockOf = (platform: string) => {
   const choice = choiceOf(platform);
