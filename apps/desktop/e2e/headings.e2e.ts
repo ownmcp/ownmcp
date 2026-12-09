@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, test } from "./fixture.ts";
+import { expect, settle, test } from "./fixture.ts";
 
 const pages = [
   { path: "/", name: "Activity" },
@@ -30,4 +30,23 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
   await page.getByRole("link", { name: "Assistants" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
+});
+
+test("a page chosen in the floating sidebar closes it and takes focus on its heading", async ({ page }) => {
+  await page.setViewportSize({ width: 720, height: 720 });
+  await page.getByRole("button", { name: "Sidebar" }).click();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await settle(page);
+  await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeHidden();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+});
+
+test("a page the shell opens at launch leaves focus where the launch put it", async ({ page }) => {
+  await page.addInitScript(() => {
+    window.ownmcpShell.links = [[1, { place: "settings" }]];
+  });
+  await page.goto("/");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+  await settle(page);
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).not.toBeFocused();
 });

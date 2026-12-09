@@ -40,6 +40,7 @@
     if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
     event.preventDefault();
     if (path !== location) go(path);
+    requestAnimationFrame(() => heading?.focus());
   };
 
   $effect(() => {
@@ -53,7 +54,10 @@
   onMount(() => {
     void followLinks(listenForLinks, {
       path: (link) => linkPath(link, noInstalledTools),
-      go: (path, replace) => go(path, { replace }),
+      go: (path, replace) => {
+        go(path, { replace });
+        if (replace) headed = currentLocation();
+      },
       committed: tick,
       applied: linksApplied,
       report,

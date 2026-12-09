@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Link } from "../src/lib/links.ts";
 import type { EngineState } from "../src/lib/shell.ts";
 
 type Listener = { readonly onmessage: (message: unknown) => void };
@@ -7,6 +8,7 @@ type Restart = { readonly episode: number; readonly settle: (accepted: boolean) 
 
 export type MockedShell = {
   answering: boolean;
+  links: readonly Link[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
@@ -52,6 +54,7 @@ const reply = (body: unknown) => {
 
 window.ownmcpShell = {
   answering: false,
+  links: [],
   phase: (state) => {
     for (const listener of phases) listener.onmessage(state);
   },
@@ -63,7 +66,7 @@ window.ownmcpShell = {
 mockIPC((command, payload) => {
   switch (command) {
     case "links":
-      listenerOf(payload)?.onmessage([1, []]);
+      listenerOf(payload)?.onmessage([1, window.ownmcpShell.links]);
       return null;
     case "phases": {
       const listener = listenerOf(payload);

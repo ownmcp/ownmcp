@@ -35,10 +35,16 @@
 
 	const dismiss = () => sidebar.setOpenMobile(false);
 
+	const follow = (event: MouseEvent) => {
+		if (sidebar.floating && event.defaultPrevented && event.target instanceof Element && ref?.contains(event.target.closest("a[href]"))) dismiss();
+	};
+
 	$effect(() => {
 		if (!sidebar.docked) release();
 	});
 </script>
+
+<svelte:document onclick={follow} />
 
 <div
 	data-slot="sidebar"
