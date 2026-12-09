@@ -67,7 +67,32 @@ fn start(mut command: Command, engine: &Path) -> Result<i32, String> {
 }
 
 #[cfg(windows)]
+#[allow(unsafe_code)]
+mod handles {
+    type Handle = *mut std::ffi::c_void;
+
+    const STD_HANDLES: [u32; 3] = [-10i32 as u32, -11i32 as u32, -12i32 as u32];
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetStdHandle(which: u32) -> Handle;
+        fn SetHandleInformation(handle: Handle, mask: u32, flags: u32) -> i32;
+    }
+
+    pub fn keep_standard_handles_private() {
+        for which in STD_HANDLES {
+            let handle = unsafe { GetStdHandle(which) };
+            if !handle.is_null() && handle as isize != -1 {
+                unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
 fn start(mut command: Command, engine: &Path) -> Result<i32, String> {
+    handles::keep_standard_handles_private();
     let status = command.status().map_err(|error| format!("OwnMCP cannot start {}: {error}", engine.display()))?;
     Ok(status.code().unwrap_or(1))
 }
