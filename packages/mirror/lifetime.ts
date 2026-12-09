@@ -141,7 +141,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
           yield* permit(account).withPermits(1)(
             Effect.suspend(() => {
               const now = states.get(account);
-              return now?._tag === "Retired" && now.epoch === state.epoch ? reopened(account, state.generation, state.epoch + 1) : Effect.void;
+              return now === state ? reopened(account, state.generation, state.epoch + 1) : Effect.void;
             }),
           );
         }
@@ -173,7 +173,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         return yield* exit;
       });
 
-    const retireHeld = (account: string, reason: Retirement) =>
+    const retireHeld = (account: string, reason: Retirement, fenceCommitted = false) =>
       Effect.uninterruptible(
         Effect.gen(function* () {
           const state = states.get(account);
@@ -182,8 +182,13 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
           const done = yield* Deferred.make<void>();
           states.set(account, { _tag: "Retiring", generation: state.generation, epoch: state.epoch, done });
           event("retiring", account, reason);
+          const written = reason === "Shutdown" ? Exit.void : yield* Effect.exit(Effect.orDie(fence.fenced(account, state.epoch)));
+          if (Exit.isFailure(written) && !fenceCommitted) {
+            states.set(account, state);
+            yield* Deferred.succeed(done, undefined);
+            return yield* written;
+          }
           if (reason !== "Shutdown") {
-            yield* Effect.orDie(fence.fenced(account, state.epoch)).pipe(Effect.onError(() => Effect.andThen(Effect.sync(() => states.set(account, state)), Deferred.succeed(done, undefined))));
             event("fence", account, "");
             yield* atFence(account);
           }
@@ -198,6 +203,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
           event("published", account, reason);
           states.set(account, { _tag: "Retired", generation: state.generation, epoch: state.epoch, reason });
           yield* Deferred.succeed(done, undefined);
+          return yield* written;
         }),
       );
 
@@ -220,7 +226,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       );
 
     const exclusive = <A, E2, R2>(account: string, work: (release: Effect.Effect<void>) => Effect.Effect<A, E2, R2>) =>
-      permit(account).withPermits(1)(Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> => (closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected")))));
+      permit(account).withPermits(1)(Effect.suspend((): Effect.Effect<A, E2 | StoreRetired, R2> => (closing ? Effect.fail(new StoreRetired({ account, reason: "Shutdown" })) : work(retireHeld(account, "Disconnected", true)))));
 
     const status = (account: string): StoreState => {
       const state = states.get(account);

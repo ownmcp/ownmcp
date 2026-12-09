@@ -81,6 +81,7 @@ export interface Vault {
   readonly keys: Map<string, Uint8Array>;
   readonly locked: Set<string>;
   readonly removals: Array<string>;
+  readonly holds: Map<string, Effect.Effect<void>>;
 }
 
 const refText = (account: string, generation: string) => `${account}/${generation}`;
@@ -89,15 +90,18 @@ export const vaultOf = (refs: ReadonlyArray<readonly [string, string]>): Vault =
   keys: new Map(refs.map(([account, generation], index) => [refText(account, generation), keyOf(40 + index)])),
   locked: new Set(),
   removals: [],
+  holds: new Map(),
 });
 
 export const vaultCredentials = (vault: Vault) =>
   Credentials.of({
     lookup: (ref: CredentialRef): Effect.Effect<Lookup> =>
-      Effect.sync(() => {
-        if (vault.locked.has(ref.account)) return unavailable("ItemLocked");
+      Effect.suspend(() => {
         const key = vault.keys.get(refText(ref.account, ref.generation));
-        return key === undefined ? missing : found(key);
+        const looked = vault.locked.has(ref.account) ? unavailable("ItemLocked") : key === undefined ? missing : found(key);
+        const hold = vault.holds.get(ref.account) ?? Effect.void;
+        vault.holds.delete(ref.account);
+        return Effect.as(hold, looked);
       }),
     create: (ref: CredentialRef, key: Uint8Array): Effect.Effect<Lookup> =>
       Effect.sync(() => {

@@ -30,10 +30,8 @@ export const makeEraser = (options: EraseOptions) => {
       catch: (cause) => new EraseFailed({ account, part, detail: cause instanceof Error ? cause.message : String(cause) }),
     });
 
-  const completed = ({ account, generation, selection }: Erasure, release: Effect.Effect<void>) =>
+  const removedAll = ({ account, generation, selection }: Erasure) =>
     Effect.gen(function* () {
-      yield* afterIntent(account);
-      yield* release;
       let removed = 0;
       for (const part of selection) {
         const done = part === "credential" ? yield* options.removeCredential({ purpose: "mirror", account, generation }) : yield* removedFile(account, part, options.fileOf(account, generation, part));
@@ -43,14 +41,15 @@ export const makeEraser = (options: EraseOptions) => {
       return removed;
     });
 
-  const erase = (account: string, generation: string, selection: ReadonlyArray<Erasable>) =>
-    handles.exclusive(account, (release) => Effect.flatMap(fence.intended(account, generation, selection), (durable) => (durable.removed === null ? completed(durable, release) : Effect.succeed(0))));
+  const completed = <E>(account: string, release: Effect.Effect<void>, durable: Effect.Effect<Erasure | undefined, E>) =>
+    Effect.flatMap(
+      Effect.uninterruptible(Effect.flatMap(durable, (row) => (row === undefined || row.removed !== null ? Effect.succeed(undefined) : Effect.as(Effect.andThen(afterIntent(account), release), row)))),
+      (row) => (row === undefined ? Effect.succeed(0) : removedAll(row)),
+    );
 
-  const recovered = Effect.flatMap(fence.pending, (pending) =>
-    Effect.forEach(pending, ({ account, generation }) =>
-      handles.exclusive(account, (release) => Effect.flatMap(fence.erasure(account, generation), (durable) => (durable !== undefined && durable.removed === null ? completed(durable, release) : Effect.succeed(0)))),
-    ),
-  );
+  const erase = (account: string, generation: string, selection: ReadonlyArray<Erasable>) => handles.exclusive(account, (release) => completed(account, release, fence.intended(account, generation, selection)));
+
+  const recovered = Effect.flatMap(fence.pending, (pending) => Effect.forEach(pending, ({ account, generation }) => handles.exclusive(account, (release) => completed(account, release, fence.erasure(account, generation)))));
 
   return { erase, recovered };
 };
