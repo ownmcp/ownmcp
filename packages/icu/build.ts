@@ -79,6 +79,17 @@ const spawned = async (command: ReadonlyArray<string>, cwd: string) => {
 
 const run = async (command: ReadonlyArray<string>, cwd: string) => (await spawned(command, cwd)).stdout;
 
+const removed = async (directory: string, attempts = 40): Promise<void> => {
+  try {
+    await rm(directory, { recursive: true, force: true });
+  } catch (error) {
+    const busy = error instanceof Error && "code" in error && (error.code === "EBUSY" || error.code === "EPERM");
+    if (!busy || attempts <= 1) throw error;
+    await Bun.sleep(250);
+    return removed(directory, attempts - 1);
+  }
+};
+
 const limited = async <A>(tasks: ReadonlyArray<() => Promise<A>>, width: number) => {
   const results: A[] = [];
   const queue = tasks.map((task, index) => [task, index] as const);
@@ -118,7 +129,7 @@ const signedBy = async (manifest: Manifest, directory: string, name: string) => 
     const valid = lines(stdout).flatMap((line) => /^\[GNUPG:\] VALIDSIG (\S+)/u.exec(line)?.[1] ?? []);
     if (!valid.includes(manifest.icu.signer)) throw new Error(`${name} carries no valid signature of ${manifest.icu.signer}`);
   } finally {
-    await rm(home, { recursive: true, force: true });
+    await removed(home);
   }
 };
 
@@ -192,7 +203,7 @@ export const fetchAssets = async (root = packageRoot) => {
     const bytes = fetched.get(name) ?? new Uint8Array();
     if (listedMd5(list, name) !== md5(bytes) || md5(bytes) !== asset.md5) throw new Error(`${name} has md5 ${md5(bytes)}, ${asset.list} lists ${listedMd5(list, name)}, and the manifest pins ${asset.md5}`);
   }
-  await rm(path.join(root, "upstream"), { recursive: true, force: true });
+  await removed(path.join(root, "upstream"));
   for (const [name, body] of tarEntries(gunzipSync(fetched.get(manifest.icu.sources) ?? new Uint8Array()))) {
     const destination = extracted(name);
     if (destination === undefined) continue;
@@ -305,7 +316,7 @@ export const build = async (root = packageRoot, output = outputDirectory(root)):
     await writeFile(recordFile(output), `${JSON.stringify(record, null, 2)}\n`);
     return record;
   } finally {
-    await rm(work, { recursive: true, force: true });
+    await removed(work);
   }
 };
 
@@ -345,7 +356,7 @@ export const repeat = async (root = packageRoot, output = outputDirectory(root),
     console.log(`${target} repeat build ${first.sha256}`);
     return first;
   } finally {
-    await Promise.all([left, right].map((directory) => rm(directory, { recursive: true, force: true })));
+    await Promise.all([left, right].map((directory) => removed(directory)));
   }
 };
 
