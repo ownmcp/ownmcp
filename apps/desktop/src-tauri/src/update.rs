@@ -1,11 +1,23 @@
 use ownmcp_supervisor::{Paused, Supervisor};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterBuilder, UpdaterExt};
 use tokio::sync::Mutex;
+
+pub const TARGET: &str = if cfg!(target_os = "macos") {
+    "darwin-aarch64-app"
+} else if cfg!(windows) {
+    "windows-x86_64-nsis"
+} else {
+    "linux-x86_64-deb"
+};
+
+pub const STALL: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -73,7 +85,14 @@ struct Receipt {
     version: String,
     target: String,
     release: serde_json::Value,
+    digest: String,
     stage: Stage,
+}
+
+enum Recall {
+    Done(Applied),
+    Pending(Receipt),
+    New,
 }
 
 pub trait Stop: Send + Sync {
@@ -123,6 +142,14 @@ fn writable(path: &Path) -> bool {
 }
 
 type Build = Box<dyn Fn() -> tauri_plugin_updater::Result<Updater> + Send + Sync>;
+
+pub fn configured(builder: UpdaterBuilder) -> tauri_plugin_updater::Result<Updater> {
+    builder
+        .target(TARGET)
+        .configure_client(|client| client.connect_timeout(STALL).read_timeout(STALL))
+        .on_before_exit(|| {})
+        .build()
+}
 
 pub struct Updates<S, A> {
     dir: PathBuf,
@@ -176,35 +203,63 @@ impl<S: Stop, A: Apply> Updates<S, A> {
 
     pub async fn apply(&self, attempt: AttemptId, version: &str) -> Applied {
         let version = version.trim().trim_start_matches('v');
-        if let Some(receipt) = self.receipt(&attempt) {
-            if receipt.version != version {
-                return Applied::Conflict;
-            }
-            if let Some(recorded) = recorded(receipt.stage) {
-                return recorded;
-            }
-        }
-        let Ok(_slot) = self.slot.try_lock() else {
-            return Applied::Busy;
+        let _slot = match self.recall(&attempt, version) {
+            Recall::Done(applied) => return applied,
+            Recall::Pending(_) => self.slot.lock().await,
+            Recall::New => match self.slot.try_lock() {
+                Ok(slot) => slot,
+                Err(_) => return Applied::Busy,
+            },
         };
-        self.attempt(attempt, version).await
+        match self.recall(&attempt, version) {
+            Recall::Done(applied) => applied,
+            Recall::Pending(receipt) => self.attempt(attempt, version, Some(receipt)).await,
+            Recall::New => self.attempt(attempt, version, None).await,
+        }
     }
 
     pub async fn resume(&self) -> Option<Applied> {
         let pending = fs::read_dir(self.dir.join(ATTEMPTS))
             .ok()?
-            .filter_map(|entry| serde_json::from_slice::<Receipt>(&fs::read(entry.ok()?.path()).ok()?).ok())
+            .filter_map(|entry| {
+                let path = entry.ok()?.path();
+                if path.extension()? != "json" {
+                    return None;
+                }
+                serde_json::from_slice::<Receipt>(&fs::read(path).ok()?).ok()
+            })
             .find(|receipt| receipt.stage == Stage::Accepted)?;
         let attempt = AttemptId::try_from(pending.attempt).ok()?;
         Some(self.apply(attempt, &pending.version).await)
     }
 
-    async fn attempt(&self, attempt: AttemptId, version: &str) -> Applied {
+    fn recall(&self, attempt: &AttemptId, version: &str) -> Recall {
+        let Some(receipt) = self.receipt(attempt) else {
+            return Recall::New;
+        };
+        if receipt.attempt != attempt.0 || receipt.version != version {
+            return Recall::Done(Applied::Conflict);
+        }
+        match receipt.stage {
+            Stage::Accepted => Recall::Pending(receipt),
+            Stage::StopRefused => Recall::Done(Applied::StopRefused),
+            Stage::HandedOff => Recall::Done(Applied::HandedOff),
+            Stage::ApplyFailed => Recall::Done(Applied::ApplyFailed),
+        }
+    }
+
+    async fn attempt(&self, attempt: AttemptId, version: &str, pending: Option<Receipt>) -> Applied {
         if !self.host.unattended() {
             return Applied::Unavailable;
         }
-        let Some((release, bytes)) = self.candidate() else {
+        let Some((current, bytes)) = self.candidate() else {
             return Applied::NoCandidate;
+        };
+        let digest = digest(&bytes);
+        let release = match pending {
+            Some(receipt) if receipt.digest != digest => return Applied::Conflict,
+            Some(receipt) => receipt.release,
+            None => current,
         };
         let Ok(updater) = (self.updater)() else {
             return Applied::Deferred;
@@ -235,11 +290,15 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             self.clear();
             return Applied::Changed;
         }
+        if !self.host.unattended() {
+            return Applied::Unavailable;
+        }
         let mut receipt = Receipt {
             attempt: attempt.0,
             version: version.to_owned(),
             target: cached.target.clone(),
             release,
+            digest,
             stage: Stage::Accepted,
         };
         if self.record(&receipt).is_err() {
@@ -279,17 +338,19 @@ impl<S: Stop, A: Apply> Updates<S, A> {
     fn clear(&self) {
         let _ = fs::remove_file(self.dir.join(RELEASE));
         let _ = fs::remove_file(self.dir.join(BYTES));
+        let _ = synced(&self.dir);
+    }
+
+    fn receipt_path(&self, attempt: &str) -> PathBuf {
+        self.dir.join(ATTEMPTS).join(format!("{}.json", attempt.to_ascii_lowercase()))
     }
 
     fn receipt(&self, attempt: &AttemptId) -> Option<Receipt> {
-        serde_json::from_slice(&fs::read(self.dir.join(ATTEMPTS).join(format!("{}.json", attempt.0))).ok()?).ok()
+        serde_json::from_slice(&fs::read(self.receipt_path(&attempt.0)).ok()?).ok()
     }
 
     fn record(&self, receipt: &Receipt) -> io::Result<()> {
-        durable(
-            &self.dir.join(ATTEMPTS).join(format!("{}.json", receipt.attempt)),
-            &serde_json::to_vec(receipt)?,
-        )
+        durable(&self.receipt_path(&receipt.attempt), &serde_json::to_vec(receipt)?)
     }
 }
 
@@ -316,7 +377,7 @@ pub type Shell = Updates<Supervised, Installer>;
 
 pub fn shell(app: &AppHandle, supervisor: Supervisor) -> Result<Shell, Box<dyn std::error::Error>> {
     let handle = app.clone();
-    let updater: Build = Box::new(move || handle.updater_builder().on_before_exit(|| {}).build());
+    let updater: Build = Box::new(move || configured(handle.updater_builder()));
     Ok(Updates::new(
         app.path().app_data_dir()?.join("update"),
         Host::current()?,
@@ -326,17 +387,12 @@ pub fn shell(app: &AppHandle, supervisor: Supervisor) -> Result<Shell, Box<dyn s
     ))
 }
 
-fn recorded(stage: Stage) -> Option<Applied> {
-    match stage {
-        Stage::Accepted => None,
-        Stage::StopRefused => Some(Applied::StopRefused),
-        Stage::HandedOff => Some(Applied::HandedOff),
-        Stage::ApplyFailed => Some(Applied::ApplyFailed),
-    }
-}
-
 fn offer(update: &Update) -> (&str, &str, &str) {
     (&update.version, update.download_url.as_str(), &update.signature)
+}
+
+fn digest(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn phase_of(error: &Error) -> Phase {
@@ -346,28 +402,68 @@ fn phase_of(error: &Error) -> Phase {
     }
 }
 
+fn made(dir: &Path) -> io::Result<()> {
+    if dir.is_dir() {
+        return Ok(());
+    }
+    let parent = dir.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    made(parent)?;
+    if let Err(error) = fs::create_dir(dir)
+        && error.kind() != io::ErrorKind::AlreadyExists
+    {
+        return Err(error);
+    }
+    synced(parent)
+}
+
+#[cfg(unix)]
+fn synced(dir: &Path) -> io::Result<()> {
+    File::open(dir)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn synced(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn published(staged: &Path, path: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::{MOVEFILE_REPLACE_EXISTING, MOVEFILE_WRITE_THROUGH, MoveFileExW};
+    let wide = |path: &Path| path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+    let (from, to) = (wide(staged), wide(path));
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) } == 0 {
+        Err(io::Error::last_os_error())
+    } else {
+        Ok(())
+    }
+}
+
+#[cfg(not(windows))]
+fn published(staged: &Path, path: &Path) -> io::Result<()> {
+    fs::rename(staged, path)
+}
+
 fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-    fs::create_dir_all(parent)?;
+    made(parent)?;
     let staged = path.with_extension("partial");
     let mut file = File::create(&staged)?;
     file.write_all(bytes)?;
     file.sync_all()?;
-    fs::rename(&staged, path)?;
-    #[cfg(unix)]
-    File::open(parent)?.sync_all()?;
-    Ok(())
+    published(&staged, path)?;
+    synced(parent)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ATTEMPTS, AttemptId, BYTES, Build, Checked, Host, Phase, RELEASE, Receipt, Stage, Updates};
-    use super::{Applied, Apply, Stop};
+    use super::{ATTEMPTS, AttemptId, BYTES, Build, Checked, Host, Phase, RELEASE, Receipt, STALL, Stage, TARGET, Updates};
+    use super::{Applied, Apply, Stop, configured, digest};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Arc, Mutex};
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use tauri::App;
     use tauri::test::{MockRuntime, mock_builder, mock_context, noop_assets};
     use tauri_plugin_updater::{Update, UpdaterExt};
@@ -377,14 +473,6 @@ mod tests {
     const PACKAGE: &[u8] = include_bytes!("../tests/update/package-0.1.1.bin");
     const SIGNED: &str = include_str!("../tests/update/package-0.1.1.bin.sig");
     const UNVERSIONED: &str = include_str!("../tests/update/package-unversioned.bin.sig");
-    const TARGETS: [&str; 6] = [
-        "linux-x86_64",
-        "linux-x86_64-deb",
-        "darwin-aarch64",
-        "darwin-aarch64-app",
-        "windows-x86_64",
-        "windows-x86_64-nsis",
-    ];
 
     #[derive(Clone, Copy)]
     enum Reply {
@@ -392,6 +480,7 @@ mod tests {
             version: &'static str,
             signature: &'static str,
             path: &'static str,
+            generic: bool,
         },
         NoContent,
         Unavailable,
@@ -403,11 +492,15 @@ mod tests {
         version: "0.1.1",
         signature: SIGNED,
         path: "/package",
+        generic: false,
     };
+
+    type Hook = Box<dyn FnOnce() + Send>;
 
     struct Feed {
         reply: Mutex<Reply>,
         package: Mutex<Vec<u8>>,
+        hook: Mutex<Option<Hook>>,
         port: u16,
     }
 
@@ -423,14 +516,27 @@ mod tests {
             if path != "/feed" {
                 return Some(("404 Not Found", Vec::new()));
             }
+            if let Some(hook) = self.hook.lock().unwrap().take() {
+                hook();
+            }
             match *self.reply.lock().unwrap() {
-                Reply::Offer { version, signature, path } => {
+                Reply::Offer {
+                    version,
+                    signature,
+                    path,
+                    generic,
+                } => {
                     let url = format!("http://127.0.0.1:{}{path}", self.port);
-                    let platforms: serde_json::Map<_, _> = TARGETS
-                        .iter()
-                        .map(|target| ((*target).to_owned(), serde_json::json!({ "url": url, "signature": signature.trim() })))
-                        .collect();
-                    let release = serde_json::json!({ "version": version, "pub_date": "2026-12-09T00:00:00Z", "platforms": platforms });
+                    let key = if generic {
+                        TARGET.rsplit_once('-').map_or(TARGET, |(generic, _)| generic)
+                    } else {
+                        TARGET
+                    };
+                    let release = serde_json::json!({
+                        "version": version,
+                        "pub_date": "2026-12-09T00:00:00Z",
+                        "platforms": { key: { "url": url, "signature": signature.trim() } },
+                    });
                     Some(("200 OK", release.to_string().into_bytes()))
                 }
                 Reply::NoContent => Some(("204 No Content", Vec::new())),
@@ -446,6 +552,7 @@ mod tests {
         let feed = Arc::new(Feed {
             reply: Mutex::new(OFFER),
             package: Mutex::new(PACKAGE.to_vec()),
+            hook: Mutex::new(None),
             port: listener.local_addr().unwrap().port(),
         });
         let serving = feed.clone();
@@ -463,7 +570,7 @@ mod tests {
                     }
                     let path = String::from_utf8_lossy(&request).split_whitespace().nth(1).unwrap_or_default().to_owned();
                     let Some((status, body)) = feed.answer(&path) else {
-                        tokio::time::sleep(Duration::from_secs(30)).await;
+                        tokio::time::sleep(STALL * 6).await;
                         return;
                     };
                     let head = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n", body.len());
@@ -485,13 +592,7 @@ mod tests {
     fn built(app: &App<MockRuntime>, feed: &Feed) -> Build {
         let handle = app.handle().clone();
         let endpoint: tauri::Url = format!("http://127.0.0.1:{}/feed", feed.port).parse().unwrap();
-        Box::new(move || {
-            handle
-                .updater_builder()
-                .endpoints(vec![endpoint.clone()])?
-                .timeout(Duration::from_secs(1))
-                .build()
-        })
+        Box::new(move || configured(handle.updater_builder().endpoints(vec![endpoint.clone()])?))
     }
 
     fn scratch() -> PathBuf {
@@ -569,16 +670,30 @@ mod tests {
     }
 
     impl Rig {
-        fn engine(&self) -> &Engine {
-            &self.updates.stop
+        fn stops(&self) -> u32 {
+            self.updates.stop.stops.load(Ordering::SeqCst)
         }
 
-        fn native(&self) -> &Native {
-            &self.updates.apply
+        fn applies(&self) -> u32 {
+            self.updates.apply.applies.load(Ordering::SeqCst)
         }
 
         fn kept(&self) -> bool {
             self.dir.join(RELEASE).exists() && self.dir.join(BYTES).exists()
+        }
+
+        fn pending(&self, file: &str) {
+            let bytes = std::fs::read(self.dir.join(BYTES)).unwrap();
+            let receipt = Receipt {
+                attempt: "pending".into(),
+                version: "0.1.1".into(),
+                target: TARGET.into(),
+                release: serde_json::from_slice(&std::fs::read(self.dir.join(RELEASE)).unwrap()).unwrap(),
+                digest: digest(&bytes),
+                stage: Stage::Accepted,
+            };
+            std::fs::create_dir_all(self.dir.join(ATTEMPTS)).unwrap();
+            std::fs::write(self.dir.join(ATTEMPTS).join(file), serde_json::to_vec(&receipt).unwrap()).unwrap();
         }
     }
 
@@ -601,11 +716,22 @@ mod tests {
         AttemptId::try_from(id.to_owned()).unwrap()
     }
 
+    fn gated() -> (Engine, Receiver<()>, Sender<()>) {
+        let (entered, waited) = channel();
+        let (release, released) = channel();
+        let engine = Engine {
+            gate: Some((entered, Mutex::new(released))),
+            ..Engine::default()
+        };
+        (engine, waited, release)
+    }
+
     #[test]
-    fn each_feed_failure_names_its_phase_and_a_204_clears_the_candidate() {
+    fn each_feed_failure_names_its_phase_within_the_stall_limit_and_a_204_clears_the_candidate() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
             let mut outcomes = Vec::new();
+            let mut stalled = Duration::ZERO;
             for reply in [
                 Reply::Unavailable,
                 Reply::Malformed,
@@ -614,10 +740,15 @@ mod tests {
                     version: "0.1.1",
                     signature: SIGNED,
                     path: "/missing",
+                    generic: false,
                 },
             ] {
                 rig.feed.set(reply);
+                let started = Instant::now();
                 outcomes.push((rig.updates.check().await, rig.kept()));
+                if matches!(reply, Reply::Stalled) {
+                    stalled = started.elapsed();
+                }
             }
             rig.feed.set(OFFER);
             rig.feed.package.lock().unwrap()[0] ^= 1;
@@ -636,6 +767,7 @@ mod tests {
                     (Checked::Current, false)
                 ]
             );
+            assert!(stalled < STALL * 2, "the stalled feed held the check for {stalled:?}");
         });
     }
 
@@ -649,6 +781,7 @@ mod tests {
                     version: "0.1.2",
                     signature,
                     path: "/package",
+                    generic: false,
                 });
                 outcomes.push((rig.updates.check().await, rig.kept()));
             }
@@ -664,17 +797,18 @@ mod tests {
             let outcome = rig.updates.apply(id("first"), "v0.1.1").await;
             let receipt: Receipt = serde_json::from_slice(&std::fs::read(rig.dir.join(ATTEMPTS).join("first.json")).unwrap()).unwrap();
             assert_eq!(
-                (
-                    outcome,
-                    rig.engine().stops.load(Ordering::SeqCst),
-                    rig.native().applies.load(Ordering::SeqCst),
-                    rig.engine().receipted.lock().unwrap().clone()
-                ),
+                (outcome, rig.stops(), rig.applies(), rig.updates.stop.receipted.lock().unwrap().clone()),
                 (Applied::HandedOff, 1, 1, vec![true])
             );
             assert_eq!(
-                (receipt.stage, receipt.version.as_str(), receipt.release["version"].as_str()),
-                (Stage::HandedOff, "0.1.1", Some("0.1.1"))
+                (
+                    receipt.stage,
+                    receipt.version.as_str(),
+                    receipt.target.as_str(),
+                    receipt.digest,
+                    receipt.release["version"].as_str()
+                ),
+                (Stage::HandedOff, "0.1.1", TARGET, digest(PACKAGE), Some("0.1.1"))
             );
         });
     }
@@ -693,12 +827,7 @@ mod tests {
             std::fs::write(rig.dir.join(RELEASE), release.to_string()).unwrap();
             let second = (rig.updates.apply(id("old"), "0.1.0").await, rig.kept());
             assert_eq!(
-                (
-                    first,
-                    second,
-                    rig.engine().stops.load(Ordering::SeqCst),
-                    rig.native().applies.load(Ordering::SeqCst)
-                ),
+                (first, second, rig.stops(), rig.applies()),
                 ((Applied::Damaged, false), (Applied::NoCandidate, false), 0, 0)
             );
         });
@@ -719,10 +848,11 @@ mod tests {
                 version: "0.1.1",
                 signature: SIGNED,
                 path: "/package-moved",
+                generic: false,
             });
             outcomes.push((rig.updates.apply(id("fresh"), "0.1.1").await, rig.kept()));
             assert_eq!(
-                (outcomes, rig.engine().stops.load(Ordering::SeqCst)),
+                (outcomes, rig.stops()),
                 (
                     vec![
                         (Applied::Deferred, true),
@@ -733,6 +863,27 @@ mod tests {
                     ],
                     0
                 )
+            );
+        });
+    }
+
+    #[test]
+    fn an_entry_moved_to_the_generic_target_key_gets_no_handoff() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            let generic = Reply::Offer {
+                version: "0.1.1",
+                signature: SIGNED,
+                path: "/package",
+                generic: true,
+            };
+            rig.feed.set(generic);
+            let applied = rig.updates.apply(id("moved"), "0.1.1").await;
+            let kept = rig.kept();
+            let checked = rig.updates.check().await;
+            assert_eq!(
+                (applied, kept, checked, rig.stops(), rig.applies()),
+                (Applied::Deferred, true, Checked::Failed { phase: Phase::Feed }, 0, 0)
             );
         });
     }
@@ -761,10 +912,10 @@ mod tests {
             assert_eq!(
                 (
                     refused.updates.apply(id("refused"), "0.1.1").await,
-                    refused.native().applies.load(Ordering::SeqCst),
+                    refused.applies(),
                     refused.kept(),
                     failed.updates.apply(id("failed"), "0.1.1").await,
-                    failed.engine().resumes.load(Ordering::SeqCst),
+                    failed.updates.stop.resumes.load(Ordering::SeqCst),
                 ),
                 (Applied::StopRefused, 0, true, Applied::ApplyFailed, 1)
             );
@@ -774,25 +925,32 @@ mod tests {
     #[test]
     fn a_second_apply_during_the_first_is_busy() {
         tauri::async_runtime::block_on(async {
-            let (entered, waited) = channel();
-            let (release, released) = channel();
-            let rig = ready(
-                Host::Nsis,
-                Engine {
-                    gate: Some((entered, Mutex::new(released))),
-                    ..Engine::default()
-                },
-                Native::default(),
-            )
-            .await;
+            let (engine, waited, release) = gated();
+            let rig = ready(Host::Nsis, engine, Native::default()).await;
             let updates = rig.updates.clone();
-            let first = tauri::async_runtime::spawn(async move { updates.apply(id("first"), "0.1.1").await });
+            let first = std::thread::spawn(move || tauri::async_runtime::block_on(updates.apply(id("first"), "0.1.1")));
             waited.recv_timeout(Duration::from_secs(10)).unwrap();
-            let second = rig.updates.apply(id("second"), "0.1.1").await;
+            let second = tokio::time::timeout(Duration::from_secs(5), rig.updates.apply(id("second"), "0.1.1")).await;
+            release.send(()).unwrap();
+            assert_eq!((first.join().unwrap(), second, rig.applies()), (Applied::HandedOff, Ok(Applied::Busy), 1));
+        });
+    }
+
+    #[test]
+    fn a_retry_of_the_running_attempt_waits_for_its_outcome() {
+        tauri::async_runtime::block_on(async {
+            let (engine, waited, release) = gated();
+            let rig = ready(Host::Nsis, engine, Native::default()).await;
+            let updates = rig.updates.clone();
+            let first = std::thread::spawn(move || tauri::async_runtime::block_on(updates.apply(id("same"), "0.1.1")));
+            waited.recv_timeout(Duration::from_secs(10)).unwrap();
+            let updates = rig.updates.clone();
+            let retry = tauri::async_runtime::spawn(async move { updates.apply(id("same"), "0.1.1").await });
+            tokio::time::sleep(Duration::from_millis(200)).await;
             release.send(()).unwrap();
             assert_eq!(
-                (first.await.unwrap(), second, rig.native().applies.load(Ordering::SeqCst)),
-                (Applied::HandedOff, Applied::Busy, 1)
+                (first.join().unwrap(), retry.await.unwrap(), rig.stops(), rig.applies()),
+                (Applied::HandedOff, Applied::HandedOff, 1, 1)
             );
         });
     }
@@ -802,38 +960,40 @@ mod tests {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
             let outcomes = [
-                rig.updates.apply(id("same"), "0.1.1").await,
-                rig.updates.apply(id("same"), "0.1.1").await,
-                rig.updates.apply(id("same"), "0.1.2").await,
+                rig.updates.apply(id("first"), "0.1.1").await,
+                rig.updates.apply(id("first"), "0.1.1").await,
+                rig.updates.apply(id("first"), "0.1.2").await,
+                rig.updates.apply(id("FIRST"), "0.1.1").await,
             ];
             assert_eq!(
-                (outcomes, rig.engine().stops.load(Ordering::SeqCst), rig.native().applies.load(Ordering::SeqCst)),
-                ([Applied::HandedOff, Applied::HandedOff, Applied::Conflict], 1, 1)
+                (outcomes, rig.stops(), rig.applies()),
+                ([Applied::HandedOff, Applied::HandedOff, Applied::Conflict, Applied::Conflict], 1, 1)
             );
         });
     }
 
-    fn pending(dir: &Path) {
-        let receipt = Receipt {
-            attempt: "pending".into(),
-            version: "0.1.1".into(),
-            target: "linux".into(),
-            release: serde_json::json!({}),
-            stage: Stage::Accepted,
-        };
-        std::fs::create_dir_all(dir.join(ATTEMPTS)).unwrap();
-        std::fs::write(dir.join(ATTEMPTS).join("pending.json"), serde_json::to_vec(&receipt).unwrap()).unwrap();
+    #[test]
+    fn an_accepted_attempt_resumes_its_own_candidate_at_the_start() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            rig.pending("pending.json");
+            let mut changed = std::fs::read(rig.dir.join(BYTES)).unwrap();
+            changed[0] ^= 1;
+            std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
+            let other = rig.updates.resume().await;
+            changed[0] ^= 1;
+            std::fs::write(rig.dir.join(BYTES), &changed).unwrap();
+            let own = rig.updates.resume().await;
+            assert_eq!((other, own, rig.applies()), (Some(Applied::Conflict), Some(Applied::HandedOff), 1));
+        });
     }
 
     #[test]
-    fn an_accepted_attempt_resumes_at_the_start() {
+    fn a_staged_receipt_is_not_resumed() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
-            pending(&rig.dir);
-            assert_eq!(
-                (rig.updates.resume().await, rig.native().applies.load(Ordering::SeqCst)),
-                (Some(Applied::HandedOff), 1)
-            );
+            rig.pending("pending.partial");
+            assert_eq!((rig.updates.resume().await, rig.stops()), (None, 0));
         });
     }
 
@@ -841,13 +1001,13 @@ mod tests {
     fn the_deb_install_is_unavailable_before_the_stop_at_a_start_and_a_request() {
         tauri::async_runtime::block_on(async {
             let rig = ready(Host::Deb, Engine::default(), Native::default()).await;
-            pending(&rig.dir);
+            rig.pending("pending.json");
             assert_eq!(
                 (
                     rig.updates.resume().await,
                     rig.updates.apply(id("request"), "0.1.1").await,
-                    rig.engine().stops.load(Ordering::SeqCst),
-                    rig.native().applies.load(Ordering::SeqCst),
+                    rig.stops(),
+                    rig.applies(),
                     rig.kept(),
                 ),
                 (Some(Applied::Unavailable), Applied::Unavailable, 0, 0, true)
@@ -858,20 +1018,25 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_bundle_in_a_folder_the_user_cannot_write_is_unavailable_before_the_stop() {
+        use std::fs::Permissions;
         use std::os::unix::fs::PermissionsExt;
         tauri::async_runtime::block_on(async {
             let folder = scratch();
             let bundle = folder.join("OwnMCP.app");
             std::fs::create_dir_all(&bundle).unwrap();
-            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o555)).unwrap();
+            std::fs::set_permissions(&folder, Permissions::from_mode(0o555)).unwrap();
             let rig = ready(Host::Bundle(bundle), Engine::default(), Native::default()).await;
             let locked = rig.updates.apply(id("locked"), "0.1.1").await;
-            let stops = rig.engine().stops.load(Ordering::SeqCst);
-            std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o755)).unwrap();
+            std::fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
+            let locking = folder.clone();
+            *rig.feed.hook.lock().unwrap() = Some(Box::new(move || std::fs::set_permissions(&locking, Permissions::from_mode(0o555)).unwrap()));
+            let late = rig.updates.apply(id("late"), "0.1.1").await;
+            let stops = rig.stops();
+            std::fs::set_permissions(&folder, Permissions::from_mode(0o755)).unwrap();
             let open = rig.updates.apply(id("open"), "0.1.1").await;
             assert_eq!(
-                (locked, stops, open, rig.native().applies.load(Ordering::SeqCst)),
-                (Applied::Unavailable, 0, Applied::HandedOff, 1)
+                (locked, late, stops, open, rig.applies()),
+                (Applied::Unavailable, Applied::Unavailable, 0, Applied::HandedOff, 1)
             );
         });
     }
