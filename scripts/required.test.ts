@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import type { Get } from "./github.ts";
-import { expectedJobs, headOf, type Job, report, verdict } from "./required.ts";
+import { ci, headOf, type Job, report, verdict } from "./required.ts";
 
-const passing: readonly Job[] = expectedJobs.map((name) => ({ name, conclusion: "success" }));
+const passing: readonly Job[] = ci.expectedJobs.map((name) => ({ name, conclusion: "success" }));
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(passing)).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
@@ -17,25 +17,32 @@ describe("the verdict of ci", () => {
     ["a repeated job", [...passing, { name: "ubuntu-latest", conclusion: "success" }], "ubuntu-latest ran 2 times."],
     ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which main does not expect."],
   ])("fails on %s", (_, jobs, message) => {
-    const result = verdict(jobs);
+    const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
   });
 });
 
 const head = "cf3d491018c5112192f5f4ba53c311c90213f064";
-const runsUrl = `repos/ownmcp/ownmcp/actions/workflows/ci.yml/runs?head_sha=${head}&per_page=100`;
+const runsUrl = (file: string) => `repos/ownmcp/ownmcp/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`;
 
-type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string };
-const runOf = ({ id, status, path = ".github/workflows/ci.yml", head_sha = head }: Run) => ({ id, name: "ci", path, head_sha, status, conclusion: status === "completed" ? "success" : null, event: "pull_request", run_attempt: 1, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}` });
+type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string; readonly event?: string };
+const runOf = (path: string) => ({ id, status, path: listed = path, head_sha = head, event = "pull_request" }: Run) => ({ id, path: listed, head_sha, status, conclusion: status === "completed" ? "success" : null, event, run_attempt: 1, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}` });
 const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: index + 1, run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
 
-const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}) => {
+const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "success" }];
+
+const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }]) => {
   const posted: unknown[] = [];
+  const listed: Readonly<Record<string, readonly unknown[]>> = {
+    [runsUrl("ci.yml")]: runs.map(runOf(".github/workflows/ci.yml")),
+    [runsUrl("dependency-review.yml")]: reviews.map(runOf(".github/workflows/dependency-review.yml")),
+  };
   const get: Get = async (url) => {
-    if (url === runsUrl) return { body: { total_count: runs.length, workflow_runs: runs.map(runOf) }, next: undefined };
+    const workflowRuns = listed[url];
+    if (workflowRuns !== undefined) return { body: { total_count: workflowRuns.length, workflow_runs: workflowRuns }, next: undefined };
     const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
-    const list = jobs[id];
+    const list = id === 9 && jobs[id] === undefined ? reviewed : jobs[id];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
     return { body: jobsPage(id, list), next: undefined };
   };
@@ -51,11 +58,13 @@ const status = (state: string, description: string, id?: number) => ({
   body: { state, context: "required", description, ...(id ? { target_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}` } : {}) },
 });
 
+const bothPassed = ".github/workflows/ci.yml and .github/workflows/dependency-review.yml succeeded.";
+
 describe("the status required on the head commit", () => {
   test("passes the head when the latest run of ci passed", async () => {
     const { posted, run } = github([{ id: 47484612816, status: "completed" }], { 47484612816: passing });
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 47484612816)]);
+    expect(posted).toEqual([status("success", bothPassed, 47484612816)]);
   });
 
   test("judges the latest run of the head, not an older one that finished later", async () => {
@@ -67,7 +76,41 @@ describe("the status required on the head commit", () => {
       { 1: passing.map((job) => ({ ...job, conclusion: "cancelled" })), 2: passing },
     );
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 2)]);
+    expect(posted).toEqual([status("success", bothPassed, 2)]);
+  });
+
+  test("passes a push to main on ci alone", async () => {
+    const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, []);
+    await run();
+    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+  });
+
+  test("keeps a pull request head pending until dependency review runs on it", async () => {
+    const { posted, run } = github([{ id: 7, status: "completed" }], { 7: passing }, []);
+    await run();
+    expect(posted).toEqual([status("pending", ".github/workflows/dependency-review.yml has no run on this commit yet.")]);
+  });
+
+  test.each([
+    ["failed", [{ name: "dependency review", conclusion: "failure" }], "dependency review ended with failure."],
+    ["missing", [], "dependency review did not run."],
+  ])("fails a pull request head whose dependency review %s", async (_, review, message) => {
+    const { posted, run } = github([{ id: 8, status: "completed" }], { 8: passing, 9: review });
+    await run();
+    expect(posted).toEqual([status("failure", message, 9)]);
+  });
+
+  test("judges the latest dependency review of the head", async () => {
+    const { posted, run } = github(
+      [{ id: 8, status: "completed" }],
+      { 8: passing, 9: [{ name: "dependency review", conclusion: "failure" }], 10: reviewed },
+      [
+        { id: 9, status: "completed" },
+        { id: 10, status: "completed" },
+      ],
+    );
+    await run();
+    expect(posted).toEqual([status("success", bothPassed, 8)]);
   });
 
   test("keeps the head pending while its latest run of ci runs", async () => {
