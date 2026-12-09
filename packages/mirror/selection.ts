@@ -9,9 +9,9 @@ export const selection = {
   linux: {
     state: "selected",
     target: "linux-x64",
-    candidate: "dc9fc6dc41c3f979dabd6f46fa8da49b9316df2d",
-    run: 48186544126,
-    sha256: "f3b57f1517005ad84a93ec38ce9fa181893181c109e5107733be38fc30a3ec7d",
+    candidate: "31680612f13f692bfc681968418a58db51e7128d",
+    run: 48429441538,
+    sha256: "636cd2b50b2ff5cea472c46550211120c5ae54f466b021c71eb9ad6c6cfcc2e5",
   },
   win32: {
     state: "selected",
@@ -38,9 +38,9 @@ export interface UnicodeChoice {
 export const unicodeSelection = {
   linux: {
     target: "linux-x64",
-    candidate: "2e0259480b40beb5b067da906ca021704e2be634",
-    run: 48278743865,
-    librarySha256: "c73868c43335d01d4e63104ecdc1593b4684489545de45cbe9ba5f1fbe045529",
+    candidate: "31680612f13f692bfc681968418a58db51e7128d",
+    run: 48429441538,
+    librarySha256: "b6163b188bc1edef1c63bbb455d48690e97934f9c45e1fcce808b4aa30ace3a8",
     dataSha256: "208a8392975e81a351fd9e3759f7a2c7a5659c97ef258c7a7435e2d9c31a61ce",
   },
   win32: {
