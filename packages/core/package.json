@@ -5,8 +5,10 @@
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {
+    "./attempt": "./attempt.ts",
     "./catalog": "./catalog.ts",
     "./dispatcher": "./dispatcher.ts",
+    "./grant": "./grant.ts",
     "./retry-after": "./retry-after.ts",
     "./time": "./time.ts",
     "./tool": "./tool.ts"

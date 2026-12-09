@@ -1,9 +1,11 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
-import type { JsonObject } from "@ownmcp/core/tool";
+import { grantDenied, isWrite } from "@ownmcp/core/grant";
+import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { type ActionName, actions, admittedWrite, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { admission, PlatformDispatch } from "./admission.ts";
 import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -81,6 +83,23 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
   return { ...tool, desktopControl: true } as const;
 };
+
+export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
+  const admit = yield* admission;
+  const { dispatch } = yield* PlatformDispatch;
+  const run = (input: Schema.Json) =>
+    admit(definition.name, input).pipe(
+      Effect.catchTag("Unlisted", () => Effect.fail(grantDenied)),
+      Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError> => {
+        if (admitted._tag === "Recorded") return Effect.succeed(admitted.record);
+        const sent = dispatch(admitted.authority, input);
+        return isWrite(admitted.authority) ? Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join) : sent;
+      }),
+      Effect.catch(asToolError),
+    );
+  const tool: EngineTool = { definition, run };
+  return tool;
+});
 
 const tools: { readonly [A in Exclude<ActionName, "client group">]: EngineTool } = {
   schema: toolOf(schema, handlers.schema),
