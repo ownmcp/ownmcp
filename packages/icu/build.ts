@@ -239,7 +239,7 @@ const linkArguments = (work: string, output: string, objects: ReadonlyArray<stri
   }
 };
 
-const positionFlags = () => (process.platform === "win32" ? ["-fms-runtime-lib=static"] : ["-fPIC", "-fvisibility=hidden"]);
+const positionFlags = () => (process.platform === "win32" ? ["-fms-runtime-lib=static", "-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"] : ["-fPIC", "-fvisibility=hidden"]);
 
 export const inspect = async (file: string, cwd = path.dirname(file)): Promise<Pick<BuildRecord, "exports" | "libraries">> => {
   const named = (text: string) => lines(text).flatMap((line) => /^Name: (\S+)$/u.exec(line)?.[1] ?? []);
