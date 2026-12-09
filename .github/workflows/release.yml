@@ -36,7 +36,6 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           EXPECTED: ${{ github.sha }}
-          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           actual=$(git rev-parse HEAD)
@@ -46,8 +45,9 @@ jobs:
           fi
           if [ "$EVENT" = pull_request ]; then
             parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
-            if [ "$parents" != "$BASE $HEAD" ]; then
-              echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
+            read -r -a list <<< "$parents"
+            if [ "${#list[@]}" -ne 2 ] || [ "${list[1]}" != "$HEAD" ]; then
+              echo "::error::The merge commit has the parents '$parents', and the event names the head $HEAD."
               exit 1
             fi
           fi

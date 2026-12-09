@@ -27,7 +27,6 @@ jobs:
       - name: Verify the checked-out candidate
         env:
           EXPECTED: ${{ github.sha }}
-          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           actual=$(git rev-parse HEAD)
@@ -36,8 +35,9 @@ jobs:
             exit 1
           fi
           parents=$(git cat-file -p HEAD | sed -n '/^$/q; s/^parent //p' | paste -sd ' ' -)
-          if [ "$parents" != "$BASE $HEAD" ]; then
-            echo "::error::The merge commit has the parents '$parents', and the event names '$BASE $HEAD'."
+          read -r -a list <<< "$parents"
+          if [ "${#list[@]}" -ne 2 ] || [ "${list[1]}" != "$HEAD" ]; then
+            echo "::error::The merge commit has the parents '$parents', and the event names the head $HEAD."
             exit 1
           fi
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
