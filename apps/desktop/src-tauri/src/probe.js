@@ -132,9 +132,16 @@
     },
   };
 
+  const firstPaint = () => {
+    const sidebar = document.querySelector('[data-slot="sidebar"]');
+    if (document.visibilityState !== "visible" || innerWidth === 0 || sidebar === null) return requestAnimationFrame(firstPaint);
+    void report(`first-paint ${JSON.stringify({ viewport: innerWidth, mode: sidebar.getAttribute("data-mode"), width: Math.round(sidebar.getBoundingClientRect().width) })}`);
+  };
+  if (mode === "first-paint" && bundled) requestAnimationFrame(firstPaint);
+
   window.addEventListener("load", () =>
     setTimeout(() => {
-      if (mode === "driver") return;
+      if (mode === "driver" || mode === "first-paint") return;
       if (!bundled) {
         if (remote !== "" && location.origin === new URL(remote).origin) void fromRemote();
         return;

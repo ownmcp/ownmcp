@@ -314,7 +314,7 @@ jobs:
         working-directory: apps/desktop
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links --test sidebar
       - &switch-the-display-to-a-mode
         name: Switch the display to a mode below 1280 by 800
         if: runner.os == 'macOS'
