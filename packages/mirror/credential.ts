@@ -1,0 +1,81 @@
+import { Cause, Context, Effect, Exit, Layer } from "effect";
+import { type LockCause, StoreLocked } from "./gate.ts";
+import { keyBytes, StoreRefused } from "./store.ts";
+
+export type Purpose = "mirror" | "journal";
+
+export interface CredentialRef {
+  readonly purpose: Purpose;
+  readonly account: string;
+  readonly generation: string;
+}
+
+export type Lookup = { readonly _tag: "Found"; readonly key: Uint8Array } | { readonly _tag: "Missing" } | { readonly _tag: "Unavailable"; readonly cause: LockCause };
+
+export const found = (key: Uint8Array): Lookup => ({ _tag: "Found", key });
+export const missing: Lookup = { _tag: "Missing" };
+export const unavailable = (cause: LockCause): Lookup => ({ _tag: "Unavailable", cause });
+
+export class Credentials extends Context.Service<
+  Credentials,
+  {
+    readonly lookup: (ref: CredentialRef) => Effect.Effect<Lookup>;
+    readonly create: (ref: CredentialRef, key: Uint8Array) => Effect.Effect<Lookup>;
+  }
+>()("ownmcp/mirror/Credentials") {}
+
+const hex = (text: string) => Buffer.from(text, "utf8").toString("hex");
+
+export const credentialAttributes = (ref: CredentialRef) => ({
+  application: "dev.ownmcp.desktop",
+  purpose: ref.purpose,
+  account: hex(ref.account),
+  generation: hex(ref.generation),
+});
+
+export const credentialId = (ref: CredentialRef) => {
+  const { purpose, account, generation } = credentialAttributes(ref);
+  return `ownmcp/${purpose}/${account}/${generation}`;
+};
+
+export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
+  Effect.gen(function* () {
+    const credentials = yield* Credentials;
+    const looked = yield* credentials.lookup(ref);
+    const settled = looked._tag === "Missing" && generation === "fresh" ? yield* credentials.create(ref, crypto.getRandomValues(new Uint8Array(keyBytes))) : looked;
+    switch (settled._tag) {
+      case "Found":
+        return settled.key.length === keyBytes ? settled.key : yield* new StoreLocked({ cause: "Malformed" });
+      case "Missing":
+        return generation === "fresh"
+          ? yield* new StoreLocked({ cause: "Indeterminate" })
+          : yield* new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" });
+      case "Unavailable":
+        return yield* new StoreLocked({ cause: settled.cause });
+    }
+  });
+
+export type StoreState = "ready" | "locked" | "key_missing" | "unknown";
+
+export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
+  if (!current) return "unknown";
+  if (Exit.isSuccess(exit)) return "ready";
+  const error = Cause.squash(exit.cause);
+  if (error instanceof StoreLocked) return "locked";
+  if (error instanceof StoreRefused && error.reason === "KeyMissing") return "key_missing";
+  return "unknown";
+};
+
+const held = unavailable("BLOCKED-MAC-CARRIER");
+
+export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held) });
+
+export type Loaders = Readonly<Record<"linux" | "win32", () => Promise<Layer.Layer<Credentials>>>>;
+
+const loaders: Loaders = {
+  linux: async () => (await import("./credential-linux.ts")).layerLinux(),
+  win32: async () => (await import("./credential-windows.ts")).layerWindows(),
+};
+
+export const layerFor = (platform: string = process.platform, load: Loaders = loaders) =>
+  platform === "linux" || platform === "win32" ? Layer.unwrap(Effect.promise(load[platform])) : layerHeld;
