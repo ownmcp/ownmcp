@@ -5,8 +5,8 @@ import path from "node:path";
 import { Effect } from "effect";
 import type { Change, ScheduleStore } from "./schedule-store.ts";
 import { advance, day, runAt } from "./test/journal-store.ts";
-import type { Rule, RuleInput } from "./test/schedule-rule.ts";
-import { owner, ruleOf, withSchedule } from "./test/schedule-store.ts";
+import type { Rule } from "./schedule.ts";
+import { owner, ruleOf, type RuleInput, withSchedule } from "./test/schedule-store.ts";
 
 const scratch = async <A>(use: (directory: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-schedule-test-"));

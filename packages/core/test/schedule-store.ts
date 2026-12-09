@@ -2,9 +2,13 @@ import { Carrier } from "../../mirror/carrier.ts";
 import { open } from "../../mirror/store.ts";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { type Actor, makeScheduleStore, type ScheduleStore, scheduleMigrations } from "../schedule-store.ts";
+import { type Actor, makeScheduleStore, type ScheduleShape, type ScheduleStore, scheduleMigrations } from "../schedule-store.ts";
 import { carrier } from "./journal-store.ts";
-import { type Rule, type RuleInput, shape } from "./schedule-rule.ts";
+import { Rule, Schedule } from "../schedule.ts";
+
+export type RuleInput = typeof Rule.Encoded;
+
+export const shape: ScheduleShape<Rule, RuleInput> = { rule: Rule, closedDates: Schedule.fields.closedDates };
 
 export const settingsKey = new Uint8Array(32).map((_, index) => (0x3c + index * 7) & 0xff);
 

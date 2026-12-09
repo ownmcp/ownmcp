@@ -15,16 +15,15 @@ export const scheduleMigrations = {
   }),
 };
 
-const read = "schedule show";
+type Member<C extends CatalogError["_tag"]> = Extract<CatalogError, { readonly _tag: C }>;
 
-export class SettingsConflict extends Schema.TaggedError<SettingsConflict>()("SettingsConflict", { read: Schema.Literal(read) }) {}
-export class SettingHistoryUnavailable extends Schema.TaggedError<SettingHistoryUnavailable>()("SettingHistoryUnavailable", { read: Schema.Literal(read) }) {}
-
-export type InputInvalid = Extract<CatalogError, { readonly _tag: "InputInvalid" }>;
+export type InputInvalid = Member<"InputInvalid">;
+export type SettingsConflict = Member<"SettingsConflict">;
+export type SettingHistoryUnavailable = Member<"SettingHistoryUnavailable">;
 
 export interface ScheduleShape<R, I> {
   readonly rule: Schema.Codec<R, I>;
-  readonly closedDate: Schema.Codec<string, string>;
+  readonly closedDates: Schema.Codec<ReadonlyArray<string>, ReadonlyArray<string>>;
 }
 
 export interface Actor {
@@ -115,7 +114,7 @@ type ChangeRow = {
   readonly reverses: string | null;
 };
 
-const conflict = () => new SettingsConflict({ read });
+const conflict = () => Effect.fail<SettingsConflict>({ _tag: "SettingsConflict", read: "schedule show" });
 
 const located = (prefix: string, error: Schema.SchemaError): InputInvalid => {
   const refused = invalidInput(error);
@@ -127,7 +126,7 @@ const refusedAt = (path: string, text: string): InputInvalid => ({ _tag: "InputI
 export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: ScheduleShape<R, I>, options: StoreOptions) => {
   const decodeRule = Schema.decodeUnknownResult(shape.rule);
   const encodeRule = Schema.encodeSync(shape.rule);
-  const decodeDate = Schema.decodeUnknownResult(shape.closedDate);
+  const decodeDates = Schema.decodeUnknownResult(shape.closedDates);
 
   const canonical = (prefix: string, input: unknown) => {
     const decoded = decodeRule(input);
@@ -233,10 +232,8 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
         const state = yield* load(replacement.account);
         if (tokenOf(stamp, replacement.account, null, state.revision) !== replacement.expectedRevision) return yield* conflict();
         const closedDates = replacement.closedDates ?? state.closedDates;
-        for (const [index, date] of closedDates.entries()) {
-          const decoded = decodeDate(date);
-          if (Result.isFailure(decoded)) return yield* Effect.fail(located(`/closedDates/${index}`, decoded.failure));
-        }
+        const dates = decodeDates(closedDates);
+        if (Result.isFailure(dates)) return yield* Effect.fail(located("/closedDates", dates.failure));
         const known = new Map(state.rules.map((rule) => [rule.id, rule]));
         const seen = new Set<string>();
         let nextRule = state.nextRule;
@@ -295,7 +292,7 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
         const [source] = yield* sql<{ readonly after: number }>`SELECT after FROM schedule_change WHERE id = ${request.reverses} AND account = ${request.account} AND rule = ${request.ruleId} AND action IN ('setRule', 'restore')`;
         if (source === undefined || source.after !== current.revision) return yield* conflict();
         const [pair] = yield* sql<{ readonly prior: string }>`SELECT prior FROM schedule_pair WHERE change = ${request.reverses}`;
-        if (pair === undefined) return yield* new SettingHistoryUnavailable({ read });
+        if (pair === undefined) return yield* Effect.fail<SettingHistoryUnavailable>({ _tag: "SettingHistoryUnavailable", read: "schedule show" });
         if (request.rule !== undefined && (yield* Effect.fromResult(canonical("/rule", request.rule))) !== pair.prior) {
           return yield* Effect.fail(refusedAt("/rule", "The value differs from the retained prior value."));
         }
