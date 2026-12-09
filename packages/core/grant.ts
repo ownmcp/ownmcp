@@ -1,25 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { ProfileId } from "@ownmcp/contracts/profile";
-import { Result, Schema } from "effect";
-
-export const Level = Schema.Literals(["none", "read", "readWrite"]);
-
-export type Level = typeof Level.Type;
-
-export const Principal = Schema.Struct({ entry: Schema.Literal("stdio"), profile: ProfileId });
-
-export type Principal = typeof Principal.Type;
-
-const Names = Schema.Array(Schema.String);
-
-export const Grant = Schema.Struct({
-  principal: Principal,
-  selection: Schema.Union([Schema.Struct({ kind: Schema.Literal("allAccounts"), defaultLevel: Level }), Schema.Struct({ kind: Schema.Literal("namedAccounts") })]),
-  tools: Schema.Union([Schema.Struct({ kind: Schema.Literal("all") }), Schema.Struct({ kind: Schema.Literals(["allExcept", "named"]), names: Names })]),
-  entries: Schema.Array(Schema.Struct({ account: Schema.String, integration: Schema.String, level: Level, exceptions: Names })),
-});
-
-export type Grant = typeof Grant.Type;
+import type { Grant, Level, Principal } from "@ownmcp/contracts/grant";
+import { Result } from "effect";
 
 export type Account = { readonly account: string; readonly integration: string };
 

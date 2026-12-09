@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { Grant } from "@ownmcp/core/grant";
+import type { Grant } from "@ownmcp/contracts/grant";
 import { Deferred, Effect, Fiber, Option, Result, Stream } from "effect";
 import { scratch } from "../test/harness.ts";
 import { closedGrant, layerProfiles, Profiles } from "./profiles.ts";

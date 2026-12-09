@@ -5,8 +5,10 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./attempt": "./attempt.ts",
     "./core": "./core.ts",
     "./errors": "./errors.ts",
+    "./grant": "./grant.ts",
     "./voluntary-count": "./voluntary-count.ts",
     "./profile": "./profile.ts",
     "./result": "./result.ts"
