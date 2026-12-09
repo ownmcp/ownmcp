@@ -33,6 +33,7 @@ tauri-plugin-single-instance = "=2.5.5"
 tokio = "=1.54.1"
 typify = { version = "=0.10.2", default-features = false }
 windows-sys = "=0.61.2"
+windows = { version = "=0.62.2", default-features = false }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
