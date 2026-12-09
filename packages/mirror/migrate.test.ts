@@ -12,7 +12,7 @@ import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { baseSet, chainSet, directSet, foldedHits, history, nextSet } from "./test/migration-sets.ts";
-import { scratch } from "./test/support.ts";
+import { fixedGrowth, scratch } from "./test/support.ts";
 
 const refs = [
   ["a", "g1"],
@@ -23,7 +23,7 @@ const seed = (root: string) => runLifetime(makeLog(), vaultOf(refs), Effect.andT
 
 type Body<A> = (handles: Handles, migrator: ReturnType<typeof makeMigrator>) => Effect.Effect<A, unknown, Provided | Scope.Scope>;
 
-const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra: Partial<MigrationOptions> = {}) =>
+const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra: Partial<MigrationOptions> = {}, capacity?: number) =>
   runLifetime(
     makeLog(),
     vaultOf(refs),
@@ -33,7 +33,7 @@ const migrating = <A>(root: string, migrations: Migrations, body: Body<A>, extra
       return yield* Effect.scoped(
         Effect.gen(function* () {
           const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
-          return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* volumeGrowth([root]), ...extra }));
+          return yield* body(handles, makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* (capacity === undefined ? volumeGrowth([root]) : fixedGrowth([root], capacity)), ...extra }));
         }),
       );
     }),
@@ -151,6 +151,15 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       const before = fileHash(copy);
       const refused = await migrating(root, baseSet, (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => (error._tag === "StoreRefused" ? error.reason : error._tag), onSuccess: () => "migrated" }));
       expect({ refused, copy: existsSync(copy) && fileHash(copy) === before }).toEqual({ refused: "FutureSchema", copy: true });
+    });
+  });
+
+  test("a migration refused growth for its copy writes no copy and leaves the store at its history", async () => {
+    await scratch(async (root) => {
+      await seed(root);
+      const refused = await migrating(root, chainSet(), (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => error._tag, onSuccess: () => "migrated" }), {}, 4096);
+      const file = storeFile(root, "a", "g1");
+      expect({ refused, history: await inspected(root, chainSet(), history), copy: existsSync(copyOf(file)), partial: existsSync(partialOf(file)) }).toEqual({ refused: "GrowthRefused", history: [1, 2], copy: false, partial: false });
     });
   });
 

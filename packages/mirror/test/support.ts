@@ -7,6 +7,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { addonFile } from "@ownmcp/sqlcipher/build";
 import { Carrier, carrierAt } from "../carrier.ts";
+import { growthOf, makeAuthority, volumePool } from "../storage-authority.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";
 
 const override = process.env["OWNMCP_TEST_ADDON"];
@@ -82,3 +83,6 @@ export const hashes = async (directory: string) =>
       (await readdir(directory)).toSorted().map(async (name) => [name, createHash("sha256").update(await readFile(path.join(directory, name))).digest("hex")] as const),
     ),
   );
+
+export const fixedGrowth = (directories: ReadonlyArray<string>, available: number) =>
+  Effect.map(makeAuthority({ pools: directories.map(volumePool), sample: () => Effect.succeed(available), recovered: Effect.succeed({ obligations: [], staged: [] }) }), growthOf);

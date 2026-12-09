@@ -6,12 +6,13 @@ import { makeEraser, ownedParts } from "../erase.ts";
 import { makeMigrator } from "../migrate.ts";
 import { makeRotator, type RotationStep, selected } from "../rotation.ts";
 import { volumeGrowth } from "../storage-authority.ts";
+import { fixedGrowth } from "./support.ts";
 import { open } from "../store.ts";
 import { mirrorMigrations } from "../mirror.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step, kill = "none"] = Bun.argv.slice(2);
-const steps = ["seed", "rotate", "rotate-b", "sealed", "sealed-migrate", "sealed-erase", "write", "check"] as const;
+const steps = ["seed", "rotate", "rotate-b", "refused", "sealed", "sealed-migrate", "sealed-erase", "write", "check"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
   process.stderr.write(`usage: bun rotation-child.ts <root> ${steps.join("|")} [kill step]\n`);
   process.exit(2);
@@ -56,9 +57,9 @@ await runLifetime(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, [["a", generation], ["b", "g1"]], log);
-        const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(root, account, target), growth: yield* volumeGrowth([root]), removeCredential, at: killed });
-        if (step === "rotate" || step === "rotate-b") {
-          const rotated = outcome(yield* Effect.exit(rotator.rotate(step === "rotate" ? "a" : "b", "g1", "g2")));
+        const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(root, account, target), growth: yield* (step === "refused" ? fixedGrowth([root], 4096) : volumeGrowth([root])), removeCredential, at: killed });
+        if (step === "rotate" || step === "rotate-b" || step === "refused") {
+          const rotated = outcome(yield* Effect.exit(rotator.rotate(step === "rotate-b" ? "b" : "a", "g1", "g2")));
           yield* saved;
           process.stdout.write(`${JSON.stringify({ rotated })}\n`);
           return;

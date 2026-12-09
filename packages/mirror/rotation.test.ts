@@ -106,6 +106,14 @@ describe("key rotation with selector publication", () => {
     });
   });
 
+  test("a rotation refused growth for its export creates no key or file and leaves the old pair serving", async () => {
+    await scratch(async (root) => {
+      expect((await run(root, "seed")).code).toBe(0);
+      expect((await run(root, "refused")).last).toBe(JSON.stringify({ rotated: "GrowthRefused" }));
+      expect(await report(root)).toEqual({ recovered: [], ...before });
+    });
+  });
+
   test("a completed rotation also removes the migration copy and partial export of the old generation", async () => {
     await scratch(async (root) => {
       expect((await run(root, "seed")).code).toBe(0);
