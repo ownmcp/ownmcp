@@ -19,5 +19,5 @@ export const protectedOpen = <KE, KR>(
   Effect.gen(function* () {
     const locked = lockOf(platform);
     if (locked !== undefined) return yield* locked;
-    return yield* open({ ...options, key: yield* key }).pipe(Effect.provide(carrier));
+    return yield* Effect.flatMap(key, (value) => open({ ...options, key: value })).pipe(Effect.provide(carrier));
   });

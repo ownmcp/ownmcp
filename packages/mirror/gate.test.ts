@@ -1,9 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
 import path from "node:path";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
-import { Carrier } from "./carrier.ts";
+import { Carrier, type CarrierUnavailable, carrierAt } from "./carrier.ts";
 import { protectedOpen } from "./gate.ts";
 import { bodies, carrier, hashes, keyOf, optionsOf, scratch, withStore, write } from "./test/support.ts";
 
@@ -23,11 +24,11 @@ const counted = () => {
   return { counts, layer, key };
 };
 
-const gated = (file: string, platform: string) => {
+const gated = (file: string, platform: string, installed?: Layer.Layer<Carrier, CarrierUnavailable>) => {
   const { counts, layer, key } = counted();
   const { key: _, ...options } = optionsOf(file);
   return Effect.runPromise(
-    protectedOpen(options, key, platform, layer).pipe(
+    protectedOpen(options, key, platform, installed ?? layer).pipe(
       Effect.flatMap((client) => Effect.provideService(bodies, SqlClient.SqlClient, client)),
       Effect.match({ onFailure: (error) => error, onSuccess: (rows) => ({ _tag: "Opened", rows }) }),
       Effect.scoped,
@@ -57,6 +58,16 @@ describe("the protected open", () => {
       const { outcome, counts } = await gated(file, platform);
       expect(outcome).toEqual({ _tag: "Opened", rows: ["kept"] });
       expect(counts).toEqual({ builds: 1, create: 0, openExisting: 1, keys: 1 });
+    });
+  });
+
+  test("on linux without an addon at the installed path refuses with CarrierUnavailable Absent before the key is read", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      const { outcome, counts } = await gated(file, "linux", Layer.effect(Carrier)(carrierAt(path.join(directory, "ownmcp-sqlcipher.node"))));
+      expect(outcome).toMatchObject({ _tag: "CarrierUnavailable", reason: "Absent" });
+      expect(counts.keys).toBe(0);
+      expect(fs.existsSync(file)).toBe(false);
     });
   });
 });
