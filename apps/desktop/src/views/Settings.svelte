@@ -89,7 +89,6 @@
   };
 </script>
 
-<h1 class="text-2xl font-semibold">Settings</h1>
 <section class="flex flex-col gap-2">
   <h2 class="text-muted-foreground text-xs leading-4 font-medium">This device</h2>
   <div class="bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border">

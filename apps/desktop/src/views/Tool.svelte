@@ -5,7 +5,7 @@
   import { draftOf, keepDraft } from "$lib/drafts.ts";
   import type { Inputs } from "$lib/routes.ts";
 
-  let { location, integration, name, inputs }: { location: string; integration: string; name: string; inputs: Inputs } = $props();
+  let { location, integration, inputs }: { location: string; integration: string; inputs: Inputs } = $props();
   let values = $state(untrack(() => draftOf(location, inputs).map(([key, value]) => ({ key, value }))));
 
   const edit = (index: number, value: string) => {
@@ -16,10 +16,7 @@
   };
 </script>
 
-<div>
-  <h1 class="text-2xl font-semibold">{name}</h1>
-  <p class="text-muted-foreground text-sm">{integration}</p>
-</div>
+<p class="text-muted-foreground text-sm">{integration}</p>
 <form class="flex max-w-md flex-col gap-4" onsubmit={(event) => event.preventDefault()}>
   {#each values as field, index (index)}
     <div class="flex flex-col gap-2">

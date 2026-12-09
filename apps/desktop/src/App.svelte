@@ -10,10 +10,8 @@
   import { destinationOf, linkPath, noInstalledTools, sectionPath, sections, type Section } from "$lib/routes.ts";
   import { mac } from "$lib/platform.ts";
   import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
-  import Activity from "./views/Activity.svelte";
   import Assistant from "./views/Assistant.svelte";
   import Assistants from "./views/Assistants.svelte";
-  import Integration from "./views/Integration.svelte";
   import Settings from "./views/Settings.svelte";
   import Tool from "./views/Tool.svelte";
 
@@ -22,12 +20,15 @@
 
   let location = $derived(currentLocation());
   let destination = $derived(destinationOf(location));
+  let assistant = $state<string | undefined>(undefined);
+  let heading = $state<HTMLHeadingElement | undefined>(undefined);
+  let headed: string | undefined;
   let title = $derived.by(() => {
     switch (destination.view) {
       case "section":
         return sections[destination.section];
       case "assistant":
-        return sections.assistants;
+        return assistant ?? "Assistant";
       case "integration":
         return destination.id;
       case "tool":
@@ -40,6 +41,12 @@
     event.preventDefault();
     if (path !== location) go(path);
   };
+
+  $effect(() => {
+    const at = location;
+    if (headed !== undefined && headed !== at) heading?.focus();
+    headed = at;
+  });
 
   const report = () => tick().then(() => shown(document.querySelector<HTMLElement>("[data-location]")?.dataset.location ?? ""));
 
@@ -97,23 +104,23 @@
       {/if}
       <Sidebar.Trigger />
       <Separator orientation="vertical" class="data-vertical:h-4 data-vertical:self-center" />
-      <span class="min-w-0 truncate pl-2 text-sm" data-tauri-drag-region={mac ? "" : undefined}>{title}</span>
+      <h1 bind:this={heading} tabindex="-1" class="min-w-0 truncate pl-2 text-sm font-semibold outline-none" data-tauri-drag-region={mac ? "" : undefined}>{title}</h1>
     </header>
     <Separator />
     <main class="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6" data-location={location}>
       {#key location}
         {#if destination.view === "section" && destination.section === "activity"}
-          <Activity />
+          <p class="text-muted-foreground text-sm">No activity yet.</p>
         {:else if destination.view === "section" && destination.section === "assistants"}
           <Assistants />
         {:else if destination.view === "assistant"}
-          <Assistant id={destination.id} />
+          <Assistant id={destination.id} bind:label={assistant} />
         {:else if destination.view === "section"}
           <Settings />
         {:else if destination.view === "integration"}
-          <Integration id={destination.id} />
+          <p class="text-muted-foreground text-sm">Integration</p>
         {:else}
-          <Tool {location} integration={destination.integration} name={destination.name} inputs={destination.inputs} />
+          <Tool {location} integration={destination.integration} inputs={destination.inputs} />
         {/if}
       {/key}
     </main>
