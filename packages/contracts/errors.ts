@@ -103,10 +103,10 @@ const reasons = {
 } as const;
 
 const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: string) => string } = {
-  volume: (store) => `The volume that holds ${store} has no free space. storage show lists the bytes of each store.`,
-  quota: (store) => `The disk quota that covers ${store} is reached. storage show lists the bytes of each store.`,
-  pageCeiling: (store) => `${store} reached its page ceiling, and its volume may still have space. storage show lists its reusable bytes.`,
-  cannotGrow: (store) => `${store} could not grow. storage show lists the bytes of each store and the space of its destination.`,
+  volume: (store) => `The volume that holds ${store} has no free space. Free space on that volume; storage show lists the bytes of each store.`,
+  quota: (store) => `The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store.`,
+  pageCeiling: (store) => `${store} reached its page ceiling, and its volume may still have space. storage reclaim releases its reusable pages; storage show lists them.`,
+  cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
 };
 
 type Entries = { readonly [C in ErrorClass]: Entry<C> };

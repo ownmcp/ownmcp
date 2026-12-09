@@ -237,15 +237,19 @@ describe("the classes of stage 2", () => {
     });
   });
 
-  test("names the store and the remedy of each identified space limit, and a page ceiling claims no full volume", () => {
+  test("names the store and a remedy of its own for each identified space limit, and a page ceiling claims no full volume", () => {
     const store = "the mirror of account A";
     const shown = (["volume", "quota", "pageCeiling", "cannotGrow"] as const).map((limit) => lines({ _tag: "StorageFull", store, limit })[1]);
-    expect(shown).toEqual([
-      `Engine diagnostic: "The volume that holds ${store} has no free space. storage show lists the bytes of each store."`,
-      `Engine diagnostic: "The disk quota that covers ${store} is reached. storage show lists the bytes of each store."`,
-      `Engine diagnostic: "${store} reached its page ceiling, and its volume may still have space. storage show lists its reusable bytes."`,
-      `Engine diagnostic: "${store} could not grow. storage show lists the bytes of each store and the space of its destination."`,
-    ]);
+    const remedies = shown.map((line) => line?.split(". ")[1]?.split(";")[0]);
+    expect({ shown, distinct: new Set(remedies).size }).toEqual({
+      shown: [
+        `Engine diagnostic: "The volume that holds ${store} has no free space. Free space on that volume; storage show lists the bytes of each store."`,
+        `Engine diagnostic: "The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store."`,
+        `Engine diagnostic: "${store} reached its page ceiling, and its volume may still have space. storage reclaim releases its reusable pages; storage show lists them."`,
+        `Engine diagnostic: "${store} could not grow. Free space at its destination; storage show lists the space of each destination."`,
+      ],
+      distinct: 4,
+    });
   });
 });
 
