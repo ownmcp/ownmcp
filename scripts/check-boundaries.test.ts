@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { checkBoundaries } from "./check-boundaries.ts";
+import { checkBoundaries, checkDeclarations } from "./check-boundaries.ts";
 
 const apache = (await Bun.file(path.join(import.meta.dir, "LICENSE")).text()).replaceAll("\r\n", "\n");
 const temporary = realpathSync.native(tmpdir());
@@ -92,7 +92,7 @@ const declared = async (changes: Files) => {
   const root = await repository(changes);
   const directory = await mkdtemp(path.join(temporary, "check-boundaries-reports-"));
   roots.push(directory);
-  const run = (write: boolean) => checkBoundaries(root, { registry: closedRegistry, timeoutMs: processLimitMs, reports: { directory, write } });
+  const run = (write: boolean) => checkDeclarations(root, { registry: closedRegistry, timeoutMs: processLimitMs, reports: { directory, write } });
   const recorded = async () => (await readdir(path.join(directory, "@fixture", "format"))).sort();
   const edit = (file: string, content: string) => Bun.write(path.join(root, file), content);
   const baseline = (entry: string) => path.join(directory, "@fixture", "format", `${entry}.api.md`);
