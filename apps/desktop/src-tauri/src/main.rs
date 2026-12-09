@@ -7,6 +7,8 @@ compile_error!("The WebView probe exists only in debug test builds.");
 mod commands;
 mod activity;
 mod bridge;
+#[cfg(feature = "update-drill")]
+mod drill;
 mod links;
 #[cfg(windows)]
 mod pipe;
@@ -756,6 +758,8 @@ fn main() {
             app.manage(supervisor);
             let resuming = app.handle().clone();
             tauri::async_runtime::spawn(async move { resuming.state::<update::Shell>().resume().await });
+            #[cfg(feature = "update-drill")]
+            drill::start(app.handle());
             tray(app.handle())?;
             let handle = app.handle().clone();
             app.deep_link()
