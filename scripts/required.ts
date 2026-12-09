@@ -1,10 +1,11 @@
 import { client, field, type Get, GitHubError, pages, type Post, readEvent, workflowText } from "./github.ts";
 
-export type Check = { readonly workflow: string; readonly expectedJobs: readonly string[] };
+export type Check = { readonly workflow: string; readonly expectedJobs: readonly string[]; readonly introducedJobs?: readonly string[] };
 
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
   expectedJobs: ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "workflow lint"],
+  introducedJobs: ["desktop sessions ubuntu-24.04"],
 };
 export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", expectedJobs: ["dependency review"] };
 
@@ -12,18 +13,19 @@ export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
 export type Verdict = { readonly state: State; readonly summary: string; readonly url?: string };
 
-export const verdict = ({ workflow, expectedJobs }: Check, jobs: readonly Job[]): Verdict => {
+export const verdict = ({ workflow, expectedJobs, introducedJobs = [] }: Check, jobs: readonly Job[]): Verdict => {
+  const required = [...expectedJobs, ...introducedJobs.filter((name) => jobs.some((job) => job.name === name))];
   const problems = [
-    ...expectedJobs.flatMap((name) => {
+    ...required.flatMap((name) => {
       const runs = jobs.filter((job) => job.name === name);
       const [only] = runs;
       if (only === undefined) return [`${name} did not run.`];
       if (runs.length > 1) return [`${name} ran ${runs.length} times.`];
       return only.conclusion === "success" ? [] : [`${name} ended with ${only.conclusion ?? "no conclusion"}.`];
     }),
-    ...jobs.filter((job) => !expectedJobs.includes(job.name)).map((job) => `${workflow} holds the job ${job.name}, which main does not expect.`),
+    ...jobs.filter((job) => !required.includes(job.name)).map((job) => `${workflow} holds the job ${job.name}, which main does not expect.`),
   ];
-  return problems.length ? { state: "failure", summary: problems.join(" ") } : { state: "success", summary: `The ${expectedJobs.length} jobs of ${workflow} succeeded.` };
+  return problems.length ? { state: "failure", summary: problems.join(" ") } : { state: "success", summary: `The ${required.length} jobs of ${workflow} succeeded.` };
 };
 
 export const headOf = (event: unknown): string => {

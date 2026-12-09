@@ -21,6 +21,22 @@ describe("the verdict of ci", () => {
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
   });
+
+  const sessions = (conclusion: string): Job => ({ name: "desktop sessions ubuntu-24.04", conclusion });
+
+  test("passes a run that holds the new sessions job and one that predates it", () => {
+    expect(verdict(ci, [...passing, sessions("success")])).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing).state).toBe("success");
+  });
+
+  test.each([
+    ["skipped", [sessions("skipped")], "desktop sessions ubuntu-24.04 ended with skipped."],
+    ["repeated", [sessions("success"), sessions("success")], "desktop sessions ubuntu-24.04 ran 2 times."],
+  ])("fails on a %s sessions job", (_, extra, message) => {
+    const result = verdict(ci, [...passing, ...extra]);
+    expect(result.state).toBe("failure");
+    expect(result.summary).toContain(message);
+  });
 });
 
 const head = "cf3d491018c5112192f5f4ba53c311c90213f064";
