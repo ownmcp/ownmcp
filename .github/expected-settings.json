@@ -170,9 +170,30 @@
             "source": "ownmcp/ownmcp",
             "source_type": "Repository",
             "target": "actions"
+          },
+          {
+            "conditions": {
+              "workflow_path": {
+                "exclude": [],
+                "include": [
+                  "~ALL"
+                ]
+              }
+            },
+            "enforcement": "active",
+            "id": 28259,
+            "name": "Require the workflow lockfile",
+            "rules": [
+              {
+                "type": "require_lockfile"
+              }
+            ],
+            "source": "ownmcp/ownmcp",
+            "source_type": "Repository",
+            "target": "actions"
           }
         ],
-        "total_count": 1
+        "total_count": 2
       }
     },
     "organizationActionsPolicies": {
