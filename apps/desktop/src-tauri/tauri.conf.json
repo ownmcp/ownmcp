@@ -17,6 +17,8 @@
         "height": 800,
         "minWidth": 720,
         "minHeight": 480,
+        "center": true,
+        "preventOverflow": true,
         "visible": false,
         "titleBarStyle": "Overlay",
         "hiddenTitle": true,

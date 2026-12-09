@@ -287,6 +287,20 @@ jobs:
         env:
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test grants --test links
+      - name: Switch the display to a mode below 1280 by 800
+        if: runner.os == 'macOS'
+        run: swift .github/small-display.swift
+      - name: Open the first window on a work area below 1280 by 800
+        working-directory: apps/desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          test="cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test launch -- --nocapture"
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1024x768x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; $test"
+          else
+            $test
+          fi
       - name: Switch the display to its largest mode
         if: runner.os == 'macOS'
         run: swift .github/largest-display.swift
