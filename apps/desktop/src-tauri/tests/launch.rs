@@ -11,7 +11,7 @@ const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WITHIN: Duration = Duration::from_secs(10);
 const DEFAULT: (f64, f64) = (1280.0, 800.0);
-const MINIMUM: (f64, f64) = (720.0, 480.0);
+const MINIMUM: (f64, f64) = (600.0, 480.0);
 const SLACK: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize)]

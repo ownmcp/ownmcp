@@ -2,7 +2,7 @@ import type { Locator, Page } from "@playwright/test";
 import { expect, settle, test } from "./fixture.ts";
 
 const wide = { width: 1120, height: 720 };
-const narrow = { width: 720, height: 720 };
+const narrow = { width: 600, height: 720 };
 const shellSlots = ["sidebar", "sidebar-inner", "sidebar-inset", "sidebar-panel", "sidebar-scrim"];
 const panelLeft = [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],

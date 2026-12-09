@@ -30,7 +30,7 @@ const toggle = async (page: Page) => {
 };
 
 const narrow = async (page: Page) => {
-  await page.setViewportSize({ width: 720, height: 720 });
+  await page.setViewportSize({ width: 600, height: 720 });
   await settle(page);
 };
 
@@ -123,7 +123,7 @@ test.describe("T17 and T18 the macOS header", () => {
     expect(await underButtons(page)).toEqual([true, true, true]);
   });
 
-  test("at 720 px with the sidebar closed every header control clears the window buttons", async ({ page }) => {
+  test("at 600 px with the sidebar closed every header control clears the window buttons", async ({ page }) => {
     await narrow(page);
     const found = await headerControls(page);
     expect(found.length).toBeGreaterThan(0);
@@ -131,7 +131,7 @@ test.describe("T17 and T18 the macOS header", () => {
     expect(found.filter((control) => meets(control, union))).toEqual([]);
   });
 
-  test("at 720 px the opener opens the sidebar from the keyboard", async ({ page }) => {
+  test("at 600 px the opener opens the sidebar from the keyboard", async ({ page }) => {
     await narrow(page);
     const { opener, inner } = shell(page);
     await opener.focus();

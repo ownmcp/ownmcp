@@ -15,7 +15,7 @@
         "title": "OwnMCP",
         "width": 1280,
         "height": 800,
-        "minWidth": 720,
+        "minWidth": 600,
         "minHeight": 480,
         "center": true,
         "preventOverflow": true,
