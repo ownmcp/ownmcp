@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import ts from "typescript";
@@ -47,7 +47,9 @@ type Violation =
   | { readonly kind: "opaque-loader"; readonly file: string; readonly line: number }
   | { readonly kind: "sdk-import"; readonly file: string; readonly specifier: string }
   | { readonly kind: "devtools-import"; readonly file: string; readonly specifier: string }
-  | { readonly kind: "install-failed"; readonly unit: string; readonly output: string };
+  | { readonly kind: "install-failed"; readonly unit: string; readonly output: string }
+  | { readonly kind: "packed-entry"; readonly unit: string; readonly specifier: string }
+  | { readonly kind: "packed-private"; readonly unit: string; readonly specifier: string };
 
 type Manifest = {
   readonly name: string | undefined;
@@ -263,15 +265,55 @@ const listFiles = async (root: string, timeoutMs: number) => {
   return listing.stdout.split("\0").filter((file) => file !== "" && existsSync(path.join(root, file)));
 };
 
+const exportKeys = (exports: unknown): string[] => {
+  if (exports === undefined || typeof exports === "string" || Array.isArray(exports)) return ["."];
+  if (typeof exports !== "object" || exports === null) return [];
+  const subpaths = Object.keys(exports).filter((key) => key.startsWith("."));
+  return subpaths.length > 0 ? subpaths : ["."];
+};
+
+const specifierOf = (name: string, subpath: string) => (subpath === "." ? name : `${name}/${subpath.replace(/^\.\//u, "")}`);
+
+const resolvedInside = (specifier: string, consumer: string, installed: string) => {
+  try {
+    const target = realpathSync(Bun.resolveSync(specifier, consumer));
+    return target.startsWith(`${installed}${path.sep}`) ? target : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const consumerViolations = async (unit: string, name: string, consumer: string): Promise<Violation[]> => {
+  const installed = realpathSync(path.join(consumer, "node_modules", name));
+  const published: unknown = await Bun.file(path.join(installed, "package.json")).json();
+  const exports = typeof published === "object" && published !== null ? new Map(Object.entries(published)).get("exports") : undefined;
+  const entries = exportKeys(exports).filter((key) => !key.includes("*"));
+  const violations: Violation[] = [];
+  const targets = new Set<string>();
+  for (const entry of entries) {
+    const specifier = specifierOf(name, entry);
+    const target = resolvedInside(specifier, consumer, installed);
+    if (target === undefined) violations.push({ kind: "packed-entry", unit, specifier });
+    else targets.add(target);
+  }
+  const packedFiles = (await readdir(installed, { recursive: true })).map((file) => file.split(path.sep).join("/"));
+  for (const file of packedFiles.filter((entry) => sourceFile.test(entry) && !entry.split("/").includes("node_modules")).sort()) {
+    if (targets.has(path.join(installed, file))) continue;
+    const specifier = specifierOf(name, `./${file}`);
+    if (resolvedInside(specifier, consumer, installed) !== undefined) violations.push({ kind: "packed-private", unit, specifier });
+  }
+  return violations;
+};
+
 const installPacked = async (root: string, packages: ReadonlyMap<string, string>, registry: string | undefined, timeoutMs: number) => {
   const work = await mkdtemp(path.join(tmpdir(), "check-boundaries-"));
   try {
-    const failures = new Map<string, string>();
+    const failures: Violation[] = [];
     const packed: { readonly unit: string; readonly name: string; readonly tarball: string }[] = [];
     for (const [unit, name] of packages) {
       const pack = await run(path.join(root, unit), [process.execPath, "pm", "pack", "--quiet", "--ignore-scripts", "--destination", work], timeoutMs);
       if (pack.ok) packed.push({ unit, name, tarball: path.basename(pack.stdout.trim()) });
-      else failures.set(unit, pack.output);
+      else failures.push({ kind: "install-failed", unit, output: pack.output });
     }
     const overrides = Object.fromEntries(packed.map(({ name, tarball }) => [name, `file:../${tarball}`]));
     const registryFlag = registry === undefined ? [] : ["--registry", registry];
@@ -283,7 +325,8 @@ const installPacked = async (root: string, packages: ReadonlyMap<string, string>
         JSON.stringify({ name: "consumer", private: true, dependencies: { [name]: `file:../${tarball}` }, overrides }),
       );
       const install = await run(consumer, [process.execPath, "install", "--ignore-scripts", ...registryFlag], timeoutMs);
-      if (!install.ok) failures.set(unit, install.output);
+      if (install.ok) failures.push(...(await consumerViolations(unit, name, consumer)));
+      else failures.push({ kind: "install-failed", unit, output: install.output });
     }
     return failures;
   } finally {
@@ -405,9 +448,7 @@ export const checkBoundaries = async (repository: string, options: Options = {})
       return isPackageUnit(unit) && authorFacing.has(unit) && name !== undefined && !crossing.has(unit) ? [[unit, name] as const] : [];
     }),
   );
-  for (const [unit, output] of await installPacked(root, installable, options.registry, timeoutMs)) {
-    violations.push({ kind: "install-failed", unit, output });
-  }
+  violations.push(...(await installPacked(root, installable, options.registry, timeoutMs)));
 
   return violations;
 };
@@ -436,6 +477,10 @@ const describeViolation = (violation: Violation): string => {
       return `${violation.file}: "${violation.specifier}" loads a module of ${developmentTracer}. Only ${[...developmentSources].join(" and ")} load it, so no release or browser bundle holds it.`;
     case "install-failed":
       return `${violation.unit}: the packed package fails to install in an empty project\n${violation.output}`;
+    case "packed-entry":
+      return `${violation.unit}: an empty project that installs the packed package cannot import ${violation.specifier}, an entry of its exports`;
+    case "packed-private":
+      return `${violation.unit}: an empty project that installs the packed package can import ${violation.specifier}, a file outside its exports`;
   }
 };
 

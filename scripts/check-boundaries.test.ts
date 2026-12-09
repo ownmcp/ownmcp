@@ -578,6 +578,31 @@ describe("checkBoundaries", () => {
     ).toEqual([]);
   });
 
+  test("passes a packed package whose consumer imports each export and none of its other files", async () => {
+    expect(
+      await check({
+        "packages/format/package.json": manifest("@fixture/format", { exports: { ".": "./index.ts", "./brand": "./brand.ts" } }),
+        "packages/format/brand.ts": "export const brand = 1;\n",
+        "packages/format/internal.ts": "export const internal = 1;\n",
+      }),
+    ).toEqual([]);
+  });
+
+  test("fails a packed package whose consumer cannot import an entry of its exports", async () => {
+    expect(await check({ "packages/format/package.json": manifest("@fixture/format", { exports: { ".": "./index.ts", "./brand": "./brand.ts" } }) })).toEqual([
+      { kind: "packed-entry", unit: "packages/format", specifier: "@fixture/format/brand" },
+    ]);
+  });
+
+  test("fails a packed package without exports whose consumer can import a private file", async () => {
+    expect(
+      await check({
+        "packages/format/package.json": JSON.stringify({ name: "@fixture/format", version: "0.0.0", license: "Apache-2.0", main: "./index.ts" }),
+        "packages/format/internal.ts": "export const internal = 1;\n",
+      }),
+    ).toEqual([{ kind: "packed-private", unit: "packages/format", specifier: "@fixture/format/internal.ts" }]);
+  });
+
   test("executes no code of a packed package", async () => {
     expect(await check({ "packages/format/index.ts": 'throw new Error("loaded");\n' })).toEqual([]);
   });
