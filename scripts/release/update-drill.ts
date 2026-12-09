@@ -4,6 +4,7 @@ import path from "node:path";
 
 type Row = { readonly name: string; readonly passed: boolean; readonly observed: string };
 type Line = { readonly pid: number; readonly text: string };
+type Read = { readonly exitCode: number; readonly text: string };
 
 const port = Number(process.env.DRILL_PORT ?? "47811");
 const next = process.env.DRILL_NEXT ?? "0.1.1";
@@ -12,19 +13,23 @@ const binary = path.join(bundle, "Contents", "MacOS", "ownmcp");
 const drill = path.join(os.homedir(), "ownmcp-update-drill");
 const log = path.join(drill, "log");
 
-const sh = (command: readonly string[]) => {
+const sh = (command: readonly string[]): Read => {
   const ran = Bun.spawnSync([...command], { stdout: "pipe", stderr: "pipe" });
   return { exitCode: ran.exitCode, text: `${ran.stdout.toString()}${ran.stderr.toString()}`.trim() };
 };
 
-const version = () => sh(["plutil", "-extract", "CFBundleShortVersionString", "raw", path.join(bundle, "Contents", "Info.plist")]).text;
-const requirement = () => sh(["codesign", "-d", "-r-", bundle]).text;
-const attributes = () => sh(["xattr", "-l", bundle]).text;
-const helpers = () =>
-  sh(["ps", "-axo", "pid=,comm="])
-    .text.split("\n")
+const version = () => sh(["plutil", "-extract", "CFBundleShortVersionString", "raw", path.join(bundle, "Contents", "Info.plist")]);
+const requirement = () => sh(["codesign", "-d", "-r-", bundle]);
+const verified = () => sh(["codesign", "--verify", "--strict", "--deep", bundle]);
+const attributes = () => sh(["xattr", "-l", bundle]);
+const helpers = () => {
+  const ran = sh(["ps", "-axo", "pid=,comm="]);
+  if (ran.exitCode !== 0) return undefined;
+  return ran.text
+    .split("\n")
     .map((line) => line.trim())
     .filter((line) => /(^|\/)(osascript|SecurityAgent|authorizationhost|authopen)$/.test(line));
+};
 const alive = (pid: number) => {
   try {
     process.kill(pid, 0);
@@ -54,7 +59,7 @@ const until = async (condition: () => boolean, ms: number) => {
 };
 
 const stop = async (pid: number) => {
-  if (!alive(pid)) return;
+  if (pid <= 0 || !alive(pid)) return;
   process.kill(pid, "SIGTERM");
   if (!(await until(() => !alive(pid), 10_000))) process.kill(pid, "SIGKILL");
 };
@@ -67,14 +72,20 @@ const launch = (attempt: string) => {
 };
 
 const watching = () => {
-  const before = new Set(helpers());
+  const first = helpers();
+  const before = new Set(first);
   const seen = new Set<string>();
+  let samples = 0;
+  let failed = first === undefined ? 1 : 0;
   const timer = setInterval(() => {
-    for (const helper of helpers()) if (!before.has(helper)) seen.add(helper);
+    const current = helpers();
+    samples += 1;
+    if (current === undefined) failed += 1;
+    for (const helper of current ?? []) if (!before.has(helper)) seen.add(helper);
   }, 100);
   return () => {
     clearInterval(timer);
-    return [...seen];
+    return { seen: [...seen], samples, failed };
   };
 };
 
@@ -99,7 +110,9 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   mkdirSync(path.dirname(bundle), { recursive: true });
   rmSync(bundle, { recursive: true, force: true });
   if (sh(["ditto", installed, bundle]).exitCode !== 0) throw new Error(`${installed} could not be installed at ${bundle}.`);
-  const installedVersion = version();
+  const installedRead = version();
+  if (installedRead.exitCode !== 0) throw new Error(`The version of ${bundle} could not be read: ${installedRead.text}`);
+  const installedVersion = installedRead.text;
   const rows: Row[] = [];
 
   signature = readFileSync(foreign, "utf8").trim();
@@ -109,10 +122,17 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   const own = lines().filter((line) => line.pid === refused.pid);
   const check = own.find((line) => line.text.startsWith("check "))?.text ?? "";
   const apply = own.find((line) => line.text.startsWith("apply "))?.text ?? "";
+  const kept = version();
   rows.push({
     name: `an update signed with a foreign key installs nothing, and ${installedVersion} keeps running`,
-    passed: finished && check.includes('"phase":"integrity"') && apply.includes('"no_candidate"') && refused.exitCode === null && version() === installedVersion,
-    observed: `${check}, ${apply}, pid ${refused.pid} running ${refused.exitCode === null}, installed ${version()}`,
+    passed:
+      finished &&
+      check.includes('"phase":"integrity"') &&
+      apply.includes('"no_candidate"') &&
+      refused.exitCode === null &&
+      kept.exitCode === 0 &&
+      kept.text === installedVersion,
+    observed: `${check}, ${apply}, pid ${refused.pid} running ${refused.exitCode === null}, installed ${JSON.stringify(kept)}`,
   });
   await stop(refused.pid);
 
@@ -120,29 +140,46 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   const requirementBefore = requirement();
   const stopWatching = watching();
   const updating = launch("drill-trusted");
-  const relaunched = await until(() => lines().some((line) => line.pid !== updating.pid && line.text === `version ${next}`), 300_000);
-  const successor = lines().find((line) => line.pid !== updating.pid && line.text === `version ${next}`)?.pid ?? 0;
-  await until(() => lines().some((line) => line.pid === successor && line.text.startsWith("apply ")), 60_000);
-  const started = stopWatching();
+  const successorOf = () => lines().find((line) => line.pid !== updating.pid && line.text === `version ${next}`)?.pid;
+  await until(() => successorOf() !== undefined, 300_000);
+  const successor = successorOf();
+  const applied =
+    successor !== undefined && (await until(() => lines().some((line) => line.pid === successor && line.text.startsWith("apply ")), 60_000));
+  const watched = stopWatching();
   const after = lines();
+  const replaced = version();
+  const running = successor !== undefined && alive(successor);
+  const requirementAfter = requirement();
+  const verification = verified();
+  const attributesAfter = attributes();
+  const updaterLogged = after.some((line) => line.pid === updating.pid && line.text.startsWith("log checking for updates"));
+  const authorization = after.filter((line) => line.text.includes("app installation needs admin privileges"));
   rows.push(
     {
       name: `the trusted ${next} update replaces the installed ${installedVersion} bundle and relaunches it`,
-      passed: relaunched && version() === next && updating.exitCode !== null && alive(successor),
-      observed: `installed ${version()}, first pid ${updating.pid} exit ${updating.exitCode}, relaunched pid ${successor} running ${alive(successor)}, log ${JSON.stringify(after.map((line) => `${line.pid} ${line.text}`))}`,
+      passed: successor !== undefined && applied && running && replaced.exitCode === 0 && replaced.text === next && updating.exitCode !== null,
+      observed: `installed ${JSON.stringify(replaced)}, first pid ${updating.pid} exit ${updating.exitCode}, relaunched pid ${successor ?? "none"} running ${running}, successor apply logged ${applied}, log ${JSON.stringify(after.map((line) => `${line.pid} ${line.text}`))}`,
     },
     {
-      name: "the replaced bundle keeps an ad hoc signature and carries no quarantine attribute",
-      passed: requirement().includes("cdhash") && !attributes().includes("com.apple.quarantine"),
-      observed: `before ${JSON.stringify(requirementBefore)}, after ${JSON.stringify(requirement())}, xattr ${JSON.stringify(attributes())}`,
+      name: "the replaced bundle keeps a valid ad hoc signature and carries no quarantine attribute",
+      passed:
+        requirementBefore.exitCode === 0 &&
+        requirementBefore.text.includes("cdhash") &&
+        requirementAfter.exitCode === 0 &&
+        requirementAfter.text.includes("cdhash") &&
+        verification.exitCode === 0 &&
+        attributesAfter.exitCode === 0 &&
+        !attributesAfter.text.includes("com.apple.quarantine"),
+      observed: `before ${JSON.stringify(requirementBefore)}, after ${JSON.stringify(requirementAfter)}, verify ${JSON.stringify(verification)}, xattr ${JSON.stringify(attributesAfter)}`,
     },
     {
-      name: "no authorization helper or prompt starts during the update",
-      passed: started.length === 0,
-      observed: `started ${JSON.stringify(started)}`,
+      name: "the updater takes no authorization path and no authorization helper starts during the update",
+      passed: updaterLogged && authorization.length === 0 && watched.failed === 0 && watched.samples > 0 && watched.seen.length === 0,
+      observed: `updater log present ${updaterLogged}, authorization lines ${JSON.stringify(authorization)}, ps samples ${watched.samples}, failed ${watched.failed}, helpers ${JSON.stringify(watched.seen)}`,
     },
   );
-  await stop(successor);
+  await stop(updating.pid);
+  if (successor !== undefined) await stop(successor);
   await server.stop(true);
   return rows;
 };

@@ -21,6 +21,7 @@ tauri-plugin-autostart.workspace = true
 tauri-plugin-deep-link.workspace = true
 tauri-plugin-single-instance.workspace = true
 tauri-plugin-updater.workspace = true
+log = { workspace = true, optional = true }
 tokio = { workspace = true, features = ["io-util", "net", "sync"] }
 
 [target.'cfg(unix)'.dependencies]
@@ -57,7 +58,7 @@ zbus = "=5.19.0"
 [features]
 custom-protocol = ["tauri/custom-protocol"]
 webview-probe = []
-update-drill = []
+update-drill = ["dep:log"]
 
 [lints]
 workspace = true

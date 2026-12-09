@@ -9,6 +9,22 @@ fn noted(log: &Path, text: &str) {
     }
 }
 
+struct Updater(PathBuf);
+
+impl log::Log for Updater {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target().starts_with("tauri_plugin_updater") && metadata.level() <= log::Level::Debug
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            noted(&self.0, &format!("log {}", record.args()));
+        }
+    }
+
+    fn flush(&self) {}
+}
+
 pub fn start(app: &AppHandle) {
     let Ok(dir) = app.path().home_dir().map(|home| home.join("ownmcp-update-drill")) else {
         return;
@@ -21,6 +37,9 @@ pub fn start(app: &AppHandle) {
     };
     let (attempt, version) = (attempt.to_owned(), version.to_owned());
     let log: PathBuf = dir.join("log");
+    if log::set_logger(Box::leak(Box::new(Updater(log.clone())))).is_ok() {
+        log::set_max_level(log::LevelFilter::Debug);
+    }
     noted(&log, &format!("version {}", app.package_info().version));
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {

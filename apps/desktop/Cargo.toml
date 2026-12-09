@@ -13,6 +13,7 @@ publish = false
 ownmcp-control = { path = "crates/control" }
 ownmcp-supervisor = { path = "crates/supervisor" }
 libc = "=0.2.191"
+log = "=0.4.35"
 objc2 = "=0.6.5"
 objc2-app-kit = { version = "=0.3.2", default-features = false }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
