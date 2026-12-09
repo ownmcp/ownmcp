@@ -575,11 +575,10 @@ fn drag(from: CGPoint, by: (f64, f64)) {
 fn moved(shell: &mut Shell, frame: Rect, from: (f64, f64), what: &str) {
     let before = shell.state();
     drag(before.point(from), DRAG);
-    let after = shell.until(what, |window| window.x != before.x || window.y != before.y);
-    assert!(
-        (after.x - before.x - DRAG.0).abs() <= 2.0 && (after.y - before.y - DRAG.1).abs() <= 2.0,
-        "{what} moved the window from {before:?} to {after:?}"
-    );
+    let (x, y) = (before.x + DRAG.0, before.y + DRAG.1);
+    shell.until(&format!("{what} that moves the window from {before:?} to x {x} y {y}"), |window| {
+        (window.x - x).abs() <= 2.0 && (window.y - y).abs() <= 2.0
+    });
     shell.place(frame);
     shell.until(&format!("the window back at {frame:?}"), |window| window.at_rest(frame));
 }
