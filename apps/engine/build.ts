@@ -2,6 +2,14 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { type Build, buildIdPattern, buildMarker, type Target } from "./src/version.ts";
+
+const hostTargets: { readonly [host: string]: Target } = { "darwin-arm64": "aarch64-apple-darwin", "win32-x64": "x86_64-pc-windows-msvc", "linux-x64": "x86_64-unknown-linux-gnu" };
+
+export const hostBuild = (id = process.env.OWNMCP_BUILD_ID ?? "development"): Build => {
+  if (!buildIdPattern.test(id)) throw new Error(`OWNMCP_BUILD_ID ${JSON.stringify(id)} does not match ${buildIdPattern}.`);
+  return { target: hostTargets[`${process.platform}-${process.arch}`] ?? "development", id };
+};
 
 export const productionFlags = ["--compile-autoload-package-json", "--no-compile-autoload-dotenv", "--no-compile-autoload-bunfig", "--compile-exec-argv=--no-install"];
 
@@ -62,7 +70,8 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
   const work = await mkdtemp(path.join(tmpdir(), "ownmcp-build-"));
   try {
     const metafile = path.join(work, "meta.json");
-    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, `--metafile=${metafile}`, entry, "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
+    const define = `OWNMCP_BUILD=${JSON.stringify(buildMarker(hostBuild()))}`;
+    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, "--define", define, `--metafile=${metafile}`, entry, "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
     const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     if (exitCode !== 0) throw new Error(`bun build exited with ${exitCode}.\n${output}${errors}`);
     const meta: Metafile = await Bun.file(metafile).json();

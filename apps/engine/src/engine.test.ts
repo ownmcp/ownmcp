@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Runtime } from "effect";
-import { repair } from "./doctor.ts";
+import { repair } from "./repair.ts";
 import { DesktopAppNotRunning, EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineAlreadyRunning, OutputUnread } from "./errors.ts";
 import { desktopApp } from "./launch.ts";
 import { engineEndpoint } from "../test/harness.ts";

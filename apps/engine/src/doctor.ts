@@ -6,7 +6,8 @@ import { type Endpoint, endpoint } from "./endpoint.ts";
 import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
-import { version } from "./version.ts";
+import { guide, repair, type State } from "./repair.ts";
+import { build, version } from "./version.ts";
 
 const Release = Schema.String.check(Schema.isPattern(/^(?:0|[1-9]\d{0,3})(?:\.(?:0|[1-9]\d{0,3})){2}$/));
 
@@ -39,16 +40,7 @@ export const decodeSupport = Schema.decodeUnknownEffect(Support, { onExcessPrope
 
 const encodeSupport = Schema.encodeEffect(Schema.fromJsonString(Support));
 
-type State = "answering" | "refused" | "not_answering" | "unknown";
-
 export type Observation = { readonly engine: "answering"; readonly release: string } | { readonly engine: Exclude<State, "answering">; readonly cause?: string };
-
-export const repair: { readonly [S in State]: string } = {
-  answering: "Retry your original client and check its read on this device.",
-  not_answering: "Check the phase of the OwnMCP shell, open OwnMCP in your desktop session, quit and reopen it if it was open, and run ownmcp-engine doctor again.",
-  refused: "Leave the endpoint in place and repair the local OwnMCP installation.",
-  unknown: "Run ownmcp-engine doctor again in your desktop session, and repair the local OwnMCP installation if the engine stays unknown.",
-};
 
 const deadline = Duration.seconds(5);
 
@@ -110,10 +102,7 @@ const plain = (observation: Observation) =>
 
 const json = (observation: Observation) => Effect.flatMap(Effect.flatMap(supportOf(observation), encodeSupport), (line) => Console.log(line));
 
-const help = [
-  `ownmcp-engine ${version} reports whether the engine of the OwnMCP desktop app answers on this device, and the first repair.`,
-  ...Object.entries(repair).map(([state, text]) => `${state}: ${text}`),
-].join("\n  ");
+const help = [`ownmcp-engine ${version} reports whether the engine of the OwnMCP desktop app answers on this device, and the first repair.`, `Build ${build.id} for ${build.target}.`, ...guide(build.target, version)].join("\n  ");
 
 export const doctor = Command.make("doctor", { json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the ownmcp-support@1 document as one line of JSON.")) }, (flags) =>
   Effect.gen(function* () {
