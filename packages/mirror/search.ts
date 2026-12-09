@@ -98,11 +98,22 @@ export const validQuery = (query: string): InputInvalid | undefined => {
   return undefined;
 };
 
+const positionOf = (sorted: ReadonlyArray<number>, value: number) => {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if ((sorted[middle] ?? 0) < value) low = middle + 1;
+    else high = middle;
+  }
+  return sorted[low] === value ? low : -1;
+};
+
 export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: Range, allowance: number, boundaries: ReadonlyArray<number> = Array.from(unicode.graphemes(body))): Snippet | undefined => {
   let used = utf8(body.slice(start, end));
   if (used > allowance) return undefined;
-  let left = boundaries.indexOf(start);
-  let right = boundaries.indexOf(end);
+  let left = positionOf(boundaries, start);
+  let right = positionOf(boundaries, end);
   const cost = (from: number | undefined, to: number | undefined) => (from === undefined || to === undefined ? Number.POSITIVE_INFINITY : utf8(body.slice(from, to)));
   for (let leftTurn = true; ; leftTurn = !leftTurn) {
     const leftCost = left > 0 ? cost(boundaries[left - 1], boundaries[left]) : Number.POSITIVE_INFINITY;
@@ -123,15 +134,32 @@ export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: R
   return { start: from, end: to, text: body.slice(from, to) };
 };
 
-const Position = Schema.Struct({ account: Schema.String, slot: Schema.String, data: Schema.String, after: Schema.Number, done: Schema.Boolean });
-const Cursor = Schema.Struct({ query: Schema.String, found: Schema.Boolean, positions: Schema.Array(Position) });
+const Position = Schema.Struct({ account: Schema.String, scopes: Schema.String, slot: Schema.String, data: Schema.String, after: Schema.Number, done: Schema.Boolean });
+const Cursor = Schema.Struct({ query: Schema.String, found: Schema.Boolean, uncertain: Schema.Boolean, positions: Schema.Array(Position) });
 type Position = typeof Position.Type;
+type Cursor = typeof Cursor.Type;
 const cursorJson = Schema.fromJsonString(Cursor);
-const encodeCursor = (cursor: typeof Cursor.Type) => Buffer.from(Schema.encodeSync(cursorJson)(cursor)).toString("base64url");
+const encodeCursor = (cursor: Cursor) => Buffer.from(Schema.encodeSync(cursorJson)(cursor)).toString("base64url");
 const decodeCursor = (text: string) => Schema.decodeUnknownOption(cursorJson)(Buffer.from(text, "base64url").toString("utf8"));
+
+const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url");
 
 const positive = (path: string, value: number | undefined, fallback: number) =>
   value === undefined ? Effect.succeed(fallback) : Number.isSafeInteger(value) && value > 0 ? Effect.succeed(value) : Effect.fail(invalid(path, `${path.slice(1)} must be a positive integer.`));
+
+const smallestHit = utf8(JSON.stringify({ account: "", kind: "", id: "", match: [0, 0], snippet: { start: 0, end: 0, text: "" }, source: "mirror", readAt: 0, attribution: { author: null } })) + 1;
+
+const reserved = (accounts: ReadonlyArray<AccountSearch>, positions: ReadonlyArray<Position>, query: string) =>
+  utf8(
+    JSON.stringify({
+      hits: [],
+      skipped: [],
+      progress: accounts.map(({ account }) => ({ account, state: "unchecked" })),
+      cursor: encodeCursor({ query, found: false, uncertain: false, positions: positions.map((position) => ({ ...position, after: Number.MAX_SAFE_INTEGER, done: false })) }),
+      exhausted: false,
+      negative: false,
+    }),
+  );
 
 export const search = (request: SearchRequest): Effect.Effect<SearchPage, SearchError, Unicode> =>
   Effect.gen(function* () {
@@ -144,20 +172,32 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const snippetBytes = yield* positive("/snippetBytes", request.snippetBytes, limits.snippetBytes);
     const responseBytes = yield* positive("/responseBytes", request.responseBytes, limits.responseBytes);
     const needle = unicode.nfc(request.query).text;
-    const digest = createHash("sha256").update(needle).digest("base64url");
+    const digest = digestOf(needle);
 
     const generations = yield* Effect.forEach(request.accounts, ({ mirror }) => mirror.active);
-    const fresh: ReadonlyArray<Position> = request.accounts.map(({ account }, index) => ({ account, slot: generations[index]?.slot ?? "a", data: generations[index]?.dataSha256 ?? "", after: 0, done: false }));
+    const fresh: ReadonlyArray<Position> = request.accounts.map(({ account, scopes }, index) => ({
+      account,
+      scopes: digestOf(JSON.stringify(scopes.toSorted())),
+      slot: generations[index]?.slot ?? "a",
+      data: generations[index]?.dataSha256 ?? "",
+      after: 0,
+      done: false,
+    }));
     let found = false;
+    let uncertain = false;
     let positions = fresh;
     if (request.cursor !== undefined) {
       const decoded = decodeCursor(request.cursor);
       if (decoded._tag === "None") return yield* Effect.fail(invalid("/cursor", "The cursor is malformed."));
       const cursor = decoded.value;
-      const sameRequest = cursor.query === digest && cursor.positions.length === fresh.length && cursor.positions.every((position, index) => position.account === fresh[index]?.account);
-      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query or account list."));
+      const sameRequest =
+        cursor.query === digest &&
+        cursor.positions.length === fresh.length &&
+        cursor.positions.every((position, index) => position.account === fresh[index]?.account && position.scopes === fresh[index]?.scopes);
+      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list or scope list."));
       if (cursor.positions.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
       found = cursor.found;
+      uncertain = cursor.uncertain;
       positions = cursor.positions;
     }
 
@@ -168,9 +208,9 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const next: Position[] = [];
     let rowsLeft = rows;
     let bytesLeft = bytes;
-    let responseLeft = responseBytes;
+    let responseLeft = responseBytes - reserved(request.accounts, positions, digest);
     let read = 0;
-    const spent = Effect.map(Clock.currentTimeMillis, (now) => read > 0 && (rowsLeft === 0 || now - started >= timeMs));
+    const spentAt = (now: number) => read > 0 && (rowsLeft === 0 || now - started >= timeMs);
 
     for (const [index, target] of request.accounts.entries()) {
       const position = positions[index];
@@ -182,25 +222,42 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         continue;
       }
       let after = position.after;
-      let state: Progress["state"] = (yield* spent) ? "unchecked" : "partial";
+      let state: Progress["state"] = spentAt(yield* Clock.currentTimeMillis) ? "unchecked" : "partial";
       while (state === "partial") {
         const limit = Math.min(rowsLeft, batchRows);
         const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
         let stopped = false;
         for (const candidate of batch) {
-          const size = utf8(candidate.body);
-          if ((yield* spent) || (size <= bytes && size > bytesLeft)) {
+          const now = yield* Clock.currentTimeMillis;
+          if (spentAt(now) || (candidate.bytes <= bytes && candidate.bytes > bytesLeft)) {
             stopped = true;
             break;
           }
-          if (size > bytes) skipped.push({ account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" });
-          else {
-            const ranges = unicode.literalRanges(candidate.body, needle);
-            const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(candidate.body));
+          if (candidate.expiresAt !== null && candidate.expiresAt <= now) {
+            rowsLeft -= 1;
+            read += 1;
+            after = candidate.entry;
+            continue;
+          }
+          if (candidate.bytes > bytes) {
+            const skip: Skipped = { account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" };
+            const size = utf8(JSON.stringify(skip)) + 1;
+            if (size > responseLeft) {
+              if (read === 0) return yield* Effect.fail(tooLarge);
+              stopped = true;
+              break;
+            }
+            responseLeft -= size;
+            skipped.push(skip);
+            uncertain = true;
+          } else {
+            const body = (yield* target.mirror.body(candidate.entry)) ?? "";
+            const ranges = unicode.literalRanges(body, needle, Math.floor(Math.max(0, responseLeft) / smallestHit) + 1);
+            const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(body));
             const rowHits: Hit[] = [];
             let rowBytes = 0;
             for (const match of ranges) {
-              const snippet = snippetOf(unicode, candidate.body, match, snippetBytes, boundaries);
+              const snippet = snippetOf(unicode, body, match, snippetBytes, boundaries);
               if (snippet === undefined) return yield* Effect.fail(tooLarge);
               const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
               rowBytes += utf8(JSON.stringify(hit)) + 1;
@@ -212,7 +269,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
               stopped = true;
               break;
             }
-            bytesLeft -= size;
+            bytesLeft -= candidate.bytes;
             responseLeft -= rowBytes;
             hits.push(...rowHits);
           }
@@ -222,7 +279,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         }
         if (stopped) break;
         if (batch.length < limit) state = "complete";
-        else if (yield* spent) break;
+        else if (spentAt(yield* Clock.currentTimeMillis)) break;
       }
       progress.push({ account: target.account, state });
       next.push({ ...position, after, done: state === "complete" });
@@ -239,9 +296,9 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       hits,
       skipped,
       progress,
-      cursor: exhausted ? null : encodeCursor({ query: digest, found, positions: next }),
+      cursor: exhausted ? null : encodeCursor({ query: digest, found, uncertain, positions: next }),
       exhausted,
-      negative: exhausted && !found && covered,
+      negative: exhausted && !found && !uncertain && covered,
     };
     if (utf8(JSON.stringify(page)) > responseBytes) return yield* Effect.fail(tooLarge);
     return page;

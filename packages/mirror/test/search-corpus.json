@@ -22,15 +22,15 @@
   },
   {
    "id": "cafe-emoji",
-   "body": "🧑🏾‍🔬Café🍵"
+   "body": "🧑🏾\u200d🔬Café🍵"
   },
   {
    "id": "family",
-   "body": "👨‍👩‍👧‍👦"
+   "body": "👨\u200d👩\u200d👧\u200d👦"
   },
   {
    "id": "family-park",
-   "body": "I met the 👨‍👩‍👧‍👦 at the park."
+   "body": "I met the 👨\u200d👩\u200d👧\u200d👦 at the park."
   },
   {
    "id": "nul",
@@ -201,11 +201,11 @@
    ]
   },
   {
-   "query": "👨‍👩",
+   "query": "👨\u200d👩",
    "hits": []
   },
   {
-   "query": "👨‍👩‍👧‍👦",
+   "query": "👨\u200d👩\u200d👧\u200d👦",
    "hits": [
     {
      "id": "family",

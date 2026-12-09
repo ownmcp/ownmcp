@@ -117,6 +117,94 @@ describe("the mirror store", () => {
     });
   });
 
+  test("a zero-age observation of an unchanged revision and one already expired at write time leave no row, text or posting", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(observation("m1", "private token", { retention: cache(60_000) }));
+          const zero = yield* mirror.put(observation("m1", "private token", { retention: cache(0) }));
+          yield* TestClock.setTime(2_000);
+          const late = yield* mirror.put(observation("m2", "late token", { retention: cache(1_000), readAt: 0 }));
+          const rows = yield* sql<{ readonly entities: number; readonly texts: number }>`SELECT (SELECT count(*) FROM entity) AS entities, (SELECT count(*) FROM search_text_a) AS texts`;
+          return { zero, late, rows: rows[0], hits: yield* found(mirror, "token") };
+        }),
+      );
+      expect(outcome).toEqual({ zero: "discarded", late: "discarded", rows: { entities: 0, texts: 0 }, hits: [] });
+    });
+  });
+
+  test("cache expiry keeps a removal marker, so an older replay stays rejected after expiry and after a restart", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const first = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const { mirror } = yield* mirrorAt(file, "fresh");
+              yield* mirror.put(observation("m1", "removed token", { retention: cache(1_000) }));
+              yield* TestClock.setTime(500);
+              yield* mirror.remove("message", "m1", "granted", 2);
+              yield* TestClock.setTime(2_000);
+              return yield* mirror.put(observation("m1", "removed token", { retention: cache(1_000), readAt: 2_000 }));
+            }),
+          );
+          yield* TestClock.setTime(5_000);
+          const { mirror } = yield* mirrorAt(file, "retained");
+          const second = yield* mirror.put(observation("m1", "removed token", { retention: cache(1_000), readAt: 5_000 }));
+          return { first, second, read: yield* mirror.get("message", "m1"), hits: yield* found(mirror, "removed") };
+        }),
+      );
+      expect(outcome).toEqual({ first: "stale", second: "stale", read: undefined, hits: [] });
+    });
+  });
+
+  test("every write path deletes the expired cache copies and their postings", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          for (const index of [1, 2, 3, 4]) yield* mirror.put(observation(`c${index}`, `copy ${index}`, { retention: cache(index * 1_000) }));
+          const cached = Effect.map(sql<{ readonly entities: number; readonly texts: number }>`SELECT (SELECT count(*) FROM entity WHERE class = 'cache') AS entities, (SELECT count(*) FROM search_text_a) AS texts`, (rows) => rows[0]);
+          const counts = [];
+          yield* TestClock.setTime(1_500);
+          yield* mirror.remove("message", "other", "granted", 1);
+          counts.push(yield* cached);
+          yield* TestClock.setTime(2_500);
+          yield* mirror.occurrence("thread", "o1", "message", "other");
+          counts.push(yield* cached);
+          yield* TestClock.setTime(3_500);
+          yield* mirror.verified("granted", 0, 10);
+          counts.push(yield* cached);
+          yield* TestClock.setTime(4_500);
+          yield* mirror.invalidate("message", "other");
+          counts.push(yield* cached);
+          return counts;
+        }),
+      );
+      expect(outcome).toEqual([3, 2, 1, 0].map((left) => ({ entities: left, texts: left })));
+    });
+  });
+
+  test("a repair after a failed check rebuilds the text of every live row, including one written while the slot was failed", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          yield* mirror.put(observation("m1", "steady harbour"));
+          yield* sql.unsafe("DROP TRIGGER search_text_a_insert");
+          yield* mirror.put(observation("m2", "fresh harbour"));
+          const checked = yield* mirror.checked;
+          yield* mirror.put(observation("m3", "later harbour"));
+          const rebuilt = yield* mirror.reindexed("a");
+          yield* mirror.put(observation("m4", "after harbour"));
+          return { checked, rebuilt, hits: yield* found(mirror, "harbour") };
+        }),
+      );
+      expect(outcome).toEqual({ checked: false, rebuilt: true, hits: ["m1", "m2", "m3", "m4"] });
+    });
+  });
+
   test("an update replaces its term, and an older replay after a removal keeps the tombstone (row 1395)", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
