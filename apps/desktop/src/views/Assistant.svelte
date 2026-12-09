@@ -9,12 +9,16 @@
   import { engine, enginePhases } from "$lib/shell.ts";
   import { usedAgo } from "$lib/used.ts";
 
-  let { id }: { id: string } = $props();
+  let { id, label = $bindable() }: { id: string; label?: string | undefined } = $props();
 
   let profile = $state<ClientProfile | undefined>(undefined);
   let failure = $state<string | undefined>(undefined);
   let pending = $state(false);
   let now = $state(new Date());
+
+  $effect(() => {
+    label = profile === undefined ? undefined : (profile.label ?? profile.id);
+  });
 
   const read = Effect.scoped(
     Effect.flatMap(engine, (client) =>
@@ -51,7 +55,7 @@
   <div class="flex items-center gap-3">
     <span class="bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg"><BotIcon class="size-5" /></span>
     <div class="flex min-w-0 grow flex-col">
-      <h1 class="truncate text-sm leading-5 font-medium">{name}</h1>
+      <p class="truncate text-sm leading-5 font-medium">{name}</p>
       <p class="text-muted-foreground truncate text-sm leading-5">On this device, {usedAgo(profile.usedAt === undefined ? undefined : DateTime.toDateUtc(profile.usedAt), now).toLowerCase()}</p>
     </div>
   </div>
@@ -67,8 +71,6 @@
       </div>
     </div>
   </section>
-{:else if failure === undefined}
-  <h1 class="sr-only">Assistant</h1>
 {/if}
 {#if failure !== undefined}
   <p role="alert" class="text-destructive text-sm">{failure}</p>

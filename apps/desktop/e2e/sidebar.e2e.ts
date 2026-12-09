@@ -20,7 +20,7 @@ const shell = (page: Page) => ({
   panel: page.locator('[data-slot="sidebar-panel"]'),
   header: page.locator('[data-slot="sidebar-panel"] header'),
   divider: page.locator('[data-slot="sidebar-panel"] header [data-slot="separator"]'),
-  title: page.locator('[data-slot="sidebar-panel"] header span'),
+  title: page.locator('[data-slot="sidebar-panel"] header h1'),
   edge: page.locator('[data-slot="sidebar-edge"]'),
   scrim: page.locator('[data-slot="sidebar-scrim"]'),
 });

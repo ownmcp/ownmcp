@@ -14,7 +14,7 @@ const shell = (page: Page) => ({
   slot: page.locator('[data-slot="sidebar-window-controls"]'),
   header: page.locator('[data-slot="sidebar-panel"] header'),
   divider: page.locator('[data-slot="sidebar-panel"] header [data-slot="separator"]'),
-  title: page.locator('[data-slot="sidebar-panel"] header span'),
+  title: page.locator('[data-slot="sidebar-panel"] header h1'),
   edge: page.locator('[data-slot="sidebar-edge"]'),
 });
 

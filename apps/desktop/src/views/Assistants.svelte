@@ -37,7 +37,6 @@
   };
 </script>
 
-<h1 class="text-2xl font-semibold">Assistants</h1>
 {#if profiles !== undefined}
   <ul class="bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border">
     {#each profiles as profile (profile.id)}
