@@ -1,6 +1,6 @@
 import { Effect, Option } from "effect";
 import type { AttemptRecord, Journal } from "../attempt.ts";
-import type { Principal } from "../grant.ts";
+import type { Principal } from "@ownmcp/contracts/grant";
 
 export type Scope = { readonly principal: Principal; readonly account: string; readonly integration: string; readonly tool: string; readonly intentId: string };
 

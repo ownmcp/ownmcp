@@ -1,5 +1,6 @@
 import type { Journal } from "./attempt.ts";
-import type { Authority, Principal } from "./grant.ts";
+import type { Principal } from "@ownmcp/contracts/grant";
+import type { Authority } from "./grant.ts";
 
 type Holds<T extends true> = T;
 type Refused<T> = [T] extends [Parameters<Journal["find"]>[0]] ? false : true;

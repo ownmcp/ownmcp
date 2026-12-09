@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { AttemptRecord } from "@ownmcp/core/attempt";
-import type { CurrentTool, Grant, Level } from "@ownmcp/core/grant";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
+import type { CurrentTool } from "@ownmcp/core/grant";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import type { EngineTool } from "./tools.ts";
 import { Effect, Layer, Option, Ref, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionTools, platformToolOf } from "./actions.ts";
-import { Accounts, admission, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
+import { Accounts, admit, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
 import { layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
 
@@ -56,10 +57,9 @@ const engine = Effect.gen(function* () {
     }),
   );
   const { listTool, sendTool, postTool } = yield* Effect.provide(Effect.all({ listTool: platformToolOf(definitionOf(list)), sendTool: platformToolOf(definitionOf(send)), postTool: platformToolOf(definitionOf(post)) }), seams);
-  const admit = yield* Effect.provide(admission, seams);
-  const call = (profile: string, tool: EngineTool, input: Schema.Json) => Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, Option.some(profile))), outcome);
+  const call = (profile: Option.Option<string>, tool: EngineTool, input: Schema.Json) => Effect.map(Effect.result(tool.run(input).pipe(Effect.provideService(Principal, profile), Effect.provide(seams))), outcome);
   const admitted = (profile: string, name: string, input: Schema.Json) =>
-    Effect.map(Effect.result(Effect.provideService(admit(name, input), Principal, Option.some(profile))), (result) => Result.match(result, { onFailure: (error) => error._tag, onSuccess: (value) => value._tag }));
+    Effect.map(Effect.result(admit(name, input).pipe(Effect.provideService(Principal, Option.some(profile)), Effect.provide(seams))), (result) => Result.match(result, { onFailure: (error) => error._tag, onSuccess: (value) => value._tag }));
   const grant = (profile: string, level: Level) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(grantOf(profile, level)));
   return { listTool, sendTool, postTool, call, admitted, grant, current, dispatched, lookups: () => lookups };
 });
@@ -72,9 +72,9 @@ describe("platform admission", () => {
       Effect.gen(function* () {
         const { listTool, call, admitted, grant, dispatched } = yield* engine;
         yield* grant("default", "readWrite");
-        const granted = yield* call("default", listTool, { account: "a1" });
+        const granted = yield* call(Option.some("default"), listTool, { account: "a1" });
         yield* grant("default", "none");
-        return { granted, admission: yield* admitted("default", list.name, { account: "a1" }), reduced: yield* call("default", listTool, { account: "a1" }), dispatched: [...dispatched] };
+        return { granted, admission: yield* admitted("default", list.name, { account: "a1" }), reduced: yield* call(Option.some("default"), listTool, { account: "a1" }), dispatched: [...dispatched] };
       }),
     );
     expect(seen).toEqual({ granted: { sent: list.name }, admission: "Unlisted", reduced: "GrantDenied", dispatched: [list.name] });
@@ -87,9 +87,9 @@ describe("platform admission", () => {
         yield* grant("default", "readWrite");
         yield* grant("work", "read");
         return {
-          work: yield* call("work", sendTool, { account: "a1", text: "hi" }),
-          owner: yield* call("default", sendTool, { account: "a1", text: "hi" }),
-          unnamed: yield* Effect.map(Effect.result(sendTool.run({ account: "a1" })), outcome),
+          work: yield* call(Option.some("work"), sendTool, { account: "a1", text: "hi" }),
+          owner: yield* call(Option.some("default"), sendTool, { account: "a1", text: "hi" }),
+          unnamed: yield* call(Option.none(), sendTool, { account: "a1" }),
           dispatched: [...dispatched],
         };
       }),
@@ -102,14 +102,14 @@ describe("platform admission", () => {
       Effect.gen(function* () {
         const { sendTool, postTool, call, grant, dispatched, lookups } = yield* engine;
         yield* grant("default", "readWrite");
-        const replayed = yield* call("default", sendTool, { account: "a1", intentId: "k1", text: "hi" });
+        const replayed = yield* call(Option.some("default"), sendTool, { account: "a1", intentId: "k1", text: "hi" });
         const before = { lookups: lookups(), dispatched: dispatched.length };
         yield* grant("default", "read");
         const answers = [
-          yield* call("default", sendTool, { account: "a1", intentId: "k1", text: "hi" }),
-          yield* call("default", sendTool, { account: "a1", intentId: "k1", text: "changed" }),
-          yield* call("default", sendTool, { account: "a1", intentId: "k9", text: "hi" }),
-          yield* call("default", postTool, { account: "a1", intentId: "k1", text: "hi" }),
+          yield* call(Option.some("default"), sendTool, { account: "a1", intentId: "k1", text: "hi" }),
+          yield* call(Option.some("default"), sendTool, { account: "a1", intentId: "k1", text: "changed" }),
+          yield* call(Option.some("default"), sendTool, { account: "a1", intentId: "k9", text: "hi" }),
+          yield* call(Option.some("default"), postTool, { account: "a1", intentId: "k1", text: "hi" }),
         ];
         return { replayed, before, answers, lookupsAfter: lookups() - before.lookups, dispatchedAfter: dispatched.length - before.dispatched };
       }),
@@ -128,9 +128,9 @@ describe("platform admission", () => {
       Effect.gen(function* () {
         const { listTool, call, admitted, grant, current, dispatched } = yield* engine;
         yield* grant("default", "readWrite");
-        const before = yield* call("default", listTool, { account: "a1" });
+        const before = yield* call(Option.some("default"), listTool, { account: "a1" });
         yield* Ref.set(current, [send, post]);
-        return { before, admission: yield* admitted("default", list.name, { account: "a1" }), after: yield* call("default", listTool, { account: "a1" }), dispatched: [...dispatched] };
+        return { before, admission: yield* admitted("default", list.name, { account: "a1" }), after: yield* call(Option.some("default"), listTool, { account: "a1" }), dispatched: [...dispatched] };
       }),
     );
     expect(seen).toEqual({ before: { sent: list.name }, admission: "Unlisted", after: "GrantDenied", dispatched: [list.name] });

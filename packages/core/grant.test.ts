@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
-import { type Account, type Call, checkGrant, type CurrentTool, type Grant, type Level, listed } from "./grant.ts";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
+import { type Account, type Call, checkGrant, type CurrentTool, listed } from "./grant.ts";
 
 const principal = { entry: "stdio", profile: "default" } as const;
 const accounts: ReadonlyArray<Account> = [
