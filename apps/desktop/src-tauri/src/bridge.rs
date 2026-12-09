@@ -278,15 +278,31 @@ mod tests {
         }
     }
 
+    fn fixture(pipe: &str, result: &str) -> (String, std::path::PathBuf, String) {
+        let name = std::env::var(pipe).unwrap_or_else(|_| panic!("{pipe} names no pipe"));
+        let result = std::path::PathBuf::from(std::env::var(result).unwrap_or_else(|_| panic!("{result} names no file")));
+        let server_user = appeared(&result.with_extension("ready"));
+        assert!(name.ends_with(&format!("-{}", user())), "the pipe {name} does not carry the current user's SID");
+        (name, result, server_user)
+    }
+
     #[test]
     #[ignore = "needs a pipe that a second local user serves, set up by the desktop workflow on Windows"]
     fn a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte() {
-        let name = std::env::var("OWNMCP_FOREIGN_PIPE").unwrap_or_else(|_| panic!("OWNMCP_FOREIGN_PIPE names no pipe"));
-        let result = std::path::PathBuf::from(std::env::var("OWNMCP_FOREIGN_RESULT").unwrap_or_else(|_| panic!("OWNMCP_FOREIGN_RESULT names no file")));
-        let server_user = appeared(&result.with_extension("ready"));
+        let (name, result, server_user) = fixture("OWNMCP_FOREIGN_PIPE", "OWNMCP_FOREIGN_RESULT");
         assert_ne!(server_user, user(), "the pipe server runs as the current user");
-        assert!(name.ends_with(&format!("-{}", user())), "the pipe {name} does not carry the current user's SID");
         let opened = tauri::async_runtime::block_on(Bridge::default().connect(&name, Channel::new(|_| Ok(())), 0)).is_ok();
         assert_eq!((opened, appeared(&result)), (false, "0".to_owned()));
+    }
+
+    #[test]
+    #[ignore = "needs the control pipe that the same fixture serves as the current user, set up by the desktop workflow on Windows"]
+    fn a_pipe_that_the_current_user_serves_through_the_fixture_gets_the_preface() {
+        let (name, result, server_user) = fixture("OWNMCP_CONTROL_PIPE", "OWNMCP_CONTROL_RESULT");
+        assert_eq!(server_user, user(), "the control pipe server runs as another user");
+        let bridge = Bridge::default();
+        let opened = tauri::async_runtime::block_on(bridge.connect(&name, Channel::new(|_| Ok(())), 0)).is_ok();
+        bridge.retire();
+        assert_eq!((opened, appeared(&result)), (true, PREFACE.len().to_string()));
     }
 }
