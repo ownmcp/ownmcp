@@ -19,17 +19,25 @@ const recipe = async (...args: ReadonlyArray<string>) => {
 
 const signedOut = (replayCase: RecordedCase) => "error" in replayCase.expect && replayCase.expect.error === "SignedOut";
 
+const tokenOf = (value: unknown) => (typeof value === "object" && value !== null && "token" in value && typeof value.token === "string" ? value.token : undefined);
+
+const swapped = (text: string, pairs: ReadonlyArray<readonly [string, string]>) => pairs.reduce((current, [from, to]) => current.replaceAll(from, to), text);
+
 const replayedLive = async (replayCase: RecordedCase) => {
   const fixture = await startSite();
   try {
     const session = signedOut(replayCase) ? undefined : await signIn(fixture.site.origin, "a");
+    const tokens = new Map<string, string>();
     const replies: Array<{ readonly status: number; readonly json: unknown }> = [];
-    for (const { request } of replayCase.exchanges) {
+    for (const { request, reply } of replayCase.exchanges) {
       const recordedCsrf = "headers" in request ? request.headers[csrfHeader] : undefined;
       const headers = { ...(session === undefined ? {} : { cookie: session.cookie }), ...(recordedCsrf === undefined ? {} : { [csrfHeader]: session?.csrf ?? recordedCsrf }) };
-      const body = "body" in request ? JSON.stringify(request.body.value) : undefined;
+      const body = "body" in request ? swapped(JSON.stringify(request.body.value), [...tokens]) : undefined;
       const response = await fetch(request.url.replace(recipeOrigin, fixture.site.origin), { method: request.method, headers, ...(body === undefined ? {} : { body }) });
-      const text = (await response.text()).replaceAll(fixture.site.origin, recipeOrigin);
+      const live = await response.text();
+      const [recordedToken, liveToken] = [tokenOf(reply.json), tokenOf(live === "" ? null : JSON.parse(live))];
+      if (recordedToken !== undefined && liveToken !== undefined) tokens.set(recordedToken, liveToken);
+      const text = swapped(live, [[fixture.site.origin, recipeOrigin], ...[...tokens].map(([recorded, issued]) => [issued, recorded] as const)]);
       const json: unknown = text === "" ? null : JSON.parse(text);
       replies.push({ status: response.status, json });
     }

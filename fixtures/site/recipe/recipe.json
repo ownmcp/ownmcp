@@ -257,6 +257,100 @@
       "weight": 1,
       "route": "api"
     },
+    "liveConversation": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}",
+      "input": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "request": {
+        "slots": {
+          "conversation": {
+            "from": "input",
+            "field": "conversation"
+          }
+        }
+      },
+      "projection": "#/conversation",
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title"
+          ]
+        },
+        "entity": "conversation"
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api",
+      "cache": {
+        "maxAge": 0
+      }
+    },
+    "composeToken": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}/compose",
+      "input": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "request": {
+        "slots": {
+          "conversation": {
+            "from": "input",
+            "field": "conversation"
+          }
+        }
+      },
+      "projection": {
+        "token": "#/token"
+      },
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "token"
+          ]
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api"
+    },
     "sendMessage": {
       "origin": "http://127.0.0.1:8787",
       "method": "POST",
@@ -284,7 +378,8 @@
         "body": {
           "kind": "json",
           "value": {
-            "text": "{text}"
+            "text": "{text}",
+            "token": "{token}"
           }
         },
         "slots": {
@@ -299,6 +394,11 @@
           "csrf": {
             "from": "auth",
             "value": "csrf"
+          },
+          "token": {
+            "from": "role",
+            "role": "token",
+            "field": "token"
           }
         }
       },
@@ -375,10 +475,12 @@
       }
     },
     "send_message": {
-      "description": "Sends a message to a conversation.",
+      "description": "Reads the conversation, takes a compose token and sends a message to the conversation.",
       "task": {
-        "kind": "single",
-        "operation": "sendMessage"
+        "kind": "tokenThenWrite",
+        "live": "liveConversation",
+        "token": "composeToken",
+        "write": "sendMessage"
       }
     }
   },

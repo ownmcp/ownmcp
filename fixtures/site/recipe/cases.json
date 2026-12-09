@@ -290,6 +290,33 @@
       "exchanges": [
         {
           "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "conversation": {
+                "id": "a-1",
+                "title": "Conversation 1 of Ada"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/compose"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "token": "token-1"
+            }
+          }
+        },
+        {
+          "request": {
             "method": "POST",
             "url": "http://127.0.0.1:8787/api/conversations/a-1/messages",
             "headers": {
@@ -298,7 +325,8 @@
             "body": {
               "kind": "json",
               "value": {
-                "text": "hello"
+                "text": "hello",
+                "token": "token-1"
               }
             }
           },
@@ -320,26 +348,14 @@
         "conversation": "a-1",
         "text": "hello"
       },
-      "cookies": {
-        "csrf": "csrf-stale"
-      },
       "expect": {
         "error": "SignedOut"
       },
       "exchanges": [
         {
           "request": {
-            "method": "POST",
-            "url": "http://127.0.0.1:8787/api/conversations/a-1/messages",
-            "headers": {
-              "x-csrf-token": "csrf-stale"
-            },
-            "body": {
-              "kind": "json",
-              "value": {
-                "text": "hello"
-              }
-            }
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1"
           },
           "reply": {
             "status": 401,
