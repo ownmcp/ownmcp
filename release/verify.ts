@@ -14,8 +14,11 @@ const cString = (bytes: Uint8Array, start: number, length: number) => latin1(byt
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const align4 = (offset: number) => (offset + 3) & ~3;
 
+const paxKeys = new Set(["path", "mtime", "atime", "ctime", "uid", "gid", "uname", "gname"]);
+
 const untar = (archive: Bytes): ReadonlyMap<string, Bytes> => {
   const files = new Map<string, Bytes>();
+  const seen = new Set<string>();
   let offset = 0;
   let longName: string | undefined;
   while (offset + 512 <= archive.length) {
@@ -26,28 +29,45 @@ const untar = (archive: Bytes): ReadonlyMap<string, Bytes> => {
     const data = archive.subarray(offset + 512, offset + 512 + size);
     const type = cString(header, 156, 1);
     const prefix = latin1(header, 257, 8) === "ustar\u000000" ? cString(header, 345, 155) : "";
-    const name = longName ?? (prefix ? `${prefix}/${cString(header, 0, 100)}` : cString(header, 0, 100));
+    const name = (longName ?? (prefix ? `${prefix}/${cString(header, 0, 100)}` : cString(header, 0, 100))).replace(/^\.\//u, "").replace(/\/$/u, "");
     longName = undefined;
-    if (type === "L") longName = cString(data, 0, data.length);
-    else if (type === "x") longName = /(?:^|\n)\d+ path=([^\n]*)\n/u.exec(Buffer.from(data).toString("utf8"))?.[1];
-    else if (type === "0" || type === "") files.set(name.replace(/^\.\//u, ""), data);
     offset += 512 + Math.ceil(size / 512) * 512;
+    if (type === "L") {
+      longName = cString(data, 0, data.length);
+      continue;
+    }
+    if (type === "x") {
+      const records = [...Buffer.from(data).toString("utf8").matchAll(/(?:^|\n)\d+ ([^=\n]+)=([^\n]*)/gu)];
+      const unknown = records.map(([, key]) => key ?? "").filter((key) => !paxKeys.has(key));
+      if (unknown.length > 0) throw new Unreadable(`a pax header sets ${unknown.join(", ")}`);
+      longName = records.find(([, key]) => key === "path")?.[2];
+      continue;
+    }
+    if (type === "g") throw new Unreadable("the archive holds a global pax header");
+    if (name.startsWith("/") || name.split("/").includes("..")) throw new Unreadable(`the archive holds the path ${name}`);
+    if (seen.has(name)) throw new Unreadable(`the archive holds ${name} twice`);
+    seen.add(name);
+    if (type === "0" || type === "") files.set(name, data);
   }
   return files;
 };
 
+const debMembers = ["debian-binary", "control.tar.gz", "data.tar.gz"];
+
 const unar = (archive: Bytes): ReadonlyMap<string, Bytes> => {
   if (latin1(archive, 0, 8) !== "!<arch>\n") throw new Unreadable("the file is no ar archive");
-  const members = new Map<string, Bytes>();
+  const members: [string, Bytes][] = [];
   let offset = 8;
   while (offset + 60 <= archive.length) {
     const name = latin1(archive, offset, 16).trim().replace(/\/$/u, "");
     const size = Number.parseInt(latin1(archive, offset + 48, 10).trim(), 10);
     if (!Number.isSafeInteger(size) || offset + 60 + size > archive.length) throw new Unreadable(`the ar member ${name} runs past the end of the archive`);
-    members.set(name, archive.subarray(offset + 60, offset + 60 + size));
+    members.push([name, archive.subarray(offset + 60, offset + 60 + size)]);
     offset += 60 + size + (size % 2);
   }
-  return members;
+  const names = members.map(([name]) => name);
+  if (names.join("\n") !== debMembers.join("\n")) throw new Unreadable(`the package members are ${names.join(", ")}, and a DEB holds ${debMembers.join(", ")} in this order`);
+  return new Map(members);
 };
 
 const elfMachines: Readonly<Record<number, string>> = { 3: "x86", 62: "x86_64", 183: "arm64" };
@@ -280,7 +300,7 @@ const inspect: Record<Kind, Inspect> = {
     const control = members.get("control.tar.gz");
     const data = members.get("data.tar.gz");
     if (latin1(members.get("debian-binary") ?? new Uint8Array()) !== "2.0\n" || control === undefined || data === undefined) {
-      return ["the package lacks debian-binary 2.0, control.tar.gz or data.tar.gz."];
+      return ["the package holds no debian-binary 2.0."];
     }
     const fields = controlFields(Buffer.from(untar(Bun.gunzipSync(control)).get("control") ?? new Uint8Array()).toString("utf8"));
     return [

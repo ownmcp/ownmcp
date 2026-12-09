@@ -12,9 +12,9 @@ const join = (...parts: readonly Uint8Array[]) => new Uint8Array(Buffer.concat(p
 const pad = (bytes: Uint8Array, size: number) => (bytes.length % size === 0 ? bytes : join(bytes, new Uint8Array(size - (bytes.length % size))));
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 
-export const tar = (entries: ReadonlyArray<readonly [string, Uint8Array]>) =>
+export const tar = (entries: ReadonlyArray<readonly [string, Uint8Array] | readonly [string, Uint8Array, "0" | "2"]>) =>
   join(
-    ...entries.flatMap(([name, data]) => {
+    ...entries.flatMap(([name, data, type = "0"]) => {
       const header = new Uint8Array(512);
       const put = (offset: number, value: string) => header.set(text(value), offset);
       put(0, name);
@@ -24,7 +24,7 @@ export const tar = (entries: ReadonlyArray<readonly [string, Uint8Array]>) =>
       put(124, `${data.length.toString(8).padStart(11, "0")}\0`);
       put(136, "00000000000\0");
       put(148, "        ");
-      put(156, "0");
+      put(156, type);
       put(257, "ustar\u000000");
       put(148, `${header.reduce((sum, byte) => sum + byte, 0).toString(8).padStart(6, "0")}\0 `);
       return [header, pad(data, 512)];
@@ -188,6 +188,8 @@ export type Options = {
   readonly signer?: Signer;
   readonly signingTeam?: string;
   readonly debGzipLevel?: 1 | 9;
+  readonly debLink?: string;
+  readonly debExtraMember?: boolean;
 };
 
 export const buildIds = { "darwin-aarch64": "darwin-aarch64.1001", "windows-x86_64": "windows-x86_64.1001", "linux-x86_64": "linux-x86_64.1001" } as const;
@@ -241,10 +243,12 @@ ${appVersion === null ? "" : `<key>CFBundleShortVersionString</key><string>${app
           ["./usr/bin/ownmcp-engine", elf(options.debEngineMachine ?? elfMachine.x86_64, `engine "${marker("linux-x86_64")}"`)],
           ["./usr/lib/OwnMCP/bridge.lock.json", lock],
           ["./usr/lib/OwnMCP/mappings/whatsapp.mjs", mappingFixture],
+          ...(options.debLink === undefined ? [] : [[options.debLink, new Uint8Array(), "2"] as const]),
         ]),
         { level: options.debGzipLevel ?? 6 },
       ),
     ],
+    ...(options.debExtraMember ? [["_gpgbuilder", text("unexpected")] as const] : []),
   ]);
 
   const files = new Map<string, Uint8Array>();

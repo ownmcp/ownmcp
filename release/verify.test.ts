@@ -215,6 +215,18 @@ describe("signatures and keys", () => {
   });
 });
 
+describe("archive members", () => {
+  test("a link that shadows a checked DEB member fails", async () => {
+    expect(await check(stage({ debLink: "./usr/bin/ownmcp-engine" }))).toEqual([`${deb}: the deb cannot be read: the archive holds usr/bin/ownmcp-engine twice.`]);
+  });
+
+  test("a DEB with a member dpkg does not expect fails", async () => {
+    expect(await check(stage({ debExtraMember: true }))).toEqual([
+      `${deb}: the deb cannot be read: the package members are debian-binary, control.tar.gz, data.tar.gz, _gpgbuilder, and a DEB holds debian-binary, control.tar.gz, data.tar.gz in this order.`,
+    ]);
+  });
+});
+
 describe("versions", () => {
   test("an absent CFBundleShortVersionString fails", async () => {
     expect(await check(stage({ payloadVersion: { app: null } }))).toEqual([`${app}: CFBundleShortVersionString is absent.`]);
