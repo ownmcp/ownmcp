@@ -282,7 +282,7 @@
     "upstream/stubdata/stubdata.cpp"
   ],
   "files": {
-    "native/icu.c": "c25aa715d5b9a3f97ffe868305994053ed2c14690c16fdde2ff452f5da2cd2ed",
+    "native/icu.c": "edc8cf82de030d5adc6e3b374cd1843b30d13d259d9fe650837a3bdab9e1d0fb",
     "upstream/LICENSE": "e09827667e0bb3c808b2a463548ba814a5e6249b67353234d70c8dfc2bcc417d",
     "upstream/common/appendable.cpp": "d5b6ac06c11b4f31d918b73d573f50f7be0991b58c510c6f478706736dea7c81",
     "upstream/common/bmpset.cpp": "05bd8243c5b0f1b8fd7e60e5e08bbdad7da862ef6058aa1467b1327fc534e967",

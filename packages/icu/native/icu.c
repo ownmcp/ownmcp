@@ -63,13 +63,22 @@ OWNMCP_EXPORT int32_t ownmcp_icu_nfc(const UChar *source, int32_t length, UChar 
     int32_t end = start;
     U16_FWD_1(source, end, length);
     while (!boundary_at(nfc, source, length, end)) U16_FWD_1(source, end, length);
-    if (entries + 2 <= mapCapacity) {
-      map[entries] = start;
-      map[entries + 1] = written;
-    } else {
-      overflow = true;
+    UErrorCode check = U_ZERO_ERROR;
+    UBool unchanged = unorm2_isNormalized(nfc, source + start, end - start, &check);
+    if (U_FAILURE(check)) {
+      *status = check;
+      return 0;
     }
-    entries += 2;
+    int32_t mapped = unchanged ? end - start : 1;
+    for (int32_t unit = 0; unit < mapped; unit += 1) {
+      if (entries + 2 <= mapCapacity) {
+        map[entries] = start + unit;
+        map[entries + 1] = written + unit;
+      } else {
+        overflow = true;
+      }
+      entries += 2;
+    }
     UErrorCode segment = U_ZERO_ERROR;
     int32_t room = written < capacity ? capacity - written : 0;
     int32_t produced = unorm2_normalize(nfc, source + start, end - start, room > 0 ? target + written : NULL, room, &segment);

@@ -17,7 +17,7 @@ const Info = Schema.Struct({
 
 const Unavailable = Schema.Struct({ name: Schema.Literal("unicode"), unavailable: Schema.Struct({ reason: Schema.Literal("Absent"), path: Schema.String }) });
 
-const totals: Readonly<Record<string, number>> = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910, offsets: 6 };
+const totals: Readonly<Record<string, number>> = { graphemes: 853, normalization: 20_171, unlisted: 1_094_910, offsets: 8 };
 
 const digestOf = (file: string) => createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 
