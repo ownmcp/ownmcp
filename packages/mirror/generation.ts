@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { Clock, Effect, Exit, Fiber, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
-import type { Growth } from "./storage-authority.ts";
+import type { BoundReached, Growth } from "./storage-authority.ts";
 import { pragmaNumber } from "./store.ts";
 import type { UnicodeService } from "./unicode.ts";
 
@@ -182,10 +182,11 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }),
     );
 
-  const committed = (slot: Slot) =>
+  const committed = (slot: Slot, grown: Effect.Effect<void, BoundReached | SqlError.SqlError>) =>
     written(
       Effect.gen(function* () {
         yield* refreshed(slot, -1);
+        yield* grown;
         const integrity = yield* Effect.exit(sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}, rank) VALUES ('integrity-check', 1)`));
         const [counted] = yield* sql<{ readonly texts: number; readonly live: number }>`SELECT (SELECT count(*) FROM ${sql(text(slot))}) AS texts, (SELECT count(*) FROM entity WHERE removed_at IS NULL) AS live`;
         if (Exit.isFailure(integrity) || counted === undefined || counted.texts !== counted.live) {
@@ -229,7 +230,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }
       yield* drained(slot);
       yield* at("before C*");
-      if (!(yield* committed(slot))) return "failed" as const;
+      if (!(yield* committed(slot, grown))) return "failed" as const;
       yield* reached("C*");
       return "rebuilt" as const;
     }));

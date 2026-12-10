@@ -1,13 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { type AtCommitPoint, type CommitPoint, generationRows, type RebuildGrowth, slotDigest, versionsOf } from "./generation.ts";
+import { type AtCommitPoint, type CommitPoint, generationRows, slotDigest, versionsOf } from "./generation.ts";
 import { type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
-import { BoundReached } from "./storage-authority.ts";
 import { mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
-import { keyOf, scratch } from "./test/support.ts";
+import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 import { open } from "./store.ts";
 import { Unicode, type UnicodeService } from "./unicode.ts";
 
@@ -111,45 +110,39 @@ describe("search generations", () => {
     });
   });
 
-  test("a rebuild whose growth bound only its publishing step crosses is reported rebuilt with the new slot published", async () => {
-    await scratch(async (directory) => {
-      const file = path.join(directory, "a.db");
-      await populated(file, 5);
-      let final = false;
-      const growth: RebuildGrowth = {
-        pool: "volume:test",
-        reserve: (request) =>
-          Effect.succeed({
-            _tag: "Reservation",
-            operation: request.operation,
-            grew: (pool) => (final ? Effect.fail(new BoundReached({ operation: request.operation, pool, bound: 0 })) : Effect.void),
-            output: () => Effect.void,
+  for (const [late, settled, rows] of [
+    [400_000, "BoundReached", [{ slot: "a", state: "validated", data: "79.0" }, { slot: "b", state: "building", data: loaded.data }]],
+    [100, "rebuilt", [{ slot: "a", state: "building", data: "79.0" }, { slot: "b", state: "validated", data: loaded.data }]],
+  ] as const) {
+    test(`a rebuild that a late write of ${late} bytes reaches after its last sample is ${settled === "rebuilt" ? "published" : "stopped before publication"}`, async () => {
+      await scratch(async (directory) => {
+        const file = path.join(directory, "a.db");
+        await runMirror(
+          Effect.scoped(
+            Effect.gen(function* () {
+              const { mirror, sql } = yield* mirrorAt(file, "fresh");
+              for (let index = 0; index < 5; index++) yield* mirror.put(observation(`m${index}`, `harbour note ${index} ${"y".repeat(4_000)}`));
+              yield* sql`UPDATE search_generation SET data = '79.0'`;
+            }),
+          ),
+        );
+        const reached = Deferred.makeUnsafe<void>();
+        const gate = Deferred.makeUnsafe<void>();
+        const paused: AtCommitPoint = (point) => (point === "before C*" ? Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate)) : Effect.void);
+        const outcome = await runMirror(
+          Effect.gen(function* () {
+            const growth = yield* fixedGrowth([directory], 2 ** 40);
+            const { mirror } = yield* mirrorAt(file, "retained", mirrorMigrations, { atCommitPoint: paused, growth: { reserve: growth.reserve, pool: growth.poolOf(file) } });
+            yield* Deferred.await(reached);
+            yield* mirror.put(observation("late", `harbour late ${"z".repeat(late)}`));
+            yield* Deferred.succeed(gate, undefined);
+            return yield* Effect.match(mirror.settled, { onFailure: (error) => error._tag, onSuccess: (done) => done });
           }),
-      };
-      const ballast: AtCommitPoint = (point) =>
-        point === "before C*"
-          ? Effect.flatMap(SqlClient.SqlClient, (sql) =>
-              Effect.gen(function* () {
-                final = true;
-                yield* sql.unsafe("CREATE TABLE ballast (bytes BLOB)");
-                yield* sql.unsafe("INSERT INTO ballast VALUES (randomblob(262144))");
-              }),
-            )
-          : Effect.void;
-      const outcome = await runMirror(
-        Effect.gen(function* () {
-          const { mirror } = yield* mirrorAt(file, "retained", mirrorMigrations, { atCommitPoint: ballast, growth });
-          const settled = yield* Effect.match(mirror.settled, { onFailure: (error) => error._tag, onSuccess: (done) => done });
-          return { settled, search: yield* answer(mirror) };
-        }),
-      );
-      expect(outcome).toEqual({ settled: "rebuilt", search: "served" });
-      expect((await raw(file)).rows).toMatchObject([
-        { slot: "a", state: "building", data: "79.0" },
-        { slot: "b", state: "validated", data: loaded.data },
-      ]);
+        );
+        expect({ settled: outcome, rows: (await raw(file)).rows }).toMatchObject({ settled, rows });
+      });
     });
-  });
+  }
 
   test("a prior generation revalidates from its dirty set without C0, and a validated slot indexes another engine's writes at open", async () => {
     await scratch(async (directory) => {
