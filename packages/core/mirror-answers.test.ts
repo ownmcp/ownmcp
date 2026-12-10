@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
 import { type Executor, SessionExecutor } from "./executor.ts";
-import { type Answer, MirrorAnswers, type Stored } from "./mirror-answers.ts";
+import { type Answer, type EntityRef, MirrorAnswers, type Stored } from "./mirror-answers.ts";
 import { fixture, jsonRole, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, budgetOf, runAt, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
@@ -77,7 +77,9 @@ const holding = (inner: Executor, hold: Hold) =>
     return { executor, gate };
   });
 
-const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.Effect<A>, hold: Hold = "nothing") =>
+const conversationOne: ReadonlyArray<EntityRef> = [{ entity: "conversation", key: () => "c1" }];
+
+const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.Effect<A>, hold: Hold = "nothing", invalidates = conversationOne) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
     Effect.flatMap((directory) =>
       Effect.ensuring(
@@ -97,7 +99,7 @@ const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
                 budgetOf(),
-                { conversation_show: showBinding, message_send: { ...writeBinding, invalidates: [{ entity: "conversation", key: () => "c1" }] } },
+                { conversation_show: showBinding, message_send: { ...writeBinding, invalidates } },
                 session,
               ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, memory().service), Effect.provide(Digest.layerWebCrypto));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
@@ -171,6 +173,23 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ during: { reads: 1 }, again: { reads: 2 }, sent: { text: "sent" }, requests: 2 });
+  });
+
+  test("a write that names the same key twice is admitted, and the next read of that key goes to the origin", async () => {
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            yield* call("conversation_show", { conversation: "c1" });
+            const sent = yield* call("message_send", { text: "hello" });
+            const next = yield* call("conversation_show", { conversation: "c1" });
+            return { sent, next, requests: shown() };
+          }),
+        "nothing",
+        [...conversationOne, { entity: "conversation", key: () => "c1" }],
+      ),
+    );
+    expect(observed).toEqual({ sent: { text: "sent" }, next: { reads: 2 }, requests: 2 });
   });
 
   test("an older answer released after a newer one leaves the newer one in the mirror", async () => {

@@ -325,7 +325,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const admission: Admission = {
           ...admissionOf(binding, "write"),
           identity: yield* identityOf(content),
-          ...(binding.invalidates === undefined ? {} : { invalidates: binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))) }),
+          ...(binding.invalidates === undefined ? {} : { invalidates: [...new Set(binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))))] }),
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
           ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
         };
