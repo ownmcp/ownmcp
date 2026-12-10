@@ -224,7 +224,9 @@ export type Payloads = {
   readonly buildIds?: Partial<Record<Target, string>>;
   readonly lock?: Uint8Array;
   readonly debEngineMachine?: number;
+  readonly debShellMachine?: number;
   readonly nsisEngineMachine?: number;
+  readonly nsisShellMachine?: number;
 };
 
 const markerOf = (options: Payloads, target: Target) => options.markers?.[target] ?? buildMarker(target, options.buildIds?.[target] ?? buildIds[target]);
@@ -238,7 +240,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
 <plist version="1.0">
 <dict>
   <key>CFBundleExecutable</key>
-  <string>${options.executable ?? "ownmcp"}</string>
+  <string>${options.executable ?? "ownmcp-desktop"}</string>
   <key>CFBundleIdentifier</key>
   <string>dev.ownmcp.desktop</string>
   <key>${version === null ? "CFBundleShortVersionStrinX" : "CFBundleShortVersionString"}</key>
@@ -250,7 +252,9 @@ export const darwinTree = (options: Payloads = {}): Tree => {
 `;
   return new Map([
     ["Contents/Info.plist", file(text(plist))],
-    ["Contents/MacOS/ownmcp", file(macho(cpu, "shell", signing), 0o755)],
+    ["Contents/MacOS/ownmcp-desktop", file(macho(cpu, "shell", signing), 0o755)],
+    ["Contents/MacOS/ownmcp", file(macho(cpu, "command", signing), 0o755)],
+    ["Contents/MacOS/ownmcp-stdio", file(macho(cpu, "stdio", signing), 0o755)],
     ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64")), signing, options.machoCommandsSize), 0o755)],
     ["Contents/Frameworks/ownmcp-sqlcipher.node", file(synthetic("darwin sqlcipher addon"))],
     ["Contents/Frameworks/libownmcp-icu.dylib", file(synthetic("darwin icu library"))],
@@ -263,7 +267,9 @@ export const darwinTree = (options: Payloads = {}): Tree => {
 
 export const windowsTree = (options: Payloads = {}): Tree =>
   new Map([
-    ["ownmcp.exe", file(pe(peMachine.x86_64, "shell"))],
+    ["ownmcp-desktop.exe", file(pe(options.nsisShellMachine ?? peMachine.x86_64, "shell"))],
+    ["ownmcp.exe", file(pe(peMachine.x86_64, "command"))],
+    ["ownmcp-stdio.exe", file(pe(peMachine.x86_64, "stdio"))],
     ["ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"))))],
     ["ownmcp-sqlcipher.node", file(synthetic("windows sqlcipher addon"))],
     ["ownmcp-icu.dll", file(synthetic("windows icu library"))],
@@ -275,7 +281,9 @@ export const windowsTree = (options: Payloads = {}): Tree =>
 
 export const linuxTree = (options: Payloads = {}): Tree =>
   new Map([
-    ["usr/bin/ownmcp", file(elf(elfMachine.x86_64, "shell"), 0o755)],
+    ["usr/bin/ownmcp-desktop", file(elf(options.debShellMachine ?? elfMachine.x86_64, "shell"), 0o755)],
+    ["usr/bin/ownmcp", file(elf(elfMachine.x86_64, "command"), 0o755)],
+    ["usr/bin/ownmcp-stdio", file(elf(elfMachine.x86_64, "stdio"), 0o755)],
     ["usr/bin/ownmcp-engine", file(elf(options.debEngineMachine ?? elfMachine.x86_64, engine(markerOf(options, "linux-x86_64"))), 0o755)],
     ["usr/lib/ownmcp/ownmcp-sqlcipher.node", file(synthetic("linux sqlcipher addon"), 0o755)],
     ["usr/lib/ownmcp/libownmcp-icu.so", file(synthetic("linux icu library"), 0o755)],
@@ -283,9 +291,9 @@ export const linuxTree = (options: Payloads = {}): Tree =>
     [gstPlugin.member, file(synthetic("linux gstreamer plugin"))],
     ["usr/lib/OwnMCP/repair.txt", file(synthetic("linux repair text"))],
     ["usr/share/applications/OwnMCP.desktop", file(synthetic("linux desktop entry"))],
-    ["usr/share/icons/hicolor/32x32/apps/ownmcp.png", file(synthetic("linux icon 32"))],
-    ["usr/share/icons/hicolor/128x128/apps/ownmcp.png", file(synthetic("linux icon 128"))],
-    ["usr/share/icons/hicolor/256x256@2/apps/ownmcp.png", file(synthetic("linux icon 256"))],
+    ["usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png", file(synthetic("linux icon 32"))],
+    ["usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png", file(synthetic("linux icon 128"))],
+    ["usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png", file(synthetic("linux icon 256"))],
     ["usr/lib/OwnMCP/bridge.lock.json", file(options.lock ?? lockFixture)],
     ["usr/lib/OwnMCP/mappings/whatsapp.mjs", file(mappingFixture)],
   ]);

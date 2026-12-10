@@ -168,7 +168,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools): Record<K
         ...compare("ProductVersion", pe.strings.get("ProductVersion"), manifest.version),
         ...compare("ProductName", pe.strings.get("ProductName"), build.identity),
         ...(pe.authenticode ? ["the setup carries an Authenticode signature that the manifest does not record."] : []),
-        ...payloadProblems(payload, { shell: "ownmcp.exe", engine: "ownmcp-engine.exe", machine: "pe/x86_64" }, build, release[build.target]),
+        ...payloadProblems(payload, { shell: "ownmcp-desktop.exe", engine: "ownmcp-engine.exe", machine: "pe/x86_64" }, build, release[build.target]),
       ],
     };
   },
@@ -184,7 +184,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools): Record<K
         ...compare("Package", fields.get("package"), build.identity),
         ...compare("Version", fields.get("version"), manifest.version),
         ...compare("Architecture", fields.get("architecture"), "amd64"),
-        ...payloadProblems(payload, { shell: "usr/bin/ownmcp", engine: "usr/bin/ownmcp-engine", machine: "elf/x86_64" }, build, release[build.target]),
+        ...payloadProblems(payload, { shell: "usr/bin/ownmcp-desktop", engine: "usr/bin/ownmcp-engine", machine: "elf/x86_64" }, build, release[build.target]),
       ],
     };
   },

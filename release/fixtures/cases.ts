@@ -20,7 +20,7 @@ const setup = "OwnMCP_0.1.0_x64-setup.exe";
 const deb = "OwnMCP_0.1.0_amd64.deb";
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
-const shellAndEngine = ["Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-engine"];
+const shellAndEngine = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp-engine"];
 const bothMacContainers = (problem: (member: string) => string) => [dmg, app].flatMap((file) => shellAndEngine.map((member) => `${file}: ${problem(member)}`));
 
 const find = <T>(value: T | undefined, what: string): T => {
@@ -92,9 +92,19 @@ const withMode = (tree: Tree, name: string, mode: number) => tree.set(name, file
 
 const inventoryOf = (staging: Staging, target: string) => buildOf(staging, target).inventory;
 
+const withoutLinuxMember = (member: string) => {
+  const staging = stage({ linux: (tree) => tree.delete(member) });
+  const build = buildOf(staging, "linux-x86_64");
+  const [first, ...rest] = build.inventory.filter((entry) => entry.member !== member);
+  build.inventory = [find(first, "inventory item"), ...rest];
+  return staging;
+};
+
 const addon = "usr/lib/ownmcp/ownmcp-sqlcipher.node";
 const plugin = "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so";
-const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp.png";
+const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png";
+const desktop = "usr/bin/ownmcp-desktop";
+const stdio = "usr/bin/ownmcp-stdio";
 const repair = "Contents/Resources/repair.txt";
 const longer = text("a repair text longer than the listed one, which the extraction holds");
 
@@ -330,6 +340,16 @@ export const cases: readonly Case[] = [
       return staging;
     },
     expected: () => [`${deb}: ${addon} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the desktop app fail the shell check and the release",
+    staging: () => withoutLinuxMember(desktop),
+    expected: () => [`${deb}: ${desktop} is missing from the payload.`, `${deb}: ${desktop} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the stdio entry fail the release",
+    staging: () => withoutLinuxMember(stdio),
+    expected: () => [`${deb}: ${stdio} is missing from the payload.`],
   },
   {
     name: "a package and inventory without an icon fail the release",
@@ -590,6 +610,16 @@ export const cases: readonly Case[] = [
     name: "an x86 engine in the Windows setup fails",
     staging: () => stage({ nsisEngineMachine: peMachine.x86 }),
     expected: () => [`${setup}: ownmcp-engine.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+  },
+  {
+    name: "an x86 desktop app in the Windows setup fails",
+    staging: () => stage({ nsisShellMachine: peMachine.x86 }),
+    expected: () => [`${setup}: ownmcp-desktop.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+  },
+  {
+    name: "an arm64 desktop app in the amd64 DEB fails",
+    staging: () => stage({ debShellMachine: elfMachine.arm64 }),
+    expected: () => [`${deb}: usr/bin/ownmcp-desktop is elf/arm64, and the target linux-x86_64 requires elf/x86_64.`],
   },
   {
     name: "an arm64 engine in the amd64 DEB fails",
