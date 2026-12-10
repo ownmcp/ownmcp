@@ -34,6 +34,7 @@ export class CeilingReached extends Schema.TaggedError<CeilingReached>()("Ceilin
 export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
 
 export interface Executor {
+  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, Admitted>;
 }
@@ -80,9 +81,11 @@ export const tokenThenWrite = <I, T, O, B, E, R>(
     const key = yield* readWith(roles.live, input);
     if (key !== roles.target) return yield* new TargetMismatch({ operation: roles.live.request(input).operation });
     const token = yield* readWith(roles.token, input);
+    const request = roles.write.request({ input, token });
+    yield* (yield* SessionExecutor).prepare(request);
     const send = Effect.gen(function* () {
       const executor = yield* SessionExecutor;
-      return yield* roles.write.decode(yield* executor.write(roles.write.request({ input, token })));
+      return yield* roles.write.decode(yield* executor.write(request));
     });
     return yield* handoff(send);
   });

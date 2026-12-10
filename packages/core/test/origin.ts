@@ -20,6 +20,7 @@ export const makeOrigin = (answer: (sent: Sent) => Answer) => {
       return "_tag" in answered ? Effect.fail(answered) : Effect.succeed(answered);
     });
   const executor: Executor = {
+    prepare: () => Effect.void,
     read: (request) => reply({ effect: "read", request }),
     write: (request) => reply({ effect: "write", request }),
   };
