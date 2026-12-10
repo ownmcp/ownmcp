@@ -80,6 +80,9 @@ const located = (ast: SchemaAST.AST, path: ReadonlyArray<string>, seen: Set<Sche
   return [{ ast, place: pointer(path) || "/" }, ...(ast.encoding ?? []).flatMap((link) => at(link.to)), ...children()];
 };
 
+const flipped = ({ ast, place }: Located) =>
+  filtersOf("encodingChecks" in ast ? ast.encodingChecks : undefined).map(() => `${place}: a check under Schema.flip does not reach JSON Schema; check the schema without Schema.flip`);
+
 const lossesAt = ({ ast, place }: Located): ReadonlyArray<string> => {
   const encoded = ast.encoding?.at(-1)?.to;
   return filtersOf(ast.checks).flatMap((filter) => {
@@ -97,7 +100,7 @@ const lossesAt = ({ ast, place }: Located): ReadonlyArray<string> => {
   });
 };
 
-export const lossesOf = (schema: Schema.Top): ReadonlyArray<string> => [...new Set(located(Schema.toCodecJson(schema).ast, [], new Set()).flatMap(lossesAt))];
+export const lossesOf = (schema: Schema.Top): ReadonlyArray<string> => [...new Set(located(Schema.toCodecJson(schema).ast, [], new Set()).flatMap((at) => [...lossesAt(at), ...flipped(at)]))];
 
 type Declared = Rpc.Any & { readonly payloadSchema: Schema.Top; readonly successSchema: Schema.Top };
 

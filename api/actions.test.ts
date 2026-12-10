@@ -171,6 +171,7 @@ describe("the action schema snapshot", () => {
           raw: Schema.Number.check(positive),
           custom: Schema.Number.check(above),
           safe: Schema.Finite.check(positive, above),
+          flipped: Schema.flip(Schema.Array(Schema.String).check(Schema.isMinLength(1))),
         }),
       ),
       exact: lossesOf(
@@ -199,6 +200,7 @@ describe("the action schema snapshot", () => {
         "/text: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
         "/raw: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
         "/custom: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/flipped: a check under Schema.flip does not reach JSON Schema; check the schema without Schema.flip",
       ],
       exact: [],
     });
