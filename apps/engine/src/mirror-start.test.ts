@@ -103,6 +103,8 @@ const pendingRows = (root: string) => Effect.runPromise(Effect.scoped(Effect.fla
 
 const sealable = process.platform !== "win32" && process.getuid?.() !== 0;
 
+const held = process.platform === "darwin";
+
 const sealed = (directory: string) => {
   chmodSync(directory, 0o000);
   cleanups.unshift(async () => chmodSync(directory, 0o700));
@@ -114,7 +116,7 @@ const stores = (root: string, account: string) => ({ g1: existsSync(mirrorLayout
 const keys = (root: string, account: string) => ({ g1: hasKey(root, account, "g1"), g2: hasKey(root, account, "g2") });
 
 describe("a daemon that starts over mirror stores", () => {
-  test("settles a rotation killed after the selector rename before it admits a call, removes the old key from the credential service, opens the pair the selector names and closes every store at the stop", async () => {
+  test.skipIf(held)("settles a rotation killed after the selector rename before it admits a call, removes the old key from the credential service, opens the pair the selector names and closes every store at the stop", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "rotate", "a", "renamed");
@@ -139,7 +141,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await Effect.runPromise(fileCredentials(root).lookup({ purpose: "mirror", account: "a", generation: "g1" }))).toEqual(missing);
   });
 
-  test("settles a rotation killed before the selector rename on the source pair and removes the new pair", async () => {
+  test.skipIf(held)("settles a rotation killed before the selector rename on the source pair and removes the new pair", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "rotate", "a", "verified");
@@ -152,7 +154,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), rotations: await rotationRows(root) }).toEqual({ stores: { g1: true, g2: false }, keys: { g1: true, g2: false }, rotations: [] });
   });
 
-  test.skipIf(process.platform === "win32")("keeps an account whose recovery fails refused while the other account settles and the daemon answers", async () => {
+  test.skipIf(held || process.platform === "win32")("keeps an account whose recovery fails refused while the other account settles and the daemon answers", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "rotate", "a", "renamed");
@@ -171,7 +173,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect({ a: stores(root, "a"), b: stores(root, "b"), rotations: (await rotationRows(root)).map((row) => row.account) }).toEqual({ a: { g1: true, g2: true }, b: { g1: false, g2: true }, rotations: ["a"] });
   });
 
-  test("completes an erase killed after its intent before it admits a call, and the other account keeps its store", async () => {
+  test.skipIf(held)("completes an erase killed after its intent before it admits a call, and the other account keeps its store", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "erase", "a", "intent");
@@ -183,7 +185,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), b: await Effect.runPromise(storedMarker(root, "b", "g1")) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, b: markerBody("b") });
   });
 
-  test.skipIf(!sealable)("keeps the key, the intent and the refusal of an erase whose generation directory is unreadable, opens the other account and erases on the next start", async () => {
+  test.skipIf(held || !sealable)("keeps the key, the intent and the refusal of an erase whose generation directory is unreadable, opens the other account and erases on the next start", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "erase", "a", "intent");
@@ -202,7 +204,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), pending: await pendingRows(root) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, pending: [] });
   });
 
-  test("completes a reclaim killed after its first unlink before it admits a call, so the ledger is empty and no migration copy is left", async () => {
+  test.skipIf(held)("completes a reclaim killed after its first unlink before it admits a call, so the ledger is empty and no migration copy is left", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "copy", "a", "copy");
@@ -225,7 +227,7 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
   });
 
-  test.skipIf(!sealable)("answers over a reclaim ledger directory that cannot be searched, keeps the intent and the copies, and completes the reclaim on the next start", async () => {
+  test.skipIf(held || !sealable)("answers over a reclaim ledger directory that cannot be searched, keeps the intent and the copies, and completes the reclaim on the next start", async () => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
     await interrupted(root, "copy", "a", "copy");
@@ -243,6 +245,16 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await retry.listening()).toBe(true);
     await retry.stop();
     expect({ intents: readdirSync(ledger), left: copies.filter((file) => existsSync(file)) }).toEqual({ intents: [], left: [] });
+  });
+
+  test.skipIf(!held)("answers on darwin and refuses every account with BLOCKED-MAC-CARRIER", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    const mirror = await daemonRun.mirror;
+    expect({ a: (await reads(mirror, "a"))?.includes("BLOCKED-MAC-CARRIER"), b: (await reads(mirror, "b"))?.includes("BLOCKED-MAC-CARRIER") }).toEqual({ a: true, b: true });
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
   });
 
   test("answers without loading the carrier when the installation holds no fence store", async () => {
