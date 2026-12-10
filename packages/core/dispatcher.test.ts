@@ -99,7 +99,7 @@ const site =
     }
   };
 
-const throttled = (headers: Readonly<Record<string, string>>): SessionReply => ({ status: 429, headers, body: "" });
+const throttled = (headers: Readonly<Record<string, string>>, body = ""): SessionReply => ({ status: 429, headers, body });
 
 interface Allowances {
   readonly send?: Allowance;
@@ -311,5 +311,35 @@ describe("the dispatcher over the journal and the session executor", () => {
         ({ call }) => Effect.map(call("conversation_list", {}), (outcome) => ("result" in outcome ? new TextEncoder().encode(JSON.stringify(outcome.result)).length : outcome)),
       );
     expect(await Promise.all([run(ceilings.resultBytes), run(ceilings.resultBytes + 1)])).toEqual([ceilings.resultBytes, tooLarge]);
+  });
+
+  test("a throttled reply above the body ceiling still stores its cooldown, so the next read sends nothing and a write keeps its evidence", async () => {
+    const huge = "x".repeat(ceilings.bodyBytes + 1);
+    const until = "2026-12-10T09:02:00.000Z";
+    const reads = await staged(
+      site(() => throttled({ "retry-after": "120" }, huge)),
+      ({ call, origin }) => Effect.map(Effect.all([call("conversation_read", {}), call("conversation_read", {})]), (calls) => ({ calls, sent: origin.sent().length })),
+    );
+    const writes = await Promise.all(
+      [{ "retry-after": "120", "x-effect": "none" }, { "retry-after": "120" }].map((headers) =>
+        staged(
+          site(({ effect }) => (effect === "write" ? throttled(headers, huge) : undefined)),
+          ({ call, origin, journal }) =>
+            Effect.gen(function* () {
+              const first = yield* call("message_send", { text: "hello" });
+              const next = yield* call("message_send", { text: "other" });
+              const claims = yield* Effect.orDie(journal.claims);
+              return { first, next, outcomes: claims.map(({ outcome }) => outcome), sent: origin.sent().length };
+            }),
+        ),
+      ),
+    );
+    expect({ reads, writes }).toEqual({
+      reads: { calls: [cooldown(until), cooldown(until)], sent: 1 },
+      writes: [
+        { first: cooldown(until), next: cooldown(until), outcomes: ["rejected"], sent: 3 },
+        { first: unknownOutcome, next: cooldown(until), outcomes: ["maybe_committed"], sent: 3 },
+      ],
+    });
   });
 });

@@ -119,12 +119,14 @@ const fitted = (value: Json): Effect.Effect<Json, ToolResultError> =>
 
 const screened = (request: SessionRequest, reply: SessionReply) =>
   Effect.gen(function* () {
+    if (reply.status === 429) {
+      const receipt = yield* Clock.currentTimeMillis;
+      const header = reply.headers["retry-after"];
+      const wait = header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback });
+      return yield* new Throttled({ operation: request.operation, until: receipt + wait, zeroEffect: reply.headers["x-effect"] === "none" });
+    }
     if (bytesOf(reply.body) > ceilings.bodyBytes) return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
-    if (reply.status !== 429) return reply;
-    const receipt = yield* Clock.currentTimeMillis;
-    const header = reply.headers["retry-after"];
-    const wait = header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback });
-    return yield* new Throttled({ operation: request.operation, until: receipt + wait, zeroEffect: reply.headers["x-effect"] === "none" });
+    return reply;
   });
 
 const gated = (inner: Executor, allowance: Allowance) => {
