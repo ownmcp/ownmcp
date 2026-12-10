@@ -66,6 +66,7 @@ export const layerRecipePlatform = ({ recipe, tools, journal, accounts }: Recipe
               Scope.provide(scope),
               Effect.provideService(SessionExecutor, connected.executor),
               Effect.provideContext(context),
+              Effect.orDie,
             );
             dispatchers.set(at, made);
             return made;
