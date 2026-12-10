@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.sha) || github.run_id }}
   cancel-in-progress: true
 
 permissions:
