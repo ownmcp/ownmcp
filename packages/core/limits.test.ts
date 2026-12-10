@@ -3,13 +3,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { DateTime, Effect, Option, Result } from "effect";
+import { Digest } from "effect/crypto";
+import { makeDispatcher } from "./dispatcher.ts";
 import { SessionExecutor } from "./executor.ts";
 import type { Budget } from "./journal.ts";
-import { admitTask, limitShow, type Role, type Task } from "./limits.ts";
-import type { Classes } from "./schedule.ts";
+import { admitTask, limitShow, type Role, showLimits, type Task } from "./limits.ts";
+import { type Classes, layerZones } from "./schedule.ts";
 import { dispatchTask } from "./test/admitted-call.ts";
+import { send as sendTool, session, site, writeBinding } from "./test/dispatch.ts";
 import { budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
+import { budgetIn } from "./windows.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-limits-test-"));
@@ -139,13 +143,48 @@ describe("limit show", () => {
                   revisions: { class: "class-rev-1", route: "route-rev-1", day: "day-rev-1" },
                 });
                 expect(rows.map((row) => ({ ...row, resetAt: iso(row.resetAt) }))).toEqual([
-                  { key: "class", name: "message", configured: { limit: 8, revision: "class-rev-1" }, effective: 4, shared: true, spent: 4, scope: "install", resetAt: "2026-12-10T10:00:00.000Z" },
-                  { key: "route", name: "send", configured: { limit: 10, revision: "route-rev-1" }, effective: 10, shared: false, spent: 4, scope: "install", resetAt: null },
-                  { key: "day", name: null, configured: { limit: 100, revision: "day-rev-1" }, effective: 100, shared: false, spent: 4, scope: "install", resetAt: "2026-12-11T00:00:00.000Z" },
+                  { key: "class", name: "message", configured: { limit: 8, revision: "class-rev-1" }, effective: 4, shared: true, spent: 4, remaining: 0, scope: "install", resetAt: "2026-12-10T10:00:00.000Z" },
+                  { key: "route", name: "send", configured: { limit: 10, revision: "route-rev-1" }, effective: 10, shared: false, spent: 4, remaining: 6, scope: "install", resetAt: null },
+                  { key: "day", name: null, configured: { limit: 100, revision: "day-rev-1" }, effective: 100, shared: false, spent: 4, remaining: 96, scope: "install", resetAt: "2026-12-11T00:00:00.000Z" },
                 ]);
               }),
             ),
           fresh,
+        ),
+      ),
+    );
+  });
+
+  test("after one write through the dispatcher shows the remaining allowance per key, the revision and the resets of the account's local hour and day", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = yield* budgetIn("Europe/Berlin", { classLimit: 10, routeLimit: 10, dayLimit: 100 });
+              const origin = makeOrigin(site());
+              const dispatcher = yield* makeDispatcher<typeof sendTool>(journal, budget, { message_send: writeBinding }, session).pipe(
+                Effect.provideService(SessionExecutor, origin.executor),
+                Effect.provide(Digest.layerWebCrypto),
+              );
+              const sent = yield* Effect.result(dispatcher.dispatch({ tool: sendTool.name, input: { text: "hello" } }));
+              const rows = yield* showLimits(journal, budget, session.account, writeBinding, { class: "class-rev-1", route: "route-rev-1", day: "day-rev-1" });
+              return { sent: Result.isSuccess(sent), mutations: origin.mutations(), rows: rows.map((row) => ({ key: row.key, remaining: row.remaining, revision: row.configured.revision, resetAt: iso(row.resetAt) })) };
+            }).pipe(Effect.provide(layerZones)),
+          fresh,
+        ).pipe(
+          Effect.map((observed) =>
+            expect(observed).toEqual({
+              sent: true,
+              mutations: 1,
+              rows: [
+                { key: "class", remaining: 9, revision: "class-rev-1", resetAt: "2026-12-10T10:00:00.000Z" },
+                { key: "route", remaining: 7, revision: "route-rev-1", resetAt: null },
+                { key: "day", remaining: 97, revision: "day-rev-1", resetAt: "2026-12-10T23:00:00.000Z" },
+              ],
+            }),
+          ),
         ),
       ),
     );

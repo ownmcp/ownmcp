@@ -1,5 +1,5 @@
-import { DateTime, Option, Result } from "effect";
-import type { Budget, LimitKey } from "./journal.ts";
+import { Clock, DateTime, Effect, Option, Result } from "effect";
+import type { Budget, Journal, LimitKey } from "./journal.ts";
 import type { Classes } from "./schedule.ts";
 
 export interface Role {
@@ -89,6 +89,7 @@ export interface LimitRow {
   readonly effective: number;
   readonly shared: boolean;
   readonly spent: number;
+  readonly remaining: number;
   readonly scope: "install";
   readonly resetAt: Option.Option<DateTime.Utc>;
 }
@@ -110,8 +111,15 @@ export const limitShow = ({ at, budget, names, balances, revisions }: LimitShowI
     effective: balances[key].effective,
     shared: balances[key].shared,
     spent: balances[key].spent,
+    remaining: Math.max(0, balances[key].effective - balances[key].spent),
     scope: "install",
     resetAt,
   });
   return [row("class", names.class, resetOf(budget.classWindow, millis)), row("route", names.route, Option.none()), row("day", null, resetOf(budget.dayWindow, millis))];
 };
+
+export const showLimits = (journal: Journal, budget: Budget, account: string, names: Names, revisions: LimitShowInput["revisions"]) =>
+  Effect.gen(function* () {
+    const at = DateTime.makeUnsafe(yield* Clock.currentTimeMillis);
+    return limitShow({ at, budget, names, balances: yield* journal.balances(account, budget, names), revisions });
+  });
