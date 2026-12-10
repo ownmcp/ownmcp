@@ -37,14 +37,31 @@ const tools = recipeTools(recipe);
 
 const work = fs.mkdtempSync(path.join(tmpdir(), "ownmcp-fixture-"));
 const home = fs.mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-fixture-home-"));
-if (process.platform !== "win32") process.env["HOME"] = home;
 
 let site: Awaited<ReturnType<typeof startSite>>;
 let shim = "";
 let browser: Generation;
 const browserScope = Effect.runSync(Scope.make());
 
-const environment = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value] as const])));
+const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value] as const])));
+const environment = process.platform === "win32" ? inherited : { ...inherited, HOME: home };
+
+const isolatedEndpoint =
+  process.platform === "win32"
+    ? endpoint
+    : Effect.acquireUseRelease(
+        Effect.sync(() => {
+          const before = process.env["HOME"];
+          process.env["HOME"] = home;
+          return before;
+        }),
+        () => endpoint,
+        (before) =>
+          Effect.sync(() => {
+            if (before === undefined) delete process.env["HOME"];
+            else process.env["HOME"] = before;
+          }),
+      );
 
 const grantOf = (profile: string, level: Level): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: level }, tools: { kind: "all" }, entries: [] });
 
@@ -102,7 +119,7 @@ const staged = <A>(use: (stage: Stage) => Promise<A>) =>
                 Effect.forEach(tools, ({ definition }) => platformToolOf(definition)),
                 (built) => makeToolbox({ tools: built, resources: [] }),
               ).pipe(Effect.provideContext(context));
-              const target = yield* endpoint;
+              const target = yield* isolatedEndpoint;
               const engine = yield* Effect.forkChild(daemon(toolbox, target).pipe(Effect.provideContext(context)));
               yield* listening(target);
               const clients = new Map<string, Connected>();
@@ -149,13 +166,18 @@ afterAll(async () => {
 const sendInput = (intentId: string) => ({ account, conversation: "a-1", text: `Sent with ${intentId}`, intentId });
 
 describe("the fixture recipe over the engine, the Chrome executor and an MCP client", () => {
-  test("a write retried with the same intent id reaches the site once, and the retry answers with the first claim", async () => {
+  test("a write retried with the same intent id reaches the site once, and a changed text under that id is refused with no request", async () => {
     const before = await requests();
-    const seen = await staged(async ({ call }) => ({ first: await call("default", "send_message", sendInput("retried")), retry: await call("default", "send_message", sendInput("retried")) }));
+    const seen = await staged(async ({ call }) => ({
+      first: await call("default", "send_message", sendInput("retried")),
+      retry: await call("default", "send_message", sendInput("retried")),
+      changed: await call("default", "send_message", { ...sendInput("retried"), text: "Changed under retried" }),
+    }));
     const messages = await site.run(site.site.messages("a-1"));
     expect({ ...seen, sent: await sent(before), stored: messages.filter(({ text }) => text === "Sent with retried").length }).toEqual({
       first: { conversationId: "a-1", messageId: expect.any(String) },
       retry: { duplicateOf: expect.any(String), outcome: "committed" },
+      changed: "InputInvalid",
       sent: { conversations: 1, compose: 1, send: 1 },
       stored: 1,
     });
