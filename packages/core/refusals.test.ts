@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { ReplyLost, SessionChanged, SessionUnavailable } from "./executor.ts";
+import { CeilingReached, ReplyLost, SessionChanged, SessionUnavailable, Throttled } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
@@ -34,6 +34,22 @@ describe("a journal or executor refusal as the caller sees it", () => {
       meta: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: "2026-12-10T12:00:00.000Z", untilOrigin: "provider" } },
       headline: "Cooldown (cooldown): The site asked the device to slow down.",
     });
+  });
+
+  test("a reply throttled by the site waits until the time the site asked for", () => {
+    expect(observed(catalogErrorOf(new Throttled({ operation: "conversation.read", until: at, zeroEffect: true })))).toEqual({
+      meta: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until: "2026-12-10T12:00:00.000Z", untilOrigin: "provider" } },
+      headline: "Cooldown (cooldown): The site asked the device to slow down.",
+    });
+  });
+
+  test("a reached request or body ceiling asks for a narrower input", () => {
+    expect((["requests", "body"] as const).map((ceiling) => observed(catalogErrorOf(new CeilingReached({ operation: "conversation.read", ceiling }))))).toEqual(
+      [0, 1].map(() => ({
+        meta: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } },
+        headline: "ResultTooLarge (result_too_large): The result is larger than the ceiling.",
+      })),
+    );
   });
 
   test("an intent id reused with other content asks for a corrected input", () => {

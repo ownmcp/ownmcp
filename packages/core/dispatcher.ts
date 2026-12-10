@@ -1,8 +1,261 @@
+import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import type { Effect, Schema } from "effect";
+import { Clock, Duration, Effect, Result, type Schema } from "effect";
+import type { Digest } from "effect/crypto";
+import {
+  CeilingReached,
+  type Executor,
+  type ExecutorFailure,
+  listPaged,
+  listThenDetail,
+  lookupThenRead,
+  type Role,
+  SessionExecutor,
+  type SessionReply,
+  type SessionRequest,
+  single,
+  type TargetMismatch,
+  Throttled,
+  tokenThenWrite,
+  type UpstreamChanged,
+} from "./executor.ts";
+import { identityOf } from "./identity.ts";
+import type { Admission, Budget, Claim, HistoryResult, Journal, Settlement } from "./journal.ts";
+import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
+import { retryAfter } from "./retry-after.ts";
+import type { ToolDefinition, WriteTool } from "./tool.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
 
-export type Dispatcher = {
-  readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError>;
+export type Dispatcher = { readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError> };
+
+export const ceilings = { bodyBytes: 786_432, rows: 5_000, resultBytes: 1_044_480 } as const;
+
+export const retryFallback = 60_000;
+
+type Json = Schema.Json;
+
+export type Allowance = { readonly invocation: number; readonly roles: { readonly [operation: string]: number } };
+
+export type ReadTask =
+  | { readonly kind: "single"; readonly read: Role<Json, Json> }
+  | { readonly kind: "listPaged"; readonly list: Role<Json, Json> }
+  | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, Json>; readonly read: Role<Json, Json> }
+  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<Json>>; readonly detail: Role<Json, Json>; readonly cap: number };
+
+export type WriteTask = {
+  readonly kind: "tokenThenWrite";
+  readonly live: Role<Json, string>;
+  readonly token: Role<Json, Json>;
+  readonly write: Role<{ readonly input: Json; readonly token: Json }, Json>;
+  readonly target: (input: Json) => string;
 };
+
+type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & { readonly allowance: Allowance; readonly task: Task };
+
+export type ReadBinding = Bound<ReadTask>;
+
+export type WriteBinding = Bound<WriteTask>;
+
+type Binding = ReadBinding | WriteBinding;
+
+export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: WriteBinding } & {
+  readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
+};
+
+export type Session = { readonly account: string; readonly scope: string };
+
+type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | TargetMismatch;
+
+const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
+  "LimitReached",
+  "ShareExpired",
+  "CoolingDown",
+  "IntentConflict",
+  "RepeatInvalid",
+  "SessionChanged",
+  "SessionUnavailable",
+  "ReplyLost",
+  "Throttled",
+  "CeilingReached",
+  "UpstreamChanged",
+  "TargetMismatch",
+]);
+
+const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
+
+const sorted = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect<A, E, R>): Effect.Effect<Result.Result<A, Failure>, never, R> =>
+  Effect.flatMap(Effect.result(effect), (result): Effect.Effect<Result.Result<A, Failure>> => {
+    if (Result.isSuccess(result)) return Effect.succeed(Result.succeed(result.success));
+    return isFailure(result.failure) ? Effect.succeed(Result.fail(result.failure)) : Effect.die(result.failure);
+  });
+
+const toolErrorOf = (failure: Failure): ToolResultError => (failure._tag === "UpstreamChanged" || failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure));
+
+const historyOf = (failure: Failure): HistoryResult => {
+  if (failure._tag === "Throttled") return "cooldown";
+  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable") return "sessionLost";
+  return failure._tag === "ReplyLost" ? "outcomeUnknown" : "platformRefused";
+};
+
+const outcomeUnknown: ToolResultError = { _tag: "OutcomeUnknown" };
+
+const resultTooLarge: ToolResultError = { _tag: "ResultTooLarge" };
+
+const utf8 = new TextEncoder();
+
+const bytesOf = (text: string) => utf8.encode(text).length;
+
+const isObject = (value: Json): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const rowsOf = (value: Json) => {
+  if (Array.isArray(value)) return value.length;
+  const items = isObject(value) ? value["items"] : undefined;
+  return items !== undefined && Array.isArray(items) ? items.length : 0;
+};
+
+const fitted = (value: Json): Effect.Effect<Json, ToolResultError> =>
+  rowsOf(value) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
+
+const screened = (request: SessionRequest, reply: SessionReply) =>
+  Effect.gen(function* () {
+    if (bytesOf(reply.body) > ceilings.bodyBytes) return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
+    if (reply.status !== 429) return reply;
+    const receipt = yield* Clock.currentTimeMillis;
+    const header = reply.headers["retry-after"];
+    const wait = header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback });
+    return yield* new Throttled({ operation: request.operation, until: receipt + wait, zeroEffect: reply.headers["x-effect"] === "none" });
+  });
+
+const gated = (inner: Executor, allowance: Allowance) => {
+  const spent = new Map<string, number>();
+  let total = 0;
+  const pass =
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+    (request: SessionRequest) =>
+      Effect.suspend(() => {
+        const used = spent.get(request.operation) ?? 0;
+        if (total >= allowance.invocation || used >= (allowance.roles[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
+        total += 1;
+        spent.set(request.operation, used + 1);
+        return Effect.flatMap(send(request), (reply) => screened(request, reply));
+      });
+  const executor: Executor = { read: pass(inner.read), write: pass(inner.write) };
+  return { executor, sent: () => total };
+};
+
+const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
+  switch (task.kind) {
+    case "single":
+      return single(task.read, input);
+    case "listPaged":
+      return listPaged(task.list, input);
+    case "lookupThenRead":
+      return lookupThenRead(task.lookup, task.read, input);
+    case "listThenDetail":
+      return listThenDetail(task.list, task.detail, task.cap, input);
+  }
+};
+
+const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
+
+const receiptOf = (claim: Claim): Effect.Effect<Json, ToolResultError> =>
+  claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
+
+export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, budget: Budget, bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined }, session: Session) =>
+  Effect.gen(function* () {
+    const context = yield* Effect.context<SessionExecutor | Digest.Digest>();
+
+    const admissionOf = (binding: Binding, effect: Admission["effect"]): Admission => ({
+      account: session.account,
+      scope: session.scope,
+      effect,
+      operation: binding.operation,
+      origin: binding.origin,
+      class: binding.class,
+      route: binding.route,
+      weight: binding.weight,
+      requests: binding.allowance.invocation,
+    });
+
+    const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
+
+    const settled = (claim: string, binding: Binding, settlement: Settlement, result: HistoryResult, sent: number) =>
+      Effect.orDie(
+        Effect.andThen(journal.settle(claim, settlement), sent > 0 ? journal.record({ account: session.account, operation: binding.operation, requests: sent, result }) : Effect.void),
+      );
+
+    const read = (binding: ReadBinding, input: Json) =>
+      Effect.gen(function* () {
+        const admitted = yield* sorted(journal.admit(budget, admissionOf(binding, "read")));
+        if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
+        const claim = admitted.success.claim.id;
+        const gate = gated(yield* SessionExecutor, binding.allowance);
+        const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate.executor)));
+        if (Result.isSuccess(ran)) {
+          yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
+          return yield* fitted(ran.success);
+        }
+        if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
+        yield* settled(claim, binding, { outcome: "rejected" }, historyOf(ran.failure), gate.sent());
+        return yield* Effect.fail(toolErrorOf(ran.failure));
+      });
+
+    const write = (binding: WriteBinding, input: Json) =>
+      Effect.gen(function* () {
+        const split = splitControls(input);
+        if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
+        const { content, controls } = split.success;
+        const admission: Admission = {
+          ...admissionOf(binding, "write"),
+          identity: yield* identityOf(content),
+          ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
+          ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
+        };
+        const admitted = yield* sorted(journal.admit(budget, admission));
+        if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
+        if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
+        const claim = admitted.success.claim.id;
+        const gate = gated(yield* SessionExecutor, binding.allowance);
+        const { live, token, write: send, target } = binding.task;
+        const ran = yield* sorted(
+          tokenThenWrite({ live, token, write: send, target: target(content) }, content, (sending) => journal.handoff(claim, sending)).pipe(Effect.provideService(SessionExecutor, gate.executor)),
+        );
+        if (Result.isSuccess(ran)) {
+          yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
+          return yield* fitted(ran.success);
+        }
+        const failure = ran.failure;
+        if ((yield* Effect.orDie(journal.stateOf(claim))) === "claimed") {
+          yield* Effect.orDie(journal.release(claim));
+          if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
+          return yield* Effect.fail(toolErrorOf(failure));
+        }
+        if (failure._tag === "Throttled" && failure.zeroEffect) {
+          yield* coolDown(binding, failure.until);
+          yield* settled(claim, binding, { outcome: "rejected" }, "cooldown", gate.sent());
+          return yield* Effect.fail(toolErrorOf(failure));
+        }
+        if (failure._tag === "Throttled") {
+          yield* settled(claim, binding, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown", gate.sent());
+          return yield* Effect.fail(outcomeUnknown);
+        }
+        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+          yield* settled(claim, binding, { outcome: "rejected" }, historyOf(failure), gate.sent());
+          return yield* Effect.fail(toolErrorOf(failure));
+        }
+        yield* settled(claim, binding, { outcome: "maybe_committed" }, "outcomeUnknown", gate.sent());
+        return yield* Effect.fail(outcomeUnknown);
+      });
+
+    const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));
+
+    const dispatcher: Dispatcher = {
+      dispatch: ({ tool, input }) => {
+        const binding = bound.get(tool);
+        if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
+        return Effect.provideContext(isWrite(binding) ? write(binding, input) : read(binding, input), context);
+      },
+    };
+    return dispatcher;
+  });

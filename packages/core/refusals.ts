@@ -25,6 +25,10 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "SessionChanged" };
     case "SessionUnavailable":
       return { _tag: "SessionUnavailable" };
+    case "Throttled":
+      return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider" };
+    case "CeilingReached":
+      return { _tag: "ResultTooLarge" };
   }
 };
 
