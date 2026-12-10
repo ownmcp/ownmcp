@@ -80,6 +80,18 @@ pub struct Header {
     #[cfg(target_os = "linux")]
     pub content: Option<Rect>,
     pub expanded: Option<String>,
+    pub mode: Option<String>,
+}
+
+impl Header {
+    fn docked_in(&self, window: &Window) -> bool {
+        let inner = window.inner.unwrap_or_default();
+        self.settled
+            && self.header.is_some()
+            && self.mode.as_deref() == Some("docked")
+            && (self.viewport.width * window.scale - inner.width).abs() <= 1.0
+            && (self.viewport.height * window.scale - inner.height).abs() <= 1.0
+    }
 }
 
 fn fit(window: &Window) -> Rect {
@@ -212,11 +224,16 @@ impl Shell {
     pub fn settled_header(&mut self, wanted: impl Fn(&Header) -> bool) -> Header {
         let deadline = Instant::now() + WITHIN;
         loop {
+            let window = self.state();
             let header: Header = self.answer("header", "header");
-            if header.settled && header.header.is_some() && wanted(&header) {
+            if header.docked_in(&window) && wanted(&header) {
                 return header;
             }
-            assert!(Instant::now() < deadline, "no settled header within {WITHIN:?}, last {header:?}");
+            assert!(
+                Instant::now() < deadline,
+                "no settled docked header filling the client area {:?} within {WITHIN:?}, last {header:?}",
+                window.inner
+            );
             std::thread::sleep(Duration::from_millis(50));
         }
     }
