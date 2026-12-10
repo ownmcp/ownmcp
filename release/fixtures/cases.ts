@@ -663,6 +663,12 @@ export const cases: readonly Case[] = [
     expected: () => bothMacContainers((member) => `${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
   },
   {
+    name: "an ad hoc library that names a team fails in both macOS containers",
+    staging: () => stage({ signed: false, frameworkSigning: { developer: false, team: "ZZZZZ99999", withTeam: true } }),
+    expected: () =>
+      bothMacContainers((member) => `${member} holds a code signature that is not plain ad hoc, and an unsigned candidate requires one without a team or CMS blob.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
+  },
+  {
     name: "a Developer ID library beside ad hoc code fails in both macOS containers",
     staging: () => stage({ signed: false, frameworkSigning: { developer: true, team: teamId } }),
     expected: () => bothMacContainers((member) => `${member} holds a CMS code signature blob that the manifest does not record.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
