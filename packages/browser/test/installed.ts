@@ -68,29 +68,38 @@ describe("the installed Google Chrome Stable", () => {
     expect(changes).toEqual([]);
   }, 300_000);
 
-  test("ten stops with one open page: Chrome answers Browser.close and ends its pipe, and no process of the profile remains", async () => {
-    const stops: Array<unknown> = [];
+  test("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it", async () => {
+    const stops: Array<{ readonly step: number; readonly leaderMs: number | undefined; readonly zeroMs: number | undefined; readonly resolved: boolean; readonly pages: number; readonly version: string; readonly left: ReadonlyArray<number> }> = [];
     for (let stop = 0; stop < stopRounds; stop++) {
       await withData(async (_data, layout) => {
         const observed = await run(
           Effect.gen(function* () {
-            const closed = yield* Effect.scoped(
+            const opened = yield* Effect.scoped(
               Effect.gen(function* () {
                 const started = yield* generation({ executable, layout, admission: Effect.void });
                 yield* started.call("Target.createTarget", { url: "about:blank", background: true });
-                const answer = yield* started.call("Browser.close");
-                const ended = yield* started.ended;
-                return { started, answer, ended: ended._tag === "PipeEnded" ? ended.detail : ended._tag };
+                const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
+                return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length };
               }),
             );
-            const stopped = yield* closed.started.stopped;
-            return { answer: closed.answer, ended: closed.ended, zero: stopped.zeroMs !== undefined };
+            const stopped = yield* opened.started.stopped;
+            return { step: stopped.step, leaderMs: stopped.leaderMs, zeroMs: stopped.zeroMs, resolved: stopped.resolved, pages: opened.pages, version: opened.started.version.product };
           }),
         );
-        stops.push({ ...observed, left: await holders(layout) });
+        const recorded = { ...observed, left: await holders(layout) };
+        console.log(`stop ${stop + 1}: ${JSON.stringify(recorded)}`);
+        stops.push(recorded);
       });
     }
-    expect(stops).toEqual(Array.from({ length: stopRounds }, () => ({ answer: {}, ended: "end of input", zero: true, left: [] })));
+    expect(
+      stops.map((stopped) => ({
+        step: stopped.step,
+        leaderWithin: (stopped.leaderMs ?? Infinity) < 5000,
+        zeroWithin: stopped.resolved && (stopped.zeroMs ?? Infinity) - (stopped.leaderMs ?? 0) <= 25_000,
+        pages: stopped.pages,
+        left: stopped.left,
+      })),
+    ).toEqual(Array.from({ length: stopRounds }, () => ({ step: 1, leaderWithin: true, zeroWithin: true, pages: 1, left: [] })));
   }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
 
   test("a renderer crash writes no dump outside the generation directory", async () => {
