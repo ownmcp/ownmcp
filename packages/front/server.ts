@@ -1,5 +1,7 @@
+import { controlProperties, splitControls } from "@ownmcp/contracts/controls";
 import { invalidInput, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
+import { describe } from "@ownmcp/core/describe";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
@@ -53,7 +55,12 @@ const documentOf = (schema: Schema.Top) => {
   return Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions };
 };
 
-const inputSchemaOf = (input: ToolDefinition["input"]) => Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...documentOf(input) }).pipe(Effect.orDie);
+const inputSchemaOf = (input: ToolDefinition["input"], write: boolean) => {
+  const document = documentOf(input);
+  const declared = document["properties"];
+  const controls = write ? { properties: { ...(typeof declared === "object" && declared !== null ? declared : {}), ...controlProperties } } : {};
+  return Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...document, ...controls }).pipe(Effect.orDie);
+};
 
 const succeeded = (output: Schema.Json) => new McpSchema.CallToolResult({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
 
@@ -64,8 +71,9 @@ const failed = (error: ToolResultError) => {
 
 type Report = (error: Error) => Effect.Effect<void>;
 
-const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, description, input, output, annotations, meta }: ToolDefinition) =>
+const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
+    const { name, title, input, output, annotations, meta } = definition;
     const json = Schema.toCodecJson(input);
     const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
@@ -82,21 +90,30 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, { name, title, d
       tool: new McpSchema.Tool({
         name,
         ...(title === undefined ? {} : { title }),
-        description,
-        inputSchema: yield* inputSchemaOf(input),
+        description: describe(definition),
+        inputSchema: yield* inputSchemaOf(input, !annotations.readOnlyHint),
         outputSchema: documentOf(output),
         annotations,
         ...(meta === undefined ? {} : { _meta: meta }),
       }),
       annotations: Context.empty(),
-      handle: (args: unknown) =>
-        decode(args).pipe(
-          Effect.flatMap(encode),
-          Effect.mapError(invalidInput),
-          Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
-          Effect.flatMap(fitted),
-          Effect.match({ onSuccess: succeeded, onFailure: failed }),
-        ),
+      handle: (args: unknown) => {
+        const call = annotations.readOnlyHint
+          ? decode(args).pipe(
+              Effect.flatMap(encode),
+              Effect.mapError(invalidInput),
+              Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
+            )
+          : Result.match(splitControls(args), {
+              onFailure: (refusal) => Effect.fail(refusal),
+              onSuccess: ({ content, controls }) =>
+                decode(content).pipe(
+                  Effect.mapError(invalidInput),
+                  Effect.flatMap(() => dispatcher.dispatch({ tool: name, input: { ...content, ...controls } })),
+                ),
+            });
+        return call.pipe(Effect.flatMap(fitted), Effect.match({ onSuccess: succeeded, onFailure: failed }));
+      },
     };
   });
 
