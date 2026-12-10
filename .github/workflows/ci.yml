@@ -189,6 +189,15 @@ jobs:
           else
             bun run e2e:browser
           fi
+      - &test-the-chrome-executor-against-the
+        name: Test the Chrome executor against the fixture site
+        timeout-minutes: 10
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:executor
+          else
+            bun run e2e:executor
+          fi
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -412,6 +421,7 @@ jobs:
       - *bun-run-e2e-local-boundary
       - *bun-run-e2e-development
       - *test-the-browser-supervisor-against-google
+      - *test-the-chrome-executor-against-the
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
