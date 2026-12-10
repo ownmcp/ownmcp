@@ -225,6 +225,10 @@ export type Payloads = {
   readonly lock?: Uint8Array;
   readonly debEngineMachine?: number;
   readonly debShellMachine?: number;
+  readonly debLauncherMachine?: number;
+  readonly launcherCpu?: number;
+  readonly launcherSigning?: Signing;
+  readonly nsisLauncherMachine?: number;
   readonly nsisEngineMachine?: number;
   readonly nsisShellMachine?: number;
 };
@@ -253,7 +257,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
   return new Map([
     ["Contents/Info.plist", file(text(plist))],
     ["Contents/MacOS/ownmcp-desktop", file(macho(cpu, "shell", signing), 0o755)],
-    ["Contents/MacOS/ownmcp", file(macho(cpu, "command", signing), 0o755)],
+    ["Contents/MacOS/ownmcp", file(macho(options.launcherCpu ?? cpu, "command", options.launcherSigning ?? signing), 0o755)],
     ["Contents/MacOS/ownmcp-stdio", file(macho(cpu, "stdio", signing), 0o755)],
     ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64")), signing, options.machoCommandsSize), 0o755)],
     ["Contents/Frameworks/ownmcp-sqlcipher.node", file(synthetic("darwin sqlcipher addon"))],
@@ -268,7 +272,7 @@ export const darwinTree = (options: Payloads = {}): Tree => {
 export const windowsTree = (options: Payloads = {}): Tree =>
   new Map([
     ["ownmcp-desktop.exe", file(pe(options.nsisShellMachine ?? peMachine.x86_64, "shell"))],
-    ["ownmcp.exe", file(pe(peMachine.x86_64, "command"))],
+    ["ownmcp.exe", file(pe(options.nsisLauncherMachine ?? peMachine.x86_64, "command"))],
     ["ownmcp-stdio.exe", file(pe(peMachine.x86_64, "stdio"))],
     ["ownmcp-engine.exe", file(pe(options.nsisEngineMachine ?? peMachine.x86_64, engine(markerOf(options, "windows-x86_64"))))],
     ["ownmcp-sqlcipher.node", file(synthetic("windows sqlcipher addon"))],
@@ -282,7 +286,7 @@ export const windowsTree = (options: Payloads = {}): Tree =>
 export const linuxTree = (options: Payloads = {}): Tree =>
   new Map([
     ["usr/bin/ownmcp-desktop", file(elf(options.debShellMachine ?? elfMachine.x86_64, "shell"), 0o755)],
-    ["usr/bin/ownmcp", file(elf(elfMachine.x86_64, "command"), 0o755)],
+    ["usr/bin/ownmcp", file(elf(options.debLauncherMachine ?? elfMachine.x86_64, "command"), 0o755)],
     ["usr/bin/ownmcp-stdio", file(elf(elfMachine.x86_64, "stdio"), 0o755)],
     ["usr/bin/ownmcp-engine", file(elf(options.debEngineMachine ?? elfMachine.x86_64, engine(markerOf(options, "linux-x86_64"))), 0o755)],
     ["usr/lib/ownmcp/ownmcp-sqlcipher.node", file(synthetic("linux sqlcipher addon"), 0o755)],

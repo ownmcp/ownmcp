@@ -51,7 +51,12 @@ const decodeLock = Schema.decodeUnknownResult(Schema.fromJsonString(Lock));
 type Mapping = { readonly repository: string; readonly commit: string; readonly member: string; readonly sha256: string };
 const mappingList = (mappings: readonly Mapping[]) => JSON.stringify(mappings.map(({ repository, commit, member, sha256: digest }) => [repository, commit, member, digest]).sort());
 
-type Layout = { readonly shell: string; readonly engine: string; readonly machine: string };
+type Layout = { readonly executables: readonly string[]; readonly engine: string; readonly machine: string };
+
+const layoutOf = (directory: string, shell: string, suffix: string, machine: string): Layout => {
+  const at = (name: string) => `${directory}${name}${suffix}`;
+  return { executables: [at(shell), at("ownmcp"), at("ownmcp-stdio"), at("ownmcp-engine")], engine: at("ownmcp-engine"), machine };
+};
 
 const fileOf = (payload: Payload, member: string) => {
   const entry = payload.get(member);
@@ -60,7 +65,7 @@ const fileOf = (payload: Payload, member: string) => {
 
 const payloadProblems = (payload: Payload, layout: Layout, build: Build, release: readonly Requirement[]): string[] => {
   const problems: string[] = [];
-  for (const member of [layout.shell, layout.engine]) {
+  for (const member of layout.executables) {
     const entry = fileOf(payload, member);
     const machine = entry === undefined ? undefined : machineOf(entry.bytes);
     if (machine === undefined) problems.push(`${member} is missing from the payload.`);
@@ -117,14 +122,14 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
   const fields = plistDict(Buffer.from(plist.bytes).toString("utf8"));
   const executable = fields.get("CFBundleExecutable");
   if (typeof executable !== "string" || !/^[A-Za-z0-9._-]+$/u.test(executable)) return [`CFBundleExecutable is ${JSON.stringify(executable ?? null)}, and it must name a file in Contents/MacOS.`];
-  const layout = { shell: `Contents/MacOS/${executable}`, engine: "Contents/MacOS/ownmcp-engine", machine: "macho/arm64" };
+  const layout = layoutOf("Contents/MacOS/", executable, "", "macho/arm64");
   const problems = [
     ...compare("CFBundleShortVersionString", fields.get("CFBundleShortVersionString"), manifest.version),
     ...compare("CFBundleIdentifier", fields.get("CFBundleIdentifier"), build.identity),
     ...payloadProblems(payload, layout, build, release),
   ];
   const native = artifact.signatures.native;
-  for (const member of [layout.shell, layout.engine]) {
+  for (const member of layout.executables) {
     const binary = fileOf(payload, member);
     if (binary === undefined || machineOf(binary.bytes) !== layout.machine) continue;
     const directory = codeDirectoryOf(binary.bytes);
@@ -168,7 +173,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools): Record<K
         ...compare("ProductVersion", pe.strings.get("ProductVersion"), manifest.version),
         ...compare("ProductName", pe.strings.get("ProductName"), build.identity),
         ...(pe.authenticode ? ["the setup carries an Authenticode signature that the manifest does not record."] : []),
-        ...payloadProblems(payload, { shell: "ownmcp-desktop.exe", engine: "ownmcp-engine.exe", machine: "pe/x86_64" }, build, release[build.target]),
+        ...payloadProblems(payload, layoutOf("", "ownmcp-desktop", ".exe", "pe/x86_64"), build, release[build.target]),
       ],
     };
   },
@@ -184,7 +189,7 @@ const inspectors = ({ extractor, required: release, expanded }: Tools): Record<K
         ...compare("Package", fields.get("package"), build.identity),
         ...compare("Version", fields.get("version"), manifest.version),
         ...compare("Architecture", fields.get("architecture"), "amd64"),
-        ...payloadProblems(payload, { shell: "usr/bin/ownmcp-desktop", engine: "usr/bin/ownmcp-engine", machine: "elf/x86_64" }, build, release[build.target]),
+        ...payloadProblems(payload, layoutOf("usr/bin/", "ownmcp-desktop", "", "elf/x86_64"), build, release[build.target]),
       ],
     };
   },
