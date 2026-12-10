@@ -20,15 +20,21 @@ export interface Evidence {
 }
 
 const sqliteFull = 13;
+const sqliteIoErr = 10;
 export const defaultMaxPageCount = 4_294_967_294;
 
-const windowsVolume = [112, 39];
-const windowsQuota = [1295];
+interface Errnos {
+  readonly volume: ReadonlyArray<number>;
+  readonly quota: ReadonlyArray<number>;
+}
 
-const errnos = (platform: string) => ({
-  volume: platform === "win32" ? windowsVolume : [constants.errno.ENOSPC],
-  quota: platform === "win32" ? windowsQuota : constants.errno.EDQUOT === undefined ? [] : [constants.errno.EDQUOT],
-});
+const platformErrnos: Readonly<Record<string, Errnos>> = {
+  linux: { volume: [28], quota: [122] },
+  darwin: { volume: [28], quota: [69] },
+  win32: { volume: [112, 39], quota: [1295] },
+};
+
+const hostErrnos: Errnos = { volume: [constants.errno.ENOSPC], quota: constants.errno.EDQUOT === undefined ? [] : [constants.errno.EDQUOT] };
 
 interface Native {
   readonly code: number;
@@ -47,8 +53,8 @@ const nativeOf = (cause: unknown, depth = 0): Native | undefined => {
 
 export const limitOf = (cause: unknown, evidence: Evidence, platform: string = process.platform): Limit | undefined => {
   const native = nativeOf(cause);
-  if (native === undefined) return undefined;
-  const known = errnos(platform);
+  if (native === undefined || (native.code !== sqliteFull && native.code !== sqliteIoErr)) return undefined;
+  const known = platformErrnos[platform] ?? hostErrnos;
   if (known.volume.includes(native.osErrno)) return "volume";
   if (known.quota.includes(native.osErrno)) return "quota";
   if (native.code !== sqliteFull) return undefined;

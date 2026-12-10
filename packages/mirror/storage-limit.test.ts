@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
-import { constants } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -37,6 +36,10 @@ const filled = (file: string, ceiling: number | undefined) =>
     }).pipe(Effect.scoped, Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)),
   );
 
+const linuxEnospc = 28;
+const linuxEdquot = 122;
+const linuxEio = 5;
+const native = (code: number, osErrno: number) => Object.assign(new Error("disk I/O error"), { code, extendedCode: code, errno: code, osErrno, operation: "step" });
 const nativeFull = (osErrno: number) => Object.assign(new Error("database or disk is full"), { code: 13, extendedCode: 13, errno: 13, osErrno, operation: "step" });
 const asSqlError = (cause: unknown) => new SqlError.SqlError({ reason: SqlError.classifySqliteError(cause, { message: "database or disk is full", operation: "execute" }) });
 const ample = { ceiling: { pageSize: 4096, pageCount: 10, maxPageCount: 1_073_741_823 }, available: 1 << 30 };
@@ -61,21 +64,25 @@ describe("storage limit diagnosis", () => {
   test("the OS cause of a full store names the volume or the quota, and SQLITE_FULL alone names only that the store could not grow", () => {
     const unidentified = { ceiling: ample.ceiling, available: 1 << 30 };
     expect({
-      volume: limitOf(asSqlError(nativeFull(constants.errno.ENOSPC)), ample, "linux"),
-      quota: limitOf(asSqlError(nativeFull(constants.errno.EDQUOT)), ample, "linux"),
+      volume: limitOf(asSqlError(nativeFull(linuxEnospc)), ample, "linux"),
+      quota: limitOf(asSqlError(nativeFull(linuxEdquot)), ample, "linux"),
+      quotaWrite: limitOf(asSqlError(native(10, linuxEdquot)), ample, "linux"),
       windowsVolume: limitOf(asSqlError(nativeFull(112)), ample, "win32"),
       windowsQuota: limitOf(asSqlError(nativeFull(1295)), ample, "win32"),
       cannotGrow: limitOf(asSqlError(nativeFull(0)), unidentified, "linux"),
-    }).toEqual({ volume: "volume", quota: "quota", windowsVolume: "volume", windowsQuota: "quota", cannotGrow: "cannotGrow" });
+    }).toEqual({ volume: "volume", quota: "quota", quotaWrite: "quota", windowsVolume: "volume", windowsQuota: "quota", cannotGrow: "cannotGrow" });
   });
 
   test("I/O and integrity errors keep their own path and name no storage limit", () => {
-    const native = (code: number, osErrno: number) => Object.assign(new Error("disk I/O error"), { code, extendedCode: code, errno: code, osErrno, operation: "step" });
     expect({
-      io: limitOf(asSqlError(native(10, constants.errno.EIO)), ample, "linux"),
+      io: limitOf(asSqlError(native(10, linuxEio)), ample, "linux"),
       corrupt: limitOf(asSqlError(native(11, 0)), ample, "linux"),
       plain: limitOf(new Error("unrelated"), ample, "linux"),
     }).toEqual({ io: undefined, corrupt: undefined, plain: undefined });
+  });
+
+  test("a corruption or constraint error that carries a stale ENOSPC or EDQUOT of its connection names no storage limit", () => {
+    expect([11, 19].flatMap((code) => [linuxEnospc, linuxEdquot].map((osErrno) => limitOf(asSqlError(native(code, osErrno)), ample, "linux")))).toEqual([undefined, undefined, undefined, undefined]);
   });
 
   test("a mirror write that the store's page ceiling stops fails with the catalog StorageFull, and a read-only refusal keeps its SQL error", () =>
