@@ -216,6 +216,34 @@ describe("write identity", () => {
     );
   });
 
+  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses with no claim or debit, and names a settled one", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              const repeat = writeOf({ repeatOf: original.claim.id });
+              const refused = () => Effect.map(Effect.flip(journal.admit(budget, repeat)), ({ _tag }) => _tag);
+              const pending = yield* refused();
+              yield* sent(journal, original.claim.id);
+              const inFlight = yield* refused();
+              yield* journal.settle(original.claim.id, { outcome: "maybe_committed" });
+              const unknown = yield* refused();
+              expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatInvalid", inFlight: "RepeatInvalid", unknown: "RepeatInvalid" });
+              expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
+              expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
+              yield* journal.settle(original.claim.id, { outcome: "committed" });
+              expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
   test("repeatOf admits one further claim, concurrent equal repeats share it, and foreign or forged references refuse", async () => {
     await scratch((file) =>
       runAt(

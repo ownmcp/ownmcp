@@ -186,7 +186,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       if (admission.repeatOf !== undefined) {
         const target = yield* claimById(admission.repeatOf);
-        if (target === undefined || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
+        if (target === undefined || target.state !== "settled" || target.effect !== "write" || target.account !== account || target.scope !== scope || target.operation !== operation || target.identity !== identity) {
           return yield* new RepeatInvalid({ repeatOf: admission.repeatOf });
         }
         const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim WHERE repeat_of = ${admission.repeatOf}`;
