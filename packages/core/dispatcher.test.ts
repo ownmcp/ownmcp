@@ -5,6 +5,7 @@ import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import { Effect, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import type { Authorities } from "./attempt.ts";
 import { type Allowance, type Bindings, ceilings, makeDispatcher, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, type Role, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
@@ -17,6 +18,12 @@ type Json = Schema.Json;
 
 const fixture = "https://fixture.test";
 const session = { account: "account-a", scope: "profile-1" };
+
+const granted: Authorities = {
+  grant: { principal: { entry: "stdio", profile: "profile-1" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
+  accounts: [{ account: "account-a", integration: "fixture" }],
+  tools: [{ name: "message_send", effect: "write", integration: "fixture" }],
+};
 
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const parseList = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Json)));
@@ -122,7 +129,7 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
   }
 };
 
-const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}) =>
+const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}, current: Authorities = granted) =>
   scratch((file) =>
     runAt(
       withJournal(
@@ -138,7 +145,7 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
                 conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
                 conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
               },
-              session,
+              { ...session, authorities: Effect.succeed(current) },
             ).pipe(Effect.provideService(SessionExecutor, origin.executor), Effect.provide(Digest.layerWebCrypto));
             const call: Stage["call"] = (tool, input) =>
               Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
@@ -152,6 +159,25 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
 const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } } };
+
+const denied = { error: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } };
+
+const resumed = (current: Authorities) =>
+  staged(
+    site(),
+    ({ call, origin, journal }) =>
+      Effect.gen(function* () {
+        const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
+        yield* Effect.orDie(
+          journal.admit(budgetOf(), { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: "intent-1" }),
+        );
+        const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+        const claims = yield* Effect.orDie(journal.claims);
+        return { outcome, sent: origin.sent().length, mutations: origin.mutations(), states: claims.map(({ state }) => state) };
+      }),
+    {},
+    current,
+  );
 
 describe("the dispatcher over the journal and the session executor", () => {
   test("an intent id reused with other content is refused and sends no second write", async () => {
@@ -278,6 +304,18 @@ describe("the dispatcher over the journal and the session executor", () => {
       { outcome: limited, sent: 0, claims: 0 },
       { outcome: { result: { text: "sent" } }, sent: 3, claims: 1 },
     ]);
+  });
+
+  test("a resumed claim dispatches once while the caller's grant and account are unchanged", async () => {
+    expect(await resumed(granted)).toEqual({ outcome: { result: { text: "sent" } }, sent: 3, mutations: 1, states: ["settled"] });
+  });
+
+  test("a resumed claim after the grant was withdrawn is refused, sends nothing and stays claimed", async () => {
+    expect(await resumed({ ...granted, grant: { ...granted.grant, tools: { kind: "allExcept", names: ["message_send"] } } })).toEqual({ outcome: denied, sent: 0, mutations: 0, states: ["claimed"] });
+  });
+
+  test("a resumed claim whose account changed owner is refused, sends nothing and stays claimed", async () => {
+    expect(await resumed({ ...granted, accounts: [{ account: "account-b", integration: "fixture" }] })).toEqual({ outcome: denied, sent: 0, mutations: 0, states: ["claimed"] });
   });
 
   test("a reply body at the byte ceiling passes and one byte more is too large", async () => {
