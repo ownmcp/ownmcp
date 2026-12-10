@@ -24,6 +24,11 @@ export const withData = async <A>(use: (data: string, layout: Layout) => Promise
 
 export const standInExecutable = (directory: string, mode: string) => {
   const file = path.join(directory, `chrome-${mode}`);
+  if (process.platform === "win32") {
+    const built = Bun.spawnSync([process.execPath, "build", "--compile", standIn, "--outfile", file], { stdout: "ignore", stderr: "pipe" });
+    if (built.exitCode !== 0) throw new Error(`the stand-in did not compile: ${built.stderr.toString()}`);
+    return `${file}.exe`;
+  }
   writeFileSync(file, `#!/bin/sh\nSTAND_IN_MODE=${mode} exec "${process.execPath}" "${standIn}" "$@"\n`);
   chmodSync(file, 0o755);
   return file;
