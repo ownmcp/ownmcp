@@ -1,4 +1,4 @@
-import { mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, rm } from "node:fs/promises";
 import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -20,6 +20,24 @@ export const executable = (name: string) => (process.platform === "win32" ? `${n
 export const engineEntry = path.join(import.meta.dir, "src", "main.ts");
 
 export const engineOutfile = path.join(import.meta.dir, "dist", executable("ownmcp-engine"));
+
+export const launcherRoot = path.join(import.meta.dir, "launcher");
+
+export const launchers = ["ownmcp", "ownmcp-stdio"] as const;
+
+export const buildLaunchers = async (directory = path.join(import.meta.dir, "dist")) => {
+  const child = Bun.spawn(["cargo", "build", "--release", "--locked"], { cwd: launcherRoot, stdout: "pipe", stderr: "pipe" });
+  const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+  if (exitCode !== 0) throw new Error(`cargo build exited with ${exitCode}.\n${output}${errors}`);
+  await mkdir(directory, { recursive: true });
+  return Promise.all(
+    launchers.map(async (name) => {
+      const outfile = path.join(directory, executable(name));
+      await copyFile(path.join(launcherRoot, "target", "release", executable(name)), outfile);
+      return outfile;
+    }),
+  );
+};
 
 export const developmentEntry = path.join(import.meta.dir, "src", "development.ts");
 
@@ -92,7 +110,8 @@ export const buildDevelopment = (outfile = developmentOutfile) => compile(develo
 
 if (import.meta.main) {
   try {
-    console.log(await (process.argv[2] === "development" ? buildDevelopment() : build(engineEntry, engineOutfile)));
+    if (process.argv[2] === "development") console.log(await buildDevelopment());
+    else console.log([await build(engineEntry, engineOutfile), ...(await buildLaunchers())].join("\n"));
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exitCode = 1;

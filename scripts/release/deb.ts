@@ -14,12 +14,14 @@ export const expectedDepends = ["libayatana-appindicator3-1", "libwebkit2gtk-4.1
 
 export const expectedFiles = [
   "usr/bin/ownmcp",
+  "usr/bin/ownmcp-desktop",
   "usr/bin/ownmcp-engine",
+  "usr/bin/ownmcp-stdio",
   "usr/lib/OwnMCP/repair.txt",
   "usr/share/applications/OwnMCP.desktop",
-  "usr/share/icons/hicolor/32x32/apps/ownmcp.png",
-  "usr/share/icons/hicolor/128x128/apps/ownmcp.png",
-  "usr/share/icons/hicolor/256x256@2/apps/ownmcp.png",
+  "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
+  "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png",
+  "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png",
   gstPlugin.file,
 ] as const;
 
@@ -63,7 +65,7 @@ export const inventoryProblems = (inventory: Inventory) => {
   const missing = expectedFiles.filter((file) => !inventory.files.has(file)).map((file) => `${file} is missing`);
   const plugin = inventory.files.get(gstPlugin.file);
   const pluginProblem = plugin === undefined || plugin === gstPlugin.sha256 ? [] : [`${gstPlugin.file} has SHA-256 ${plugin}, and the bundler pins ${gstPlugin.sha256}`];
-  const entryProblems = [/^Exec=ownmcp %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp with %U"], /^MimeType=(?:.*;)?x-scheme-handler\/ownmcp(?:;|$)/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
+  const entryProblems = [/^Exec=ownmcp-desktop %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp-desktop with %U"], /^MimeType=(?:.*;)?x-scheme-handler\/ownmcp(?:;|$)/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
   const glibc = [...inventory.glibc].flatMap(([file, highest]) => (compareVersions(highest, floor.glibc) > 0 ? [`${file} needs GLIBC_${highest}, above the floor ${floor.glibc}`] : []));
   return [...control, ...dependsProblem, ...missing, ...pluginProblem, ...entryProblems, ...glibc];
 };

@@ -110,7 +110,13 @@ export const schema = action("schema", {
   error: CatalogError,
 });
 
-export const statusShow = action("status show", { description: "Returns the version of the engine.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({ version: Schema.String }), error: CatalogError });
+export const statusShow = action("status show", {
+  description: "Returns the version of the engine and, in an installed copy, the absolute path of its ownmcp command.",
+  effect: "read",
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String) }),
+  error: CatalogError,
+});
 
 const EffectiveFor = Schema.Union([Schema.Struct({ _tag: Schema.Literal("group"), profile: Schema.optionalKey(ProfileId) })]);
 

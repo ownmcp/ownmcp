@@ -21,7 +21,9 @@ export const gstPlugin = { member: "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasse
 
 export const required: Required = {
   "darwin-aarch64": [
+    { member: "Contents/MacOS/ownmcp-desktop", mode: "0755" },
     { member: "Contents/MacOS/ownmcp", mode: "0755" },
+    { member: "Contents/MacOS/ownmcp-stdio", mode: "0755" },
     { member: "Contents/MacOS/ownmcp-engine", mode: "0755" },
     { member: "Contents/Frameworks/ownmcp-sqlcipher.node" },
     { member: "Contents/Frameworks/libownmcp-icu.dylib" },
@@ -29,7 +31,9 @@ export const required: Required = {
     { member: "Contents/Resources/repair.txt" },
   ],
   "windows-x86_64": [
+    { member: "ownmcp-desktop.exe" },
     { member: "ownmcp.exe" },
+    { member: "ownmcp-stdio.exe" },
     { member: "ownmcp-engine.exe" },
     { member: "ownmcp-sqlcipher.node" },
     { member: "ownmcp-icu.dll" },
@@ -37,7 +41,9 @@ export const required: Required = {
     { member: "repair.txt" },
   ],
   "linux-x86_64": [
+    { member: "usr/bin/ownmcp-desktop", mode: "0755" },
     { member: "usr/bin/ownmcp", mode: "0755" },
+    { member: "usr/bin/ownmcp-stdio", mode: "0755" },
     { member: "usr/bin/ownmcp-engine", mode: "0755" },
     { member: "usr/lib/ownmcp/ownmcp-sqlcipher.node" },
     { member: "usr/lib/ownmcp/libownmcp-icu.so" },
@@ -45,8 +51,8 @@ export const required: Required = {
     { member: "usr/lib/OwnMCP/repair.txt" },
     gstPlugin,
     { member: "usr/share/applications/OwnMCP.desktop" },
-    { member: "usr/share/icons/hicolor/32x32/apps/ownmcp.png" },
-    { member: "usr/share/icons/hicolor/128x128/apps/ownmcp.png" },
-    { member: "usr/share/icons/hicolor/256x256@2/apps/ownmcp.png" },
+    { member: "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png" },
+    { member: "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png" },
+    { member: "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png" },
   ],
 };

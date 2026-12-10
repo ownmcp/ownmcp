@@ -84,7 +84,7 @@ const removal = async (label: string, target: Target, seeded: Seeded, how: Remov
   const again = await target.install();
   await row(`${label}: the reinstall brings the payload back, and the per-user value and the Claude Code entry keep their bytes`, async () => {
     const lost = changed(seeded);
-    const missing = [...target.payload, target.shell, target.engine].filter((file) => !fs.existsSync(file));
+    const missing = [...target.payload, target.shell, target.engine, target.command, target.stdio].filter((file) => !fs.existsSync(file));
     return verdict(again.exitCode === 0 && missing.length === 0 && lost.length === 0, `reinstall ${shown(again)}, missing payload ${JSON.stringify(missing)}, changed or missing ${JSON.stringify(lost)}`);
   });
 };
@@ -196,7 +196,7 @@ const coldStart = async (target: Target, cold: (url: string, stderr: string) => 
 const deepLinkCase = async (target: Target) => {
   await row("deep link: the installed scheme registration names the installed shell and passes the URL", async () => {
     const scheme = await target.scheme();
-    const passes = process.platform === "linux" ? /^Exec=.*%[uU]/m.test(scheme) && declared.test(scheme) : process.platform === "win32" ? scheme.includes("ownmcp.exe") && scheme.includes("%1") : scheme.includes('"ownmcp"');
+    const passes = process.platform === "linux" ? /^Exec=.*%[uU]/m.test(scheme) && declared.test(scheme) : process.platform === "win32" ? scheme.includes("ownmcp-desktop.exe") && scheme.includes("%1") : scheme.includes('"ownmcp"');
     return verdict(passes, JSON.stringify(scheme.trim()));
   });
   if (target.cold !== undefined) await coldStart(target, target.cold);

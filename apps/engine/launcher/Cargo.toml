@@ -1,0 +1,32 @@
+[package]
+name = "ownmcp-launcher"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Elastic-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "ownmcp"
+path = "src/bin/ownmcp.rs"
+
+[[bin]]
+name = "ownmcp-stdio"
+path = "src/bin/ownmcp-stdio.rs"
+
+[profile.release]
+codegen-units = 1
+lto = true
+panic = "abort"
+strip = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+all = { level = "deny", priority = -1 }

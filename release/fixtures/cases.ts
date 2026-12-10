@@ -20,8 +20,8 @@ const setup = "OwnMCP_0.1.0_x64-setup.exe";
 const deb = "OwnMCP_0.1.0_amd64.deb";
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
-const shellAndEngine = ["Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-engine"];
-const bothMacContainers = (problem: (member: string) => string) => [dmg, app].flatMap((file) => shellAndEngine.map((member) => `${file}: ${problem(member)}`));
+const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-engine"];
+const bothMacContainers = (problem: (member: string) => string, members: readonly string[] = macExecutables) => [dmg, app].flatMap((file) => members.map((member) => `${file}: ${problem(member)}`));
 
 const find = <T>(value: T | undefined, what: string): T => {
   if (value === undefined) throw new Error(`The staging has no ${what}.`);
@@ -92,9 +92,19 @@ const withMode = (tree: Tree, name: string, mode: number) => tree.set(name, file
 
 const inventoryOf = (staging: Staging, target: string) => buildOf(staging, target).inventory;
 
+const withoutLinuxMember = (member: string) => {
+  const staging = stage({ linux: (tree) => tree.delete(member) });
+  const build = buildOf(staging, "linux-x86_64");
+  const [first, ...rest] = build.inventory.filter((entry) => entry.member !== member);
+  build.inventory = [find(first, "inventory item"), ...rest];
+  return staging;
+};
+
 const addon = "usr/lib/ownmcp/ownmcp-sqlcipher.node";
 const plugin = "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so";
-const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp.png";
+const icon = "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png";
+const desktop = "usr/bin/ownmcp-desktop";
+const stdio = "usr/bin/ownmcp-stdio";
 const repair = "Contents/Resources/repair.txt";
 const longer = text("a repair text longer than the listed one, which the extraction holds");
 
@@ -332,6 +342,16 @@ export const cases: readonly Case[] = [
     expected: () => [`${deb}: ${addon} is missing from the payload.`],
   },
   {
+    name: "a package and inventory without the desktop app fail the shell check and the release",
+    staging: () => withoutLinuxMember(desktop),
+    expected: () => [`${deb}: ${desktop} is missing from the payload.`, `${deb}: ${desktop} is missing from the payload.`],
+  },
+  {
+    name: "a package and inventory without the stdio entry fail the executable check and the release",
+    staging: () => withoutLinuxMember(stdio),
+    expected: () => [`${deb}: ${stdio} is missing from the payload.`, `${deb}: ${stdio} is missing from the payload.`],
+  },
+  {
     name: "a package and inventory without an icon fail the release",
     staging: () => {
       const staging = stage({ linux: (tree) => tree.delete(icon) });
@@ -517,11 +537,11 @@ export const cases: readonly Case[] = [
     staging: () => stage({ plistVersion: null }),
     expected: () => [dmg, app].map((file) => `${file}: CFBundleShortVersionString is absent.`),
   },
-  {
-    name: "a CFBundleExecutable that names another file fails",
-    staging: () => stage({ executable: "ownmcq" }),
-    expected: () => [dmg, app].map((file) => `${file}: Contents/MacOS/ownmcq is missing from the payload.`),
-  },
+  ...["ownmcq", "ownmcp"].map((executable) => ({
+    name: `a CFBundleExecutable of ${executable} fails in both macOS containers`,
+    staging: () => stage({ executable }),
+    expected: () => [dmg, app].map((file) => `${file}: CFBundleExecutable is "${executable}", and the app must start Contents/MacOS/ownmcp-desktop.`),
+  })),
   { name: "an absent NSIS ProductVersion fails", staging: () => stage({ setupVersion: null }), expected: () => [`${setup}: ProductVersion is absent.`] },
   {
     name: "a stale NSIS ProductVersion fails",
@@ -592,9 +612,49 @@ export const cases: readonly Case[] = [
     expected: () => [`${setup}: ownmcp-engine.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
   },
   {
+    name: "an x86 desktop app in the Windows setup fails",
+    staging: () => stage({ nsisShellMachine: peMachine.x86 }),
+    expected: () => [`${setup}: ownmcp-desktop.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+  },
+  {
+    name: "an arm64 desktop app in the amd64 DEB fails",
+    staging: () => stage({ debShellMachine: elfMachine.arm64 }),
+    expected: () => [`${deb}: usr/bin/ownmcp-desktop is elf/arm64, and the target linux-x86_64 requires elf/x86_64.`],
+  },
+  {
+    name: "an x86 command entry in the Windows setup fails",
+    staging: () => stage({ nsisLauncherMachine: peMachine.x86 }),
+    expected: () => [`${setup}: ownmcp.exe is pe/x86, and the target windows-x86_64 requires pe/x86_64.`],
+  },
+  {
+    name: "an arm64 command entry in the amd64 DEB fails",
+    staging: () => stage({ debLauncherMachine: elfMachine.arm64 }),
+    expected: () => [`${deb}: usr/bin/ownmcp is elf/arm64, and the target linux-x86_64 requires elf/x86_64.`],
+  },
+  {
     name: "an arm64 engine in the amd64 DEB fails",
     staging: () => stage({ debEngineMachine: elfMachine.arm64 }),
     expected: () => [`${deb}: usr/bin/ownmcp-engine is elf/arm64, and the target linux-x86_64 requires elf/x86_64.`],
+  },
+  {
+    name: "an x86_64 command entry in the arm64 app fails in both macOS containers",
+    staging: () => stage({ launcherCpu: machoCpu.x86_64 }),
+    expected: () => bothMacContainers((member) => `${member} is macho/x86_64, and the target darwin-aarch64 requires macho/arm64.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
+    name: "a command entry whose code directory names another team fails in both macOS containers",
+    staging: () => stage({ launcherSigning: { developer: true, team: "ZZZZZ99999" } }),
+    expected: () => bothMacContainers((member) => `${member} names the team ZZZZZ99999 in its code directory, and the manifest records ${teamId}.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
+    name: "an unsigned command entry beside ad hoc executables fails in both macOS containers",
+    staging: () => stage({ signed: false, launcherSigning: "unsigned" }),
+    expected: () => bothMacContainers((member) => `${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
+    name: "a Developer ID command entry beside ad hoc executables fails in both macOS containers",
+    staging: () => stage({ signed: false, launcherSigning: { developer: true, team: teamId } }),
+    expected: () => bothMacContainers((member) => `${member} holds a CMS code signature blob that the manifest does not record.`, ["Contents/MacOS/ownmcp"]),
   },
   {
     name: "an x86_64 app for the arm64 target fails",

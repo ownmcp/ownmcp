@@ -93,10 +93,11 @@ const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Laye
         Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
       ),
       doctor,
-      Command.make("cli").pipe(Command.withSubcommands([...commands, recipe])),
       ...(probing() ? [probe] : []),
     ]),
   );
+
+const publicCommand = (commands: Commands) => Command.make("ownmcp").pipe(Command.withSubcommands([...commands, recipe]));
 
 const reported = (cause: Cause.Cause<unknown>) => {
   if (Cause.hasInterruptsOnly(cause) || !Runtime.getErrorReported(Cause.squash(cause))) return Effect.void;
@@ -117,8 +118,15 @@ const engineLayer = (grace: number) =>
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
   ).pipe(Layer.provideMerge(stderrLogger));
 
+const program = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+  Effect.gen(function* () {
+    const [mode, ...rest] = args;
+    if (mode === "cli") return yield* Command.runWith(publicCommand(commands), { version })(rest);
+    return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args);
+  });
+
 const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
-  Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args).pipe(
+  program(toolbox, args, grace, daemonLayer, commands).pipe(
     Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
     Effect.tapCause(reported),
     Effect.provide(engineLayer(grace)),

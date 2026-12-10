@@ -134,24 +134,28 @@ jobs:
               library=libownmcp-icu.dylib
               icu_library=Contents/Frameworks/libownmcp-icu.dylib
               icu_data=Contents/Resources/icudt79l.dat
-              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat"}}}}' ;;
+              overlay='{"bundle":{"macOS":{"files":{"Frameworks/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","Frameworks/libownmcp-icu.dylib":"native/libownmcp-icu.dylib","Resources/icudt79l.dat":"native/icudt79l.dat","MacOS/ownmcp":"native/ownmcp","MacOS/ownmcp-stdio":"native/ownmcp-stdio"}}}}' ;;
             Windows)
               member=ownmcp-sqlcipher.node
               library=ownmcp-icu.dll
               icu_library=ownmcp-icu.dll
               icu_data=icudt79l.dat
-              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat"}}}' ;;
+              overlay='{"bundle":{"resources":{"native/ownmcp-sqlcipher.node":"ownmcp-sqlcipher.node","native/ownmcp-icu.dll":"ownmcp-icu.dll","native/icudt79l.dat":"icudt79l.dat","native/ownmcp.exe":"ownmcp.exe","native/ownmcp-stdio.exe":"ownmcp-stdio.exe"}}}' ;;
             Linux)
               member=usr/lib/ownmcp/ownmcp-sqlcipher.node
               library=libownmcp-icu.so
               icu_library=usr/lib/ownmcp/libownmcp-icu.so
               icu_data=usr/lib/ownmcp/icudt79l.dat
-              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat"}}}}}' ;;
+              overlay='{"bundle":{"linux":{"deb":{"files":{"/usr/lib/ownmcp/ownmcp-sqlcipher.node":"native/ownmcp-sqlcipher.node","/usr/lib/ownmcp/libownmcp-icu.so":"native/libownmcp-icu.so","/usr/lib/ownmcp/icudt79l.dat":"native/icudt79l.dat","/usr/bin/ownmcp":"native/ownmcp","/usr/bin/ownmcp-stdio":"native/ownmcp-stdio"}}}}}' ;;
           esac
           mkdir -p apps/desktop/src-tauri/native
           cp packages/sqlcipher/build/*/sqlcipher.node apps/desktop/src-tauri/native/ownmcp-sqlcipher.node
           cp packages/icu/build/*-*/"$library" "apps/desktop/src-tauri/native/$library"
           cp packages/icu/build/assets/icudt79l.dat apps/desktop/src-tauri/native/icudt79l.dat
+          suffix=$([ "$RUNNER_OS" = Windows ] && echo .exe || true)
+          for launcher in ownmcp ownmcp-stdio; do
+            cp "apps/engine/dist/$launcher$suffix" "apps/desktop/src-tauri/native/$launcher$suffix"
+          done
           echo "$overlay" > "$RUNNER_TEMP/native.json"
           {
             echo "ADDON_MEMBER=$member"
@@ -199,13 +203,13 @@ jobs:
               hdiutil attach -readonly -nobrowse -mountpoint "$mount" dmg/*.dmg > /dev/null
               listing=$(cd "$mount" && find . -type f)
               hdiutil detach "$mount" > /dev/null
-              expected=('./OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-engine') ;;
+              expected=('./OwnMCP.app/Contents/MacOS/ownmcp-desktop' './OwnMCP.app/Contents/MacOS/ownmcp-engine' './OwnMCP.app/Contents/MacOS/ownmcp' './OwnMCP.app/Contents/MacOS/ownmcp-stdio') ;;
             Windows)
               listing=$(7z l -slt nsis/*-setup.exe | tr -d '\r' | sed -n 's/^Path = //p')
-              expected=('ownmcp.exe' 'ownmcp-engine.exe') ;;
+              expected=('ownmcp-desktop.exe' 'ownmcp-engine.exe' 'ownmcp.exe' 'ownmcp-stdio.exe') ;;
             Linux)
               listing=$(dpkg-deb --fsys-tarfile deb/*.deb | tar -t | sed 's|^\./||')
-              expected=('usr/bin/ownmcp' 'usr/bin/ownmcp-engine') ;;
+              expected=('usr/bin/ownmcp-desktop' 'usr/bin/ownmcp-engine' 'usr/bin/ownmcp' 'usr/bin/ownmcp-stdio') ;;
           esac
           grep -i 'ownmcp' <<< "$listing" || true
           for entry in "${expected[@]}"; do
@@ -302,6 +306,9 @@ jobs:
         if: runner.os == 'macOS'
         timeout-minutes: 10
         run: bun apps/engine/test/installed-quit.ts apps/desktop/target/release/bundle
+      - name: Run the installed command and stdio entry from unrelated directories
+        timeout-minutes: 20
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:command apps/desktop/target/release/bundle
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
