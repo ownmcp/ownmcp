@@ -383,6 +383,39 @@ describe("dispatch marker and fences", () => {
     );
   });
 
+  test("recovery frees an unsettled slot 60 s after its stamp and moves the fence past every epoch read before it", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const entity = "conversation:1";
+          const one = budgetOf({ routeLimit: 1 });
+          const sampled = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const write = yield* journal.admit(one, writeOf({ invalidates: [entity] }));
+                yield* sent(journal, write.claim.id);
+                return yield* journal.fenceOf("account-a", entity);
+              }),
+            fresh,
+          );
+          yield* advance(30_000);
+          yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              expect(yield* journal.storable("account-a", entity, sampled)).toBe(false);
+              expect(yield* journal.storable("account-a", entity, yield* journal.fenceOf("account-a", entity))).toBe(true);
+              yield* advance(59_999);
+              expect(yield* Effect.flip(journal.admit(one, writeOf({ identity: "next" })))).toMatchObject({ _tag: "LimitReached", key: "route", resetAt: start + 90_000 });
+              yield* advance(1);
+              expect((yield* journal.admit(one, writeOf({ identity: "next" })))._tag).toBe("Claimed");
+            }),
+          );
+        }),
+      ),
+    );
+  });
+
   test("an occurrence selected with the marker resumes until consumed, and a duplicate occurrence is consumed when recorded", async () => {
     await scratch((file) =>
       runAt(
