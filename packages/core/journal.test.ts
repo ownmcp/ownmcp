@@ -244,6 +244,33 @@ describe("write identity", () => {
     );
   });
 
+  test("an ordinary retry resolves to the original and never to its repeat, and ages out with the original's window", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              yield* committed(journal, original.claim.id);
+              yield* advance(1_000);
+              const repeat = yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }));
+              yield* committed(journal, repeat.claim.id);
+              yield* advance(1_000);
+              expect(yield* journal.admit(budget, writeOf())).toMatchObject({ _tag: "Duplicate", claim: { id: original.claim.id } });
+              yield* advance(598_000);
+              const later = yield* journal.admit(budget, writeOf());
+              expect(later._tag).toBe("Claimed");
+              expect([original.claim.id, repeat.claim.id]).not.toContain(later.claim.id);
+              expect(yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }))).toMatchObject({ _tag: "Duplicate", claim: { id: repeat.claim.id } });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
   test("repeatOf admits one further claim, concurrent equal repeats share it, and foreign or forged references refuse", async () => {
     await scratch((file) =>
       runAt(

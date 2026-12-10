@@ -193,7 +193,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         return row;
       }
       const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim
-        WHERE account = ${account} AND scope = ${scope} AND operation = ${operation} AND identity = ${identity}
+        WHERE account = ${account} AND scope = ${scope} AND operation = ${operation} AND identity = ${identity} AND repeat_of IS NULL
           AND (state IN ('claimed', 'dispatched') OR (state = 'settled' AND outcome = 'committed' AND settled_at + ${contentWindow} > ${now}))
         ORDER BY created_at DESC LIMIT 1`;
       return row;
