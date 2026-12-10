@@ -12,6 +12,8 @@
     "allow-rpc-open",
     "allow-rpc-send",
     "allow-rpc-close",
+    "allow-update-check",
+    "allow-update-apply",
     "core:window:allow-start-dragging"
   ]
 }

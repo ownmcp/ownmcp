@@ -304,6 +304,30 @@ const heldEngineCase = async (target: Target) => {
   ]);
 };
 
+const modes: Readonly<Record<string, readonly string[]>> = { quiet: ["/S"], passive: ["/P"], basicUi: [] };
+
+const updateCase = async (target: Target, setup: string) => {
+  const mode: string = JSON.parse(read(path.resolve("apps/desktop/src-tauri/tauri.conf.json"))).plugins.updater.windows.installMode;
+  const flags = [...(modes[mode] ?? []), "/UPDATE", "/R", "/ARGS"];
+  await row(`update: the ${mode} update over the installed version shows no window and starts the shell again`, async () => {
+    const watch = `$p = Start-Process -FilePath '${setup}' -ArgumentList '${flags.join("','")}' -PassThru; $shown = 0; while (-not $p.HasExited) { $p.Refresh(); if ($p.MainWindowHandle -ne 0) { $shown++ }; Start-Sleep -Milliseconds 50 }; "$($p.ExitCode) $shown"`;
+    const ran = await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", watch], { timeoutMs: long });
+    const [exit, windows] = ran.stdout.trim().split(" ");
+    const find = `@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq '${target.shell}' } | ForEach-Object { $_.ProcessId })`;
+    let started: readonly number[] = [];
+    await until(
+      async () => {
+        started = (await run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", find])).stdout.split(/\s+/).filter((pid) => pid !== "").map(Number);
+        return started.length > 0;
+      },
+      60_000,
+      "The shell started by the update",
+    ).catch(() => undefined);
+    for (const pid of started) await stopPid(pid);
+    return verdict(exit === "0" && windows === "0" && started.length === 1, `flags ${JSON.stringify(flags)}, installer exit ${exit}, polls with a window ${windows}, shells started ${JSON.stringify(started)}, ${shown(ran)}`);
+  });
+};
+
 await script(async () => {
   if (process.env.CI !== "true") throw new Error("The harness installs and removes the native package, so it runs only on a disposable CI runner (CI=true).");
   const factory = targets[process.platform];
@@ -325,4 +349,5 @@ await script(async () => {
   await deepLinkCase(target);
   await heldShimCase(target);
   if (process.platform === "win32") await heldEngineCase(target);
+  if (target.setup !== undefined) await updateCase(target, target.setup);
 });

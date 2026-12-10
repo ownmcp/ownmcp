@@ -8,7 +8,7 @@ use std::time::Duration;
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 9] = [
+const COMMANDS: [&str; 11] = [
     "links",
     "links_applied",
     "shown",
@@ -18,6 +18,8 @@ const COMMANDS: [&str; 9] = [
     "rpc_open",
     "rpc_send",
     "rpc_close",
+    "update_check",
+    "update_apply",
 ];
 const REFUSED: [(&str, &str); 1] = [("restart", r#"refused {"refused":"not_stopped"}"#)];
 const DRAG: &str = "plugin:window|start_dragging";

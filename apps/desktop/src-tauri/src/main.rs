@@ -7,11 +7,14 @@ compile_error!("The WebView probe exists only in debug test builds.");
 mod commands;
 mod activity;
 mod bridge;
+#[cfg(feature = "update-drill")]
+mod drill;
 mod links;
 #[cfg(windows)]
 mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
+mod update;
 
 use bridge::Bridge;
 use links::{Delivery, Links, Place};
@@ -370,6 +373,16 @@ impl From<RestartRefused> for Refusal {
 }
 
 #[tauri::command]
+async fn update_check(updates: State<'_, update::Shell>) -> Result<update::Checked, ()> {
+    Ok(updates.check().await)
+}
+
+#[tauri::command]
+async fn update_apply(attempt: update::AttemptId, version: String, updates: State<'_, update::Shell>) -> Result<update::Applied, ()> {
+    Ok(updates.apply(attempt, &version).await)
+}
+
+#[tauri::command]
 async fn restart(episode: u32, supervisor: State<'_, Supervisor>) -> Result<(), Refusal> {
     let supervisor = supervisor.inner().clone();
     tauri::async_runtime::spawn_blocking(move || supervisor.restart_stopped(episode))
@@ -535,18 +548,40 @@ fn private(directory: &std::path::Path) -> std::io::Result<()> {
 }
 
 #[derive(Default)]
-struct Owner(Mutex<Option<std::fs::File>>);
+enum Lease {
+    #[default]
+    Unclaimed,
+    Held {
+        _lock: std::fs::File,
+    },
+    Released,
+}
 
-fn own(app: &AppHandle) -> std::io::Result<()> {
+#[derive(Default)]
+struct Owner(Mutex<Lease>);
+
+impl Owner {
+    fn lease(&self) -> std::sync::MutexGuard<'_, Lease> {
+        self.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn retire(&self, retirement: &Retirement) {
+        if let Retirement::Retired(_) = retirement {
+            *self.lease() = Lease::Released;
+        }
+    }
+}
+
+fn own<R: tauri::Runtime>(app: &AppHandle<R>) -> std::io::Result<()> {
     let owner = app.state::<Owner>();
-    let mut held = owner.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if held.is_some() {
+    let mut lease = owner.lease();
+    if !matches!(*lease, Lease::Unclaimed) {
         return Ok(());
     }
     match claim(&app.path().app_data_dir().map_err(std::io::Error::other)?) {
         Ok(lock) => {
             app.state::<Links>().receive(std::env::args().skip(1));
-            *held = Some(lock);
+            *lease = Lease::Held { _lock: lock };
             Ok(())
         }
         Err(Claim::Held) => {
@@ -717,6 +752,7 @@ fn main() {
                 .build(),
         )
         .plugin(tauri_plugin_deep_link::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![BACKGROUND])))
         .plugin(
             tauri::plugin::Builder::<Wry, ()>::new("bundled-navigation")
@@ -739,7 +775,13 @@ fn main() {
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             app.manage(Presence::default());
             app.manage(Phases::new(app.package_info().version.to_string()));
-            app.manage(supervise(app.handle())?);
+            let supervisor = supervise(app.handle())?;
+            app.manage(update::shell(app.handle(), supervisor.clone())?);
+            app.manage(supervisor);
+            let resuming = app.handle().clone();
+            tauri::async_runtime::spawn(async move { resuming.state::<update::Shell>().resume().await });
+            #[cfg(feature = "update-drill")]
+            drill::start(app.handle());
             tray(app.handle())?;
             let handle = app.handle().clone();
             app.deep_link()
@@ -772,12 +814,14 @@ fn main() {
         RunEvent::ExitRequested { api, code: None, .. } => api.prevent_exit(),
         RunEvent::Exit => {
             app.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst);
-            match app.state::<Supervisor>().shutdown() {
+            let retirement = app.state::<Supervisor>().shutdown();
+            match retirement {
                 Retirement::Retired(Some(pid)) => eprintln!("engine retired {pid}"),
                 Retirement::Retired(None) => eprintln!("engine retired none"),
                 Retirement::NotRetired(pid) => eprintln!("engine not retired {pid:?}"),
                 Retirement::Unanswered => eprintln!("engine not retired unanswered"),
             }
+            app.state::<Owner>().retire(&retirement);
         }
         _ => {}
     });
@@ -892,6 +936,31 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         assert!(matches!(second, Err(crate::Claim::Held)), "the second claim was {second:?}");
         assert!(third.is_ok(), "the claim after the owner was {third:?}");
+    }
+
+    #[test]
+    fn the_owner_lets_go_only_of_a_retired_engine_and_claims_nothing_after() {
+        use ownmcp_supervisor::Retirement;
+        let directory = std::env::temp_dir().join(format!("ownmcp-lease-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        let lock = crate::claim(&directory).expect("the first claim");
+        let owner = crate::Owner(std::sync::Mutex::new(crate::Lease::Held { _lock: lock }));
+        owner.retire(&Retirement::Unanswered);
+        owner.retire(&Retirement::NotRetired(Some(7)));
+        let kept = crate::claim(&directory).map(|_| ());
+        owner.retire(&Retirement::Retired(None));
+        let freed = crate::claim(&directory).map(|_| ());
+        let app = mock_builder()
+            .manage(owner)
+            .manage(crate::Links::default())
+            .build(tauri::generate_context!(test = true))
+            .expect("the app builds");
+        let owned = crate::own(app.handle()).map_err(|error| error.kind());
+        let released = matches!(*app.state::<crate::Owner>().lease(), crate::Lease::Released);
+        let _ = std::fs::remove_dir_all(&directory);
+        assert!(matches!(kept, Err(crate::Claim::Held)), "the claim before the engine retired was {kept:?}");
+        assert!(freed.is_ok(), "the claim after a retired engine was {freed:?}");
+        assert_eq!((owned, released), (Ok(()), true));
     }
 
     #[test]
