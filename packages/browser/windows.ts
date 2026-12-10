@@ -2,13 +2,16 @@ import { dlopen, FFIType as T, ptr } from "bun:ffi";
 
 const kernel = dlopen("kernel32.dll", {
   CloseHandle: { args: [T.ptr], returns: T.i32 },
+  CreateIoCompletionPort: { args: [T.i64, T.ptr, T.u64, T.u32], returns: T.ptr },
   CreateJobObjectW: { args: [T.ptr, T.ptr], returns: T.ptr },
   CreatePipe: { args: [T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
   CreateProcessW: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.i32, T.u32, T.ptr, T.ptr, T.ptr, T.ptr], returns: T.i32 },
   DeleteProcThreadAttributeList: { args: [T.ptr], returns: T.void },
   GetLastError: { args: [], returns: T.u32 },
+  GetQueuedCompletionStatus: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
   InitializeProcThreadAttributeList: { args: [T.ptr, T.u32, T.u32, T.ptr], returns: T.i32 },
   IsProcessInJob: { args: [T.ptr, T.ptr, T.ptr], returns: T.i32 },
+  OpenProcess: { args: [T.u32, T.i32, T.u32], returns: T.ptr },
   PeekNamedPipe: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr, T.ptr], returns: T.i32 },
   QueryInformationJobObject: { args: [T.ptr, T.u32, T.ptr, T.u32, T.ptr], returns: T.i32 },
   ReadFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
@@ -22,12 +25,24 @@ const kernel = dlopen("kernel32.dll", {
   WriteFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
 }).symbols;
 
+const manager = dlopen("rstrtmgr.dll", {
+  RmEndSession: { args: [T.u32], returns: T.u32 },
+  RmGetList: { args: [T.u32, T.ptr, T.ptr, T.ptr, T.ptr], returns: T.u32 },
+  RmRegisterResources: { args: [T.u32, T.u32, T.ptr, T.u32, T.ptr, T.u32, T.ptr], returns: T.u32 },
+  RmStartSession: { args: [T.ptr, T.u32, T.ptr], returns: T.u32 },
+}).symbols;
+
 const handleList = 0x00020002n;
 const jobList = 0x0002000dn;
 const killOnJobClose = 0x00002000;
 const waitTimeout = 258;
 const pipeEnded = new Set([109, 232, 233]);
 const creationFlags = 0x00080000 | 0x00000004 | 0x00000400;
+const watchAccess = 0x00100000 | 0x00001000;
+const newProcess = 6;
+const listCapacity = 1024;
+const moreData = 234;
+const processInfoSize = 668;
 
 const check = <A>(value: A, operation: string): NonNullable<A> => {
   if (!value) throw new Error(`${operation} failed with error ${kernel.GetLastError()}`);
@@ -59,6 +74,39 @@ const makePipe = () => {
   const write = view(8);
   check(kernel.CreatePipe(ptr(read), ptr(write), ptr(security), 65536), "CreatePipe");
   return [handleAt(read), handleAt(write)] as const;
+};
+
+const managed = (result: number, operation: string) => {
+  if (result !== 0) throw new Error(`${operation} failed with error ${result}`);
+};
+
+export const holdersOfFile = (file: string): ReadonlyArray<number> => {
+  const session = view(4);
+  const key = Buffer.alloc(66);
+  managed(manager.RmStartSession(ptr(session), 0, ptr(key)), "RmStartSession");
+  const handle = session.getUint32(0, true);
+  try {
+    const name = wide(file);
+    const names = BigUint64Array.of(BigInt(ptr(name)));
+    managed(manager.RmRegisterResources(handle, 1, ptr(names), 0, null, 0, null), "RmRegisterResources");
+    let capacity = 16;
+    for (;;) {
+      const needed = view(4);
+      const count = view(4);
+      count.setUint32(0, capacity, true);
+      const infos = view(capacity * processInfoSize);
+      const reasons = view(4);
+      const result = manager.RmGetList(handle, ptr(needed), ptr(count), ptr(infos), ptr(reasons));
+      if (result === moreData) {
+        capacity = needed.getUint32(0, true);
+        continue;
+      }
+      managed(result, "RmGetList");
+      return Array.from({ length: count.getUint32(0, true) }, (_, index) => infos.getUint32(index * processInfoSize, true));
+    }
+  } finally {
+    manager.RmEndSession(handle);
+  }
 };
 
 const makeJob = () => {
@@ -95,6 +143,10 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
   };
   try {
     const job = own(makeJob());
+    const port = own(BigInt(check(kernel.CreateIoCompletionPort(-1n, null, 0n, 1), "CreateIoCompletionPort")));
+    const association = view(16);
+    association.setBigUint64(8, port, true);
+    check(kernel.SetInformationJobObject(job, 7, ptr(association), 16), "SetInformationJobObject completion port");
     const [readRequest, writeRequest] = makePipe().map(own) as [bigint, bigint];
     const [readReply, writeReply] = makePipe().map(own) as [bigint, bigint];
     check(kernel.SetHandleInformation(writeRequest, 1, 0), "SetHandleInformation request writer");
@@ -136,13 +188,37 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     }
     release(thread);
     let ended = false;
+    const members = new Map<number, bigint>();
+    const join = (member: number) => {
+      if (members.has(member)) return;
+      const opened = kernel.OpenProcess(watchAccess, 0, member);
+      if (!opened) return;
+      const handle = BigInt(opened);
+      const inside = view(4);
+      if (kernel.IsProcessInJob(handle, job, ptr(inside)) && inside.getUint32(0, true) === 1) members.set(member, handle);
+      else kernel.CloseHandle(handle);
+    };
     return {
       pid,
       alive: () => kernel.WaitForSingleObject(process, 0) === waitTimeout,
       active: () => {
+        const message = view(4);
+        const key = view(8);
+        const detail = view(8);
+        while (kernel.GetQueuedCompletionStatus(port, ptr(message), ptr(key), ptr(detail), 0)) {
+          if (message.getUint32(0, true) === newProcess) join(Number(handleAt(detail)));
+        }
+        const listed = view(8 + listCapacity * 8);
+        check(kernel.QueryInformationJobObject(job, 3, ptr(listed), listed.byteLength, null), "QueryInformationJobObject process list");
+        for (let index = 0; index < listed.getUint32(4, true); index++) join(Number(handleAt(listed, 8 + index * 8)));
+        for (const [member, handle] of members) {
+          if (kernel.WaitForSingleObject(handle, 0) === waitTimeout) continue;
+          kernel.CloseHandle(handle);
+          members.delete(member);
+        }
         const accounting = view(48);
         check(kernel.QueryInformationJobObject(job, 1, ptr(accounting), 48, null), "QueryInformationJobObject");
-        return accounting.getUint32(40, true);
+        return Math.max(accounting.getUint32(40, true), members.size);
       },
       write: (data) => {
         if (!owned.has(writeRequest)) throw new Error("the request pipe is closed");
@@ -173,6 +249,8 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
         kernel.TerminateJobObject(job, 1);
       },
       dispose: () => {
+        for (const handle of members.values()) kernel.CloseHandle(handle);
+        members.clear();
         for (const value of owned) release(value);
       },
     };
