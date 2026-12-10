@@ -1,4 +1,4 @@
-import { type BigIntStats, lstatSync, readdirSync, realpathSync, type StatsFs, statfsSync } from "node:fs";
+import { type BigIntStats, closeSync, fsyncSync, lstatSync, openSync, readdirSync, realpathSync, type StatsFs, statfsSync } from "node:fs";
 import path from "node:path";
 import { Effect, Exit } from "effect";
 import type { SqlClient } from "effect/sql";
@@ -30,6 +30,7 @@ export interface Host {
   readonly statfs: (directory: string) => StatsFs;
   readonly readdir: (directory: string) => ReadonlyArray<string>;
   readonly realpath: (file: string) => string;
+  readonly syncDirectory: (directory: string) => void;
 }
 
 export const nodeHost: Host = {
@@ -37,6 +38,14 @@ export const nodeHost: Host = {
   statfs: (directory) => statfsSync(directory),
   readdir: (directory) => readdirSync(directory),
   realpath: (file) => realpathSync(file),
+  syncDirectory: (directory) => {
+    const handle = openSync(directory, "r");
+    try {
+      fsyncSync(handle);
+    } finally {
+      closeSync(handle);
+    }
+  },
 };
 
 export interface Pages {

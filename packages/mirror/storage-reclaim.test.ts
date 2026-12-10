@@ -291,6 +291,28 @@ describe("storage reclaim", () => {
       expect({ ...result, completed: result.completed.length }).toEqual({ retained: 1, distinct: true, completed: 1, copy: false, ledger: [] });
     }));
 
+  test.skipIf(process.platform === "win32")("the first reclaim syncs the parent of every ledger directory it creates before it removes a file", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const events: Array<string> = [];
+      const host: Host = { ...nodeHost, syncDirectory: (directory) => {
+        events.push(`sync ${path.relative(installation, directory)}`);
+        nodeHost.syncDirectory(directory);
+      } };
+      const missing = !existsSync(path.join(installation, "storage"));
+      const completed = await reclaiming(
+        installation,
+        (reclaimer) =>
+          Effect.gen(function* () {
+            const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
+            return (yield* reclaimer.reclaim([id])).completed.length;
+          }),
+        { host, at: () => Effect.sync(() => void events.push("unlink")) },
+      );
+      const beforeRemoval = events.slice(0, events.indexOf("unlink"));
+      expect({ missing, completed, parents: ["sync storage", "sync "].every((event) => beforeRemoval.includes(event)) }).toEqual({ missing: true, completed: 1, parents: true });
+    }));
+
   test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
     scratch(async (installation) => {
       await setup(installation);

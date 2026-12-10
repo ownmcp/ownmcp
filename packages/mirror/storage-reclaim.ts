@@ -102,6 +102,19 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       .map((copy): Selection => ({ id: idOf(copy), kind: copy.kind, account: copy.account, destination: copy.destination, releases: copy.releases, exclusive: copy.exclusive })),
   );
 
+  const directorySynced = (directory: string) => {
+    if (process.platform !== "win32") host.syncDirectory(directory);
+  };
+
+  const created = (first: string | undefined) => {
+    if (first === undefined) return;
+    const top = path.resolve(first);
+    for (let directory = path.resolve(options.ledger); directory !== path.dirname(directory); directory = path.dirname(directory)) {
+      directorySynced(path.dirname(directory));
+      if (directory === top) return;
+    }
+  };
+
   const intentFile = (slot: string) => path.join(options.ledger, `${slot}.json`);
 
   const intentOf = (slot: string) =>
@@ -116,12 +129,12 @@ export const makeReclaimer = (options: ReclaimOptions) => {
   const written = (intent: Intent) =>
     Effect.try({
       try: () => {
-        mkdirSync(options.ledger, { recursive: true });
+        created(mkdirSync(options.ledger, { recursive: true }));
         const file = intentFile(intent.slot);
         const staged = `${file}.staged`;
         synced(staged, "w", (handle) => writeSync(handle, encodeIntent(intent)));
         renameSync(staged, file);
-        if (process.platform !== "win32") synced(options.ledger, "r");
+        directorySynced(options.ledger);
       },
       catch: ioFailed("writeIntent"),
     });
@@ -129,9 +142,9 @@ export const makeReclaimer = (options: ReclaimOptions) => {
   const forgotten = (intent: Intent) =>
     Effect.try({
       try: () => {
-        if (process.platform !== "win32") for (const directory of new Set(intent.files.map(({ file }) => path.dirname(file)))) if (existsSync(directory)) synced(directory, "r");
+        for (const directory of new Set(intent.files.map(({ file }) => path.dirname(file)))) if (existsSync(directory)) directorySynced(directory);
         rmSync(intentFile(intent.slot), { force: true });
-        if (process.platform !== "win32") synced(options.ledger, "r");
+        directorySynced(options.ledger);
       },
       catch: ioFailed("writeIntent"),
     });
