@@ -99,6 +99,16 @@ const running = async (place: MirrorPlace) => {
 
 const rotationRows = (root: string) => Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.rotations)).pipe(Effect.provide(servicesAt(root))));
 
+const pendingRows = (root: string) => Effect.runPromise(Effect.scoped(Effect.flatMap(openFence(root, "retained"), (fence) => fence.pending)).pipe(Effect.provide(servicesAt(root))));
+
+const sealable = process.platform !== "win32" && process.getuid?.() !== 0;
+
+const sealed = (directory: string) => {
+  chmodSync(directory, 0o000);
+  cleanups.push(async () => chmodSync(directory, 0o700));
+  return () => chmodSync(directory, 0o700);
+};
+
 const stores = (root: string, account: string) => ({ g1: existsSync(mirrorLayout(root).fileOf(account, "g1")), g2: existsSync(mirrorLayout(root).fileOf(account, "g2")) });
 
 const keys = (root: string, account: string) => ({ g1: hasKey(root, account, "g1"), g2: hasKey(root, account, "g2") });
@@ -171,6 +181,25 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await reads(mirror, "b")).toBe(markerBody("b"));
     await daemonRun.stop();
     expect({ stores: stores(root, "a"), keys: keys(root, "a"), b: await Effect.runPromise(storedMarker(root, "b", "g1")) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, b: markerBody("b") });
+  });
+
+  test.skipIf(!sealable)("keeps the key, the intent and the refusal of an erase whose generation directory is unreadable, opens the other account and erases on the next start", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "erase", "a", "intent");
+    const unsealed = sealed(path.dirname(mirrorLayout(root).fileOf("a", "g1")));
+    const sealedRun = await running(placeAt(root));
+    expect(await sealedRun.listening()).toBe(true);
+    const mirror = await sealedRun.mirror;
+    const a = await reads(mirror, "a");
+    expect({ refused: mirror._tag === "Started" ? mirror.refused : mirror._tag, a: a?.includes("StoreRetired"), b: await reads(mirror, "b") }).toEqual({ refused: ["a"], a: true, b: markerBody("b") });
+    await sealedRun.stop();
+    unsealed();
+    expect({ stores: stores(root, "a"), keys: keys(root, "a"), pending: (await pendingRows(root)).map((row) => row.account) }).toEqual({ stores: { g1: true, g2: false }, keys: { g1: true, g2: false }, pending: ["a"] });
+    const retry = await running(placeAt(root));
+    expect(await retry.listening()).toBe(true);
+    await retry.stop();
+    expect({ stores: stores(root, "a"), keys: keys(root, "a"), pending: await pendingRows(root) }).toEqual({ stores: { g1: false, g2: false }, keys: { g1: false, g2: false }, pending: [] });
   });
 
   test("completes a reclaim killed after its first unlink before it admits a call, so the ledger is empty and no migration copy is left", async () => {

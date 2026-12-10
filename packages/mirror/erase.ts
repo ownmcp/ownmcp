@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Effect, Schema } from "effect";
 import type { CredentialRef } from "./credential.ts";
@@ -34,7 +34,7 @@ export const makeEraser = (options: EraseOptions) => {
   const removedFile = (account: string, part: Exclude<Erasable, "credential">, file: string) =>
     Effect.try({
       try: () => {
-        if (!existsSync(file)) return false;
+        if (lstatSync(file, { throwIfNoEntry: false }) === undefined) return false;
         rmSync(file);
         return true;
       },
