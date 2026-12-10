@@ -10,7 +10,7 @@ import type { Budget } from "./journal.ts";
 import { admitTask, limitShow, type Role, showLimits, type Task } from "./limits.ts";
 import { type Classes, layerZones } from "./schedule.ts";
 import { dispatchTask } from "./test/admitted-call.ts";
-import { send as sendTool, session, site, writeBinding } from "./test/dispatch.ts";
+import { always, limitsOf, send as sendTool, session, site, writeBinding } from "./test/dispatch.ts";
 import { budgetOf, runAt, start, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
 import { budgetIn } from "./windows.ts";
@@ -164,7 +164,7 @@ describe("limit show", () => {
             Effect.gen(function* () {
               const budget = yield* budgetIn("Europe/Berlin", { classLimit: 10, classPeriod: "utcDay", routeLimit: 10, dayLimit: 100 });
               const origin = makeOrigin(site());
-              const dispatcher = yield* makeDispatcher<typeof sendTool>(journal, budget, { message_send: writeBinding }, session).pipe(
+              const dispatcher = yield* makeDispatcher<typeof sendTool>(journal, limitsOf(), always, { message_send: writeBinding }, { ...session, zone: "Europe/Berlin" }).pipe(
                 Effect.provideService(SessionExecutor, origin.executor),
                 Effect.provide(Digest.layerWebCrypto),
               );

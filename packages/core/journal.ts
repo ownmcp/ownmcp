@@ -275,7 +275,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) return yield* new CoolingDown({ until: row.until });
     });
 
-  const admit = (budget: Budget, admission: Admission) =>
+  const admit = <G = never>(budget: Budget, admission: Admission, opened: Effect.Effect<void, G> = Effect.void) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -284,6 +284,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           const found = yield* matching(admission, now);
           if (found !== undefined) return resolved(found);
         }
+        yield* opened;
         yield* cooling(account, origin, now);
         const classWindow = budget.classWindow(now);
         const dayWindow = budget.dayWindow(now);

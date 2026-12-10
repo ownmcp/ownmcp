@@ -3,18 +3,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
-import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
-import { advance, budgetOf, carrier, day, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
+import { historySpan, type Journal, journalMigrations } from "./journal.ts";
+import { always, fixture, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { layerZones, type Schedule } from "./schedule.ts";
+import { periodWindow } from "./windows.ts";
+import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 
@@ -77,17 +79,18 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, budget: Budget = budgetOf()) =>
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, limits: Limits = limitsOf(), schedule: Effect.Effect<Schedule> = always) =>
   makeDispatcher<Tools>(
     journal,
-    budget,
+    limits,
+    schedule,
     {
       message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
       conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
     },
     bound,
-  ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provide(Digest.layerWebCrypto));
+  ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
 
 const callOf =
   (dispatcher: Dispatcher) =>
@@ -129,10 +132,12 @@ const pausing = (inner: Executor, operation = "conversation.live", delivered = f
     return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
   });
 
+const counted = budgetOf({ classWindow: periodWindow("utcDay") });
+
 const ledger = (journal: Journal, names: { readonly class: string; readonly route: string }) =>
   Effect.orDie(
     Effect.gen(function* () {
-      const balances = yield* journal.balances(session.account, budgetOf(), names);
+      const balances = yield* journal.balances(session.account, counted, names);
       const history = yield* journal.extract(session.account);
       const claims = yield* journal.claims;
       return {
@@ -197,7 +202,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         const [claim] = yield* Effect.orDie(journal.claims);
         const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
         const entry = yield* Effect.orDie(
-          journal.admit(budgetOf(), { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: intentId }),
+          journal.admit(counted, { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: intentId }),
         );
         return { tag: entry._tag, same: entry.claim.id === claim?.id };
       }),
@@ -357,7 +362,7 @@ describe("the dispatcher over the journal and the session executor", () => {
       ({ call, origin, journal }) =>
         Effect.gen(function* () {
           const outcome = yield* call("message_send", { text: "hello" });
-          const balances = yield* Effect.orDie(journal.balances(session.account, budgetOf(), { class: "message", route: "send" }));
+          const balances = yield* Effect.orDie(journal.balances(session.account, counted, { class: "message", route: "send" }));
           const history = yield* Effect.orDie(journal.extract(session.account));
           const claims = yield* Effect.orDie(journal.claims);
           return { outcome, sent: origin.sent().length, spent: { class: balances.class.spent, route: balances.route.spent, day: balances.day.spent }, history: history.map(({ requests }) => requests), claims: claims.map(({ state, outcome }) => [state, outcome]) };
@@ -408,6 +413,87 @@ describe("the dispatcher over the journal and the session executor", () => {
       }),
     );
     expect(observed).toEqual({ read: cooldown("2026-12-10T09:02:00.000Z"), retry: unknownOutcome, sentByRetry: 0, first: { result: { text: "sent" } } });
+  });
+
+  test("a call outside the working times is refused with the next opening before any request, claim or debit, and a settled duplicate still returns its receipt", async () => {
+    const hours: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "10:00", end: "11:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limitsOf(), Effect.succeed(hours)));
+        const early = { write: yield* call("message_send", { text: "hello", intentId: "w" }), read: yield* call("conversation_read", {}), sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        yield* advance(hour);
+        const open = yield* call("message_send", { text: "hello", intentId: "w" });
+        yield* advance(hour);
+        const late = { duplicate: yield* call("message_send", { text: "hello", intentId: "w" }), other: yield* call("message_send", { text: "later", intentId: "x" }) };
+        return { early, open, late, sent: origin.sent().length };
+      }),
+    );
+    const closed = { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-10T10:00:00.000Z" } } };
+    expect(observed).toMatchObject({
+      early: { write: closed, read: closed, sent: 0, spent: { class: 0, route: 0, day: 0 }, history: [], claims: [] },
+      open: { result: { text: "sent" } },
+      late: { duplicate: { result: { outcome: "committed" } }, other: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-17T10:00:00.000Z" } } } },
+      sent: 3,
+    });
+  });
+
+  test("a resumed write after the closing time is refused without a request and leaves its claim as it was", async () => {
+    const hours: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "09:00", end: "10:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, limitsOf(), Effect.succeed(hours)));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "r" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        yield* advance(hour);
+        const before = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        const resumed = yield* call("message_send", { text: "hello", intentId: "r" });
+        const after = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        return { resumed, before, after };
+      }),
+    );
+    expect(observed).toMatchObject({ resumed: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-17T09:00:00.000Z" } } }, after: observed.before });
+  });
+
+  test("a debit counts in the account's local day, so a write after local midnight passes on the same UTC day", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, { ...session, zone: "Europe/Berlin" }, limitsOf({ dayLimit: 3 })));
+        yield* advance(13 * hour + hour / 2);
+        const evening = yield* call("message_send", { text: "evening" });
+        const again = yield* call("message_send", { text: "again" });
+        yield* advance(hour);
+        const night = yield* call("message_send", { text: "night" });
+        return { evening, again, night, sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toMatchObject({
+      evening: { result: { text: "sent" } },
+      again: { error: { class: "RateLimited", nextAction: { kind: "wait_until", until: "2026-12-10T23:00:00.000Z" } } },
+      night: { result: { text: "sent" } },
+      sent: 6,
+    });
+  });
+
+  test("each class spends in the window its limits declare, a UTC week from Monday for one and a UTC day for another", async () => {
+    const limits: Limits = { classes: { message: { window: "utcWeek", limit: 1 }, read: { window: "utcDay", limit: 1 } }, routes: { send: { perMinute: 10 }, read: { perMinute: 10 } }, accountPerDay: 100 };
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const call = callOf(yield* dispatcherOf(journal, makeOrigin(site()).executor, {}, session, limits));
+        const thursday = { write: yield* call("message_send", { text: "one" }), read: yield* call("conversation_read", {}) };
+        yield* advance(day);
+        const friday = { write: yield* call("message_send", { text: "two" }), read: yield* call("conversation_read", {}) };
+        return { thursday, friday };
+      }),
+    );
+    expect(observed).toMatchObject({
+      thursday: { write: { result: { text: "sent" } }, read: { result: {} } },
+      friday: { write: { error: { class: "RateLimited", nextAction: { kind: "wait_until", until: "2026-12-14T00:00:00.000Z" } } }, read: { result: {} } },
+    });
   });
 
   test("a second dispatcher for the same account and scope on one journal is refused while the first lives", async () => {
@@ -514,24 +600,24 @@ describe("the dispatcher over the journal and the session executor", () => {
   });
 
   test("a resumed write books the requests an abandoned call left unbooked before it reserves again", async () => {
-    const run = (budget: Budget) =>
+    const run = (limits: Limits) =>
       fresh((journal) =>
         Effect.gen(function* () {
           const origin = makeOrigin(site());
           yield* Effect.scoped(
             Effect.gen(function* () {
               const paused = yield* pausing(origin.executor, "conversation.live", true);
-              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, budget));
+              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, limits));
               yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "a" }));
               yield* paused.reached;
             }),
           );
           const abandoned = origin.sent().length;
-          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, budget))("message_send", { text: "hello", intentId: "a" });
+          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limits))("message_send", { text: "hello", intentId: "a" });
           return { abandoned, retry, sentByRetry: origin.sent().length - abandoned, ...(yield* ledger(journal, sends)) };
         }),
       );
-    const observed = await Promise.all([run(budgetOf()), run(budgetOf({ routeLimit: 3, dayLimit: 3 }))]);
+    const observed = await Promise.all([run(limitsOf()), run(limitsOf({ routeLimit: 3, dayLimit: 3 }))]);
     expect(observed).toMatchObject([
       { abandoned: 1, retry: { result: { text: "sent" } }, sentByRetry: 3, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] },
       { abandoned: 1, retry: { error: { class: "RateLimited" } }, sentByRetry: 0, spent: { class: 1, route: 3, day: 3 }, history: [1], claims: [["claimed", null]] },
