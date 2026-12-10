@@ -6,6 +6,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+trap {
+    [Console]::Error.WriteLine("$($_.Exception.Message)`n$($_.ScriptStackTrace)")
+    exit 1
+}
 $pinned = '7.7.0'
 $account = 'ownmcpforeign'
 
@@ -24,15 +28,13 @@ function New-Secret {
 
 function Wait-Ready($Child, $Path, $Label) {
     $deadline = [DateTime]::UtcNow.AddSeconds(60)
-    while ($true) {
-        if (Test-Path -LiteralPath $Path) {
-            $text = ([string](Get-Content -LiteralPath $Path -Raw)).Trim()
-            if ($text) { return $text }
-        }
+    while (-not (Test-Path -LiteralPath $Path)) {
         if ($Child.HasExited) { throw "The $Label child exited with code $($Child.ExitCode) before it was ready." }
-        if ([DateTime]::UtcNow -gt $deadline) { throw "The $Label child was not ready within 60 s." }
+        if ([DateTime]::UtcNow -gt $deadline) { throw "The $Label child wrote no SID to $Path within 60 s." }
         Start-Sleep -Milliseconds 100
     }
+    $reader = [System.IO.StreamReader]::new([System.IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite, Delete'))
+    try { $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
 }
 
 function Confirm-Identity($Child, $Reported, $Expected, $Label) {
@@ -88,7 +90,8 @@ function Invoke-PipeServer($Name, $Result) {
         [System.IO.HandleInheritability]::None,
         [System.IO.Pipes.PipeAccessRights]0
     )
-    Set-Content -LiteralPath "$Result.ready" -Value $identity.Value
+    Set-Content -LiteralPath "$Result.partial" -Value $identity.Value
+    Move-Item -LiteralPath "$Result.partial" -Destination "$Result.ready"
     $server.WaitForConnection()
     $buffer = [byte[]]::new(4096)
     $total = 0
