@@ -6,9 +6,46 @@ use std::time::Duration;
 use tough::{HttpTransport, HttpTransportBuilder};
 use url::Url;
 
-pub const ROOT: &[u8] = include_bytes!("../../../../release/tuf/fixtures/root.json");
-const METADATA: Option<&str> = option_env!("OWNMCP_RELEASE_METADATA");
-const TARGETS: Option<&str> = option_env!("OWNMCP_RELEASE_TARGETS");
+const FIXTURE_ROOT: bool = cfg!(any(debug_assertions, feature = "fixture-root"));
+
+#[cfg(not(feature = "update-drill"))]
+mod source {
+    pub const ROOT: &[u8] = if super::FIXTURE_ROOT {
+        include_bytes!("../../../../release/tuf/fixtures/root.json")
+    } else {
+        include_bytes!("../../../../release/tuf/root.json")
+    };
+    pub const METADATA: &str = "";
+    pub const TARGETS: &str = "";
+}
+
+#[cfg(feature = "update-drill")]
+mod source {
+    pub const ROOT: &[u8] = include_bytes!(env!("OWNMCP_DRILL_ROOT"));
+    pub const METADATA: &str = env!("OWNMCP_DRILL_METADATA");
+    pub const TARGETS: &str = env!("OWNMCP_DRILL_TARGETS");
+}
+
+const fn placeholder(root: &[u8]) -> bool {
+    let marker = b"{\"placeholder\"";
+    if root.len() < marker.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < marker.len() {
+        if root[index] != marker[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
+}
+
+const _: () = assert!(
+    FIXTURE_ROOT || !(placeholder(source::ROOT) || source::METADATA.is_empty() || source::TARGETS.is_empty()),
+    "release/tuf/root.json is the placeholder and the release repository has no URLs, so a release build would trust no root; build a test or drill app with --features fixture-root"
+);
+
 const CHANNEL: &str = "stable";
 const PACKAGE_DEADLINE: Duration = Duration::from_secs(900);
 
@@ -18,8 +55,8 @@ fn transport() -> HttpTransport {
 
 fn repository() -> Option<Repository> {
     Some(Repository {
-        metadata: Url::parse(METADATA?).ok()?,
-        targets: Url::parse(TARGETS?).ok()?,
+        metadata: Url::parse(source::METADATA).ok()?,
+        targets: Url::parse(source::TARGETS).ok()?,
     })
 }
 
@@ -55,13 +92,13 @@ impl Releases {
 
 impl Trust for Releases {
     async fn key(&self) -> Option<UpdaterKey> {
-        ownmcp_trust::key(&self.store, ROOT, transport(), self.repository.as_ref()?).await.ok()
+        ownmcp_trust::key(&self.store, source::ROOT, transport(), self.repository.as_ref()?).await.ok()
     }
 
     async fn select(&self, version: &str, file: &str, key: &UpdaterKey) -> Result<StagedTarget, Refusal> {
         let repository = self.repository.as_ref().ok_or(Refusal::Unreachable)?;
         let request = self.request(version, file).ok_or(Refusal::Refused)?;
-        ownmcp_trust::select(&self.store, ROOT, transport(), repository, &request, key)
+        ownmcp_trust::select(&self.store, source::ROOT, transport(), repository, &request, key)
             .await
             .map_err(|error| match error {
                 ownmcp_trust::Error::Tough(inner) if matches!(*inner, tough::error::Error::Transport { .. }) => Refusal::Unreachable,
@@ -69,4 +106,3 @@ impl Trust for Releases {
             })
     }
 }
-

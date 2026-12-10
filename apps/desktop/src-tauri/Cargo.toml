@@ -63,6 +63,7 @@ zbus = "=5.19.0"
 custom-protocol = ["tauri/custom-protocol"]
 webview-probe = []
 update-drill = ["dep:log"]
+fixture-root = []
 
 [lints]
 workspace = true
