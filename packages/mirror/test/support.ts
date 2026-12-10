@@ -1,3 +1,4 @@
+import { closeSync, openSync, rmSync, writeSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -7,7 +8,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { addonFile } from "@ownmcp/sqlcipher/build";
 import { Carrier, carrierAt } from "../carrier.ts";
-import { growthOf, makeAuthority, volumePool } from "../storage-authority.ts";
+import { type Growth, growthOf, makeAuthority, volumePool } from "../storage-authority.ts";
 import { type Migrations, open, type StoreOptions } from "../store.ts";
 
 const override = process.env["OWNMCP_TEST_ADDON"];
@@ -86,3 +87,40 @@ export const hashes = async (directory: string) =>
 
 export const fixedGrowth = (directories: ReadonlyArray<string>, available: number) =>
   Effect.map(makeAuthority({ pools: directories.map(volumePool), sample: () => Effect.succeed(available), recovered: Effect.succeed({ obligations: [], staged: [] }) }), growthOf);
+
+export const fullVolume = process.env["OWNMCP_TEST_FULL_VOLUME"];
+
+export const onFullVolume = async <A>(use: (directory: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(fullVolume ?? tmpdir(), "full-"));
+  try {
+    return await use(directory);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+const filled = (directory: string) => {
+  const file = path.join(directory, "filler");
+  const handle = openSync(file, "w");
+  try {
+    for (const size of [1 << 16, 1 << 12, 1 << 9, 1]) {
+      const chunk = new Uint8Array(size);
+      let room = true;
+      while (room) {
+        try {
+          writeSync(handle, chunk);
+        } catch {
+          room = false;
+        }
+      }
+    }
+  } finally {
+    closeSync(handle);
+  }
+  return file;
+};
+
+export const fillingGrowth = (growth: Growth, directory: string): Growth => ({
+  ...growth,
+  reserve: (request) => Effect.tap(growth.reserve(request), () => Effect.acquireRelease(Effect.sync(() => filled(directory)), (file) => Effect.sync(() => rmSync(file, { force: true })))),
+});

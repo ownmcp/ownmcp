@@ -7,7 +7,7 @@ import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
 import { copyFiles } from "./migrate.ts";
 import type { Growth } from "./storage-authority.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
-import { allocatedBytes, keyBytes, type Migrations, open, storeBytes, storeFiles } from "./store.ts";
+import { allocatedBytes, keyBytes, type Migrations, mirrorStore, open, storeBytes, storeFiles } from "./store.ts";
 
 export class RotationFailed extends Schema.TaggedError<RotationFailed>()("RotationFailed", { account: Schema.String, step: Schema.String, detail: Schema.String }) {}
 
@@ -109,7 +109,7 @@ export const makeRotator = (options: RotationOptions) => {
         Effect.gen(function* () {
           const sql = yield* open(storeOf(account, source, yield* keyFor(refOf(account, source), "retained")));
           const state = { digest: yield* digestOf(sql), engine: yield* engineOf(sql) };
-          yield* exported(sql, options.fileOf(account, target), key);
+          yield* options.growth.exhausted(mirrorStore(account), sql, options.fileOf(account, target))(exported(sql, options.fileOf(account, target), key));
           return state;
         }),
       );

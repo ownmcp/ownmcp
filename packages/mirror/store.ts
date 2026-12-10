@@ -25,6 +25,8 @@ export type RefusalReason = typeof RefusalReason.Type;
 
 export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefused", { reason: RefusalReason, detail: Schema.String }) {}
 
+export const mirrorStore = (account: string) => `the mirror of account ${account}`;
+
 export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
 
 export const storeBytes = (file: string) => [file, `${file}-wal`].reduce((total, part) => total + (existsSync(part) ? statSync(part).size : 0), 0);

@@ -2,7 +2,10 @@ import { rmSync, statSync } from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Array as Arr, Effect, Exit, Order, Schema, type Scope, Semaphore } from "effect";
+import { type SqlClient, SqlError } from "effect/sql";
+import { ExportIoFailed } from "./snapshot.ts";
 import { availableAt, isKnown } from "./storage.ts";
+import { exportDiagnosed, fileLimitOf } from "./storage-limit.ts";
 
 export type StorageFull = Extract<CatalogError, { readonly _tag: "StorageFull" }>;
 
@@ -186,7 +189,16 @@ export type Authority = Effect.Success<ReturnType<typeof makeAuthority>>;
 export interface Growth {
   readonly reserve: (request: GrowthRequest) => Effect.Effect<Reservation, StorageFull | GrowthDeferred, Scope.Scope>;
   readonly poolOf: (file: string) => string;
+  readonly exhausted: (store: string, sql: SqlClient.SqlClient, file: string) => <A, E>(write: Effect.Effect<A, E>) => Effect.Effect<A, E | StorageFull>;
 }
+
+const exhausted =
+  (store: string, sql: SqlClient.SqlClient, file: string) =>
+  <A, E>(write: Effect.Effect<A, E>): Effect.Effect<A, E | StorageFull> =>
+    Effect.catch(write, (error: E): Effect.Effect<never, E | StorageFull> => {
+      const limit = error instanceof SqlError.SqlError ? exportDiagnosed(sql, file, error) : Effect.succeed(error instanceof ExportIoFailed ? fileLimitOf(error.code) : undefined);
+      return Effect.flatMap(limit, (found) => Effect.fail(found === undefined ? error : storageFull(store, found)));
+    });
 
 const deviceOf = (directory: string) => String(statSync(directory).dev);
 
@@ -197,7 +209,7 @@ export const volumePool = (directory: string): Pool => {
 
 export const volumeSample = (pool: Pool) => (pool.at === undefined ? Effect.succeed(undefined) : Effect.map(availableAt(pool.at), ({ available }) => (isKnown(available) ? available : undefined)));
 
-export const growthOf = (authority: Pick<Authority, "reserve">): Growth => ({ reserve: authority.reserve, poolOf: (file) => `volume:${deviceOf(path.dirname(file))}` });
+export const growthOf = (authority: Pick<Authority, "reserve">): Growth => ({ reserve: authority.reserve, poolOf: (file) => `volume:${deviceOf(path.dirname(file))}`, exhausted });
 
 export const volumeGrowth = (directories: ReadonlyArray<string>) =>
   Effect.map(makeAuthority({ pools: directories.map(volumePool), sample: volumeSample, recovered: Effect.succeed({ obligations: [], staged: [] }) }), growthOf);

@@ -19,6 +19,7 @@ export interface Evidence {
   readonly available: Bytes;
 }
 
+const sqliteError = 1;
 const sqliteFull = 13;
 const sqliteIoErr = 10;
 export const defaultMaxPageCount = 4_294_967_294;
@@ -51,6 +52,8 @@ const nativeOf = (cause: unknown, depth = 0): Native | undefined => {
   return "cause" in cause ? nativeOf(cause.cause, depth + 1) : undefined;
 };
 
+const belowOnePage = ({ ceiling, available }: Evidence) => isKnown(available) && available < (ceiling?.pageSize ?? 4096);
+
 export const limitOf = (cause: unknown, evidence: Evidence, platform: string = process.platform): Limit | undefined => {
   const native = nativeOf(cause);
   if (native === undefined || (native.code !== sqliteFull && native.code !== sqliteIoErr)) return undefined;
@@ -60,19 +63,28 @@ export const limitOf = (cause: unknown, evidence: Evidence, platform: string = p
   if (native.code !== sqliteFull) return undefined;
   const { ceiling, available } = evidence;
   const pageSize = ceiling?.pageSize ?? 4096;
-  if (isKnown(available) && available < pageSize) return "volume";
+  if (belowOnePage(evidence)) return "volume";
   if (ceiling !== undefined && ceiling.maxPageCount < defaultMaxPageCount && (!isKnown(available) || (ceiling.maxPageCount - ceiling.pageCount) * pageSize < available)) return "pageCeiling";
   return "cannotGrow";
 };
+
+const fileLimits: Readonly<Record<string, Limit>> = { ENOSPC: "volume", EDQUOT: "quota" };
+
+export const fileLimitOf = (code: string): Limit | undefined => fileLimits[code];
 
 export const ceilingOf = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     return { pageSize: yield* pragmaNumber(sql, "page_size"), pageCount: yield* pragmaNumber(sql, "page_count"), maxPageCount: yield* pragmaNumber(sql, "max_page_count") } satisfies Ceiling;
   });
 
-export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) =>
+const evidenceAt = (sql: SqlClient.SqlClient, file: string, host: Host) =>
   Effect.gen(function* () {
     const ceiling = yield* Effect.orElseSucceed(ceilingOf(sql), () => undefined);
     const { available } = yield* availableAt(path.dirname(file), host);
-    return limitOf(cause, { ceiling, available });
+    return { ceiling, available } satisfies Evidence;
   });
+
+export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) => Effect.map(evidenceAt(sql, file, host), (evidence) => limitOf(cause, evidence));
+
+export const exportDiagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) =>
+  Effect.map(evidenceAt(sql, file, host), (evidence): Limit | undefined => limitOf(cause, evidence) ?? (nativeOf(cause)?.code === sqliteError && belowOnePage(evidence) ? "volume" : undefined));

@@ -4,7 +4,7 @@ import { keyFor } from "./credential.ts";
 import type { Handles } from "./lifetime.ts";
 import type { Growth } from "./storage-authority.ts";
 import { exported, searchChecked } from "./snapshot.ts";
-import { allocatedBytes, type Migrations, migrated, open, opened, pendingOf, storeBytes, storeFiles } from "./store.ts";
+import { allocatedBytes, type Migrations, migrated, mirrorStore, open, opened, pendingOf, storeBytes, storeFiles } from "./store.ts";
 
 export type MigrationStep = "partial" | "copied" | "committed";
 
@@ -46,7 +46,7 @@ export const makeMigrator = (options: MigrationOptions) => {
                 if ((yield* pendingOf(sql, store.migrations)) === 0) return;
                 const pool = options.growth.poolOf(file);
                 const reservation = yield* options.growth.reserve({ operation: "migration", purpose: "observation", peak: [{ pool, bytes: 2 * storeBytes(file) }] });
-                yield* exported(sql, partialOf(file), key);
+                yield* options.growth.exhausted(mirrorStore(account), sql, partialOf(file))(exported(sql, partialOf(file), key));
                 yield* Effect.orDie(reservation.grew(pool, allocatedBytes(partialOf(file))));
                 const { wal, shm } = storeFiles(copyOf(file));
                 yield* removed([wal, shm]);
