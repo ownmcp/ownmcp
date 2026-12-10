@@ -49,6 +49,8 @@ describe("ownmcp-engine doctor --reset", () => {
         "apps/records.json": "{}",
         "capture/a.json": "{}",
         "dispatch/journal.db": "journal",
+        "browser/generations/a/crash-dumps/kept.txt": "generation canary",
+        "browser/chrome.json": "record canary",
       });
       write(everyday, { "Default/Cookies": "everyday marker" });
       const kept = () => ({ data: Object.fromEntries(Object.entries(hashes(data)).filter(([name]) => !name.startsWith("profile"))), everyday: hashes(everyday) });

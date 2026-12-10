@@ -99,9 +99,7 @@ export const resetProfile = (layout: Layout, system: NodeJS.Platform = process.p
     const { holders, unreadable } = yield* holdingNow(system, layout);
     if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
     yield* Effect.try({
-      try: () => {
-        for (const target of [layout.profile, layout.generations, layout.record]) rmSync(target, { recursive: true, force: true });
-      },
+      try: () => rmSync(layout.profile, { recursive: true, force: true }),
       catch: (cause) => new SetupFailed({ setup: "the profile removal", detail: cause instanceof Error ? cause.message : String(cause) }),
     });
     return { _tag: "Cleared", profile: layout.profile } satisfies Reset;
