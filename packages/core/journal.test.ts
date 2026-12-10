@@ -178,6 +178,44 @@ describe("write identity", () => {
     );
   });
 
+  test("equal content without an intent stays a duplicate of an in-flight, maybe_committed or recovered write 600 s later, with no new claim or debit", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const sentAs = (journal: Journal, identity: string) => Effect.tap(Effect.map(journal.admit(budget, writeOf({ identity })), ({ claim }) => claim.id), (claim) => sent(journal, claim));
+          const reopened = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const unknown = yield* sentAs(journal, "unknown");
+                yield* journal.settle(unknown, { outcome: "maybe_committed" });
+                return [
+                  ["unknown", unknown],
+                  ["recovered", yield* sentAs(journal, "recovered")],
+                ] as const;
+              }),
+            fresh,
+          );
+          const retried = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const originals = [...reopened, ["in-flight", yield* sentAs(journal, "in-flight")] as const];
+              yield* advance(600_000);
+              const entries = yield* Effect.forEach(originals, ([identity, id]) => Effect.map(journal.admit(budget, writeOf({ identity })), ({ _tag, claim }) => ({ identity, _tag, same: claim.id === id })));
+              return { entries, claims: (yield* journal.claims).length, balances: yield* journal.balances("account-a", budget, names) };
+            }),
+          );
+          expect(retried).toMatchObject({
+            entries: ["unknown", "recovered", "in-flight"].map((identity) => ({ identity, _tag: "Duplicate", same: true })),
+            claims: 3,
+            balances: { class: { spent: 3 }, day: { spent: 3 } },
+          });
+        }),
+      ),
+    );
+  });
+
   test("repeatOf admits one further claim, concurrent equal repeats share it, and foreign or forged references refuse", async () => {
     await scratch((file) =>
       runAt(

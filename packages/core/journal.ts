@@ -194,7 +194,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }
       const [row] = yield* sql<ClaimRow>`SELECT ${columns} FROM claim
         WHERE account = ${account} AND scope = ${scope} AND operation = ${operation} AND identity = ${identity}
-          AND (state = 'claimed' OR (state IN ('dispatched', 'settled') AND (outcome IS NULL OR outcome IN ('committed', 'maybe_committed')) AND COALESCE(settled_at, dispatched_at) + ${contentWindow} > ${now}))
+          AND (state IN ('claimed', 'dispatched') OR (state = 'settled' AND outcome = 'committed' AND settled_at + ${contentWindow} > ${now}))
         ORDER BY created_at DESC LIMIT 1`;
       return row;
     });
