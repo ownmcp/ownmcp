@@ -19,6 +19,8 @@ import {
   tokenThenWrite,
   type UpstreamChanged,
 } from "./executor.ts";
+import type { Authorities } from "./attempt.ts";
+import { checkGrant, grantDenied, isWrite as grantsWrite } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
 import { admitTask } from "./limits.ts";
@@ -68,7 +70,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
 };
 
-export type Session = { readonly account: string; readonly scope: string; readonly zone: TimeZone };
+export type Session = { readonly account: string; readonly scope: string; readonly zone: TimeZone; readonly authorities: Effect.Effect<Authorities> };
 
 export type Limits = {
   readonly classes: { readonly [name: string]: { readonly window: Period; readonly limit: number } | undefined };
@@ -355,16 +357,23 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* Effect.fail(outcomeUnknown);
       });
 
-    const resumed = (binding: WriteBinding, claim: string, resuming: boolean, content: Schema.JsonObject) =>
-      Effect.gen(function* () {
-        if (resuming) {
-          const replenished = yield* sorted(journal.resume(claim, budgetOf(binding), binding.allowance.invocation, opened(binding)));
-          if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
-        }
-        return yield* dispatched(binding, claim, content);
+    const permitted = (tool: string, claim: Claim) =>
+      Effect.map(session.authorities, ({ grant, accounts, tools }) => {
+        const verdict = checkGrant(grant, accounts, tools, { tool, account: claim.account });
+        return Result.isSuccess(verdict) && grantsWrite(verdict.success);
       });
 
-    const write = (binding: WriteBinding, input: Json) =>
+    const resumed = (tool: string, binding: WriteBinding, claim: Claim, resuming: boolean, content: Schema.JsonObject) =>
+      Effect.gen(function* () {
+        if (resuming) {
+          if (!(yield* permitted(tool, claim))) return yield* Effect.fail(grantDenied);
+          const replenished = yield* sorted(journal.resume(claim.id, budgetOf(binding), binding.allowance.invocation, opened(binding)));
+          if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
+        }
+        return yield* dispatched(binding, claim.id, content);
+      });
+
+    const write = (tool: string, binding: WriteBinding, input: Json) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -384,7 +393,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const { _tag, claim } = admitted.success;
         if (held.has(claim.id)) return yield* Effect.fail(outcomeUnknown);
         held.add(claim.id);
-        return yield* Effect.ensuring(resumed(binding, claim.id, _tag === "Resumed", content), Effect.sync(() => held.delete(claim.id)));
+        return yield* Effect.ensuring(resumed(tool, binding, claim, _tag === "Resumed", content), Effect.sync(() => held.delete(claim.id)));
       });
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));
@@ -393,7 +402,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       dispatch: ({ tool, input }) => {
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
-        return Effect.provideContext(isWrite(binding) ? write(binding, input) : read(binding, input), context);
+        return Effect.provideContext(isWrite(binding) ? write(tool, binding, input) : read(binding, input), context);
       },
     };
     return dispatcher;
