@@ -14,6 +14,8 @@ const commands = {
     exceptionDetails: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
   }),
   "Network.getCookies": Schema.Struct({ cookies: Schema.Array(Schema.Struct({ name: Schema.String, httpOnly: Schema.Boolean })) }),
+  "Target.getTargetInfo": Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, subtype: Schema.optionalKey(Schema.String) }) }),
+  "Browser.setDownloadBehavior": Schema.Struct({}),
 } as const;
 
 type Params = {
@@ -23,6 +25,8 @@ type Params = {
   readonly "Runtime.enable": Record<string, never>;
   readonly "Runtime.evaluate": { readonly expression: string; readonly uniqueContextId: string; readonly awaitPromise: true; readonly returnByValue: true };
   readonly "Network.getCookies": { readonly urls: ReadonlyArray<string> };
+  readonly "Target.getTargetInfo": { readonly targetId: string };
+  readonly "Browser.setDownloadBehavior": { readonly behavior: "deny" };
 };
 
 export type Method = keyof typeof commands;
@@ -30,6 +34,8 @@ export type Method = keyof typeof commands;
 export type Result<M extends Method> = (typeof commands)[M]["Type"];
 
 export type Frame = typeof Frame.Type;
+
+export type Browser = <M extends Method>(method: M, params: Params[M], within?: Duration.Duration) => Effect.Effect<Result<M>, BrowserFailure>;
 
 export type Session = {
   readonly id: string;
@@ -44,6 +50,8 @@ const sendOn =
     Effect.flatMap(generation.call(method, params, sessionId, within), (reply) =>
       Effect.mapError(Schema.decodeUnknownEffect(commands[method])(reply), (failure) => new Refused({ method, detail: failure.message })),
     );
+
+export const browserOf = (generation: Generation): Browser => sendOn(generation, undefined);
 
 const afterOn =
   (generation: Generation, sessionId: string) =>
