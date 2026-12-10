@@ -171,7 +171,18 @@ jobs:
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" --features fixture-root -- --locked
+          features=(--features fixture-root)
+          sign=(--no-sign)
+          key=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            sign=()
+            if [[ " ${features[*]} " == *" fixture-root "* ]]; then
+              file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
+              bun run tauri signer generate --ci -p '' -w "$file"
+              key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
+            fi
+          fi
+          "${key[@]}" ${IN_IMAGE:+"$IN_IMAGE"} bun run tauri build --ci "${sign[@]}" --config src-tauri/tauri.release.json --bundles "${bundles[@]}" "${features[@]}" -- --locked
           mkdir -p "$RUNNER_TEMP/negative"
           for kind in dmg nsis deb; do
             if [ -d "target/release/bundle/$kind" ]; then mv "target/release/bundle/$kind" "$RUNNER_TEMP/negative/$kind"; fi
@@ -183,11 +194,22 @@ jobs:
           path: ${{ runner.temp }}/negative
           if-no-files-found: error
           retention-days: 7
-      - name: Bundle the shell, the engine and the addon without a signature
+      - name: Bundle the shell, the engine and the addon
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" --features fixture-root -- --locked
+          features=(--features fixture-root)
+          sign=(--no-sign)
+          key=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            sign=()
+            if [[ " ${features[*]} " == *" fixture-root "* ]]; then
+              file=$(mktemp -d "$RUNNER_TEMP/updater.XXXXXX")/throwaway.key
+              bun run tauri signer generate --ci -p '' -w "$file"
+              key=(env "TAURI_SIGNING_PRIVATE_KEY=$file")
+            fi
+          fi
+          "${key[@]}" ${IN_IMAGE:+"$IN_IMAGE"} bun run tauri build --ci "${sign[@]}" --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" "${features[@]}" -- --locked
       - name: Record the makensis that built both setups and refuse a fallback toolchain
         if: runner.os == 'Windows'
         run: bun scripts/release/nsis.ts record "$LOCALAPPDATA/tauri" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -215,6 +237,9 @@ jobs:
           for entry in "${expected[@]}"; do
             grep -qxF "$entry" <<< "$listing" || { echo "::error::The package lacks $entry."; exit 1; }
           done
+      - name: Check the ad hoc signature and resource seal of both DMGs
+        if: runner.os == 'macOS'
+        run: bun scripts/release/seal.ts apps/desktop/target/release/bundle/dmg/*.dmg "$RUNNER_TEMP"/negative/dmg/*.dmg
       - name: Check that only the positive package holds the addon, once, at its member path
         run: |
           listing() {
