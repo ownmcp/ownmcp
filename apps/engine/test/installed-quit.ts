@@ -42,9 +42,11 @@ const processes = async (name: string) => {
   return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
 };
 
-type Shell = { readonly child: Bun.Subprocess<"ignore", "ignore", "pipe">; readonly lines: readonly string[]; readonly engine: number };
+type Started = { readonly child: Bun.Subprocess<"ignore", "ignore", "pipe">; readonly lines: readonly string[]; readonly earlier: readonly number[] };
 
-const launch = async (target: Target): Promise<Shell> => {
+type Shell = Started & { readonly engine: number };
+
+const start = async (target: Target): Promise<Started> => {
   const earlier = await processes(path.basename(target.engine));
   const child = Bun.spawn([target.shell], { stdin: "ignore", stdout: "ignore", stderr: "pipe" });
   tracked(child.pid);
@@ -58,13 +60,21 @@ const launch = async (target: Target): Promise<Shell> => {
     }
   })();
   await until(async () => lines.includes("started"), 120_000, `The started line of the installed shell (stderr ${JSON.stringify(lines)})`);
+  return { child, lines, earlier };
+};
+
+const answered = async (target: Target, started: Started): Promise<Shell> => {
   await until(async () => (await run([target.engine, "doctor"], { timeoutMs: 10_000 })).exitCode === 0, 60_000, "The answer of the installed engine");
-  const engines = (await processes(path.basename(target.engine))).filter((pid) => !earlier.includes(pid));
+  const engines = (await processes(path.basename(target.engine))).filter((pid) => !started.earlier.includes(pid));
   const [engine] = engines;
   if (engine === undefined || engines.length !== 1) throw new Error(`The shell started the engines ${JSON.stringify(engines)}, and the check needs exactly one.`);
   tracked(engine);
-  return { child, lines, engine };
+  return { ...started, engine };
 };
+
+const launch = async (target: Target) => answered(target, await start(target));
+
+const isShown = (line: string) => line.startsWith("shown ");
 
 const ui = async (pid: number, query: string) => {
   const ran = await run(["osascript", "-e", `tell application "System Events" to tell (first process whose unix id is ${pid}) to ${query}`], { timeoutMs: 15_000 });
@@ -175,7 +185,7 @@ const created: string[] = [];
 const quitCase = async (target: Target, on: Screen) => {
   const [bundle = ""] = target.payload;
   const shell = await launch(target);
-  await until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
+  await until(async () => shell.lines.some(isShown), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
   await quitFromTray(on, shell);
   await until(async () => shell.child.exitCode !== null || shell.child.signalCode !== null, 30_000, "The exit of the shell").catch(() => undefined);
   await until(async () => !alive(shell.engine), 10_000, "The exit of the engine").catch(() => undefined);
@@ -190,6 +200,44 @@ const quitCase = async (target: Target, on: Screen) => {
     verdict(quitted(shell, atMove) && !fs.existsSync(bundle) && moved.added.length === 1, `at the move ${JSON.stringify(atMove)}, bundle left ${fs.existsSync(bundle)}, new in the Trash ${JSON.stringify(moved.added)}`),
   );
   await row("quit: Finder moves the bundle and names its item in the Trash", async () => verdict(moved.finder, `Finder ${shown(moved.moved)}, reply ${JSON.stringify(moved.reply)}, new in the Trash ${JSON.stringify(moved.added)}`));
+};
+
+const firstPageRow = "first page: the tray menu opened before the first page stays open while the page appears, and its Quit ends the shell with exit 0 and retires the engine";
+
+const escape = () => run(["osascript", "-e", 'tell application "System Events" to key code 53']);
+
+const firstPageCase = async (target: Target, on: Screen) => {
+  const quit = `menu item "Quit" of menu 1 of ${statusItem}`;
+  const late: string[] = [];
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    const started = await start(target);
+    const pid = started.child.pid;
+    await on.click(await centre(pid, statusItem));
+    const menu = await drawnMenu(on, pid);
+    if (menu === undefined || started.lines.some(isShown)) {
+      late.push(`attempt ${attempt}: menu ${JSON.stringify(menu)}, stderr ${JSON.stringify(started.lines)}`);
+      await escape();
+      await stopPid(pid);
+      for (const engine of (await processes(path.basename(target.engine))).filter((found) => !started.earlier.includes(found))) await stopPid(engine);
+      continue;
+    }
+    await until(async () => started.lines.some(isShown), 60_000, `The first shown page behind the open tray menu (stderr ${JSON.stringify(started.lines)})`);
+    const shell = await answered(target, started);
+    const [open] = await on.menus(pid);
+    if (open !== undefined) await on.click(await centre(pid, quit));
+    await until(async () => shell.child.exitCode !== null || shell.child.signalCode !== null, 30_000, "The exit of the shell").catch(() => undefined);
+    await until(async () => !alive(shell.engine), 10_000, "The exit of the engine").catch(() => undefined);
+    const seen = receipt(shell);
+    await row(firstPageRow, async () =>
+      verdict(open !== undefined && quitted(shell, seen), `menu after the page ${JSON.stringify(open)}, ${JSON.stringify(seen)}, engine pid ${shell.engine}, stderr ${JSON.stringify(shell.lines)}`),
+    );
+    if (seen.shell) await stopPid(pid);
+    if (seen.engine) await stopPid(shell.engine);
+    return;
+  }
+  await row(firstPageRow, async () =>
+    verdict(false, `three starts drew no tray menu before the first page: ${late.join("; ")}`),
+  );
 };
 
 const liveCase = async (target: Target) => {
@@ -219,7 +267,7 @@ await script(async () => {
     for (const name of created) fs.rmSync(path.join(trash, name), { recursive: true, force: true });
   });
   const on = await screen();
-  for (const caseBody of [() => quitCase(target, on), () => liveCase(target)]) {
+  for (const caseBody of [() => quitCase(target, on), () => firstPageCase(target, on), () => liveCase(target)]) {
     const installed = await target.install();
     if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
     await caseBody();
