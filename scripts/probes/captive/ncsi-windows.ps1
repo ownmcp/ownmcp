@@ -19,19 +19,28 @@ public static class CaptiveProbeBag {
 }
 '@
 
+function Get-OrError([scriptblock]$Read) {
+  try { & $Read } catch { "error: $($_.Exception.Message)" }
+}
+
+$null = [Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType = WindowsRuntime]
+
 function Read-Nlm([string]$Step) {
   $nlm = [Activator]::CreateInstance([Type]::GetTypeFromCLSID([Guid]'DCB00C01-570F-4A9B-8D69-199FDBA5723B'))
   foreach ($connection in $nlm.GetNetworkConnections()) {
-    $network = $connection.GetNetwork()
     [pscustomobject]@{
       step = $Step
-      network = $network.GetName()
-      networkId = $network.GetNetworkId().ToString()
-      connectivity = '0x{0:X}' -f [int]$connection.GetConnectivity()
-      internetV4 = [CaptiveProbeBag]::Read($connection, 'NA_InternetConnectivityV4')
-      internetV6 = [CaptiveProbeBag]::Read($connection, 'NA_InternetConnectivityV6')
+      network = Get-OrError { $connection.GetNetwork().GetName() }
+      connectivity = Get-OrError { '0x{0:X}' -f [int]$connection.GetConnectivity() }
+      internetV4 = Get-OrError { [CaptiveProbeBag]::Read($connection, 'NA_InternetConnectivityV4') }
+      internetV6 = Get-OrError { [CaptiveProbeBag]::Read($connection, 'NA_InternetConnectivityV6') }
     } | ConvertTo-Json -Compress
   }
+  [pscustomobject]@{
+    step = $Step
+    winrtLevel = Get-OrError { [string][Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile().GetNetworkConnectivityLevel() }
+    profileV4 = Get-OrError { [string](Get-NetConnectionProfile | Select-Object -First 1).IPv4Connectivity }
+  } | ConvertTo-Json -Compress
 }
 
 $route = Get-NetRoute -DestinationPrefix 0.0.0.0/0 | Sort-Object RouteMetric | Select-Object -First 1
