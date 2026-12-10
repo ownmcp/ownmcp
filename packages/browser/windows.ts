@@ -109,11 +109,13 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     const startup = view(112);
     startup.setUint32(0, 112, true);
     startup.setBigUint64(104, BigInt(ptr(attributes)), true);
+    const application = wide(executable);
+    const command = wide([executable, ...args, `--remote-debugging-io-pipes=${readRequest},${writeReply}`].map(quote).join(" "));
+    const block = environmentBlock(environment);
     try {
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, handleList, ptr(handles), BigInt(handles.byteLength), null, null), "UpdateProcThreadAttribute handle list");
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, jobList, ptr(jobs), BigInt(jobs.byteLength), null, null), "UpdateProcThreadAttribute job list");
-      const command = wide([executable, ...args, `--remote-debugging-io-pipes=${readRequest},${writeReply}`].map(quote).join(" "));
-      check(kernel.CreateProcessW(ptr(wide(executable)), ptr(command), null, null, 1, creationFlags, ptr(environmentBlock(environment)), null, ptr(startup), ptr(info)), "CreateProcessW");
+      check(kernel.CreateProcessW(ptr(application), ptr(command), null, null, 1, creationFlags, ptr(block), null, ptr(startup), ptr(info)), "CreateProcessW");
     } finally {
       kernel.DeleteProcThreadAttributeList(ptr(attributes));
     }
