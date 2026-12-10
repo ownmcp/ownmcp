@@ -55,10 +55,37 @@ const described = (side: "input" | "output", what: string) => (gap: Gap) => `${w
 
 const inconclusive = (gap: Gap) => gap.inconclusive === true;
 
+const read = new Set(["$ref", "$defs", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "title", "description", "examples", "default"]);
+
+const unreadIn = (schema: Json | undefined): ReadonlyArray<string> =>
+  isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...(Array.isArray(value) ? value.flatMap(unreadIn) : unreadIn(value))]))] : [];
+
+const members = (base: Json | undefined, candidate: Json | undefined) => [...new Set([...Object.keys(isObject(base) ? base : {}), ...Object.keys(isObject(candidate) ? candidate : {})])];
+
+export const at = (value: Json | undefined, name: string) => (isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined);
+
+const unreadChanges = (base: Json | undefined, candidate: Json | undefined, path: ReadonlyArray<string>): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly keywords: ReadonlyArray<string> }> => {
+  if (Bun.deepEquals(base, candidate, true)) return [];
+  const own = members(base, candidate).filter((name) => !read.has(name));
+  if (own.length > 0 || !isObject(base) || !isObject(candidate)) {
+    const keywords = [...new Set([...unreadIn(base), ...unreadIn(candidate)])];
+    return keywords.length === 0 ? [] : [{ path, keywords }];
+  }
+  return [
+    ...["properties", "$defs"].flatMap((map) => members(at(base, map), at(candidate, map)).flatMap((name) => unreadChanges(at(at(base, map), name), at(at(candidate, map), name), [...path, map, name]))),
+    ...["items", "additionalProperties"].flatMap((name) => unreadChanges(at(base, name), at(candidate, name), [...path, name])),
+  ];
+};
+
+const unread = (side: "input" | "output", before: Action, after: Action) =>
+  unreadChanges(before[side], after[side], []).map(({ path, keywords }) => `the comparison is inconclusive at /${side}${pointer(path)}: the comparator does not read ${keywords.join(", ")}`);
+
 const changesOf = (before: Action, after: Action): ReadonlyArray<string> => {
   const [input, output] = [{ base: located(before.input), candidate: located(after.input) }, { base: located(before.output), candidate: located(after.output) }];
   return [
     ...(before.effect === "read" && after.effect === "write" ? ["the action now writes"] : []),
+    ...unread("input", before, after),
+    ...unread("output", before, after),
     ...within(input.base, input.candidate, true).map(described("input", "the candidate refuses an input the base accepts")),
     ...within(output.candidate, output.base, false).map(described("output", "the candidate returns an output the base does not")),
     ...within(input.candidate, input.base, false).filter(inconclusive).map(described("input", "the comparison is inconclusive")),
