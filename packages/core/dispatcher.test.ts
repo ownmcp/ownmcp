@@ -142,6 +142,8 @@ const ledger = (journal: Journal, names: { readonly class: string; readonly rout
 
 const sends = { class: "message", route: "send" } as const;
 
+const tagOf = (defect: unknown) => (typeof defect === "object" && defect !== null && "_tag" in defect ? String(defect._tag) : String(defect));
+
 const fresh = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
@@ -406,9 +408,9 @@ describe("the dispatcher over the journal and the session executor", () => {
           yield* paused.reached;
           const id = (yield* Effect.orDie(journal.claims))[0]?.id ?? "";
           yield* Effect.orDie(journal.handoff(id, Effect.void));
-          yield* Effect.orDie(journal.settle(id, { outcome: "committed" }));
+          yield* Effect.orDie(journal.settle(id, { outcome: "committed" }, "succeeded"));
           yield* paused.open;
-          const outcome = yield* Fiber.join(fiber);
+          const outcome = yield* Effect.catchDefect(Fiber.join(fiber), (defect) => Effect.succeed({ defect: tagOf(defect) }));
           const { claims } = yield* ledger(journal, sends);
           return { outcome, id, claims, sent: origin.sent().map(({ request }) => request.operation) };
         }),

@@ -93,7 +93,7 @@ describe("task kinds", () => {
                   const entry = yield* journal.admit(budget, writeOf({ identity: target }));
                   return yield* tokenThenWrite(roles(target), "c1", (send) => journal.handoff(entry.claim.id, send)).pipe(
                     Effect.as("sent"),
-                    Effect.catchTag("TargetMismatch", () => Effect.as(journal.release(entry.claim.id), "released")),
+                    Effect.catchTag("TargetMismatch", () => Effect.as(journal.release(entry.claim.id, "platformRefused"), "released")),
                   );
                 }).pipe(Effect.provideService(SessionExecutor, origin.executor));
               expect(yield* attempt("c2")).toBe("released");

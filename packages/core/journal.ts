@@ -206,7 +206,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const used = (claim: string, units: number, now: number) =>
     sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE claim = ${claim} AND place IN (SELECT place FROM slot WHERE claim = ${claim} ORDER BY place LIMIT ${units})`;
 
-  const accounted = (claim: string, result: HistoryResult | undefined, now: number) =>
+  const accounted = (claim: string, result: HistoryResult, now: number) =>
     Effect.gen(function* () {
       const [row] = yield* sql<{ readonly account: string; readonly operation: string; readonly held: number; readonly spent: number; readonly charged: number; readonly day_start: number }>`SELECT account, operation, held, spent, charged, day_start FROM claim WHERE id = ${claim}`;
       if (row === undefined || row.spent <= row.charged) return;
@@ -215,7 +215,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       yield* used(claim, taken, now);
       if (units > taken) yield* debit(row.account, "day", "", row.day_start, units - taken);
       yield* sql`UPDATE claim SET held = held - ${taken}, charged = spent WHERE id = ${claim}`;
-      if (result !== undefined) yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${units}, ${now}, ${result})`;
+      yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${units}, ${now}, ${result})`;
     });
 
   const freed = (claim: string) =>
@@ -333,7 +333,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence) =>
     Effect.flatMap(marked(claim, occurrence), (account) => Effect.provideService(send, Admitted, { claim, account }));
 
-  const settle = (claim: string, settlement: Settlement, result?: HistoryResult) =>
+  const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -341,7 +341,6 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         const [row] = yield* sql<{ readonly account: string; readonly origin: string; readonly outcome: Outcome | null }>`SELECT account, origin, outcome FROM claim
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
-        if (result === undefined) yield* sql`UPDATE claim SET spent = MAX(spent, charged + held) WHERE id = ${claim}`;
         yield* accounted(claim, result, now);
         yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${unknown ? null : now} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
@@ -351,7 +350,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const release = (claim: string, result?: HistoryResult) =>
+  const release = (claim: string, result: HistoryResult) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
