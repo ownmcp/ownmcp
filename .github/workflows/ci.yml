@@ -82,6 +82,9 @@ jobs:
       - name: Lint
         if: runner.os == 'Linux'
         run: bun run lint
+      - name: Compare the action schemas with the first parent
+        if: runner.os == 'Linux'
+        run: bun scripts/action-schema.ts --compare
       - name: Describe the inputs of the SQLCipher addon
         id: sqlcipher
         run: |
