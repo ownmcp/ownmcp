@@ -52,7 +52,7 @@ const losing = (reads: number): Win32 => {
   };
 };
 
-describe.skipIf(process.platform !== "win32")("the WinCred credential service (row 1470)", () => {
+describe.skipIf(process.platform !== "win32")("the WinCred credential service", () => {
   test("a confirmed missing credential reads key-missing and leaves the database files byte for byte", async () => {
     await scratch(async (directory) => {
       const ref = refOf("missing");

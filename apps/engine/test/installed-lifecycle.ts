@@ -76,12 +76,12 @@ await script(async () => {
     const cells = await probe("cells", "cells", `--variant=${variant}`);
     console.log(`lifecycle ${variant} events: ${JSON.stringify(cells.lines.filter((line) => Schema.is(Schema.Struct({ name: Schema.Literal("lifecycle-events") }))(line)))}`);
     const found = pick(Cell, cells);
-    const expected = variant === "rcmap" ? ["L1", "L2", "L6", "L7", "L3", "L4", "L5", "L7", "L9", "L8", "L10", "L0"] : ["L1", "L2", "L6", "L7", "L3", "L4", "L5", "L7", "L9", "L8", "L10"];
-    await row(`P2.3 ${variant}: every runnable in-process cell reports`, async () =>
+    const expected = variant === "rcmap" ? ["shared-handle", "disconnect-order", "reopened-marker", "sibling-progress", "lock-retirement", "sidecar-files", "acknowledged-writes", "sibling-progress", "interrupted-opener", "generation-substitute", "shutdown-order", "ungated-second-handle"] : ["shared-handle", "disconnect-order", "reopened-marker", "sibling-progress", "lock-retirement", "sidecar-files", "acknowledged-writes", "sibling-progress", "interrupted-opener", "generation-substitute", "shutdown-order"];
+    await row(`${variant}: every runnable in-process cell reports`, async () =>
       verdict(cells.ran.exitCode === 0 && expected.every((cell) => found.some((line) => line.cell === cell)), `cells ${JSON.stringify(found.map(({ cell, variant: v }) => `${v}:${cell}`))}, ${cells.shown}`),
     );
     for (const line of found) {
-      const label = line.variant === "bare" ? "P2.3 control: RcMap without the gate opens a second handle while a borrower holds the first (L0)" : `P2.3 ${variant} ${line.cell}`;
+      const label = line.variant === "bare" ? "control: RcMap without the gate opens a second handle while a borrower holds the first" : `${variant} ${line.cell}`;
       await row(label, async () => verdict(line.passed, JSON.stringify(line)));
     }
 
@@ -90,7 +90,7 @@ await script(async () => {
     const halted = await probe(quiescence, "halt", `--variant=${variant}`, "--halt=before-quiescence");
     const restarted = await probe(quiescence, "restart-check", `--variant=${variant}`);
     const [restart] = pick(Restart, restarted);
-    await row(`P2.3 ${variant} L11: a kill after the durable fence and before quiescence restarts with A fenced until connect, A's marker and FTS hit readable, the held write absent and B intact`, async () =>
+    await row(`${variant}: a kill after the durable fence and before quiescence restarts with A fenced until connect, A's marker and FTS hit readable, the held write absent and B intact`, async () =>
       verdict(
         seeded.ran.exitCode === 0 &&
           halted.ran.exitCode !== 0 &&
@@ -112,7 +112,7 @@ await script(async () => {
     const killed = await probe(mutation, "halt", `--variant=${variant}`, "--halt=after-mutation");
     const recovered = await probe(mutation, "restart-check", `--variant=${variant}`);
     const [after] = pick(Restart, recovered);
-    await row(`P2.3 ${variant} L12: a kill after the mutation and before its receipt restarts with the marker present once and the receipt reconciled from durable state`, async () =>
+    await row(`${variant}: a kill after the mutation and before its receipt restarts with the marker present once and the receipt reconciled from durable state`, async () =>
       verdict(
         killed.ran.exitCode !== 0 &&
           pick(Halting, killed)[0]?.halting === "after-mutation" &&
@@ -131,7 +131,7 @@ await script(async () => {
     const interrupted = await probe(erase, "erase", `--variant=${variant}`, "--halt=after-intent");
     const retried = await probe(erase, "erase-retry", `--variant=${variant}`);
     const [erased] = pick(Erased, retried);
-    await row(`P2.3 ${variant} L13: an erase killed after its durable intent completes on restart after verified release, and the retry repeats zero removals`, async () =>
+    await row(`${variant}: an erase killed after its durable intent completes on restart after verified release, and the retry repeats zero removals`, async () =>
       verdict(
         interrupted.ran.exitCode !== 0 &&
           pick(Halting, interrupted)[0]?.halting === "after-intent" &&

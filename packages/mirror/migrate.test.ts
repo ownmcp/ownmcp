@@ -61,7 +61,7 @@ const digested = (root: string, migrations: Migrations) =>
 
 const fileHash = (file: string) => createHash("sha256").update(readFileSync(file)).digest("hex");
 
-describe("store migration N to N+1 and N+2 under the gate (row 1466)", () => {
+describe("store migration N to N+1 and N+2 under the gate", () => {
   const child = path.join(import.meta.dir, "test", "migration-child.ts");
   const run = async (root: string, step: string) => {
     const spawned = Bun.spawn([process.execPath, child, root, step], { stdout: "pipe", stderr: "pipe" });

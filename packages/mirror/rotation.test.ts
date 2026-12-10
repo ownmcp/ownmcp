@@ -32,7 +32,7 @@ const cases: ReadonlyArray<readonly [RotationStep, typeof before | typeof after]
   ["removed", after],
 ];
 
-describe("key rotation with selector publication (row 1467)", () => {
+describe("key rotation with selector publication", () => {
   for (const [step, expected] of cases) {
     test(`a rotation killed after ${step} serves the ${expected.selector === null ? "old" : "new"} pair after the restart and removes the other pair`, async () => {
       await scratch(async (root) => {

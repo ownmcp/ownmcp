@@ -190,7 +190,7 @@ describe("the error metadata", () => {
   });
 });
 
-describe("the classes of stage 2", () => {
+describe("the storage, network, session and settings classes", () => {
   const askTheUser = "Engine advice: Ask the user to act at the device, then call again.";
 
   test.each<[ToolResultError, string, Record<string, string>, string]>([
