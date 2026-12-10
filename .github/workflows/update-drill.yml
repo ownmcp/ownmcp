@@ -6,6 +6,8 @@ on:
       - apps/desktop/**
       - apps/engine/**
       - scripts/release/update-drill.ts
+      - scripts/release/drill-tuf.ts
+      - release/tuf/metadata.ts
       - .github/workflows/update-drill.yml
   workflow_dispatch:
 
@@ -57,15 +59,20 @@ jobs:
         run: |
           bun run tauri signer generate --ci -p '' -w "$RUNNER_TEMP/trusted.key"
           bun run tauri signer generate --ci -p '' -w "$RUNNER_TEMP/foreign.key"
-      - name: Build 0.1.0 and the update to the next version, ad hoc signed, with the trusted key
+      - name: Generate the drill's TUF keys and root
+        run: bun scripts/release/drill-tuf.ts root "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf"
+      - name: Build 0.1.0 and the update to the next version, ad hoc signed, with the trusted key and the drill's TUF root
         working-directory: apps/desktop
         run: |
           export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/trusted.key"
+          export OWNMCP_DRILL_ROOT="$RUNNER_TEMP/tuf/metadata/root.json"
+          export OWNMCP_DRILL_METADATA="http://127.0.0.1:$DRILL_PORT/tuf/metadata/"
+          export OWNMCP_DRILL_TARGETS="http://127.0.0.1:$DRILL_PORT/tuf/targets/"
           for version in 0.1.0 "$DRILL_NEXT"; do
             jq -n --arg version "$version" --arg pubkey "$(cat "$RUNNER_TEMP/trusted.key.pub")" --arg endpoint "http://127.0.0.1:$DRILL_PORT/feed" \
               '{version: $version, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: "-"}}, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' \
               > "$RUNNER_TEMP/drill-$version.json"
-            bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/drill-$version.json" --bundles app --features update-drill -- --locked
+            bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/drill-$version.json" --bundles app --features update-drill,fixture-root -- --locked
             mkdir -p "$RUNNER_TEMP/$version"
             ditto target/release/bundle/macos "$RUNNER_TEMP/$version"
             codesign -d -r- "$RUNNER_TEMP/$version/OwnMCP.app"
@@ -76,5 +83,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/foreign"
           cp "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
           bun run tauri signer sign -f "$RUNNER_TEMP/foreign.key" -p '' --app-version "$DRILL_NEXT" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
+      - name: Sign the update archive as a TUF target under the trusted key
+        run: bun scripts/release/drill-tuf.ts targets "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf" "$RUNNER_TEMP/trusted.key.pub" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$DRILL_NEXT"
       - name: Update the installed 0.1.0 app through the stock updater
-        run: bun scripts/release/update-drill.ts "$RUNNER_TEMP/0.1.0/OwnMCP.app" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz.sig"
+        run: bun scripts/release/update-drill.ts "$RUNNER_TEMP/0.1.0/OwnMCP.app" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/tuf"

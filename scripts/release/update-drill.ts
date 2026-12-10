@@ -89,8 +89,7 @@ const watching = () => {
   };
 };
 
-const run = async (installed: string, packageFile: string, trusted: string, foreign: string) => {
-  const archive = readFileSync(packageFile);
+const run = async (installed: string, packageFile: string, trusted: string, foreign: string, repository: string) => {
   let signature = "";
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -101,9 +100,10 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
         return Response.json({
           version: next,
           pub_date: new Date().toISOString(),
-          platforms: { "darwin-aarch64-app": { url: `http://127.0.0.1:${port}/package`, signature } },
+          platforms: { "darwin-aarch64-app": { url: `http://127.0.0.1:${port}/feed/${path.basename(packageFile)}`, signature } },
         });
-      if (pathname === "/package") return new Response(archive);
+      const file = path.join(repository, ...pathname.split("/").slice(2));
+      if (pathname.startsWith("/tuf/") && file.startsWith(`${repository}${path.sep}`) && existsSync(file)) return new Response(Bun.file(file));
       return new Response(null, { status: 404 });
     },
   });
@@ -185,11 +185,11 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
 };
 
 if (import.meta.main) {
-  const [installed, packageFile, trusted, foreign] = process.argv.slice(2);
+  const [installed, packageFile, trusted, foreign, repository] = process.argv.slice(2);
   try {
-    if (installed === undefined || packageFile === undefined || trusted === undefined || foreign === undefined)
-      throw new Error("Usage: bun scripts/release/update-drill.ts <OwnMCP.app> <OwnMCP.app.tar.gz> <trusted .sig> <foreign .sig>");
-    const rows = await run(installed, packageFile, trusted, foreign);
+    if (installed === undefined || packageFile === undefined || trusted === undefined || foreign === undefined || repository === undefined)
+      throw new Error("Usage: bun scripts/release/update-drill.ts <OwnMCP.app> <OwnMCP.app.tar.gz> <trusted .sig> <foreign .sig> <TUF repository>");
+    const rows = await run(installed, packageFile, trusted, foreign, path.resolve(repository));
     for (const row of rows) console.log(`${row.passed ? "PASS" : "FAIL"} ${row.name}: ${row.observed}`);
     process.exitCode = rows.every((row) => row.passed) ? 0 : 1;
   } catch (error) {
