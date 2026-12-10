@@ -5,7 +5,7 @@ import type { ChildProcessSpawner } from "effect/process";
 import { type BrowserFailure, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
-import { clearLeftovers, type Layout, removeRecord, writeRecord } from "./profile.ts";
+import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable } from "./processes.ts";
 
 export type Stopped = {
@@ -69,11 +69,11 @@ const waitFor = (holds: Effect.Effect<boolean>, within: Duration.Duration, since
     }
   });
 
-const stopBrowser = (launched: Launched) =>
+const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
     const gone = Effect.map(launched.alive, (alive) => !alive);
-    const empty = Effect.map(launched.members, (count) => count === 0);
+    const empty = Effect.flatMap(launched.members, (count) => (count === 0 ? released : Effect.succeed(false)));
     yield* Effect.ignore(launched.send(nulFrame({ id: 0, method: "Browser.close" })));
     let step: Stopped["step"] = 1;
     let leaderMs = yield* waitFor(gone, stopSteps.close, started);
@@ -185,7 +185,7 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
     yield* writeRecord(layout, { pid: launched.pid, created, profile: layout.profile });
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
-        const result = yield* stopBrowser(launched);
+        const result = yield* stopBrowser(launched, profileReleased(layout));
         yield* Deferred.succeed(stopped, result);
         if (result.zeroMs !== undefined) yield* removeRecord(layout);
       }),
