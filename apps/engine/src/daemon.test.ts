@@ -15,6 +15,8 @@ import { currentUserSid } from "./windows/pipe.ts";
 
 const slowCall = 300;
 const grace = 450;
+const pause = grace / 3;
+const pacedGrace = 1_200;
 const largeText = 2 * 1024 * 1024;
 
 const slowTool = (started: () => void) =>
@@ -66,10 +68,10 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
   throw new Error(`No engine answered on ${target.path}.`);
 };
 
-const running = async () => {
+const running = async (sessionGrace = grace) => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions, Layer.succeed(Mirror)({ _tag: "Absent" })))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions, Layer.succeed(Mirror)({ _tag: "Absent" })))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -154,15 +156,14 @@ const quantum = { darwin: 4 * 1024, linux: 160 * 1024, win32: 8 * 1024 }[system]
 
 const buffered = { darwin: 8 * 1024, linux: 192 * 1024, win32: 64 * 1024 }[system];
 
-const pacedText = buffered + 2 * quantum;
+const pacedText = buffered + Math.ceil(pacedGrace / pause) * quantum;
 
 const readPaced = async (target: Endpoint, request: Uint8Array, stopAfter = 0) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-reader-"));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const script = path.join(directory, "reader.py");
   await writeFile(script, reader);
-  const pause = grace / 3 / 1000;
-  const child = Bun.spawn([process.platform === "win32" ? "python" : "python3", script, target.path, String(buffered), String(quantum), String(pause), String(stopAfter), String((3 * grace) / 1000)], {
+  const child = Bun.spawn([process.platform === "win32" ? "python" : "python3", script, target.path, String(buffered), String(quantum), String(pause / 1000), String(stopAfter), String((3 * grace) / 1000)], {
     stdin: new Blob([request]),
     stdout: "pipe",
     stderr: "inherit",
@@ -179,8 +180,8 @@ const readPaced = async (target: Endpoint, request: Uint8Array, stopAfter = 0) =
 const endOfInput = Uint8Array.of(endMarker);
 
 describe("a connection to the daemon", () => {
-  test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${grace / 3} ms after the buffered bytes`, async () => {
-    const { target } = await running();
+  test(`gives a whole response and the end marker to a client that takes ${quantum / 1024} KiB every ${pause} ms after the buffered bytes`, async () => {
+    const { target } = await running(pacedGrace);
     await connected(target).then((probe) => probe.destroy());
     const { ended, text } = await within(readPaced(target, Buffer.concat([preface("mcp"), ...opening, largeRequest(pacedText), endOfInput])), 20_000);
     expect({ ended, length: largeAnswerLength(text) }).toEqual({ ended: true, length: pacedText });
