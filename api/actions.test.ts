@@ -85,7 +85,7 @@ describe("the action schema snapshot", () => {
       unchangedTree: judged(tree({ type: "string" }), tree({ type: "string" })),
       changedTree: judged(tree({ type: "string" }), tree({ type: "string", enum: ["root"] })),
     }).toEqual({
-      tuple: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read prefixItems, pattern.'],
+      tuple: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read prefixItems.'],
       unchangedTree: [],
       changedTree: ['"status show" breaks: the comparison is inconclusive at /output: the comparator does not finish on this recursive schema.'],
     });
