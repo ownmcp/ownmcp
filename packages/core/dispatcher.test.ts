@@ -391,6 +391,25 @@ describe("the dispatcher over the journal and the session executor", () => {
     });
   });
 
+  test("a retry of a write another call still holds reports an unknown outcome while a read on the same origin has set a cooldown", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.read" ? throttled({ "retry-after": "120" }) : undefined)));
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* paused.reached;
+        const read = yield* call("conversation_read", {});
+        const before = origin.sent().length;
+        const retry = yield* call("message_send", { text: "hello", intentId: "i" });
+        const sentByRetry = origin.sent().length - before;
+        yield* paused.open;
+        return { read, retry, sentByRetry, first: yield* Fiber.join(first) };
+      }),
+    );
+    expect(observed).toEqual({ read: cooldown("2026-12-10T09:02:00.000Z"), retry: unknownOutcome, sentByRetry: 0, first: { result: { text: "sent" } } });
+  });
+
   test("a second dispatcher for the same account and scope on one journal is refused while the first lives", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
@@ -604,6 +623,36 @@ describe("the dispatcher over the journal and the session executor", () => {
       ),
     );
     expect(observed).toEqual([start + historySpan + 1]);
+  });
+
+  test("a resumed write waits out an active cooldown with no request and no change to its claim, and a settled duplicate still returns its receipt", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "r" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        const done = yield* call("message_send", { text: "done", intentId: "s" });
+        yield* Effect.orDie(journal.coolDown(session.account, fixture, start + 120_000));
+        const before = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        const resumed = yield* call("message_send", { text: "hello", intentId: "r" });
+        const duplicate = yield* call("message_send", { text: "done", intentId: "s" });
+        const after = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        const settled = (yield* Effect.orDie(journal.claims)).find(({ state }) => state === "settled")?.id ?? "";
+        return { done, resumed, duplicate, settled, before, after };
+      }),
+    );
+    expect(observed).toEqual({
+      done: { result: { text: "sent" } },
+      resumed: cooldown("2026-12-10T09:02:00.000Z"),
+      duplicate: { result: { duplicateOf: observed.settled, outcome: "committed" } },
+      settled: observed.settled,
+      before: observed.before,
+      after: observed.before,
+    });
+    expect(observed.before.claims.map((claim) => claim.join(" ")).toSorted()).toEqual(["claimed ", "settled committed"]);
   });
 
   test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
