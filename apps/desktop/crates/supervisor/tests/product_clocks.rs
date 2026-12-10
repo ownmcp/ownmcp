@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const SLACK: Duration = Duration::from_millis(400);
+const STALLED_SPAWN: Duration = Duration::from_millis(900);
 const WITHIN: Duration = Duration::from_secs(60);
 
 struct Off;
@@ -108,11 +109,18 @@ fn a_crashing_engine_is_parked_at_the_fifth_crash_with_half_a_second_before_each
         .unwrap_or_else(|| panic!("the crashing engine was not parked: {:?}", supervisor.status()));
     supervisor.shutdown();
     assert_eq!((parked.spawns, parked.crashes), (5, 5));
-    let fastest = (1..5)
+    let delay = Duration::from_millis(500);
+    let gaps: Vec<Duration> = (1..5)
         .map(|crash| first(&seen, "the next engine", |status| status.spawns == crash + 1) - first(&seen, "a crash", |status| status.crashes == crash))
-        .min()
-        .expect("four restarts");
-    assert_between(&seen, "the fastest restart delay", fastest, fastest, Duration::from_millis(500));
+        .collect();
+    let fastest = *gaps.iter().min().expect("four restarts");
+    let slowest = *gaps.iter().max().expect("four restarts");
+    assert_between(&seen, "the fastest restart delay", fastest, fastest, delay);
+    assert!(
+        slowest <= delay + STALLED_SPAWN,
+        "the slowest restart delay took {slowest:?}, over {:?}: {gaps:?}",
+        delay + STALLED_SPAWN
+    );
 }
 
 #[test]
