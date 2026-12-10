@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import type { Change, ScheduleStore } from "./schedule-store.ts";
 import { advance, day, runAt } from "./test/journal-store.ts";
 import type { Rule } from "./schedule.ts";
@@ -30,7 +30,7 @@ const withTwoRules = (store: Store) =>
     return yield* store.show(account);
   });
 
-const run = <A, E>(use: (store: Store) => Effect.Effect<A, E>, session: { readonly pairLimit?: number } = {}) =>
+const run = <A, E>(use: (store: Store) => Effect.Effect<A, E>, session: { readonly pairLimit?: number; readonly beforeRules?: Effect.Effect<void> } = {}) =>
   scratch((directory) => runAt(withSchedule(path.join(directory, "settings.sqlite"), use, { ...fresh, ...session })));
 
 const ends = (store: Store) => Effect.map(store.show(account), (view) => view.rules.map(({ id, rule }) => `${id} ${rule.end}`));
@@ -51,6 +51,37 @@ describe("schedule store", () => {
         expect({ on: after.on, closedDates: after.closedDates, revisions: after.rules.map(({ revision }) => revision) }).toEqual({ on: false, closedDates: ["2027-01-13"], revisions: shown.rules.map(({ revision }) => revision) });
       }),
     );
+  });
+
+  test("a show returns one committed state while a replacement commits from another fiber between its reads", async () => {
+    const gate = { armed: false, reached: Effect.runSync(Deferred.make<void>()), go: Effect.runSync(Deferred.make<void>()) };
+    const beforeRules = Effect.suspend(() => {
+      if (!gate.armed) return Effect.void;
+      gate.armed = false;
+      return Effect.andThen(Deferred.succeed(gate.reached, undefined), Deferred.await(gate.go));
+    });
+    const observed = await run(
+      (store) =>
+        Effect.gen(function* () {
+          const before = yield* withTwoRules(store);
+          gate.armed = true;
+          const reading = yield* Effect.forkChild(store.show(account));
+          yield* Deferred.await(gate.reached);
+          const [first, second] = before.rules;
+          const replacing = yield* Effect.forkChild(
+            store.replace({ account, rules: [{ id: first?.id ?? "", rule: ruleOf({ end: "17:00" }) }, { id: second?.id ?? "", rule: wednesday }], expectedRevision: before.revision, closedDates: ["2027-01-14"] }, owner),
+          );
+          yield* Effect.race(Effect.asVoid(Fiber.await(replacing)), Effect.forEach(Array.from({ length: 500 }), () => Effect.yieldNow, { discard: true }));
+          yield* Deferred.succeed(gate.go, undefined);
+          const shown = yield* Fiber.join(reading);
+          const replaced = yield* Fiber.join(replacing);
+          return { before, shown, replaced: replaced.status, after: yield* store.show(account) };
+        }),
+      { beforeRules },
+    );
+    expect(observed.shown).toEqual(observed.before);
+    expect(observed.replaced).toBe("applied");
+    expect(observed.after.closedDates).toEqual(["2027-01-14"]);
   });
 
   test("a rule edit compares the rule revision before the value and advances only what changed", async () => {

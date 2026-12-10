@@ -138,13 +138,15 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
   const tokenOf = (stamp: string, account: string, ruleId: string | null, revision: number) => `${stamp}.${revision}.${ruleId ?? "-"}.${account}`;
 
   const load = (account: string) =>
-    Effect.gen(function* () {
-      const [row] = yield* sql<{ readonly active: number; readonly closed_dates: string; readonly revision: number; readonly next_rule: number }>`SELECT active, closed_dates, revision, next_rule FROM schedule WHERE account = ${account}`;
-      const rules = yield* sql<StoredRule>`SELECT id, value, revision FROM schedule_rule WHERE account = ${account} ORDER BY position`;
-      const closedDates: ReadonlyArray<string> = row === undefined ? [] : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(row.closed_dates).pipe(Effect.orDie);
-      const state: State = { on: row === undefined || row.active === 1, closedDates, revision: row?.revision ?? 0, nextRule: row?.next_rule ?? 1, rules };
-      return state;
-    });
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const [row] = yield* sql<{ readonly active: number; readonly closed_dates: string; readonly revision: number; readonly next_rule: number }>`SELECT active, closed_dates, revision, next_rule FROM schedule WHERE account = ${account}`;
+        const rules = yield* sql<StoredRule>`SELECT id, value, revision FROM schedule_rule WHERE account = ${account} ORDER BY position`;
+        const closedDates: ReadonlyArray<string> = row === undefined ? [] : yield* Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.String)))(row.closed_dates).pipe(Effect.orDie);
+        const state: State = { on: row === undefined || row.active === 1, closedDates, revision: row?.revision ?? 0, nextRule: row?.next_rule ?? 1, rules };
+        return state;
+      }),
+    );
 
   const save = (account: string, state: State) =>
     Effect.gen(function* () {
