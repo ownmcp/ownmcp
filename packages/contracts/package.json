@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./core": "./core.ts",
+    "./controls": "./controls.ts",
     "./errors": "./errors.ts",
     "./voluntary-count": "./voluntary-count.ts",
     "./profile": "./profile.ts",
