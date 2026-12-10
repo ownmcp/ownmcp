@@ -148,6 +148,9 @@ jobs:
           key: ${{ steps.icu.outputs.key }}
       - run: bun run check:desktop
       - run: bun run check:platform
+      - name: Compare the declaration report of each packed author entry
+        if: runner.os == 'Linux'
+        run: bun run check:api
       - run: bun run e2e:skeleton
       - run: bun run e2e:front
       - run: bun run e2e:local-boundary
