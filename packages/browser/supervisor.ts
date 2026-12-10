@@ -190,7 +190,7 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
         if (result.zeroMs !== undefined) yield* removeRecord(layout);
       }),
     );
-    const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(15)).pipe(
+    const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(60)).pipe(
       Effect.flatMap(Schema.decodeUnknownEffect(VersionReply)),
       Effect.mapError((failure) => new SetupFailed({ setup: "the first answer of Chrome", detail: failure._tag === "SchemaError" ? failure.message : failure._tag })),
     );
