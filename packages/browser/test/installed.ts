@@ -15,6 +15,10 @@ const userDumps =
       ? path.join(homedir(), "Library", "Application Support", "Google", "Chrome", "Crashpad")
       : path.join(homedir(), ".config", "google-chrome", "Crash Reports");
 
+const stopRounds = 10;
+const stopRoundP95UnderLoadMs = 36_000;
+const stopMarginMs = 60_000;
+
 const dumpWait = process.platform === "win32" ? undefined : Duration.seconds(10);
 
 const filesIn = (directory: string) => (existsSync(directory) ? readdirSync(directory, { recursive: true, encoding: "utf8" }).map((name) => path.join(directory, name)) : []);
@@ -66,7 +70,7 @@ describe("the installed Google Chrome Stable", () => {
 
   test("ten stops with one open page: Chrome answers Browser.close and ends its pipe, and no process of the profile remains", async () => {
     const stops: Array<unknown> = [];
-    for (let stop = 0; stop < 10; stop++) {
+    for (let stop = 0; stop < stopRounds; stop++) {
       await withData(async (_data, layout) => {
         const observed = await run(
           Effect.gen(function* () {
@@ -86,8 +90,8 @@ describe("the installed Google Chrome Stable", () => {
         stops.push({ ...observed, left: await holders(layout) });
       });
     }
-    expect(stops).toEqual(Array.from({ length: 10 }, () => ({ answer: {}, ended: "end of input", zero: true, left: [] })));
-  }, 300_000);
+    expect(stops).toEqual(Array.from({ length: stopRounds }, () => ({ answer: {}, ended: "end of input", zero: true, left: [] })));
+  }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
 
   test("a renderer crash writes no dump outside the generation directory", async () => {
     await withData(async (data, layout) => {
