@@ -111,6 +111,23 @@ describe("multi-key admission", () => {
     );
   });
 
+  test("a day total reached over two routes below their own limits refuses the next call with key day after a reopen, counters unchanged", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf({ dayLimit: 2, routeLimit: 10 });
+          const routes = { a: { class: "message", route: "send" }, b: { class: "message", route: "post" } };
+          yield* withJournal(file, (journal) => Effect.forEach(Object.values(routes), ({ route }) => journal.admit(budget, writeOf({ route, identity: route }))), fresh);
+          const counters = (journal: Journal) => Effect.all([journal.balances("account-a", budget, routes.a), journal.balances("account-a", budget, routes.b), Effect.map(journal.claims, (claims) => claims.length)]);
+          const [before, refusal, after] = yield* withJournal(file, (journal) => Effect.all([counters(journal), Effect.flip(journal.admit(budget, writeOf({ route: routes.a.route, identity: "third" }))), counters(journal)]));
+          expect(refusal).toMatchObject({ _tag: "LimitReached", key: "day" });
+          expect(before).toMatchObject([{ class: { spent: 2 }, route: { spent: 1 }, day: { spent: 2 } }, { route: { spent: 1 }, day: { spent: 2 } }, 2]);
+          expect(after).toEqual(before);
+        }),
+      ),
+    );
+  });
+
   test("a stored cooldown refuses a write 1 s before its deadline with no claim, survives a reopen and admits at the deadline", async () => {
     await scratch((file) =>
       runAt(
