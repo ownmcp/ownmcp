@@ -3,7 +3,7 @@ import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
 import { Clock, Context, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
-import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
+import { isRetryAfterForm, type RetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
   type AccountId,
   accounts,
@@ -45,6 +45,7 @@ export class FixtureSite extends Context.Service<
     readonly hold: (operation: HeldOperation, side: Side) => Effect.Effect<Hold>;
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
+    readonly throttle: (operation: Operation) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
     readonly messages: (conversationId: string) => Effect.Effect<readonly Message[]>;
   }
@@ -159,7 +160,13 @@ const receiptOf = (state: State, account: AccountId, id: string) =>
   Effect.map(state.receipt(account, id), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value)));
 
 const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-  (request: HttpServerRequest.HttpServerRequest) => Effect.andThen(state.request(operation), handler(request));
+  (request: HttpServerRequest.HttpServerRequest) =>
+    Effect.andThen(
+      state.request(operation),
+      Effect.flatMap(state.takeThrottle(operation), (throttled) => (throttled ? Effect.map(Clock.currentTimeMillis, limited("seconds")) : handler(request))),
+    );
+
+const limited = (form: RetryAfterForm) => (now: number) => failure(429, "rate-limited").pipe(HttpServerResponse.setHeader("retry-after", retryAfter(form, now)));
 
 const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? "");
 
@@ -281,8 +288,7 @@ const routes = (state: State, secondOrigin: string, tokens: Tokens) =>
         Effect.gen(function* () {
           const form = yield* pathParam("form");
           if (!isRetryAfterForm(form)) return failure(404, "not-found");
-          const now = yield* Clock.currentTimeMillis;
-          return failure(429, "rate-limited").pipe(HttpServerResponse.setHeader("retry-after", retryAfter(form, now)));
+          return limited(form)(yield* Clock.currentTimeMillis);
         }),
       ),
     ),
@@ -445,6 +451,7 @@ export const makeAt = (port: number) =>
       hold: state.hold,
       reply: state.reply,
       misdirect: state.misdirect,
+      throttle: state.throttle,
       dropReply: state.dropReply,
       messages: state.messages,
     });

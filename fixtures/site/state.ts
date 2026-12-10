@@ -63,6 +63,7 @@ export const makeState = Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
+  const throttled = new Set<Operation>();
   const secondOriginPaths: string[] = [];
   const streamEnds = { cancelled: 0, completed: 0 };
 
@@ -167,6 +168,11 @@ export const makeState = Effect.sync(() => {
         bump(operation, "misdirected");
         return true;
       }),
+    throttle: (operation: Operation) =>
+      Effect.sync(() => {
+        throttled.add(operation);
+      }),
+    takeThrottle: (operation: Operation) => Effect.sync(() => throttled.delete(operation)),
     dropReply: Effect.sync(() => {
       armed.drops += 1;
     }),

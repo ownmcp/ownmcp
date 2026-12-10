@@ -53,6 +53,15 @@ describe("fixture site routes", () => {
     expect(await fixture.run(fixture.site.count("limited"))).toEqual({ requests: 4, effects: 0, misdirected: 0 });
   });
 
+  test("answers the next request of a throttled route with 429 and Retry-After, and the one after it as before", async () => {
+    const { origin } = fixture.site;
+    await fixture.run(fixture.site.throttle("session"));
+    const first = await fetch(`${origin}/session`);
+    const second = await fetch(`${origin}/session`);
+    const seen = { first: first.status, retryAfter: first.headers.get("retry-after"), second: second.status, requests: (await fixture.run(fixture.site.count("session"))).requests };
+    expect(seen).toEqual({ first: 429, retryAfter: "120", second: 401, requests: 2 });
+  });
+
   test("redirects with 302, 307 and a chain to the second origin", async () => {
     const { origin, secondOrigin } = fixture.site;
 
