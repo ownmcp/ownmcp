@@ -363,7 +363,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const resume = (claim: string, budget: Budget, requests: number) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => replenished(claim, budget, requests, now)));
+  const resume = (claim: string, budget: Budget, requests: number) =>
+    Effect.andThen(
+      account(claim, "outcomeUnknown"),
+      sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => replenished(claim, budget, requests, now))),
+    );
 
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
 

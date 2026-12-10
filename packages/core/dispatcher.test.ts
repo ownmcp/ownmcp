@@ -9,7 +9,7 @@ import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
-import type { Journal } from "./journal.ts";
+import type { Budget, Journal } from "./journal.ts";
 import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, budgetOf, day, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
@@ -74,10 +74,10 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session) =>
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, budget: Budget = budgetOf()) =>
   makeDispatcher<Tools>(
     journal,
-    budgetOf(),
+    budget,
     {
       message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
@@ -481,6 +481,31 @@ describe("the dispatcher over the journal and the session executor", () => {
       ),
     );
     expect(observed).toEqual({ recovered: [1], retry: { result: { text: "sent" } }, sent: 4, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] });
+  });
+
+  test("a resumed write books the requests an abandoned call left unbooked before it reserves again", async () => {
+    const run = (budget: Budget) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const paused = yield* pausing(origin.executor, "conversation.live", true);
+              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, budget));
+              yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "a" }));
+              yield* paused.reached;
+            }),
+          );
+          const abandoned = origin.sent().length;
+          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, budget))("message_send", { text: "hello", intentId: "a" });
+          return { abandoned, retry, sentByRetry: origin.sent().length - abandoned, ...(yield* ledger(journal, sends)) };
+        }),
+      );
+    const observed = await Promise.all([run(budgetOf()), run(budgetOf({ routeLimit: 3, dayLimit: 3 }))]);
+    expect(observed).toMatchObject([
+      { abandoned: 1, retry: { result: { text: "sent" } }, sentByRetry: 3, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] },
+      { abandoned: 1, retry: { error: { class: "RateLimited" } }, sentByRetry: 0, spent: { class: 1, route: 3, day: 3 }, history: [1], claims: [["claimed", null]] },
+    ]);
   });
 
   test("a write interrupted after its mutation reached the origin keeps all its requests in the history and never sends again", async () => {
