@@ -154,6 +154,8 @@ describe("the action schema snapshot", () => {
     );
     const even = Schema.makeFilter((value: number) => value % 2 === 0);
     const Item = Schema.Struct({ size: Schema.Number.check(Schema.isLessThan(9)) }).annotate({ identifier: "Item" });
+    const positive = Schema.isGreaterThan(0);
+    const above = Schema.makeFilter((value: number) => value > 0, { toJsonSchema: () => ({ exclusiveMinimum: 0 }) });
     expect({
       lossy: lossesOf(
         Schema.Struct({
@@ -164,6 +166,11 @@ describe("the action schema snapshot", () => {
           items: Schema.Array(Item),
           parsed: Schema.NumberFromString.check(Schema.isInt()),
           stamp: Schema.DateTimeUtcFromString.check(Schema.makeFilter((at) => at.epochMilliseconds > 0)),
+          later: Schema.NumberFromString.check(Schema.isInt()).pipe(Schema.decodeTo(Schema.Number)),
+          text: Schema.FiniteFromString,
+          raw: Schema.Number.check(positive),
+          custom: Schema.Number.check(above),
+          safe: Schema.Finite.check(positive, above),
         }),
       ),
       exact: lossesOf(
@@ -176,17 +183,22 @@ describe("the action schema snapshot", () => {
           filled: Schema.NonEmptyString,
           list: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
           usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+          value: Schema.Finite,
         }),
       ),
     }).toEqual({
       lossy: [
         "/ratio: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
-        "/parsed: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
-        "/$defs/Item/size: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
-        "/even: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
-        "/stamp: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
         "/name: effect/schema/isMinLength reaches JSON Schema only approximately; use isMinCodePoints, isMaxCodePoints or isBetweenCodePoints",
         "/code: effect/schema/isPattern reaches JSON Schema only approximately; give the RegExp the u flag and no flags other than d, g or y",
+        "/even: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
+        "/items/size: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/parsed: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/stamp: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
+        "/later: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/text: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/raw: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/custom: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
       ],
       exact: [],
     });
