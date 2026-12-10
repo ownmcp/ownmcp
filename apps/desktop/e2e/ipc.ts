@@ -35,7 +35,11 @@ const episodeOf = (payload: unknown) => {
   return typeof value === "number" ? value : -1;
 };
 
-const answers: Readonly<Record<string, unknown>> = { "settings show": { autostart: true }, "status show": { version: "0.1.0" } };
+const answers: Readonly<Record<string, unknown>> = {
+  "settings show": { autostart: true },
+  "status show": { version: "0.1.0" },
+  "client list": { profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] },
+};
 
 const phases: Listener[] = [];
 const restarts: Restart[] = [];

@@ -15,7 +15,7 @@ const WITHIN: Duration = Duration::from_secs(10);
 const DELIVERY: Duration = Duration::from_secs(3);
 const DESIGN: [Rect; 3] = [Rect::button(17.0), Rect::button(40.0), Rect::button(63.0)];
 const WIDE: (f64, f64) = (1120.0, 720.0);
-const NARROW: f64 = 720.0;
+const NARROW: f64 = 600.0;
 const MARGIN: f64 = 24.0;
 const DRAG: (f64, f64) = (40.0, 30.0);
 
@@ -528,12 +528,12 @@ fn each_window_button_answers_a_programmatic_press() {
 }
 
 #[test]
-fn at_720_px_closed_every_header_control_clears_the_three_buttons() {
+fn at_600_px_closed_every_header_control_clears_the_three_buttons() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
     let narrow = shell.narrow();
     let (window, header) = shell.observe(
-        "the closed sidebar at 720 px with the buttons at their design place",
+        "the closed sidebar at 600 px with the buttons at their design place",
         |window| window.at_rest(narrow) && window.buttons == DESIGN,
         |header| shows(header, "floating", "false"),
     );
@@ -628,7 +628,7 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
     moved(&mut shell, frame, (bar.x + bar.width - 12.0, bar.y + 24.0), "a drag on the header's empty area");
 
     let narrow = shell.narrow();
-    let (before, closed) = shell.poised(narrow, "the closed sidebar at 720 px", |header| shows(header, "floating", "false"));
+    let (before, closed) = shell.poised(narrow, "the closed sidebar at 600 px", |header| shows(header, "floating", "false"));
     let opener = closed
         .controls
         .iter()

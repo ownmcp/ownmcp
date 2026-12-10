@@ -33,7 +33,7 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
 });
 
 test("a page chosen in the floating sidebar closes it and takes focus on its heading", async ({ page }) => {
-  await page.setViewportSize({ width: 720, height: 720 });
+  await page.setViewportSize({ width: 600, height: 720 });
   await page.getByRole("button", { name: "Sidebar" }).click();
   await page.getByRole("link", { name: "Settings" }).click();
   await settle(page);

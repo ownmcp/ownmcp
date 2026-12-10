@@ -108,7 +108,7 @@ fn fit(window: &Window) -> Rect {
         height: WIDE.1.min(screen.height / scale - 2.0 * MARGIN - TITLE_ROOM).floor(),
     };
     assert!(
-        fit.width >= 720.0 && fit.height >= 480.0,
+        fit.width >= 600.0 && fit.height >= 480.0,
         "the screen {screen:?} at scale {scale} leaves {fit:?}, below the window's minimum size"
     );
     fit
