@@ -225,6 +225,26 @@ describe("a daemon that starts over mirror stores", () => {
     expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
   });
 
+  test.skipIf(!sealable)("answers over a reclaim ledger directory that cannot be searched, keeps the intent and the copies, and completes the reclaim on the next start", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    await interrupted(root, "copy", "a", "copy");
+    await interrupted(root, "reclaim", "a", "unlink");
+    const copies = [migrationCopy(root, "a"), `${migrationCopy(root, "a")}-wal`, `${migrationCopy(root, "a")}-shm`];
+    const ledger = mirrorLayout(root).ledger;
+    const unsealed = sealed(path.dirname(ledger));
+    const sealedRun = await running(placeAt(root));
+    expect(await sealedRun.listening()).toBe(true);
+    expect(await reads(await sealedRun.mirror, "a")).toBe(markerBody("a"));
+    await sealedRun.stop();
+    unsealed();
+    expect({ intents: readdirSync(ledger).length, left: copies.filter((file) => existsSync(file)).length }).toEqual({ intents: 1, left: 2 });
+    const retry = await running(placeAt(root));
+    expect(await retry.listening()).toBe(true);
+    await retry.stop();
+    expect({ intents: readdirSync(ledger), left: copies.filter((file) => existsSync(file)) }).toEqual({ intents: [], left: [] });
+  });
+
   test("answers without loading the carrier when the installation holds no fence store", async () => {
     const root = await installation();
     const daemonRun = await running({ ...placeAt(root), services: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(servicesAt(root))) });
