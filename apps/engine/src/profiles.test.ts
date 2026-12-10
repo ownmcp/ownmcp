@@ -1,0 +1,117 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import type { Grant } from "@ownmcp/contracts/grant";
+import { Deferred, Effect, Fiber, Option, Result, Stream } from "effect";
+import { scratch } from "../test/harness.ts";
+import { closedGrant, layerProfiles, Profiles } from "./profiles.ts";
+
+const stageOne = {
+  profiles: [
+    { id: "default", label: "first-assistant", usedAt: "2026-12-01T09:30:00.000Z", desktopControl: true },
+    { id: "work", desktopControl: false },
+  ],
+};
+
+const storeWith = (contents: object | string) => {
+  const file = path.join(scratch("profiles"), "profiles.json");
+  fs.writeFileSync(file, typeof contents === "string" ? contents : JSON.stringify(contents));
+  return file;
+};
+
+const opened = <A, E>(file: string, program: Effect.Effect<A, E>) => Effect.runPromise(Effect.provide(program, layerProfiles(file)));
+
+const granted = (profile: string): Grant => ({
+  principal: { entry: "stdio", profile },
+  selection: { kind: "allAccounts", defaultLevel: "readWrite" },
+  tools: { kind: "all" },
+  entries: [{ account: "a1", integration: "site", level: "read", exceptions: ["site_message_send"] }],
+});
+
+const tagOf = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error) => error._tag, onSuccess: () => "saved" });
+
+const grantsOf = (profiles: Profiles) => Effect.all({ default: profiles.grant("default"), work: profiles.grant("work") });
+
+describe("grant storage", () => {
+  test("a stage 1 store loads with a grant per profile that grants no account, and keeps its profiles", async () => {
+    const file = storeWith(stageOne);
+    const loaded = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        return { grants: yield* grantsOf(profiles), profiles: (yield* profiles.all).map((profile) => ({ ...profile, usedAt: profile.usedAt?.toString() })) };
+      }),
+    );
+    expect(loaded).toEqual({
+      grants: { default: closedGrant("default"), work: closedGrant("work") },
+      profiles: [
+        { id: "default", label: "first-assistant", usedAt: expect.stringContaining("2026-12-01T09:30:00"), desktopControl: true },
+        { id: "work", desktopControl: false, usedAt: undefined },
+      ],
+    });
+  });
+
+  test("a grant survives a restart beside the labels, times of use and switches of every profile", async () => {
+    const file = storeWith(stageOne);
+    await opened(file, Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted("work"))));
+    const reloaded = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        return { grants: yield* grantsOf(profiles), profiles: (yield* profiles.all).map(({ id, label, desktopControl }) => ({ id, label, desktopControl })) };
+      }),
+    );
+    expect(reloaded).toEqual({
+      grants: { default: closedGrant("default"), work: granted("work") },
+      profiles: [
+        { id: "default", label: "first-assistant", desktopControl: true },
+        { id: "work", label: undefined, desktopControl: false },
+      ],
+    });
+  });
+
+  test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {
+    const orphaned = storeWith({ ...stageOne, grants: [granted("work"), granted("ghost")] });
+    await opened(orphaned, Effect.flatMap(Profiles, (profiles) => profiles.setGroup("default", true)));
+    const written = JSON.parse(fs.readFileSync(orphaned, "utf8")) as { readonly grants: readonly Grant[] };
+    const unreadable = storeWith("{ not json");
+    const afterDamage = await opened(unreadable, Effect.flatMap(Profiles, grantsOf));
+    expect({ written: written.grants.map((grant) => grant.principal.profile), afterDamage }).toEqual({
+      written: ["default", "work"],
+      afterDamage: { default: closedGrant("default"), work: closedGrant("work") },
+    });
+  });
+
+  test("a grant for an unknown profile is refused, and a grant whose save fails leaves the held grant unchanged", async () => {
+    const file = storeWith(stageOne);
+    const answers = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const unknown = tagOf(yield* Effect.result(profiles.setGrant(granted("ghost"))));
+        fs.rmSync(file);
+        fs.mkdirSync(path.join(file, "occupied"), { recursive: true });
+        const unsaved = tagOf(yield* Effect.result(profiles.setGrant(granted("work"))));
+        return { unknown, unsaved, held: yield* profiles.grant("work") };
+      }),
+    );
+    expect(answers).toEqual({ unknown: "InputInvalid", unsaved: "OutcomeUnknown", held: closedGrant("work") });
+  });
+
+  test("the grant stream of a profile emits on a grant change and stays quiet on a change of its label", async () => {
+    const file = storeWith(stageOne);
+    const seen = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const started = yield* Deferred.make<void>();
+        const watching = yield* Effect.forkChild(profiles.grants("work").pipe(Stream.tap(() => Deferred.succeed(started, undefined)), Stream.take(2), Stream.runCollect));
+        yield* Deferred.await(started);
+        yield* profiles.used("work", Option.some("work-assistant"));
+        yield* profiles.setGrant(granted("work"));
+        return yield* Fiber.join(watching);
+      }),
+    );
+    expect([...seen]).toEqual([closedGrant("work"), granted("work")]);
+  });
+});

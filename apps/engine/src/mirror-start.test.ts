@@ -11,6 +11,7 @@ import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { layerNoPlatform } from "../test/admission-seams.ts";
 import { layerActions } from "./actions.ts";
 import { daemon, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -83,7 +84,7 @@ const running = async (place: MirrorPlace) => {
       yield* daemon(makeToolbox({ tools: [], resources: [] }), target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
     }),
   );
-  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions, logger).pipe(Layer.provideMerge(layerMirror(place))))));
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions.pipe(Layer.provide(layerNoPlatform)), logger).pipe(Layer.provideMerge(layerMirror(place))))));
   const stopped = Effect.runPromise(Fiber.await(fiber));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)).then(() => undefined));
   const listening = async () => {

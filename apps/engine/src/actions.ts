@@ -1,9 +1,12 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
-import type { JsonObject } from "@ownmcp/core/tool";
+import { grantDenied, isWrite } from "@ownmcp/core/grant";
+import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { type ActionName, actions, admittedWrite, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { readAttempt } from "@ownmcp/core/attempt";
+import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { Principal, Profiles } from "./profiles.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -22,9 +25,9 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError> };
+type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices> };
 
-const handlers: Handlers = {
+const handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
   "status show": showStatus,
   "settings show": ({ effectiveFor }) =>
@@ -60,7 +63,17 @@ const handlers: Handlers = {
       const profiles = yield* Profiles;
       return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
     }),
-};
+  "client grant": (grant) =>
+    Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      return yield* profiles.setGrant(grant).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
+    }),
+  "attempt show": (request) =>
+    Effect.gen(function* () {
+      const current = yield* callerAuthorities;
+      return yield* readAttempt(current, request, yield* WriteJournal);
+    }),
+} satisfies Handlers;
 
 export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
 
@@ -82,7 +95,25 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   return { ...tool, desktopControl: true } as const;
 };
 
-const tools: { readonly [A in Exclude<ActionName, "client group">]: EngineTool } = {
+export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
+  const { dispatch } = yield* PlatformDispatch;
+  const services = yield* Effect.context<AdmissionServices>();
+  const run = (input: Schema.Json) =>
+    admit(definition.name, input).pipe(
+      Effect.provideContext(services),
+      Effect.catchTag("Unlisted", () => Effect.fail(grantDenied)),
+      Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError> => {
+        if (admitted._tag === "Recorded") return Effect.succeed(admitted.record);
+        const sent = dispatch(admitted.authority, input);
+        return isWrite(admitted.authority) ? Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join) : sent;
+      }),
+      Effect.catch(asToolError),
+    );
+  const tool: EngineTool = { definition, run };
+  return tool;
+});
+
+const tools: { readonly [A in Exclude<ActionName, "client group" | "client grant" | "attempt show">]: EngineTool } = {
   schema: toolOf(schema, handlers.schema),
   "status show": toolOf(statusShow, handlers["status show"]),
   "settings show": toolOf(settingsShow, handlers["settings show"]),
