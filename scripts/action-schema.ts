@@ -94,14 +94,30 @@ const opened = (schema: JsonObject): JsonObject =>
 
 const inconclusive = (gap: Gap) => gap.inconclusive === true;
 
-const gapsOf = ({ side, base, candidate }: Scope, before: Json, after: Json, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+const united = (schema: Json | undefined) => isObject(schema) && Object.hasOwn(schema, "anyOf");
+
+const walked = (scope: Scope, before: Json, after: Json, path: ReadonlyArray<string>): boolean => {
+  const [base, candidate] = [target(before, scope.base), target(after, scope.candidate)];
+  if (base === undefined || candidate === undefined || !isObject(base) || !isObject(candidate)) return false;
+  if (united(base) || united(candidate)) return true;
+  const [head, ...rest] = path;
+  const [next, following] = head === "properties" ? [rest[0], rest.slice(1)] : [undefined, rest];
+  if (head === undefined) return false;
+  const step = (schema: JsonObject) => (next === undefined ? at(schema, head) : at(at(schema, head), next));
+  const [inner, outer] = [step(base), step(candidate)];
+  return inner !== undefined && outer !== undefined && walked(scope, inner, outer, following);
+};
+
+const gapsOf = (scope: Scope, before: Json, after: Json, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const { side, base, candidate } = scope;
   const [released, next] = [{ schema: before, definitions: base }, { schema: after, definitions: candidate }];
+  const owned = (gap: Gap) => !walked(scope, before, after, gap.path);
   const described = (what: string) => (gap: Gap) => `${what} at /${side}${pointer([...path, ...gap.path])}: ${gap.reason}`;
   return side === "input"
-    ? [...within(released, next, true).map(described("the candidate refuses an input the base accepts")), ...within(next, released, false).filter(inconclusive).map(described("the comparison is inconclusive"))]
+    ? [...within(released, next, true).filter(owned).map(described("the candidate refuses an input the base accepts")), ...within(next, released, false).filter(inconclusive).filter(owned).map(described("the comparison is inconclusive"))]
     : [
-        ...within(next, { schema: openedSchema(before), definitions: opened(base) }, false).map(described("the candidate returns an output the base does not")),
-        ...within(released, next, false).filter(inconclusive).map(described("the comparison is inconclusive")),
+        ...within(next, { schema: openedSchema(before), definitions: opened(base) }, false).filter(owned).map(described("the candidate returns an output the base does not")),
+        ...within(released, next, false).filter(inconclusive).filter(owned).map(described("the comparison is inconclusive")),
       ];
 };
 
