@@ -16,14 +16,14 @@ import { startSite } from "../../../fixtures/site/harness.ts";
 import type { Operation } from "../../../fixtures/site/site.ts";
 import { layerActions, platformToolOf } from "../src/actions.ts";
 import { daemon, Mirror } from "../src/daemon.ts";
-import { endpoint } from "../src/endpoint.ts";
+import { endpoint, socketIn } from "../src/endpoint.ts";
 import { layerProfiles, Profiles } from "../src/profiles.ts";
 import { layerMirrorAnswersInMemory, layerRecipePlatform } from "../src/recipe-platform.ts";
 import { recipeTools } from "../src/recipe-tools.ts";
 import { SessionTransport } from "../src/session.ts";
 import { makeToolbox } from "../src/tools.ts";
 import { connect, Transport } from "../src/transport.ts";
-import { buildEngine, type CallResult, type Connected, isMessage, july, type Message } from "./harness.ts";
+import { buildEngine, type CallResult, type Connected, engineEndpoint, isMessage, july, type Message } from "./harness.ts";
 
 const recipeFile = path.join(import.meta.dir, "../../../fixtures/site/recipe/recipe.json");
 const account = "ada";
@@ -46,22 +46,7 @@ const browserScope = Effect.runSync(Scope.make());
 const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([name, value]) => (value === undefined ? [] : [[name, value] as const])));
 const environment = process.platform === "win32" ? inherited : { ...inherited, HOME: home };
 
-const isolatedEndpoint =
-  process.platform === "win32"
-    ? endpoint
-    : Effect.acquireUseRelease(
-        Effect.sync(() => {
-          const before = process.env["HOME"];
-          process.env["HOME"] = home;
-          return before;
-        }),
-        () => endpoint,
-        (before) =>
-          Effect.sync(() => {
-            if (before === undefined) delete process.env["HOME"];
-            else process.env["HOME"] = before;
-          }),
-      );
+const isolatedEndpoint = process.platform === "win32" ? endpoint : Effect.map(Effect.promise(() => engineEndpoint(environment)), (socket) => socketIn(path.dirname(socket)));
 
 const grantOf = (profile: string, level: Level): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: level }, tools: { kind: "all" }, entries: [] });
 
