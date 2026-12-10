@@ -278,6 +278,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         return yield* Effect.fail(outcomeUnknown);
       });
 
+    const resumed = (binding: WriteBinding, claim: string, resuming: boolean, content: Schema.JsonObject) =>
+      Effect.gen(function* () {
+        if (resuming) {
+          const replenished = yield* sorted(journal.resume(claim, budget, binding.allowance.invocation));
+          if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
+        }
+        return yield* dispatched(binding, claim, content);
+      });
+
     const write = (binding: WriteBinding, input: Json) =>
       Effect.gen(function* () {
         const split = splitControls(input);
@@ -294,10 +303,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const admitted = yield* sorted(journal.admit(budget, admission));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
-        const claim = admitted.success.claim.id;
-        if (held.has(claim)) return yield* Effect.fail(outcomeUnknown);
-        held.add(claim);
-        return yield* Effect.ensuring(dispatched(binding, claim, content), Effect.sync(() => held.delete(claim)));
+        const { _tag, claim } = admitted.success;
+        if (held.has(claim.id)) return yield* Effect.fail(outcomeUnknown);
+        held.add(claim.id);
+        return yield* Effect.ensuring(resumed(binding, claim.id, _tag === "Resumed", content), Effect.sync(() => held.delete(claim.id)));
       });
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));

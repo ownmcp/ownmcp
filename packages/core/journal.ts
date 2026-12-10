@@ -275,7 +275,6 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         const { account, origin, route } = admission;
         if (admission.effect === "write") {
           const found = yield* matching(admission, now);
-          if (found?.state === "claimed") yield* replenished(found.id, budget, admission.requests, now);
           if (found !== undefined) return resolved(found);
         }
         const [cooling] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
@@ -365,6 +364,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
+  const resume = (claim: string, budget: Budget, requests: number) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => replenished(claim, budget, requests, now)));
+
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
 
   const spend = (claim: string) => Effect.asVoid(sql`UPDATE claim SET spent = spent + 1 WHERE id = ${claim}`);
@@ -446,7 +447,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const claims = Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim ORDER BY created_at, id`, (rows) => rows.map(claimOf));
 
-  return { admit, handoff, settle, release, account, spend, recover, find, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

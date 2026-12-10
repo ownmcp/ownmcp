@@ -5,12 +5,13 @@ import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Journal } from "./journal.ts";
 import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
-import { advance, budgetOf, day, runAt, withJournal } from "./test/journal-store.ts";
+import { advance, budgetOf, day, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 
@@ -521,6 +522,28 @@ describe("the dispatcher over the journal and the session executor", () => {
       }),
     );
     expect(observed).toEqual({ before: 3, retry: { result: { text: "sent" } }, sent: 4, after: { class: 0, route: 3, day: 3 } });
+  });
+
+  test("a retry of a held write across the day boundary leaves its reservation in the first day", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "d" }));
+        yield* paused.reached;
+        const dayOf = Effect.map(ledger(journal, sends), ({ spent }) => spent.day);
+        const before = yield* dayOf;
+        yield* advance(day);
+        const retry = yield* call("message_send", { text: "hello", intentId: "d" });
+        const retried = yield* dayOf;
+        yield* paused.open;
+        const finished = { first: yield* Fiber.join(first), day: yield* dayOf };
+        yield* TestClock.setTime(start);
+        return { retry, days: { before, retried, finished: finished.day, first: yield* dayOf }, first: finished.first, sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({ retry: unknownOutcome, days: { before: 3, retried: 0, finished: 0, first: 3 }, first: { result: { text: "sent" } }, sent: 3 });
   });
 
   test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
