@@ -10,6 +10,8 @@ export interface SessionRequest {
   readonly method: string;
   readonly url: string;
   readonly body?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly cookieHeaders?: Readonly<Record<string, string>>;
 }
 
 export interface SessionReply {
@@ -22,12 +24,14 @@ export class SessionChanged extends Schema.TaggedError<SessionChanged>()("Sessio
 export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String }) {}
+export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
+export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
 
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
 
 export interface Executor {
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;

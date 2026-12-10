@@ -112,6 +112,8 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "TargetMismatch",
   "NotDispatchable",
   "OutsideSchedule",
+  "OriginDenied",
+  "Redirected",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -349,12 +351,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, { outcome: "rejected" }, historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
         yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
-        return yield* Effect.fail(outcomeUnknown);
+        return yield* Effect.fail(failure._tag === "Redirected" ? toolErrorOf(failure) : outcomeUnknown);
       });
 
     const permitted = (tool: string, claim: Claim) =>
