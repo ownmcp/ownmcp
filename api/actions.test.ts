@@ -85,7 +85,7 @@ describe("the action schema snapshot", () => {
       patternedInput: judged(base, changed("schema", "input", ["properties", "profile"], set(patterned))),
       outputField: judged(base, changed("status show", "output", ["properties", "build"], set(patterned))),
       unionField: judged(base, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }))),
-      removedAlternative: judged(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(0, 1) : []))),
+      removedAlternative: judged(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(1) : []))),
       widenedEnum: judged(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
       newAction: judged(base, { ...base, "status trace": statusShow }),
       reads: judged(base, changed("settings set", "effect", [], set(null))),
