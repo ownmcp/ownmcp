@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Exit } from "effect";
@@ -24,6 +24,24 @@ const dumpWait = process.platform === "win32" ? undefined : Duration.seconds(10)
 const filesIn = (directory: string) => (existsSync(directory) ? readdirSync(directory, { recursive: true, encoding: "utf8" }).map((name) => path.join(directory, name)) : []);
 
 const dumpsIn = (directory: string) => filesIn(directory).filter((file) => /\.dmp$/i.test(file));
+
+const crashFilesIn = (directory: string) => filesIn(directory).filter((file) => /\.(?:dmp|dump)$/i.test(file) || /Crashpad|Crash Reports/.test(file));
+
+const marked = (file: string, marker: string) => {
+  try {
+    const bytes = readFileSync(file);
+    return bytes.includes(Buffer.from(marker, "utf8")) || bytes.includes(Buffer.from(marker, "utf16le"));
+  } catch {
+    return false;
+  }
+};
+
+const uploadRecord = (database: string) => {
+  const settings = path.join(database, "settings.dat");
+  if (!existsSync(settings)) return { enabled: false, lastAttempt: 0 };
+  const bytes = readFileSync(settings);
+  return { enabled: (bytes.readUInt32LE(8) & 1) === 1, lastAttempt: Number(bytes.readBigInt64LE(16)) };
+};
 
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
@@ -102,31 +120,44 @@ describe("the installed Google Chrome Stable", () => {
     ).toEqual(Array.from({ length: stopRounds }, () => ({ step: 1, leaderWithin: true, zeroWithin: true, pages: 1, left: [] })));
   }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
 
-  test("a renderer crash writes no dump outside the generation directory", async () => {
+  test("a renderer crash with a marked page leaves no file with the marker outside the generation, and Crashpad records no upload", async () => {
     await withData(async (data, layout) => {
-      const before = { user: new Set(filesIn(userDumps)), data: new Set(dumpsIn(data)) };
+      const marker = `ownmcp-crash-marker-${crypto.randomUUID()}`;
+      const page = `data:text/html,<p>${marker}</p><script>globalThis.held = ${JSON.stringify(marker)}.repeat(4096)</script>`;
+      const before = new Set(dumpsIn(data));
       const observed = await run(
         Effect.scoped(
           Effect.gen(function* () {
             const opened = yield* generation({ executable, layout, admission: Effect.void });
-            const created = (yield* opened.call("Target.createTarget", { url: "data:text/html,<p>crash</p>", background: true })) as { readonly targetId: string };
+            const created = (yield* opened.call("Target.createTarget", { url: page, background: true })) as { readonly targetId: string };
             yield* Effect.sleep(Duration.millis(1000));
             const attached = (yield* opened.call("Target.attachToTarget", { targetId: created.targetId, flatten: true })) as { readonly sessionId: string };
             yield* Effect.ignore(opened.call("Page.crash", undefined, attached.sessionId, Duration.seconds(2)));
             const deadline = Date.now() + Duration.toMillis(dumpWait ?? Duration.seconds(5));
             while (dumpsIn(opened.crashDumps).length === 0 && Date.now() < deadline) yield* Effect.sleep(Duration.millis(100));
             yield* Effect.sleep(Duration.millis(1000));
-            return { directory: opened.directory, generation: dumpsIn(opened.crashDumps).length, outside: dumpsIn(data).filter((file) => !file.startsWith(opened.crashDumps) && !before.data.has(file)) };
+            return {
+              directory: opened.directory,
+              crashDumps: opened.crashDumps,
+              generation: dumpsIn(opened.crashDumps).length,
+              markedInGeneration: filesIn(opened.crashDumps).filter((file) => marked(file, marker)).length,
+              uploads: uploadRecord(opened.crashDumps),
+              newDumps: dumpsIn(data).filter((file) => !file.startsWith(opened.crashDumps) && !before.has(file)),
+            };
           }),
         ),
       );
-      const user = filesIn(userDumps).filter((file) => !before.user.has(file));
-      expect({ user, outside: observed.outside, generation: dumpWait === undefined ? "optional" : observed.generation > 0, removed: !existsSync(observed.directory) }).toEqual({
-        user: [],
-        outside: [],
-        generation: dumpWait === undefined ? "optional" : true,
-        removed: true,
-      });
+      const markedOutside = crashFilesIn(data).filter((file) => !file.startsWith(observed.crashDumps) && marked(file, marker));
+      const markedInUser = filesIn(userDumps).filter((file) => marked(file, marker));
+      console.log(`crash: ${JSON.stringify({ ...observed, markedOutside, markedInUser })}`);
+      expect({
+        markedInUser,
+        markedOutside,
+        newDumps: observed.newDumps,
+        uploadAttempted: observed.uploads.lastAttempt !== 0,
+        generation: dumpWait === undefined ? "optional" : observed.generation > 0,
+        removed: !existsSync(observed.directory),
+      }).toEqual({ markedInUser: [], markedOutside: [], newDumps: [], uploadAttempted: false, generation: dumpWait === undefined ? "optional" : true, removed: true });
     });
   }, 120_000);
 
