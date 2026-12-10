@@ -7,12 +7,23 @@ import { shown, type Target, targets } from "./installed-targets.ts";
 const trash = path.join(os.homedir(), ".Trash");
 const statusItem = "menu bar item 1 of menu bar 2";
 
-const clicker = `import CoreGraphics
+const helperSource = `import CoreGraphics
 import Foundation
-let point = CGPoint(x: Double(CommandLine.arguments[1])!, y: Double(CommandLine.arguments[2])!)
-for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
-  CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
-  usleep(150_000)
+let arguments = CommandLine.arguments
+if arguments[1] == "click" {
+  let point = CGPoint(x: Double(arguments[2])!, y: Double(arguments[3])!)
+  for type in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+    CGEvent(mouseEventSource: nil, mouseType: type, mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+    usleep(150_000)
+  }
+} else {
+  let owner = Int(arguments[2])!
+  let level = Int(CGWindowLevelForKey(.popUpMenuWindow))
+  for window in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [] {
+    guard window[kCGWindowOwnerPID as String] as? Int == owner, window[kCGWindowLayer as String] as? Int == level, (window[kCGWindowAlpha as String] as? Double ?? 0) > 0,
+      let bounds = window[kCGWindowBounds as String] as? NSDictionary, let frame = CGRect(dictionaryRepresentation: bounds) else { continue }
+    print(frame.minX, frame.minY, frame.maxX, frame.maxY)
+  }
 }
 `;
 
@@ -67,24 +78,56 @@ const centre = async (pid: number, element: string) => {
   return [Math.round(x + width / 2), Math.round(y + height / 2)] as const;
 };
 
-const pointer = async () => {
-  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-click-"));
-  fs.writeFileSync(path.join(directory, "click.swift"), clicker);
-  const built = await run(["swiftc", "-O", "-o", path.join(directory, "click"), path.join(directory, "click.swift")], { timeoutMs: 180_000 });
-  if (built.exitCode !== 0) throw new Error(`The pointer helper does not build: ${shown(built)}`);
-  return async (pid: number, element: string) => {
-    const clicked = await run([path.join(directory, "click"), ...(await centre(pid, element)).map(String)]);
-    if (clicked.exitCode !== 0) throw new Error(`The click on ${element} failed: ${shown(clicked)}`);
+const screen = async () => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-screen-"));
+  const helper = path.join(directory, "screen");
+  fs.writeFileSync(`${helper}.swift`, helperSource);
+  const built = await run(["swiftc", "-O", "-o", helper, `${helper}.swift`], { timeoutMs: 180_000 });
+  if (built.exitCode !== 0) throw new Error(`The screen helper does not build: ${shown(built)}`);
+  const menus = async (pid: number) => {
+    const listed = await run([helper, "menu", String(pid)]);
+    if (listed.exitCode !== 0) throw new Error(`The window list failed: ${shown(listed)}`);
+    return listed.stdout.split("\n").flatMap((line) => {
+      const [left, top, right, bottom] = line.trim().split(" ").map(Number);
+      return left === undefined || top === undefined || right === undefined || bottom === undefined ? [] : [{ left, top, right, bottom }];
+    });
   };
+  const click = async ([x, y]: readonly [number, number]) => {
+    const clicked = await run([helper, "click", String(x), String(y)]);
+    if (clicked.exitCode !== 0) throw new Error(`The click at ${x}, ${y} failed: ${shown(clicked)}`);
+  };
+  return { menus, click };
 };
 
-type Click = Awaited<ReturnType<typeof pointer>>;
+type Screen = Awaited<ReturnType<typeof screen>>;
 
-const quitFromTray = async (click: Click, shell: Shell) => {
-  await click(shell.child.pid, statusItem);
-  const menu = `menu 1 of ${statusItem}`;
-  await until(async () => (await ui(shell.child.pid, `get name of every menu item of ${menu}`).catch(() => "")).includes("Quit"), 10_000, "The open tray menu");
-  await click(shell.child.pid, `menu item "Quit" of ${menu}`);
+type Frame = Awaited<ReturnType<Screen["menus"]>>[number];
+
+const drawnMenu = async (on: Screen, pid: number) => {
+  for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(50)) {
+    const [menu] = await on.menus(pid);
+    if (menu !== undefined) return menu;
+  }
+  return undefined;
+};
+
+const inside = ([x, y]: readonly [number, number], frame: Frame) => frame.left <= x && x < frame.right && frame.top <= y && y < frame.bottom;
+
+const quitFromTray = async (on: Screen, shell: Shell) => {
+  const pid = shell.child.pid;
+  const quit = `menu item "Quit" of menu 1 of ${statusItem}`;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    await on.click(await centre(pid, statusItem));
+    const menu = await drawnMenu(on, pid);
+    if (menu === undefined) {
+      await run(["osascript", "-e", 'tell application "System Events" to key code 53']);
+      continue;
+    }
+    const target = await centre(pid, quit);
+    if (!inside(target, menu)) throw new Error(`The Quit item at ${target.join(", ")} lies outside the drawn tray menu ${JSON.stringify(menu)}.`);
+    return on.click(target);
+  }
+  throw new Error("Three clicks on the menu bar item drew no tray menu.");
 };
 
 type Receipt = { readonly exit: Shell["child"]["exitCode"]; readonly signal: Shell["child"]["signalCode"]; readonly retired: readonly string[]; readonly shell: boolean; readonly engine: boolean };
@@ -129,10 +172,11 @@ const finderTrash = async (bundle: string) => {
 
 const created: string[] = [];
 
-const quitCase = async (target: Target, click: Click) => {
+const quitCase = async (target: Target, on: Screen) => {
   const [bundle = ""] = target.payload;
   const shell = await launch(target);
-  await quitFromTray(click, shell);
+  await until(async () => shell.lines.some((line) => line.startsWith("shown ")), 60_000, `The first shown page of the installed shell (stderr ${JSON.stringify(shell.lines)})`);
+  await quitFromTray(on, shell);
   await until(async () => shell.child.exitCode !== null || shell.child.signalCode !== null, 30_000, "The exit of the shell").catch(() => undefined);
   await until(async () => !alive(shell.engine), 10_000, "The exit of the engine").catch(() => undefined);
   const seen = receipt(shell);
@@ -174,8 +218,8 @@ await script(async () => {
   onFinish(async () => {
     for (const name of created) fs.rmSync(path.join(trash, name), { recursive: true, force: true });
   });
-  const click = await pointer();
-  for (const caseBody of [() => quitCase(target, click), () => liveCase(target)]) {
+  const on = await screen();
+  for (const caseBody of [() => quitCase(target, on), () => liveCase(target)]) {
     const installed = await target.install();
     if (installed.exitCode !== 0) throw new Error(`The install failed: ${shown(installed)}`);
     await caseBody();
