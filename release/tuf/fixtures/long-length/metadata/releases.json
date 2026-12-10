@@ -1,0 +1,58 @@
+{
+  "signed": {
+    "_type": "targets",
+    "spec_version": "1.0.0",
+    "version": 1,
+    "expires": "2100-01-01T00:00:00Z",
+    "targets": {
+      "releases/stable/linux/x86_64/deb/0.2.0/OwnMCP_0.2.0_amd64.deb": {
+        "length": 38,
+        "hashes": {
+          "sha256": "985a0855910757bca8241d2e5f5e0f321130a5c4001c5457645e527115688d28"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "x86_64",
+          "kind": "deb",
+          "version": "0.2.0",
+          "keyId": "0807060504030201"
+        }
+      },
+      "releases/stable/linux/x86_64/deb/0.3.0/OwnMCP_0.3.0_amd64.deb": {
+        "length": 38,
+        "hashes": {
+          "sha256": "da5e1e712f732138ba0ee21680e5ec6c966f2059b0c285ae9f824705c1dc6f81"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "aarch64",
+          "kind": "deb",
+          "version": "0.3.0",
+          "keyId": "0807060504030201"
+        }
+      },
+      "releases/stable/linux/x86_64/deb/0.4.0/OwnMCP_0.4.0_amd64.deb": {
+        "length": 38,
+        "hashes": {
+          "sha256": "0c5661127d91c1a823a1864c11a6d707acb564601101dfaebab311ca6a200f4e"
+        },
+        "custom": {
+          "channel": "stable",
+          "system": "linux",
+          "arch": "x86_64",
+          "kind": "deb",
+          "version": "0.4.0",
+          "keyId": "1817161514131211"
+        }
+      }
+    }
+  },
+  "signatures": [
+    {
+      "keyid": "94f7c20029f9da309ef742c3f7da4e890e399c508ccdce19ae18460b62b46797",
+      "sig": "032502a133473630c1493aa22eb50a612f7525281af70ad2596a35011d8fb8650909ac1a07e3e217f36562eb88c49c862149a6ad1f0946ad31f75822bbfbdf0c"
+    }
+  ]
+}

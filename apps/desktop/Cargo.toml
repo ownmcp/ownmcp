@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["src-tauri", "crates/control", "crates/control-generate", "crates/supervisor"]
+members = ["src-tauri", "crates/control", "crates/control-generate", "crates/supervisor", "crates/trust"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,8 @@ publish = false
 [workspace.dependencies]
 ownmcp-control = { path = "crates/control" }
 ownmcp-supervisor = { path = "crates/supervisor" }
+base64 = "=0.23.1"
+futures-util = { version = "=0.3.34", default-features = false }
 libc = "=0.2.191"
 log = "=0.4.35"
 objc2 = "=0.6.5"
@@ -22,11 +24,13 @@ objc2-foundation = { version = "=0.3.2", default-features = false }
 objc2-quartz-core = { version = "=0.3.2", default-features = false }
 prettyplease = "=0.2.37"
 rustix = { version = "=1.1.6", default-features = false }
+semver = "=1.0.28"
 schemars = "=0.8.22"
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.157"
 sha2 = "=0.11.1"
 syn = { version = "=2.0.119", features = ["full"] }
+tempfile = "=3.27.0"
 tauri = "=2.13.0"
 tauri-build = "=2.8.0"
 tauri-plugin-autostart = "=2.7.0"
@@ -34,7 +38,9 @@ tauri-plugin-deep-link = "=2.6.3"
 tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 tokio = "=1.54.1"
+tough = "=0.24.0"
 typify = { version = "=0.10.2", default-features = false }
+url = "=2.5.9"
 windows-sys = "=0.61.2"
 windows = { version = "=0.62.2", default-features = false }
 

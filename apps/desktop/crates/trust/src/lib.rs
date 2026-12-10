@@ -1,0 +1,249 @@
+mod keys;
+mod record;
+mod store;
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use semver::Version;
+use serde_json::Value;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use tough::schema::{RoleType, Root, Signed};
+use tough::{ExpirationEnforcement, IntoVec, Prefix, RepositoryLoader, TargetName, Transport};
+use url::Url;
+
+pub use store::{Lock, Store, write_atomic};
+
+const UPDATER_KEY: &str = "updater/minisign.pub";
+
+#[derive(Debug, Clone)]
+pub struct Request {
+    pub channel: String,
+    pub system: String,
+    pub arch: String,
+    pub kind: String,
+    pub version: Version,
+    pub file: String,
+    pub installed: Version,
+}
+
+impl Request {
+    pub fn target_name(&self) -> String {
+        format!(
+            "releases/{}/{}/{}/{}/{}/{}",
+            self.channel, self.system, self.arch, self.kind, self.version, self.file
+        )
+    }
+
+    fn binding(&self, key_id: &str) -> [(&'static str, String); 6] {
+        [
+            ("channel", self.channel.clone()),
+            ("system", self.system.clone()),
+            ("arch", self.arch.clone()),
+            ("kind", self.kind.clone()),
+            ("version", self.version.to_string()),
+            ("keyId", key_id.to_owned()),
+        ]
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Repository {
+    pub metadata: Url,
+    pub targets: Url,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UpdaterKey {
+    pub key_id: String,
+    pub pubkey: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StagedTarget {
+    pub name: String,
+    pub path: PathBuf,
+    pub length: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Selected {
+    pub key: UpdaterKey,
+    pub target: StagedTarget,
+}
+
+#[derive(Debug)]
+pub enum Error {
+    Busy,
+    Store(std::io::Error),
+    Corrupt(serde_json::Error),
+    Tough(Box<tough::error::Error>),
+    DuplicateKey {
+        role: String,
+    },
+    NoUpdaterKey,
+    MalformedKey(&'static str),
+    NoTarget(String),
+    Binding {
+        field: &'static str,
+        expected: String,
+        actual: Option<String>,
+    },
+    NotNewer {
+        version: Version,
+        installed: Version,
+    },
+    Length {
+        expected: u64,
+        actual: u64,
+    },
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Busy => write!(f, "another process holds the desktop trust store"),
+            Self::Store(error) => write!(f, "the desktop trust store cannot be used: {error}"),
+            Self::Corrupt(error) => write!(f, "the desktop trust state is not valid JSON: {error}"),
+            Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
+            Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
+            Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
+            Self::MalformedKey(reason) => write!(f, "the authorized updater key is malformed: {reason}"),
+            Self::NoTarget(name) => write!(f, "the release metadata lists no target {name}"),
+            Self::Binding { field, expected, actual } => write!(f, "the target binds {field} to {actual:?}, and the request needs {expected}"),
+            Self::NotNewer { version, installed } => write!(f, "the target version {version} is not newer than the installed {installed}"),
+            Self::Length { expected, actual } => write!(f, "the staged target has {actual} bytes, and its descriptor names {expected}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+impl From<tough::error::Error> for Error {
+    fn from(error: tough::error::Error) -> Self {
+        Self::Tough(Box::new(error))
+    }
+}
+
+pub async fn select(
+    store: &Store,
+    shipped_root: &[u8],
+    transport: impl Transport + 'static,
+    repository: &Repository,
+    request: &Request,
+) -> Result<Selected, Error> {
+    let _lock = store.lock()?;
+    let committed = store.committed()?;
+    let trusted = match &committed {
+        Some(state) => serde_json::to_vec(&state.root).map_err(Error::Corrupt)?,
+        None => shipped_root.to_vec(),
+    };
+    keys::distinct_root(&trusted)?;
+    let scratch = store.scratch(committed.as_ref())?;
+    let recorder = record::Recorder::new(transport);
+    let loaded = match RepositoryLoader::new(&trusted, repository.metadata.clone(), repository.targets.clone())
+        .transport(recorder.clone())
+        .datastore(&scratch)
+        .expiration_enforcement(ExpirationEnforcement::Safe)
+        .load()
+        .await
+    {
+        Ok(loaded) => loaded,
+        Err(error) => {
+            keep_verified_root(store, committed.as_ref(), &trusted, &scratch, &recorder)?;
+            return Err(error.into());
+        }
+    };
+    for root in recorder.roots() {
+        keys::distinct_root(&root)?;
+    }
+    keys::distinct_delegations(&loaded.targets().signed)?;
+    let key = updater_key(&loaded).await?;
+    store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, &scratch)?;
+    let target = release(store, &loaded, request, &key).await?;
+    Ok(Selected { key, target })
+}
+
+fn parse_root(bytes: &[u8]) -> Result<Signed<Root>, Error> {
+    serde_json::from_slice(bytes).map_err(Error::Corrupt)
+}
+
+fn keep_verified_root(store: &Store, committed: Option<&store::State>, trusted: &[u8], scratch: &Path, recorder: &record::Recorder) -> Result<(), Error> {
+    let Some(bytes) = store::read_optional(&scratch.join("root.json"))? else {
+        return Ok(());
+    };
+    let verified = parse_root(&bytes)?;
+    let previous = parse_root(trusted)?;
+    if verified.signed.version <= previous.signed.version {
+        return Ok(());
+    }
+    let persisted = serde_json::to_value(&verified).map_err(Error::Corrupt)?;
+    for root in recorder.roots() {
+        keys::distinct_root(&root)?;
+        if parse_root(&root).ok().and_then(|fetched| serde_json::to_value(fetched).ok()).as_ref() == Some(&persisted) {
+            let rotated = [RoleType::Timestamp, RoleType::Snapshot]
+                .into_iter()
+                .any(|role| previous.signed.keys(role).ne(verified.signed.keys(role)));
+            return store.commit_root(persisted, committed, rotated);
+        }
+    }
+    Ok(())
+}
+
+async fn updater_key(loaded: &tough::Repository) -> Result<UpdaterKey, Error> {
+    let name = TargetName::new(UPDATER_KEY)?;
+    let descriptor = loaded.targets().signed.targets.get(&name).ok_or(Error::NoUpdaterKey)?;
+    let stream = loaded.read_target(&name).await?.ok_or(Error::NoUpdaterKey)?;
+    let bytes = stream.into_vec().await?;
+    let text = String::from_utf8(bytes).map_err(|_| Error::MalformedKey("the key file is not UTF-8"))?;
+    let key_id = keys::minisign_key_id(&text)?;
+    let recorded = descriptor.custom.get("keyId").and_then(Value::as_str);
+    if recorded != Some(key_id.as_str()) {
+        return Err(Error::Binding {
+            field: "keyId",
+            expected: key_id,
+            actual: recorded.map(str::to_owned),
+        });
+    }
+    Ok(UpdaterKey {
+        key_id,
+        pubkey: STANDARD.encode(text),
+    })
+}
+
+async fn release(store: &Store, loaded: &tough::Repository, request: &Request, key: &UpdaterKey) -> Result<StagedTarget, Error> {
+    let name = request.target_name();
+    let target_name = TargetName::new(name.as_str())?;
+    let descriptor = loaded
+        .targets()
+        .signed
+        .find_target(&target_name, false)
+        .map_err(|_| Error::NoTarget(name.clone()))?;
+    for (field, expected) in request.binding(&key.key_id) {
+        let actual = descriptor.custom.get(field).and_then(Value::as_str);
+        if actual != Some(expected.as_str()) {
+            return Err(Error::Binding {
+                field,
+                expected,
+                actual: actual.map(str::to_owned),
+            });
+        }
+    }
+    if request.version <= request.installed {
+        return Err(Error::NotNewer {
+            version: request.version.clone(),
+            installed: request.installed.clone(),
+        });
+    }
+    let staging = store.staging()?;
+    loaded.save_target(&target_name, &staging, Prefix::None).await?;
+    let path = name.split('/').fold(staging, |path, segment| path.join(segment));
+    let length = std::fs::metadata(&path).map_err(Error::Store)?.len();
+    if length != descriptor.length {
+        return Err(Error::Length {
+            expected: descriptor.length,
+            actual: length,
+        });
+    }
+    Ok(StagedTarget { name, path, length })
+}
