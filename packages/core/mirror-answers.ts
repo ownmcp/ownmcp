@@ -1,4 +1,4 @@
-import { Context, type Effect, type Option, type Schema } from "effect";
+import { Context, type Effect, Option, type Schema } from "effect";
 
 export type EntityRef = { readonly entity: string; readonly key: (input: Schema.Json) => string };
 
@@ -12,8 +12,15 @@ export class MirrorAnswers extends Context.Service<
   MirrorAnswers,
   {
     readonly get: (account: string, entity: string, key: string) => Effect.Effect<Option.Option<Answer>>;
-    readonly put: (account: string, entity: string, key: string, answer: Stored) => Effect.Effect<void>;
+    readonly update: (account: string, entity: string, key: string, next: (held: Option.Option<Stored>) => Option.Option<Stored>) => Effect.Effect<void>;
   }
 >()("ownmcp/core/MirrorAnswers") {}
 
 export const fenceOf = (entity: string, key: string) => `${entity}:${key}`;
+
+const newer = (held: Stored, fill: Stored) => held.epoch > fill.epoch || (held.epoch === fill.epoch && held.readAt > fill.readAt);
+
+export const filled =
+  (fill: Stored) =>
+  (held: Option.Option<Stored>): Option.Option<Stored> =>
+    Option.isSome(held) && newer(held.value, fill) ? held : Option.some(fill);

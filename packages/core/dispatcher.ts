@@ -21,7 +21,7 @@ import {
 } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
-import { type EntityRef, fenceOf, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
+import { type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import type { Receipt, ToolDefinition, WriteTool } from "./tool.ts";
@@ -243,6 +243,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const answer = yield* answered(cached);
         if (Option.isSome(answer)) return yield* fitted(answer.value);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
+        const readAt = yield* Clock.currentTimeMillis;
         const admitted = yield* sorted(journal.admit(budget, admissionOf(binding, "read")));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
@@ -252,7 +253,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
           yield* settled(claim, { outcome: "committed" }, "succeeded");
           if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
             const { rule, store, key } = cached.value;
-            yield* store.put(session.account, rule.entity, key, { body: ran.success, readAt: yield* Clock.currentTimeMillis, epoch, maxAgeMs: rule.maxAgeMs });
+            yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, epoch, maxAgeMs: rule.maxAgeMs }));
           }
           return yield* fitted(ran.success);
         }
