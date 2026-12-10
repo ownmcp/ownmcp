@@ -1,4 +1,4 @@
-use crate::update::{Refusal, STALL, TARGET, Trust};
+use crate::update::{Authorized, Refusal, STALL, TARGET, Trust};
 use ownmcp_trust::{Repository, Request, StagedTarget, Store, UpdaterKey};
 use semver::Version;
 use std::path::PathBuf;
@@ -91,8 +91,15 @@ impl Releases {
 }
 
 impl Trust for Releases {
-    async fn key(&self) -> Option<UpdaterKey> {
-        ownmcp_trust::key(&self.store, source::ROOT, transport(), self.repository.as_ref()?).await.ok()
+    async fn key(&self) -> Authorized {
+        let Some(repository) = self.repository.as_ref() else {
+            return Authorized::Unverified;
+        };
+        match ownmcp_trust::key(&self.store, source::ROOT, transport(), repository).await {
+            Ok(key) => Authorized::Key(key),
+            Err(error) if error.withdraws_key() => Authorized::Withdrawn,
+            Err(_) => Authorized::Unverified,
+        }
     }
 
     async fn select(&self, version: &str, file: &str, key: &UpdaterKey) -> Result<StagedTarget, Refusal> {

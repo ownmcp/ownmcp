@@ -236,6 +236,21 @@ fn an_updater_key_from_a_delegated_role_is_not_authorized() {
 }
 
 #[test]
+fn a_verified_withdrawal_of_the_key_keeps_its_rollback_floor() {
+    let (_directory, store) = store();
+    run(&store, "rollback", &request("0.2.0")).expect("timestamp 4 verifies");
+    let withdrawn = block_on(key(&store, &shipped(), FilesystemTransport, &repository("delegated-key"))).expect_err("timestamp 5 authorizes no top-level key");
+    let unverified = run(&store, "wrong-key", &request("0.2.0")).expect_err("the targets role does not verify");
+    let replayed = run(&store, "rollback", &request("0.2.0")).expect_err("timestamp 4 is older than the verified timestamp 5");
+    assert_eq!(
+        (withdrawn.withdraws_key(), unverified.withdraws_key()),
+        (true, false),
+        "{withdrawn}, {unverified}"
+    );
+    assert!(matches!(replayed, Error::Tough(_)), "{replayed}");
+}
+
+#[test]
 fn a_missing_intermediate_root_keeps_the_committed_root() {
     let (_directory, store) = store();
     run(&store, "current", &request("0.2.0")).expect("the current release verifies");
@@ -301,10 +316,24 @@ fn a_failed_cycle_never_commits_a_root_that_lists_one_key_twice() {
 }
 
 #[test]
-fn a_target_shorter_than_its_signed_length_fails() {
-    let (_directory, store) = store();
+fn a_target_shorter_than_its_signed_length_fails_and_leaves_no_staged_file() {
+    let (directory, store) = store();
     let error = run(&store, "long-length", &request("0.2.0")).expect_err("the descriptor names one byte more");
     assert!(matches!(error, Error::Length { expected: 38, actual: 37 }), "{error}");
+    let staged: Vec<_> = walk(&directory.path().join("trust/staged"));
+    assert!(staged.is_empty(), "{staged:?}");
+}
+
+fn walk(directory: &Path) -> Vec<PathBuf> {
+    fs::read_dir(directory).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .filter_map(Result::ok)
+                .flat_map(|entry| if entry.path().is_dir() { walk(&entry.path()) } else { vec![entry.path()] })
+                .collect()
+        },
+    )
 }
 
 #[test]

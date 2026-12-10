@@ -122,6 +122,12 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+impl Error {
+    pub fn withdraws_key(&self) -> bool {
+        matches!(self, Self::NoUpdaterKey | Self::MalformedKey(_))
+    }
+}
+
 impl From<tough::error::Error> for Error {
     fn from(error: tough::error::Error) -> Self {
         Self::Tough(Box::new(error))
@@ -183,8 +189,8 @@ async fn verified(
         keys::distinct_root(&root)?;
     }
     keys::distinct_delegations(&loaded.targets().signed)?;
-    let key = updater_key(&loaded).await?;
     store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, &scratch)?;
+    let key = updater_key(&loaded).await?;
     Ok((loaded, key))
 }
 
@@ -264,6 +270,7 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
     let path = name.split('/').fold(staging, |path, segment| path.join(segment));
     let length = std::fs::metadata(&path).map_err(Error::Store)?.len();
     if length != descriptor.length {
+        std::fs::remove_file(&path).map_err(Error::Store)?;
         return Err(Error::Length {
             expected: descriptor.length,
             actual: length,

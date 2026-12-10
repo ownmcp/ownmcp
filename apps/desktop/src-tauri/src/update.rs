@@ -113,8 +113,15 @@ pub enum Refusal {
     Refused,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Authorized {
+    Key(UpdaterKey),
+    Withdrawn,
+    Unverified,
+}
+
 pub trait Trust: Send + Sync {
-    fn key(&self) -> impl Future<Output = Option<UpdaterKey>> + Send;
+    fn key(&self) -> impl Future<Output = Authorized> + Send;
     fn select(&self, version: &str, file: &str, key: &UpdaterKey) -> impl Future<Output = Result<StagedTarget, Refusal>> + Send;
 }
 
@@ -178,6 +185,7 @@ pub struct Updates<S, A, T> {
 const RELEASE: &str = "candidate.json";
 const BYTES: &str = "candidate.bin";
 const KEY: &str = "candidate.key";
+const DIGEST: &str = "candidate.sha256";
 const ATTEMPTS: &str = "attempts";
 
 impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
@@ -197,7 +205,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         let Ok(_slot) = self.slot.try_lock() else {
             return Checked::Busy;
         };
-        let Some(key) = self.trust.key().await else {
+        let Authorized::Key(key) = self.trust.key().await else {
             return Checked::Failed { phase: Phase::Feed };
         };
         let Ok(updater) = (self.updater)(&key.pubkey) else {
@@ -232,7 +240,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         if bytes.len() as u64 != staged.length || digest(&bytes) != staged.sha256 || update.verify(&bytes).is_err() {
             return Checked::Failed { phase: Phase::Integrity };
         }
-        match self.keep(&update, &bytes, &key.key_id) {
+        match self.keep(&update, &bytes, &staged.sha256, &key.key_id) {
             Ok(()) => Checked::Candidate { version: update.version },
             Err(_) => Checked::Failed { phase: Phase::Store },
         }
@@ -301,8 +309,17 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
             Some(receipt) => receipt.release,
             None => current,
         };
-        let Some(key) = self.trust.key().await else {
-            return Applied::Deferred;
+        if fs::read_to_string(self.dir.join(DIGEST)).ok().as_deref() != Some(digest.as_str()) {
+            self.clear();
+            return Applied::Damaged;
+        }
+        let key = match self.trust.key().await {
+            Authorized::Key(key) => key,
+            Authorized::Withdrawn => {
+                self.clear();
+                return Applied::Untrusted;
+            }
+            Authorized::Unverified => return Applied::Deferred,
         };
         if fs::read_to_string(self.dir.join(KEY)).ok().as_deref() != Some(key.key_id.as_str()) {
             self.clear();
@@ -372,8 +389,9 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         }
     }
 
-    fn keep(&self, update: &Update, bytes: &[u8], key_id: &str) -> io::Result<()> {
+    fn keep(&self, update: &Update, bytes: &[u8], sha256: &str, key_id: &str) -> io::Result<()> {
         durable(&self.dir.join(BYTES), bytes)?;
+        durable(&self.dir.join(DIGEST), sha256.as_bytes())?;
         durable(&self.dir.join(KEY), key_id.as_bytes())?;
         durable(&self.dir.join(RELEASE), &serde_json::to_vec(&update.raw_json)?)
     }
@@ -387,6 +405,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         let _ = fs::remove_file(self.dir.join(RELEASE));
         let _ = fs::remove_file(self.dir.join(BYTES));
         let _ = fs::remove_file(self.dir.join(KEY));
+        let _ = fs::remove_file(self.dir.join(DIGEST));
         let _ = synced(&self.dir);
     }
 
@@ -507,7 +526,7 @@ fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{ATTEMPTS, AttemptId, BYTES, Build, Checked, Host, Phase, RELEASE, Receipt, STALL, Stage, TARGET, Updates};
-    use super::{Applied, Apply, Refusal, Stop, Trust, configured, digest};
+    use super::{Applied, Apply, Authorized, Refusal, Stop, Trust, configured, digest};
     use ownmcp_trust::{StagedTarget, UpdaterKey};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -523,6 +542,10 @@ mod tests {
     const PACKAGE: &[u8] = include_bytes!("../tests/update/package-0.1.1.bin");
     const SIGNED: &str = include_str!("../tests/update/package-0.1.1.bin.sig");
     const UNVERSIONED: &str = include_str!("../tests/update/package-unversioned.bin.sig");
+    const SECOND_KEY: &str = include_str!("../tests/update/second-key.pub");
+    const SECOND_SIGNED: &str = include_str!("../tests/update/package-0.1.1.bin.second.sig");
+    const REBUILT: &[u8] = include_bytes!("../tests/update/package-0.1.1-rebuilt.bin");
+    const REBUILT_SIGNED: &str = include_str!("../tests/update/package-0.1.1-rebuilt.bin.second.sig");
 
     #[derive(Clone, Copy)]
     enum Reply {
@@ -655,16 +678,20 @@ mod tests {
         feed: Arc<Feed>,
         dir: PathBuf,
         key_id: Mutex<&'static str>,
+        pubkey: Mutex<String>,
+        withheld: Mutex<Option<Authorized>>,
         signed: Mutex<Vec<u8>>,
         listed: AtomicBool,
     }
 
     impl Trust for Mirror {
-        async fn key(&self) -> Option<UpdaterKey> {
-            let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
-            Some(UpdaterKey {
+        async fn key(&self) -> Authorized {
+            if let Some(withheld) = self.withheld.lock().unwrap().clone() {
+                return withheld;
+            }
+            Authorized::Key(UpdaterKey {
                 key_id: (*self.key_id.lock().unwrap()).into(),
-                pubkey: shipped["plugins"]["updater"]["pubkey"].as_str()?.into(),
+                pubkey: self.pubkey.lock().unwrap().clone(),
             })
         }
 
@@ -794,10 +821,13 @@ mod tests {
         let feed = feed().await;
         let dir = scratch();
         let engine = Engine { dir: dir.clone(), ..engine };
+        let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
         let trust = Mirror {
             feed: feed.clone(),
             dir: scratch(),
             key_id: Mutex::new("BA7B8A4804B796C5"),
+            pubkey: Mutex::new(shipped["plugins"]["updater"]["pubkey"].as_str().unwrap().into()),
+            withheld: Mutex::new(None),
             signed: Mutex::new(PACKAGE.to_vec()),
             listed: AtomicBool::new(true),
         };
@@ -912,6 +942,52 @@ mod tests {
             assert_eq!(
                 (rig.updates.apply(id("rotated"), "0.1.1").await, rig.kept(), rig.stops(), rig.applies()),
                 (Applied::Untrusted, false, 0, 0)
+            );
+        });
+    }
+
+    #[test]
+    fn a_verified_key_withdrawal_discards_the_candidate_and_an_unverified_store_keeps_it() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            let mut outcomes = Vec::new();
+            for withheld in [Authorized::Unverified, Authorized::Withdrawn] {
+                *rig.updates.trust.withheld.lock().unwrap() = Some(withheld);
+                outcomes.push((rig.updates.apply(id("withheld"), "0.1.1").await, rig.kept()));
+            }
+            assert_eq!(
+                (outcomes, rig.stops(), rig.applies()),
+                (vec![(Applied::Deferred, true), (Applied::Untrusted, false)], 0, 0)
+            );
+        });
+    }
+
+    #[test]
+    fn a_signed_candidate_other_than_the_selected_target_stops_no_engine() {
+        tauri::async_runtime::block_on(async {
+            let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
+            *rig.updates.trust.pubkey.lock().unwrap() = SECOND_KEY.trim().into();
+            let stage = |package: &[u8], signature: &'static str| {
+                rig.feed.set(Reply::Offer {
+                    version: "0.1.1",
+                    signature,
+                    path: "/package",
+                });
+                *rig.feed.package.lock().unwrap() = package.to_vec();
+                *rig.updates.trust.signed.lock().unwrap() = package.to_vec();
+            };
+            stage(REBUILT, REBUILT_SIGNED);
+            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            let rebuilt = [RELEASE, BYTES].map(|file| std::fs::read(rig.dir.join(file)).unwrap());
+            stage(PACKAGE, SECOND_SIGNED);
+            assert_eq!(rig.updates.check().await, Checked::Candidate { version: "0.1.1".into() });
+            for (file, bytes) in [RELEASE, BYTES].into_iter().zip(rebuilt) {
+                std::fs::write(rig.dir.join(file), bytes).unwrap();
+            }
+            stage(REBUILT, REBUILT_SIGNED);
+            assert_eq!(
+                (rig.updates.apply(id("swapped"), "0.1.1").await, rig.kept(), rig.stops(), rig.applies()),
+                (Applied::Damaged, false, 0, 0)
             );
         });
     }
