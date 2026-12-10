@@ -391,6 +391,25 @@ describe("the dispatcher over the journal and the session executor", () => {
     });
   });
 
+  test("a retry of a write another call still holds reports an unknown outcome while a read on the same origin has set a cooldown", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.read" ? throttled({ "retry-after": "120" }) : undefined)));
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* paused.reached;
+        const read = yield* call("conversation_read", {});
+        const before = origin.sent().length;
+        const retry = yield* call("message_send", { text: "hello", intentId: "i" });
+        const sentByRetry = origin.sent().length - before;
+        yield* paused.open;
+        return { read, retry, sentByRetry, first: yield* Fiber.join(first) };
+      }),
+    );
+    expect(observed).toEqual({ read: cooldown("2026-12-10T09:02:00.000Z"), retry: unknownOutcome, sentByRetry: 0, first: { result: { text: "sent" } } });
+  });
+
   test("a second dispatcher for the same account and scope on one journal is refused while the first lives", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {

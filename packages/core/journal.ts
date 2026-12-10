@@ -269,16 +269,22 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return row;
     });
 
+  const cooling = (account: string, origin: string, now: number) =>
+    Effect.gen(function* () {
+      const [row] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
+      if (row !== undefined) return yield* new CoolingDown({ until: row.until });
+    });
+
   const admit = (budget: Budget, admission: Admission) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const { account, origin, route } = admission;
-        const found = admission.effect === "write" ? yield* matching(admission, now) : undefined;
-        if (found !== undefined && found.state !== "claimed") return resolved(found);
-        const [cooling] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
-        if (cooling !== undefined) return yield* new CoolingDown({ until: cooling.until });
-        if (found !== undefined) return resolved(found);
+        if (admission.effect === "write") {
+          const found = yield* matching(admission, now);
+          if (found !== undefined) return resolved(found);
+        }
+        yield* cooling(account, origin, now);
         const classWindow = budget.classWindow(now);
         const dayWindow = budget.dayWindow(now);
         const classLimit = yield* effective(account, "class", admission.class, budget.classLimit, now);
@@ -363,9 +369,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
+  const waited = (claim: string) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      const [row] = yield* sql<{ readonly account: string; readonly origin: string }>`SELECT account, origin FROM claim WHERE id = ${claim}`;
+      if (row !== undefined) yield* cooling(row.account, row.origin, now);
+    });
+
   const resume = (claim: string, budget: Budget, requests: number) =>
     Effect.andThen(
-      account(claim, "outcomeUnknown"),
+      Effect.andThen(waited(claim), account(claim, "outcomeUnknown")),
       sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => replenished(claim, budget, requests, now))),
     );
 
