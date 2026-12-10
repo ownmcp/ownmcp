@@ -8,6 +8,7 @@
     "./catalog": "./catalog.ts",
     "./describe": "./describe.ts",
     "./dispatcher": "./dispatcher.ts",
+    "./executor": "./executor.ts",
     "./retry-after": "./retry-after.ts",
     "./time": "./time.ts",
     "./tool": "./tool.ts"

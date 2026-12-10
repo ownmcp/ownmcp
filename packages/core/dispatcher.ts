@@ -80,6 +80,8 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "CeilingReached",
   "UpstreamChanged",
   "TargetMismatch",
+  "OriginDenied",
+  "Redirected",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -246,12 +248,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
           yield* settled(claim, binding, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown", gate.sent());
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, binding, { outcome: "rejected" }, historyOf(failure), gate.sent());
           return yield* Effect.fail(toolErrorOf(failure));
         }
         yield* settled(claim, binding, { outcome: "maybe_committed" }, "outcomeUnknown", gate.sent());
-        return yield* Effect.fail(outcomeUnknown);
+        return yield* Effect.fail(failure._tag === "Redirected" ? toolErrorOf(failure) : outcomeUnknown);
       });
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));
