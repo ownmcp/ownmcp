@@ -9,7 +9,7 @@ import type { EngineTool } from "./tools.ts";
 import { Effect, Layer, Option, Ref, Result, Schema } from "effect";
 import { scratch } from "../test/harness.ts";
 import { actionTools, platformToolOf } from "./actions.ts";
-import { Accounts, admit, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
+import { Accounts, admit, layerNoAccounts, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
 import { layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
 
@@ -134,6 +134,24 @@ describe("platform admission", () => {
       }),
     );
     expect(seen).toEqual({ before: { sent: list.name }, admission: "Unlisted", after: "GrantDenied", dispatched: [list.name] });
+  });
+
+  test("the engine without a connected account refuses every platform call before a request, with or without an intent id", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const dispatched: string[] = [];
+        const services = Layer.merge(layerNoAccounts, Layer.succeed(PlatformDispatch)({ dispatch: (authority) => Effect.sync(() => dispatched.push(authority.tool)).pipe(Effect.as({})) }));
+        const tools = yield* Effect.provide(Effect.all([platformToolOf(definitionOf(send)), platformToolOf(definitionOf(list))]), services);
+        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
+        const call = (tool: EngineTool, input: Schema.Json) => Effect.map(Effect.result(tool.run(input).pipe(Effect.provideService(Principal, Option.some("default")))), outcome);
+        const [sendTool, listTool] = tools;
+        return {
+          answers: [yield* call(sendTool, { account: "a1", text: "hi" }), yield* call(sendTool, { account: "a1", intentId: "k1", text: "hi" }), yield* call(listTool, { account: "a1" })],
+          dispatched,
+        };
+      }),
+    );
+    expect(seen).toEqual({ answers: ["GrantDenied", "GrantDenied", "GrantDenied"], dispatched: [] });
   });
 
   test("local management actions keep running for a profile whose grant covers no account", async () => {
