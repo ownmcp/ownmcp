@@ -67,6 +67,8 @@ const pointer = (path: ReadonlyArray<string>) => path.map((token) => `/${JsonPoi
 
 const read = new Set(["$ref", "$defs", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "title", "description", "examples", "default"]);
 
+const prose = new Set(["title", "description", "examples"]);
+
 const schemaMaps = new Set(["properties", "$defs", "patternProperties"]);
 
 const schemaLists = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
@@ -161,7 +163,7 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
   const unread = members(base, candidate).filter((name) => !read.has(name));
   const united = [base, candidate].some((node) => Object.hasOwn(node, "anyOf"));
   const [alternatives, replacements] = [base, candidate].map((node) => (Object.hasOwn(node, "anyOf") ? listAt(node, "anyOf") : [node]));
-  const pure = [base, candidate].every((node) => !Object.hasOwn(node, "anyOf") || members(node, undefined).length === 1);
+  const pure = [base, candidate].every((node) => !Object.hasOwn(node, "anyOf") || members(node, undefined).every((name) => name === "anyOf" || prose.has(name)));
   if (united && pure && unread.every((name) => name === "anyOf") && alternatives !== undefined && replacements !== undefined && alternatives.length > 0 && replacements.length > 0) {
     const [held, holders] = scope.side === "input" ? [alternatives, replacements] : [replacements, alternatives];
     const pair = (index: number, other: number) => {
@@ -174,7 +176,8 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
       return index < holders.length ? pair(index, index) : [`no alternative holds /${scope.side}${pointer([...path, "anyOf", String(index)])} of the ${scope.side === "input" ? "base" : "candidate"}`];
     });
   }
-  if (unread.includes("anyOf") || !unread.every((name) => Bun.deepEquals(at(base, name), at(candidate, name), true))) return inconclusiveHere([...new Set([...unreadIn(base), ...unreadIn(candidate)])]);
+  const hidden = !scope.sameDefinitions && unread.some((name) => hasReference(at(base, name)) || hasReference(at(candidate, name)));
+  if (hidden || unread.includes("anyOf") || !unread.every((name) => Bun.deepEquals(at(base, name), at(candidate, name), true))) return inconclusiveHere([...new Set([...unreadIn(base), ...unreadIn(candidate)])]);
   const shared = (map: string) => {
     const kept = at(candidate, map);
     return members(at(base, map), undefined).filter((name) => isObject(kept) && Object.hasOwn(kept, name));
@@ -189,7 +192,13 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
 const sideChanges = (side: Side, before: JsonObject, after: JsonObject): ReadonlyArray<string> => {
   const scope = { side, base: definitionsOf(before), candidate: definitionsOf(after), sameDefinitions: Bun.deepEquals(definitionsOf(before), definitionsOf(after), true) };
   const [released, next] = [without(before, "$defs"), without(after, "$defs")];
-  return [...gapsOf(scope, released, next, []), ...unreadChanges(scope, released, next, [])];
+  if (Bun.deepEquals(before, after, true)) return [];
+  try {
+    return [...gapsOf(scope, released, next, []), ...unreadChanges(scope, released, next, [])];
+  } catch (error) {
+    if (error instanceof RangeError) return [`the comparison is inconclusive at /${side}: the comparator does not finish on this recursive schema`];
+    throw error;
+  }
 };
 
 const changesOf = (before: Action, after: Action): ReadonlyArray<string> => [

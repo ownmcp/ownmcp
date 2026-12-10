@@ -75,10 +75,27 @@ describe("the action schema snapshot", () => {
     });
   });
 
+  test("a changed definition behind an unread keyword and a recursive schema break as inconclusive", () => {
+    const tupled = (pattern: string) =>
+      changed("schema", "input", ["$defs", "Filter"], set({ type: "string", pattern }), changed("schema", "input", ["properties", "filter"], set({ type: "array", prefixItems: [{ $ref: "#/$defs/Filter" }, { type: "boolean" }], minItems: 2, maxItems: 2 })));
+    const tree = (name: Json) =>
+      changed("status show", "output", ["$defs", "Node"], set({ type: "object", properties: { name, children: { type: "array", items: { $ref: "#/$defs/Node" } } }, required: ["name", "children"], additionalProperties: false }), changed("status show", "output", ["properties", "tree"], set({ $ref: "#/$defs/Node" })));
+    expect({
+      tuple: judged(tupled("^[a-z0-9]+$"), tupled("^[a-z]+$")),
+      unchangedTree: judged(tree({ type: "string" }), tree({ type: "string" })),
+      changedTree: judged(tree({ type: "string" }), tree({ type: "string", enum: ["root"] })),
+    }).toEqual({
+      tuple: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read prefixItems, pattern.'],
+      unchangedTree: [],
+      changedTree: ['"status show" breaks: the comparison is inconclusive at /output: the comparator does not finish on this recursive schema.'],
+    });
+  });
+
   test("optional inputs, output fields, union members, a removed output alternative, a new action and a write that turns read pass", () => {
     const statusShow = base["status show"];
     if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
     const alternatives = ["properties", "effective", "anyOf"];
+    const described = changed("settings show", "output", ["properties", "effective", "description"], set("Availability"));
     const mode = (schema: Json) => changed("settings set", "input", ["properties", "mode"], set(schema));
     expect({
       optionalInput: judged(base, changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }))),
@@ -86,10 +103,11 @@ describe("the action schema snapshot", () => {
       outputField: judged(base, changed("status show", "output", ["properties", "build"], set(patterned))),
       unionField: judged(base, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }))),
       removedAlternative: judged(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(1) : []))),
+      annotatedUnion: judged(described, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }), described)),
       widenedEnum: judged(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
       newAction: judged(base, { ...base, "status trace": statusShow }),
       reads: judged(base, changed("settings set", "effect", [], set(null))),
-    }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], widenedEnum: [], newAction: [], reads: [] });
+    }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], annotatedUnion: [], widenedEnum: [], newAction: [], reads: [] });
   });
 
   test("breaking accepts a named change only between the two digests it records", () => {
