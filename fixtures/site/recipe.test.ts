@@ -54,7 +54,7 @@ describe("the fixture recipe", () => {
   test("passes recipe validate with its logo and cases, and recipe diff against itself finds nothing", async () => {
     const [validated, diffed] = await Promise.all([recipe("validate", directory), recipe("diff", directory, directory)]);
     expect({ validated, diffed }).toEqual({
-      validated: { exitCode: 0, json: { recipe: "fixture-site", tools: 6, cases: 9 } },
+      validated: { exitCode: 0, json: { recipe: "fixture-site", tools: 7, cases: 10 } },
       diffed: { exitCode: 0, json: { level: "none", changes: [], notes: [], structure: [] } },
     });
   });

@@ -307,6 +307,56 @@
         "maxAge": 0
       }
     },
+    "conversationInfo": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/api/conversations/{conversation}",
+      "input": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "request": {
+        "slots": {
+          "conversation": {
+            "from": "input",
+            "field": "conversation"
+          }
+        }
+      },
+      "projection": "#/conversation",
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "title"
+          ]
+        },
+        "entity": "conversation"
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "api",
+      "cache": {
+        "maxAge": 60
+      }
+    },
     "composeToken": {
       "origin": "http://127.0.0.1:8787",
       "method": "GET",
@@ -448,6 +498,13 @@
       "task": {
         "kind": "single",
         "operation": "conversationMessages"
+      }
+    },
+    "read_conversation_info": {
+      "description": "Reads the title of a conversation.",
+      "task": {
+        "kind": "single",
+        "operation": "conversationInfo"
       }
     },
     "read_latest_conversation": {
