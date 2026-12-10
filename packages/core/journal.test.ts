@@ -195,6 +195,34 @@ describe("write identity", () => {
     );
   });
 
+  test("a maybe_committed write later settled as committed keeps equal content a duplicate until 600 s after that commit, not after its dispatch", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf());
+              yield* sent(journal, first.claim.id);
+              yield* journal.settle(first.claim.id, { outcome: "maybe_committed" });
+              yield* advance(900_000);
+              yield* journal.settle(first.claim.id, { outcome: "committed" });
+              yield* advance(599_000);
+              const duplicate = yield* journal.admit(budget, writeOf());
+              const counted = { claims: (yield* journal.claims).length, balances: yield* journal.balances("account-a", budget, names) };
+              expect({ duplicate, counted }).toMatchObject({ duplicate: { _tag: "Duplicate", claim: { id: first.claim.id } }, counted: { claims: 1, balances: { class: { spent: 1 }, day: { spent: 1 } } } });
+              yield* advance(1_000);
+              const later = yield* journal.admit(budget, writeOf());
+              expect(later._tag).toBe("Claimed");
+              expect(later.claim.id).not.toBe(first.claim.id);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
   test("equal content without an intent stays a duplicate of an in-flight, maybe_committed or recovered write 600 s later, with no new claim or debit", async () => {
     await scratch((file) =>
       runAt(
