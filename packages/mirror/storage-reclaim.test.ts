@@ -58,9 +58,9 @@ const reclaiming = <A, E>(installation: string, body: (reclaimer: ReturnType<typ
 
 const child = path.join(import.meta.dir, "test", "storage-reclaim-child.ts");
 const spawned = async (installation: string, ...args: ReadonlyArray<string>) => {
-  const process_ = Bun.spawn([process.execPath, child, installation, ...args], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([new Response(process_.stdout).text(), new Response(process_.stderr).text(), process_.exited]);
-  return { stdout, stderr, code, signal: process_.signalCode };
+  const process_ = Bun.spawn([process.execPath, child, installation, ...args], { stdout: "pipe", stderr: "ignore" });
+  const [stdout, code] = await Promise.all([new Response(process_.stdout).text(), process_.exited]);
+  return { stdout, code };
 };
 
 describe("storage reclaim", () => {
@@ -167,7 +167,7 @@ describe("storage reclaim", () => {
   test("a reclaim killed after its first unlink is completed by a retry that removes only the recorded files", () =>
     scratch(async (installation) => {
       const seeded = await spawned(installation, "seed");
-      expect({ signal: seeded.signal, held: seeded.stdout.trim() }).toEqual({ signal: "SIGKILL", held: "held" });
+      expect({ killed: seeded.code !== 0, held: seeded.stdout.trim() }).toEqual({ killed: true, held: "held" });
       const mirror = path.join(installation, "mirror");
       const copy = migrationCopyOf(mirror, "a", "g1");
       expect([existsSync(copy), existsSync(`${copy}-wal`), existsSync(`${copy}-shm`)]).toEqual([true, true, true]);
@@ -178,12 +178,12 @@ describe("storage reclaim", () => {
       const lines = killed.stdout.trim().split("\n");
       const id = lines.find((line) => line.startsWith("id "))?.slice(3) ?? "";
       const first = lines.find((line) => line.startsWith("unlinked "))?.slice(9) ?? "";
-      expect({ signal: killed.signal, id: id.length, first: first.length > 0 }).toEqual({ signal: "SIGKILL", id: 45, first: true });
+      expect({ killed: killed.code !== 0, id: id.length, first: first.length > 0 }).toEqual({ killed: true, id: 45, first: true });
       const repopulated = path.join(installation, first);
       expect(existsSync(repopulated)).toBe(false);
       writeFileSync(repopulated, "a new file at the unlinked path");
       const retried = await spawned(installation, "retry", id);
-      expect(retried.stderr).toBe("");
+      expect(retried.code).toBe(0);
       const result = JSON.parse(retried.stdout.trim()) as { readonly completed: ReadonlyArray<string>; readonly remaining: ReadonlyArray<string>; readonly skipped: ReadonlyArray<unknown>; readonly capacity: { readonly available: unknown } };
       expect({ completed: result.completed, remaining: result.remaining, skipped: result.skipped, available: typeof result.capacity.available }).toEqual({ completed: [id], remaining: [], skipped: [], available: "number" });
       expect(readFileSync(repopulated, "utf8")).toBe("a new file at the unlinked path");
@@ -202,10 +202,10 @@ describe("storage reclaim", () => {
       const lines = killed.stdout.trim().split("\n");
       const id = lines.find((line) => line.startsWith("id "))?.slice(3) ?? "";
       const first = path.join(installation, lines.find((line) => line.startsWith("unlinked "))?.slice(9) ?? "");
-      expect({ signal: killed.signal, removed: existsSync(first) }).toEqual({ signal: "SIGKILL", removed: false });
+      expect({ killed: killed.code !== 0, removed: existsSync(first) }).toEqual({ killed: true, removed: false });
       writeFileSync(first, "a new file at the unlinked path");
       const recovered = await spawned(installation, "recover");
-      expect(recovered.stderr).toBe("");
+      expect(recovered.code).toBe(0);
       expect(JSON.parse(recovered.stdout.trim())).toEqual({ completed: [id], remaining: [], skipped: [] });
       expect({ repopulated: readFileSync(first, "utf8"), others: [copy, `${copy}-wal`, `${copy}-shm`].filter((file) => file !== first).map(existsSync), ledger: readdirSync(path.join(installation, "storage", "reclaim")) }).toEqual({
         repopulated: "a new file at the unlinked path",

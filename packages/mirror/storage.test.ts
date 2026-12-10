@@ -75,7 +75,7 @@ describe("storage inventory", () => {
       const db = itemAt(found, database);
       const size = lstatSync(database).size;
       expect(db?.apparent).toBe(size);
-      expect(typeof db?.allocated).toBe("number");
+      expect(process.platform === "win32" ? db?.allocated : typeof db?.allocated).toEqual(process.platform === "win32" ? { unknown: "notReported" } : "number");
       expect(typeof db?.payload).toBe("number");
       expect(typeof db?.reusable).toBe("number");
       expect(Number(db?.payload)).toBeGreaterThan(0);
@@ -101,7 +101,7 @@ describe("storage inventory", () => {
       symlinkSync(mirror, path.join(installation, "mirror-again"));
       const roots: ReadonlyArray<Root> = [...rootsOf(installation), { kind: "mirror", path: path.join(installation, "mirror-again"), storeName: "mirror.db" }];
       const found = await Effect.runPromise(inventory({ roots, selected: selectedIn(mirror) }));
-      const inode = lstatSync(copy).ino;
+      const inode = lstatSync(copy, { bigint: true }).ino;
       expect(found.items.filter((item) => item.identity?.split(":")[1] === String(inode)).length).toBe(1);
       expect(itemAt(found, copy)?.shared).toBe(true);
       expect(itemAt(found, linked)).toBeUndefined();
