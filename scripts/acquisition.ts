@@ -22,14 +22,24 @@ const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean
   return annotations.some((annotation) => field(annotation, "message") === acquisitionFailure);
 };
 
-export const retry = async ({ get, post, repo, run }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly run: Run }): Promise<boolean> => {
+export type Verdict = "rerun" | "kept" | "rerun already";
+
+export const retry = async ({ get, post, repo, run }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly run: Run }): Promise<Verdict> => {
   const jobs = await pages(get, `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
   const unfinished = jobs.filter((job) => !passed.has(String(field(job, "conclusion"))));
-  if (unfinished.length === 0) return false;
+  if (unfinished.length === 0) return "kept";
   const verdicts = await Promise.all(unfinished.map((job) => unacquired(get, repo, job)));
-  if (!verdicts.every(Boolean)) return false;
+  if (!verdicts.every(Boolean)) return "kept";
+  const { body: current } = await get(`repos/${repo}/actions/runs/${run.id}`);
+  if (field(current, "run_attempt") !== run.attempt) return "rerun already";
   await post(`repos/${repo}/actions/runs/${run.id}/rerun-failed-jobs`, {});
-  return true;
+  return "rerun";
+};
+
+const outcome: Readonly<Record<Verdict, (id: number) => string>> = {
+  rerun: (id) => `Run ${id} lost only jobs that no hosted runner acquired; its failed jobs run again.`,
+  kept: (id) => `Run ${id} failed for another reason; it stays as it is.`,
+  "rerun already": (id) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer attempt already runs.`,
 };
 
 if (import.meta.main) {
@@ -38,8 +48,7 @@ if (import.meta.main) {
     if (!token || !repo) throw new GitHubError("Set GH_TOKEN and GITHUB_REPOSITORY, as a workflow_run job does.");
     const { get, post } = client(token, root);
     const run = runOf(readEvent());
-    const rerun = await retry({ get, post, repo, run });
-    console.log(rerun ? `Run ${run.id} lost only jobs that no hosted runner acquired; its failed jobs run again.` : `Run ${run.id} failed for another reason; it stays as it is.`);
+    console.log(outcome[await retry({ get, post, repo, run })](run.id));
   } catch (error) {
     if (!(error instanceof GitHubError)) throw error;
     console.error(workflowText(error.message));
