@@ -30,12 +30,10 @@
     StrCpy $R7 0
     ${Do}
       Delete "$INSTDIR\${MAINBINARYNAME}.exe"
-      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
-        ${Break}
-      ${EndIf}
       IntOp $R7 $R7 + 1
-      ${If} $R7 >= 100
-        Abort "OwnMCP could not remove $INSTDIR\${MAINBINARYNAME}.exe because a process still uses it."
+      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${OrIf} $R7 >= 100
+        ${Break}
       ${EndIf}
       Sleep 100
     ${Loop}
