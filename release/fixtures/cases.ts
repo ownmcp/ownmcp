@@ -21,6 +21,7 @@ const deb = "OwnMCP_0.1.0_amd64.deb";
 const sha256 = (bytes: Uint8Array) => new Bun.CryptoHasher("sha256").update(bytes).digest("hex");
 const text = (value: string) => new Uint8Array(Buffer.from(value, "utf8"));
 const macExecutables = ["Contents/MacOS/ownmcp-desktop", "Contents/MacOS/ownmcp", "Contents/MacOS/ownmcp-stdio", "Contents/MacOS/ownmcp-engine"];
+const macCode = [...macExecutables, "Contents/Frameworks/libownmcp-icu.dylib", "Contents/Frameworks/ownmcp-sqlcipher.node"];
 const bothMacContainers = (problem: (member: string) => string, members: readonly string[] = macExecutables) => [dmg, app].flatMap((file) => members.map((member) => `${file}: ${problem(member)}`));
 
 const find = <T>(value: T | undefined, what: string): T => {
@@ -524,12 +525,12 @@ export const cases: readonly Case[] = [
   {
     name: "binaries whose code directory names another team fail",
     staging: () => stage({ signing: { developer: true, team: "ZZZZZ99999" } }),
-    expected: () => bothMacContainers((member) => `${member} names the team ZZZZZ99999 in its code directory, and the manifest records ${teamId}.`),
+    expected: () => bothMacContainers((member) => `${member} names the team ZZZZZ99999 in its code directory, and the manifest records ${teamId}.`, macCode),
   },
   {
     name: "ad hoc signed binaries recorded with a Developer ID fail",
     staging: () => stage({ signing: { developer: false, team: teamId } }),
-    expected: () => bothMacContainers((member) => `${member} holds no CMS code signature blob, and the manifest records the Developer ID team ${teamId}.`),
+    expected: () => bothMacContainers((member) => `${member} holds no CMS code signature blob, and the manifest records the Developer ID team ${teamId}.`, macCode),
   },
 
   {
@@ -655,6 +656,22 @@ export const cases: readonly Case[] = [
     name: "a Developer ID command entry beside ad hoc executables fails in both macOS containers",
     staging: () => stage({ signed: false, launcherSigning: { developer: true, team: teamId } }),
     expected: () => bothMacContainers((member) => `${member} holds a CMS code signature blob that the manifest does not record.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
+    name: "an unsigned library beside ad hoc code fails in both macOS containers",
+    staging: () => stage({ signed: false, frameworkSigning: "unsigned" }),
+    expected: () => bothMacContainers((member) => `${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
+  },
+  {
+    name: "an ad hoc library that names a team fails in both macOS containers",
+    staging: () => stage({ signed: false, frameworkSigning: { developer: false, team: "ZZZZZ99999", withTeam: true } }),
+    expected: () =>
+      bothMacContainers((member) => `${member} holds a code signature that is not plain ad hoc, and an unsigned candidate requires one without a team or CMS blob.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
+  },
+  {
+    name: "a Developer ID library beside ad hoc code fails in both macOS containers",
+    staging: () => stage({ signed: false, frameworkSigning: { developer: true, team: teamId } }),
+    expected: () => bothMacContainers((member) => `${member} holds a CMS code signature blob that the manifest does not record.`, ["Contents/Frameworks/libownmcp-icu.dylib"]),
   },
   {
     name: "an x86_64 app for the arm64 target fails",

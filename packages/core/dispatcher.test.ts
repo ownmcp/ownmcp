@@ -3,15 +3,19 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Deferred, Effect, Fiber, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import { Reactivity } from "effect/reactivity";
+import { TestClock } from "effect/testing";
 import type { Authorities } from "./attempt.ts";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, OriginDenied, Redirected, SessionExecutor, type SessionReply, UpstreamChanged } from "./executor.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
+import { type Executor, type ExecutorFailure, OriginDenied, Redirected, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
-import type { Journal } from "./journal.ts";
+import { Carrier } from "../mirror/carrier.ts";
+import { open } from "../mirror/store.ts";
+import { type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
 import { fixture, granted, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
-import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 
@@ -74,16 +78,16 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, current: Authorities = granted) =>
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, budget: Budget = budgetOf()) =>
   makeDispatcher<Tools>(
     journal,
-    budgetOf(),
+    budget,
     {
       message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
       conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
     },
-    { ...session, authorities: Effect.succeed(current) },
+    bound,
   ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provide(Digest.layerWebCrypto));
 
 const callOf =
@@ -99,7 +103,7 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(answer);
-            const dispatcher = yield* dispatcherOf(journal, origin.executor, allowances, current);
+            const dispatcher = yield* dispatcherOf(journal, origin.executor, allowances, { ...session, authorities: Effect.succeed(current) });
             return yield* use({ call: callOf(dispatcher), origin, journal });
           }),
         { generation: "fresh" },
@@ -107,23 +111,52 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
     ),
   );
 
-const pausing = (inner: Executor) =>
+const pausing = (inner: Executor, operation = "conversation.live", delivered = false) =>
   Effect.gen(function* () {
     const reached = yield* Deferred.make<void>();
     const opened = yield* Deferred.make<void>();
-    let lives = 0;
-    const executor: Executor = {
-      prepare: inner.prepare,
-      read: (request) =>
+    let seen = 0;
+    const waits = Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened));
+    const paused =
+      <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+      (request: SessionRequest) =>
         Effect.suspend(() => {
-          if (request.operation !== "conversation.live") return inner.read(request);
-          lives += 1;
-          return lives === 1 ? Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), inner.read(request)) : inner.read(request);
-        }),
-      write: inner.write,
-    };
+          if (request.operation !== operation) return send(request);
+          seen += 1;
+          if (seen !== 1) return send(request);
+          return delivered ? Effect.tap(send(request), () => waits) : Effect.andThen(waits, send(request));
+        });
+    const executor: Executor = { prepare: inner.prepare, read: paused(inner.read), write: paused(inner.write) };
     return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
   });
+
+const ledger = (journal: Journal, names: { readonly class: string; readonly route: string }) =>
+  Effect.orDie(
+    Effect.gen(function* () {
+      const balances = yield* journal.balances(session.account, budgetOf(), names);
+      const history = yield* journal.extract(session.account);
+      const claims = yield* journal.claims;
+      return {
+        spent: { class: balances.class.spent, route: balances.route.spent, day: balances.day.spent },
+        history: history.map(({ requests }) => requests),
+        claims: claims.map(({ state, outcome }) => [state, outcome]),
+      };
+    }),
+  );
+
+const sends = { class: "message", route: "send" } as const;
+
+const tagOf = (defect: unknown) => (typeof defect === "object" && defect !== null && "_tag" in defect ? String(defect._tag) : String(defect));
+
+const fresh = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
+
+const storedHistory = (file: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "retained", migrations: journalMigrations });
+      return (yield* sql<{ readonly at: number }>`SELECT at FROM history ORDER BY id`).map(({ at }) => at);
+    }),
+  ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
@@ -388,41 +421,264 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toMatchObject({ outcome: { error: { class: "UpstreamChanged" } }, sent: 1, spent: { class: 0, route: 1, day: 1 }, history: [1], claims: [["released", "not_sent"]] });
   });
 
-  test("a retry of a write another call still holds sends nothing and reports an unknown outcome, and a lost marker race returns the receipt", async () => {
-    const observed = await scratch((file) =>
-      runAt(
-        withJournal(
-          file,
-          (journal) =>
-            Effect.gen(function* () {
-              const origin = makeOrigin(site());
-              const held = yield* pausing(origin.executor);
-              const one = callOf(yield* dispatcherOf(journal, held.executor));
-              const first = yield* Effect.forkChild(one("message_send", { text: "hello", intentId: "i" }));
-              yield* held.reached;
-              const retry = yield* one("message_send", { text: "hello", intentId: "i" });
-              yield* held.open;
-              const same = { first: yield* Fiber.join(first), retry, sent: origin.sent().length };
-              const earlier = (yield* Effect.orDie(journal.claims)).map(({ id }) => id);
-              const racing = yield* pausing(origin.executor);
-              const slow = callOf(yield* dispatcherOf(journal, racing.executor));
-              const fast = callOf(yield* dispatcherOf(journal, origin.executor));
-              const lost = yield* Effect.forkChild(slow("message_send", { text: "hello", intentId: "j" }));
-              yield* racing.reached;
-              const won = yield* fast("message_send", { text: "hello", intentId: "j" });
-              yield* racing.open;
-              const result = yield* Fiber.join(lost);
-              const claim = (yield* Effect.orDie(journal.claims)).find(({ id }) => !earlier.includes(id));
-              return { same, other: { lost: result, won, claim: claim?.id ?? "" }, mutations: origin.mutations() };
-            }),
-          { generation: "fresh" },
-        ),
-      ),
+  test("a retry of a write another call still holds sends nothing and reports an unknown outcome", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* paused.reached;
+        const retry = yield* call("message_send", { text: "hello", intentId: "i" });
+        const sentByRetry = origin.sent().length;
+        yield* paused.open;
+        return { first: yield* Fiber.join(first), retry, sentByRetry, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+      }),
     );
     expect(observed).toEqual({
-      same: { first: { result: { text: "sent" } }, retry: unknownOutcome, sent: 3 },
-      other: { lost: { result: { duplicateOf: observed.other.claim, outcome: "committed" } }, won: { result: { text: "sent" } }, claim: observed.other.claim },
-      mutations: 2,
+      first: { result: { text: "sent" } },
+      retry: unknownOutcome,
+      sentByRetry: 0,
+      sent: 3,
+      spent: { class: 1, route: 3, day: 3 },
+      history: [3],
+      claims: [["settled", "committed"]],
+    });
+  });
+
+  test("a second dispatcher for the same account and scope on one journal is refused while the first lives", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const built = (bound: Session) => Effect.map(Effect.result(dispatcherOf(journal, origin.executor, {}, bound)), (result) => (Result.isSuccess(result) ? "built" : result.failure._tag));
+        const living = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* dispatcherOf(journal, origin.executor);
+            return { same: yield* built(session), account: yield* built({ ...session, account: "account-b" }), scope: yield* built({ ...session, scope: "profile-2" }) };
+          }),
+        );
+        return { ...living, after: yield* built(session) };
+      }),
+    );
+    expect(observed).toEqual({ same: "SessionBound", account: "built", scope: "built", after: "built" });
+  });
+
+  test("a write whose claim the journal marked meanwhile returns that claim's receipt and neither settles nor releases it", async () => {
+    const run = (live: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.live" ? ok(live) : undefined)));
+          const paused = yield* pausing(origin.executor);
+          const call = callOf(yield* dispatcherOf(journal, paused.executor));
+          const fiber = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+          yield* paused.reached;
+          const id = (yield* Effect.orDie(journal.claims))[0]?.id ?? "";
+          yield* Effect.orDie(journal.handoff(id, Effect.void));
+          yield* Effect.orDie(journal.settle(id, { outcome: "committed" }, "succeeded"));
+          yield* paused.open;
+          const outcome = yield* Effect.catchDefect(Fiber.join(fiber), (defect) => Effect.succeed({ defect: tagOf(defect) }));
+          const { claims } = yield* ledger(journal, sends);
+          return { outcome, id, claims, sent: origin.sent().map(({ request }) => request.operation) };
+        }),
+      );
+    const observed = await Promise.all([run("c1"), run("c2")]);
+    const receipt = (index: number) => ({ result: { duplicateOf: observed[index]?.id ?? "", outcome: "committed" } });
+    expect(observed).toEqual([
+      { outcome: receipt(0), id: observed[0]?.id ?? "", claims: [["settled", "committed"]], sent: ["conversation.live", "csrf.token"] },
+      { outcome: receipt(1), id: observed[1]?.id ?? "", claims: [["settled", "committed"]], sent: ["conversation.live"] },
+    ]);
+  });
+
+  test("an interrupted write keeps every request it handed over charged, and a retry of the same intent charges its own requests on top", async () => {
+    const run = (delivered: boolean, retried: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          let lives = 0;
+          const origin = makeOrigin(
+            site(({ request }) => {
+              if (request.operation !== "conversation.live") return undefined;
+              lives += 1;
+              return ok(lives === 1 ? "c1" : retried);
+            }),
+          );
+          const paused = yield* pausing(origin.executor, "csrf.token", delivered);
+          const call = callOf(yield* dispatcherOf(journal, paused.executor));
+          const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "k" }));
+          yield* paused.reached;
+          yield* Fiber.interrupt(first);
+          const interrupted = { sent: origin.sent().length, history: (yield* ledger(journal, sends)).history };
+          const retry = yield* call("message_send", { text: "hello", intentId: "k" });
+          const after = yield* ledger(journal, sends);
+          return { interrupted, retry, sent: origin.sent().length, unsentButCharged: after.spent.day - origin.sent().length, ...after };
+        }),
+      );
+    expect(await Promise.all([run(false, "c1"), run(false, "c2"), run(true, "c1")])).toMatchObject([
+      { interrupted: { sent: 1, history: [2] }, retry: { result: { text: "sent" } }, sent: 4, unsentButCharged: 1, spent: { class: 1, route: 5, day: 5 }, history: [2, 3], claims: [["settled", "committed"]] },
+      { interrupted: { sent: 1, history: [2] }, retry: { error: { class: "UpstreamChanged" } }, sent: 2, unsentButCharged: 1, spent: { class: 0, route: 3, day: 3 }, history: [2, 1], claims: [["released", "not_sent"]] },
+      { interrupted: { sent: 2, history: [2] }, retry: { result: { text: "sent" } }, sent: 5, unsentButCharged: 0, spent: { class: 1, route: 5, day: 5 }, history: [2, 3], claims: [["settled", "committed"]] },
+    ]);
+  });
+
+  test("a write cut off without cleanup after its live read is charged by recovery, and its retry charges its own requests on top", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const paused = yield* pausing(origin.executor, "conversation.live", true);
+                const call = callOf(yield* dispatcherOf(journal, paused.executor));
+                yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "k" }));
+                yield* paused.reached;
+              }),
+            { generation: "fresh" },
+          );
+          return yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* Effect.orDie(journal.recover);
+              const recovered = (yield* ledger(journal, sends)).history;
+              const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor))("message_send", { text: "hello", intentId: "k" });
+              return { recovered, retry, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+            }),
+          );
+        }),
+      ),
+    );
+    expect(observed).toEqual({ recovered: [1], retry: { result: { text: "sent" } }, sent: 4, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] });
+  });
+
+  test("a resumed write books the requests an abandoned call left unbooked before it reserves again", async () => {
+    const run = (budget: Budget) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          yield* Effect.scoped(
+            Effect.gen(function* () {
+              const paused = yield* pausing(origin.executor, "conversation.live", true);
+              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, budget));
+              yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "a" }));
+              yield* paused.reached;
+            }),
+          );
+          const abandoned = origin.sent().length;
+          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, budget))("message_send", { text: "hello", intentId: "a" });
+          return { abandoned, retry, sentByRetry: origin.sent().length - abandoned, ...(yield* ledger(journal, sends)) };
+        }),
+      );
+    const observed = await Promise.all([run(budgetOf()), run(budgetOf({ routeLimit: 3, dayLimit: 3 }))]);
+    expect(observed).toMatchObject([
+      { abandoned: 1, retry: { result: { text: "sent" } }, sentByRetry: 3, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] },
+      { abandoned: 1, retry: { error: { class: "RateLimited" } }, sentByRetry: 0, spent: { class: 1, route: 3, day: 3 }, history: [1], claims: [["claimed", null]] },
+    ]);
+  });
+
+  test("a write interrupted after its mutation reached the origin keeps all its requests in the history and never sends again", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "message.send", true);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "m" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        yield* Effect.orDie(journal.recover);
+        const recovered = yield* ledger(journal, sends);
+        const results = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
+        const before = origin.sent().length;
+        const retry = yield* call("message_send", { text: "hello", intentId: "m" });
+        return { recovered, results, retry, sentByRetry: origin.sent().length - before };
+      }),
+    );
+    expect(observed).toEqual({
+      recovered: { spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["dispatched", "maybe_committed"]] },
+      results: ["outcomeUnknown"],
+      retry: unknownOutcome,
+      sentByRetry: 0,
+    });
+  });
+
+  test("a write resumed on a later day moves its reservation into that day", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "k" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        const before = (yield* ledger(journal, sends)).spent.day;
+        yield* advance(day);
+        const retry = yield* call("message_send", { text: "hello", intentId: "k" });
+        return { before, retry, sent: origin.sent().length, after: (yield* ledger(journal, sends)).spent };
+      }),
+    );
+    expect(observed).toEqual({ before: 3, retry: { result: { text: "sent" } }, sent: 4, after: { class: 0, route: 3, day: 3 } });
+  });
+
+  test("a retry of a held write across the day boundary leaves its reservation in the first day", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "d" }));
+        yield* paused.reached;
+        const dayOf = Effect.map(ledger(journal, sends), ({ spent }) => spent.day);
+        const before = yield* dayOf;
+        yield* advance(day);
+        const retry = yield* call("message_send", { text: "hello", intentId: "d" });
+        const retried = yield* dayOf;
+        yield* paused.open;
+        const finished = { first: yield* Fiber.join(first), day: yield* dayOf };
+        yield* TestClock.setTime(start);
+        return { retry, days: { before, retried, finished: finished.day, first: yield* dayOf }, first: finished.first, sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({ retry: unknownOutcome, days: { before: 3, retried: 0, finished: 0, first: 3 }, first: { result: { text: "sent" } }, sent: 3 });
+  });
+
+  test("a call completed more than 30 days after another leaves only its own row in the stored history", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const call = callOf(yield* dispatcherOf(journal, makeOrigin(site()).executor));
+                yield* call("conversation_read", {});
+                yield* advance(historySpan + 1);
+                yield* call("conversation_read", {});
+              }),
+            { generation: "fresh" },
+          );
+          return yield* Effect.orDie(storedHistory(file));
+        }),
+      ),
+    );
+    expect(observed).toEqual([start + historySpan + 1]);
+  });
+
+  test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
+    const short = await staged(
+      site(({ request }) => (request.operation === "conversation.list" ? ok(keys(5)) : undefined)),
+      ({ call, origin, journal }) => Effect.gen(function* () {
+        const outcome = yield* call("conversation_list", {});
+        return { outcome, sent: origin.sent().length, ...(yield* ledger(journal, { class: "read", route: "read" })) };
+      }),
+      { list: { invocation: 10, roles: { "conversation.list": 1, "conversation.read": 2 } } },
+    );
+    const full = await staged(site(), ({ call, origin, journal }) =>
+      Effect.gen(function* () {
+        const outcome = yield* call("message_send", { text: "hello" });
+        return { outcome, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+      }),
+    );
+    expect({ short, full }).toEqual({
+      short: { outcome: tooLarge, sent: 3, spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "rejected"]] },
+      full: { outcome: { result: { text: "sent" } }, sent: 3, spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "committed"]] },
     });
   });
 });

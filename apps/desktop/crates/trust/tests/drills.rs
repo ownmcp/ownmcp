@@ -1,5 +1,5 @@
 use futures_util::stream::{self, StreamExt};
-use ownmcp_trust::{Error, Repository, Request, Selected, Store, select};
+use ownmcp_trust::{Error, Repository, Request, StagedTarget, Store, UpdaterKey, key, select};
 use semver::Version;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,17 +35,32 @@ fn request(version: &str) -> Request {
     }
 }
 
-fn run_with(store: &Store, scenario: &str, transport: impl Transport + 'static, request: &Request) -> Result<Selected, Error> {
-    let shipped = fs::read(fixtures().join("root.json")).expect("the shipped root exists");
+#[derive(Debug)]
+struct Selected {
+    key: UpdaterKey,
+    target: StagedTarget,
+}
+
+fn block_on<T>(cycle: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime")
-        .block_on(async {
-            tokio::time::timeout(Duration::from_secs(30), select(store, &shipped, transport, &repository(scenario), request))
-                .await
-                .expect("the update cycle ends")
-        })
+        .block_on(async { tokio::time::timeout(Duration::from_secs(30), cycle).await.expect("the update cycle ends") })
+}
+
+fn shipped() -> Vec<u8> {
+    fs::read(fixtures().join("root.json")).expect("the shipped root exists")
+}
+
+fn run_with(store: &Store, scenario: &str, transport: impl Transport + Clone + 'static, request: &Request) -> Result<Selected, Error> {
+    let shipped = shipped();
+    let repository = repository(scenario);
+    block_on(async {
+        let key = key(store, &shipped, transport.clone(), &repository).await?;
+        let target = select(store, &shipped, transport, &repository, request, &key).await?;
+        Ok(Selected { key, target })
+    })
 }
 
 fn run(store: &Store, scenario: &str, request: &Request) -> Result<Selected, Error> {
@@ -179,6 +194,27 @@ fn targets_signed_by_an_unauthorized_key_fail_and_commit_nothing() {
 }
 
 #[test]
+fn a_key_other_than_the_authorized_one_stages_nothing() {
+    let (directory, store) = store();
+    let shipped = shipped();
+    let repository = repository("current");
+    let authorized = block_on(key(&store, &shipped, FilesystemTransport, &repository)).expect("the current release verifies");
+    let others = [
+        UpdaterKey {
+            pubkey: "another key".into(),
+            ..authorized.clone()
+        },
+        UpdaterKey {
+            key_id: "0102030405060708".into(),
+            ..authorized
+        },
+    ];
+    let errors = others.map(|other| block_on(select(&store, &shipped, FilesystemTransport, &repository, &request("0.2.0"), &other)).map(|_| ()));
+    assert!(errors.iter().all(|error| matches!(error, Err(Error::KeyChanged { .. }))), "{errors:?}");
+    assert!(fs::read_dir(directory.path().join("trust/staged")).map_or(true, |mut entries| entries.next().is_none()));
+}
+
+#[test]
 fn a_release_bound_to_another_updater_key_fails() {
     let (_directory, store) = store();
     let error = run(&store, "current", &request("0.4.0")).expect_err("the key ID differs");
@@ -186,10 +222,10 @@ fn a_release_bound_to_another_updater_key_fails() {
 }
 
 #[test]
-fn an_updater_key_recorded_under_another_key_id_fails() {
+fn an_updater_key_recorded_under_another_key_id_withdraws_the_key() {
     let (_directory, store) = store();
     let error = run(&store, "mislabeled-key", &request("0.2.0")).expect_err("the key ID differs");
-    assert!(matches!(error, Error::Binding { field: "keyId", .. }), "{error}");
+    assert!(matches!(error, Error::KeyBinding { .. }) && error.withdraws_key(), "{error}");
 }
 
 #[test]
@@ -197,6 +233,21 @@ fn an_updater_key_from_a_delegated_role_is_not_authorized() {
     let (_directory, store) = store();
     let error = run(&store, "delegated-key", &request("0.2.0")).expect_err("only the top-level role authorizes the key");
     assert!(matches!(error, Error::NoUpdaterKey), "{error}");
+}
+
+#[test]
+fn a_verified_withdrawal_of_the_key_keeps_its_rollback_floor() {
+    let (_directory, store) = store();
+    run(&store, "rollback", &request("0.2.0")).expect("timestamp 4 verifies");
+    let withdrawn = block_on(key(&store, &shipped(), FilesystemTransport, &repository("delegated-key"))).expect_err("timestamp 5 authorizes no top-level key");
+    let unverified = run(&store, "wrong-key", &request("0.2.0")).expect_err("the targets role does not verify");
+    let replayed = run(&store, "rollback", &request("0.2.0")).expect_err("timestamp 4 is older than the verified timestamp 5");
+    assert_eq!(
+        (withdrawn.withdraws_key(), unverified.withdraws_key()),
+        (true, false),
+        "{withdrawn}, {unverified}"
+    );
+    assert!(matches!(replayed, Error::Tough(_)), "{replayed}");
 }
 
 #[test]
@@ -265,10 +316,24 @@ fn a_failed_cycle_never_commits_a_root_that_lists_one_key_twice() {
 }
 
 #[test]
-fn a_target_shorter_than_its_signed_length_fails() {
-    let (_directory, store) = store();
+fn a_target_shorter_than_its_signed_length_fails_and_leaves_no_staged_file() {
+    let (directory, store) = store();
     let error = run(&store, "long-length", &request("0.2.0")).expect_err("the descriptor names one byte more");
     assert!(matches!(error, Error::Length { expected: 38, actual: 37 }), "{error}");
+    let staged: Vec<_> = walk(&directory.path().join("trust/staged"));
+    assert!(staged.is_empty(), "{staged:?}");
+}
+
+fn walk(directory: &Path) -> Vec<PathBuf> {
+    fs::read_dir(directory).map_or_else(
+        |_| Vec::new(),
+        |entries| {
+            entries
+                .filter_map(Result::ok)
+                .flat_map(|entry| if entry.path().is_dir() { walk(&entry.path()) } else { vec![entry.path()] })
+                .collect()
+        },
+    )
 }
 
 #[test]

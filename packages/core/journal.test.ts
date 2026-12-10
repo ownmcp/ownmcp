@@ -18,7 +18,7 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 const fresh = { generation: "fresh" } as const;
 const names = { class: "message", route: "send" };
 const sent = (journal: Journal, claim: string) => journal.handoff(claim, Effect.void);
-const committed = (journal: Journal, claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "committed" }));
+const committed = (journal: Journal, claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "committed" }, "succeeded"));
 
 describe("multi-key admission", () => {
   test("each key one unit short refuses with every balance unchanged, and a full budget holds one claim with the vector 2, 3, 3", async () => {
@@ -99,7 +99,8 @@ describe("multi-key admission", () => {
             Effect.gen(function* () {
               const one = budgetOf({ routeLimit: 1 });
               const first = yield* journal.admit(one, readOf());
-              yield* committed(journal, first.claim.id);
+              yield* journal.handoff(first.claim.id, journal.spend(first.claim.id));
+              yield* journal.settle(first.claim.id, { outcome: "committed" }, "succeeded");
               yield* advance(59_999);
               expect(yield* Effect.flip(journal.admit(one, readOf()))).toMatchObject({ _tag: "LimitReached", key: "route", resetAt: start + 60_000 });
               yield* advance(1);
@@ -205,9 +206,9 @@ describe("write identity", () => {
               const budget = budgetOf();
               const first = yield* journal.admit(budget, writeOf());
               yield* sent(journal, first.claim.id);
-              yield* journal.settle(first.claim.id, { outcome: "maybe_committed" });
+              yield* journal.settle(first.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
               yield* advance(900_000);
-              yield* journal.settle(first.claim.id, { outcome: "committed" });
+              yield* journal.settle(first.claim.id, { outcome: "committed" }, "succeeded");
               yield* advance(599_000);
               const duplicate = yield* journal.admit(budget, writeOf());
               const counted = { claims: (yield* journal.claims).length, balances: yield* journal.balances("account-a", budget, names) };
@@ -234,7 +235,7 @@ describe("write identity", () => {
             (journal) =>
               Effect.gen(function* () {
                 const unknown = yield* sentAs(journal, "unknown");
-                yield* journal.settle(unknown, { outcome: "maybe_committed" });
+                yield* journal.settle(unknown, { outcome: "maybe_committed" }, "outcomeUnknown");
                 return [
                   ["unknown", unknown],
                   ["recovered", yield* sentAs(journal, "recovered")],
@@ -275,12 +276,12 @@ describe("write identity", () => {
               const pending = yield* refused();
               yield* sent(journal, original.claim.id);
               const inFlight = yield* refused();
-              yield* journal.settle(original.claim.id, { outcome: "maybe_committed" });
+              yield* journal.settle(original.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
               const unknown = yield* refused();
               expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatInvalid", inFlight: "RepeatInvalid", unknown: "RepeatInvalid" });
               expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
               expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
-              yield* journal.settle(original.claim.id, { outcome: "committed" });
+              yield* journal.settle(original.claim.id, { outcome: "committed" }, "succeeded");
               expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
             }),
           fresh,
@@ -366,7 +367,7 @@ describe("dispatch marker and fences", () => {
               expect(yield* Effect.flip(sent(journal, write.claim.id))).toMatchObject({ _tag: "NotDispatchable", state: "dispatched" });
               const afterMarker = yield* journal.fenceOf("account-a", entity);
               expect(yield* journal.storable("account-a", entity, afterMarker)).toBe(false);
-              yield* journal.settle(write.claim.id, { outcome: "committed" });
+              yield* journal.settle(write.claim.id, { outcome: "committed" }, "succeeded");
               expect(yield* journal.storable("account-a", entity, afterMarker)).toBe(false);
               expect(yield* journal.storable("account-a", entity, yield* journal.fenceOf("account-a", entity))).toBe(true);
               expect(yield* journal.storable("account-b", entity, 0)).toBe(true);
@@ -480,7 +481,7 @@ describe("dispatch marker and fences", () => {
             Effect.gen(function* () {
               yield* journal.recover;
               expect(yield* journal.resumable).toEqual([{ source: "timer", place: "t1", claim }]);
-              yield* journal.settle(claim, { outcome: "committed" });
+              yield* journal.settle(claim, { outcome: "committed" }, "succeeded");
               expect(yield* journal.resumable).toEqual([]);
               expect((yield* journal.occurrences).map(({ place, disposition }) => [place, disposition])).toEqual([
                 ["t1", "dispatched"],

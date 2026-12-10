@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 ownmcp-control = { path = "crates/control" }
 ownmcp-supervisor = { path = "crates/supervisor" }
+ownmcp-trust = { path = "crates/trust" }
 base64 = "=0.23.1"
 futures-util = { version = "=0.3.34", default-features = false }
 libc = "=0.2.191"

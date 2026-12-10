@@ -3,7 +3,7 @@ import { type Dispatcher, makeDispatcher, type ReadBinding, type WriteBinding } 
 import { type Executor, SessionExecutor } from "@ownmcp/core/executor";
 import { type Answer, MirrorAnswers, type Stored } from "@ownmcp/core/mirror-answers";
 import type { CompiledRecipe } from "@ownmcp/format/document";
-import { Effect, Layer, Option, Schema, Semaphore } from "effect";
+import { Effect, Layer, Option, Schema, Scope, Semaphore } from "effect";
 import type { Digest } from "effect/crypto";
 import { Accounts, callerAuthorities, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
 import { Principal } from "./profiles.ts";
@@ -49,6 +49,7 @@ export const layerRecipePlatform = ({ recipe, tools, journal, accounts }: Recipe
   const dispatch = Layer.effect(PlatformDispatch)(
     Effect.gen(function* () {
       const context = yield* Effect.context<Accounts | PlatformTools | Digest.Digest | MirrorAnswers>();
+      const scope = yield* Scope.Scope;
       const budget = budgetOf(recipe);
       const decoders = new Map(tools.map(({ definition }) => [definition.name, Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" })]));
       const dispatchers = new Map<string, Dispatcher>();
@@ -61,7 +62,11 @@ export const layerRecipePlatform = ({ recipe, tools, journal, accounts }: Recipe
             if (known !== undefined) return known;
             const bindings: { readonly [tool: string]: ReadBinding | WriteBinding } = Object.fromEntries(tools.map(({ definition, bindingFor }) => [definition.name, bindingFor(connected.account)]));
             const authorities = Effect.orDie(callerAuthorities.pipe(Effect.provideService(Principal, Option.some(profile)), Effect.provideContext(context)));
-            const made = yield* makeDispatcher<never>(journal, budget, bindings, { account: connected.account, scope: profile, authorities }).pipe(Effect.provideService(SessionExecutor, connected.executor), Effect.provideContext(context));
+            const made = yield* makeDispatcher<never>(journal, budget, bindings, { account: connected.account, scope: profile, authorities }).pipe(
+              Scope.provide(scope),
+              Effect.provideService(SessionExecutor, connected.executor),
+              Effect.provideContext(context),
+            );
             dispatchers.set(at, made);
             return made;
           }),

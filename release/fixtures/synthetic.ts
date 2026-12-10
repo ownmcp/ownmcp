@@ -163,7 +163,7 @@ const setupImage = (machine: number, strings: Readonly<Record<string, string>>) 
   return join(header, raw);
 };
 
-export type Signing = { readonly developer: boolean; readonly team: string } | "unsigned";
+export type Signing = { readonly developer: boolean; readonly team: string; readonly withTeam?: boolean } | "unsigned";
 
 const unsignedMacho = (cpu: number, contents: string) => {
   const header = new Uint8Array(32);
@@ -183,7 +183,7 @@ const macho = (cpu: number, contents: string, signing: Signing, commandsSize = 1
   cd.setUint32(4, codeDirectory.length);
   cd.setUint32(8, 0x20400);
   cd.setUint32(12, signing.developer ? 0 : 0x20002);
-  cd.setUint32(48, signing.developer ? 88 : 0);
+  cd.setUint32(48, signing.developer || signing.withTeam === true ? 88 : 0);
   codeDirectory.set(team, 88);
   const cms = new Uint8Array(40);
   new DataView(cms.buffer).setUint32(0, 0xfade0b01);
@@ -238,6 +238,7 @@ export type Payloads = {
   readonly debLauncherMachine?: number;
   readonly launcherCpu?: number;
   readonly launcherSigning?: Signing;
+  readonly frameworkSigning?: Signing;
   readonly nsisLauncherMachine?: number;
   readonly nsisEngineMachine?: number;
   readonly nsisShellMachine?: number;
@@ -270,8 +271,8 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/MacOS/ownmcp", file(macho(options.launcherCpu ?? cpu, "command", options.launcherSigning ?? signing), 0o755)],
     ["Contents/MacOS/ownmcp-stdio", file(macho(cpu, "stdio", signing), 0o755)],
     ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64")), signing, options.machoCommandsSize), 0o755)],
-    ["Contents/Frameworks/ownmcp-sqlcipher.node", file(synthetic("darwin sqlcipher addon"))],
-    ["Contents/Frameworks/libownmcp-icu.dylib", file(synthetic("darwin icu library"))],
+    ["Contents/Frameworks/ownmcp-sqlcipher.node", file(macho(cpu, "darwin sqlcipher addon", signing))],
+    ["Contents/Frameworks/libownmcp-icu.dylib", file(macho(cpu, "darwin icu library", options.frameworkSigning ?? signing))],
     ["Contents/Resources/icudt79l.dat", file(synthetic("darwin icu data"))],
     ["Contents/Resources/repair.txt", file(synthetic("darwin repair text"))],
     ["Contents/Resources/bridge.lock.json", file(options.lock ?? lockFixture)],

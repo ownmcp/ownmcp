@@ -171,7 +171,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" -- --locked
+          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --bundles "${bundles[@]}" --features fixture-root -- --locked
           mkdir -p "$RUNNER_TEMP/negative"
           for kind in dmg nsis deb; do
             if [ -d "target/release/bundle/$kind" ]; then mv "target/release/bundle/$kind" "$RUNNER_TEMP/negative/$kind"; fi
@@ -187,7 +187,7 @@ jobs:
         working-directory: apps/desktop
         run: |
           read -ra bundles <<< "$BUNDLES"
-          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" -- --locked
+          ${IN_IMAGE:-} bun run tauri build --ci --no-sign --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/native.json" --bundles "${bundles[@]}" --features fixture-root -- --locked
       - name: Record the makensis that built both setups and refuse a fallback toolchain
         if: runner.os == 'Windows'
         run: bun scripts/release/nsis.ts record "$LOCALAPPDATA/tauri" | tee -a "$GITHUB_STEP_SUMMARY"
