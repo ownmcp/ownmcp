@@ -60,8 +60,16 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
 
 const holdingNow = (system: NodeJS.Platform, layout: Layout) => Effect.map(processTable(system), (rows) => holdersOf(system, rows, layout.profile));
 
+const lockHolders = (layout: Layout) =>
+  Effect.flatMap(
+    Effect.promise(() => import("./windows.ts")),
+    ({ holdersOfFile }) => Effect.try(() => holdersOfFile(path.join(layout.profile, "lockfile"))),
+  );
+
 export const profileReleased = (layout: Layout, system: NodeJS.Platform = process.platform) =>
-  Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
+  system === "win32"
+    ? Effect.match(lockHolders(layout), { onFailure: () => false, onSuccess: (holders) => holders.length === 0 })
+    : Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
 
 export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform) =>
   Effect.gen(function* () {
