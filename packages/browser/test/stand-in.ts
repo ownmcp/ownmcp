@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { createReadStream, writeSync } from "node:fs";
 import path from "node:path";
 
@@ -49,24 +50,28 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
 const mode = process.env["STAND_IN_MODE"] ?? path.basename(process.execPath, ".exe").replace(/^chrome-/, "");
 const handles = process.argv.find((argument) => argument.startsWith("--remote-debugging-io-pipes="));
 const self = handles === undefined ? [process.execPath, import.meta.path] : [process.execPath];
+const obedient = mode === "obedient" || mode === "lingering";
 
 if (process.argv.includes("--stand-in-helper")) {
   const parent = process.ppid;
   process.on("SIGTERM", () => {
     if (mode !== "ignores-terminate") process.exit(0);
   });
-  setInterval(() => {
-    if (mode !== "obedient") return;
+  const watch = setInterval(() => {
+    if (!obedient) return;
     try {
       process.kill(parent, 0);
     } catch {
-      process.exit(0);
+      clearInterval(watch);
+      if (mode === "lingering") setTimeout(() => process.exit(0), 2000);
+      else process.exit(0);
     }
   }, 50);
 } else {
   const transport = handles === undefined ? fileDescriptors : await pipeHandles(handles);
-  const helper = Bun.spawn([...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env });
-  helper.unref();
+  const [program = process.execPath, ...rest] = [...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)];
+  if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
+  else Bun.spawn([program, ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env }).unref();
   const reply = (message: unknown) => transport.write(`${JSON.stringify(message)}\0`);
   let held = "";
   transport.listen(
@@ -82,7 +87,7 @@ if (process.argv.includes("--stand-in-helper")) {
             reply({ id: request.id, result: { product: "Chrome/158.0.0.0", revision: "@0", protocolVersion: "1.3" } });
           }
         } else if (request.method === "Browser.close") {
-          if (mode === "obedient") {
+          if (obedient) {
             reply({ id: request.id, result: {} });
             process.exit(0);
           }
@@ -91,7 +96,7 @@ if (process.argv.includes("--stand-in-helper")) {
       }
     },
     () => {
-      if (mode === "obedient") process.exit(0);
+      if (obedient) process.exit(0);
     },
   );
   process.on("SIGTERM", () => {
