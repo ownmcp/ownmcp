@@ -178,8 +178,6 @@ const macos = async (bundle: string): Promise<Target> => {
     opener: (url) => ["open", url],
     cold: (url, stderr) => ["open", "--stderr", stderr, url],
     open: [
-      ["removal: a person quits from the tray, the exit is verified and the bundle goes to the Trash", "a hosted Mac has no person at the menu bar, so the harness ends the shell by signal and moves the bundle"],
-      ["removal: a move of the live bundle in Finder gives no exit receipt", "the harness ends the shell before each move, and a hosted Mac has no Finder session"],
       ["deep link: LaunchServices drops the scheme of the removed bundle", "LaunchServices keeps a moved bundle's registration until it rescans, and the plan reports such a stale entry"],
     ],
   };
