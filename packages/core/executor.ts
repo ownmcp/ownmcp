@@ -1,0 +1,81 @@
+import { Context, Effect, Schema } from "effect";
+import type { Admitted } from "./journal.ts";
+
+export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
+export type TaskKind = typeof TaskKind.Type;
+
+export interface SessionRequest {
+  readonly account: string;
+  readonly operation: string;
+  readonly method: string;
+  readonly url: string;
+  readonly body?: string;
+}
+
+export interface SessionReply {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: string;
+}
+
+export class SessionChanged extends Schema.TaggedError<SessionChanged>()("SessionChanged", { account: Schema.String }) {}
+export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
+export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
+export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String }) {}
+export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost;
+
+export interface Executor {
+  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
+  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, Admitted>;
+}
+
+export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
+
+export interface Role<I, O> {
+  readonly request: (input: I) => SessionRequest;
+  readonly decode: (reply: SessionReply) => Effect.Effect<O, UpstreamChanged>;
+}
+
+const readWith = <I, O>(role: Role<I, O>, input: I) =>
+  Effect.gen(function* () {
+    const executor = yield* SessionExecutor;
+    return yield* role.decode(yield* executor.read(role.request(input)));
+  });
+
+export const single = readWith;
+
+export const listPaged = <I, O>(page: Role<I, O>, input: I) => readWith(page, input);
+
+export const lookupThenRead = <I, K, O>(lookup: Role<I, K>, read: Role<K, O>, input: I) => Effect.flatMap(readWith(lookup, input), (key) => readWith(read, key));
+
+export const listThenDetail = <I, K, O>(list: Role<I, ReadonlyArray<K>>, detail: Role<K, O>, cap: number, input: I) =>
+  Effect.gen(function* () {
+    const keys = yield* readWith(list, input);
+    if (keys.length > cap) return yield* new UpstreamChanged({ operation: list.request(input).operation });
+    return yield* Effect.forEach(keys, (key) => readWith(detail, key));
+  });
+
+export interface TokenThenWrite<I, T, O> {
+  readonly live: Role<I, string>;
+  readonly token: Role<I, T>;
+  readonly write: Role<{ readonly input: I; readonly token: T }, O>;
+  readonly target: string;
+}
+
+export const tokenThenWrite = <I, T, O, B, E, R>(
+  roles: TokenThenWrite<I, T, O>,
+  input: I,
+  handoff: (send: Effect.Effect<O, ExecutorFailure | UpstreamChanged, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
+) =>
+  Effect.gen(function* () {
+    const key = yield* readWith(roles.live, input);
+    if (key !== roles.target) return yield* new TargetMismatch({ operation: roles.live.request(input).operation });
+    const token = yield* readWith(roles.token, input);
+    const send = Effect.gen(function* () {
+      const executor = yield* SessionExecutor;
+      return yield* roles.write.decode(yield* executor.write(roles.write.request({ input, token })));
+    });
+    return yield* handoff(send);
+  });

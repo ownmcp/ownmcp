@@ -1,0 +1,527 @@
+import { describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { Effect, Exit } from "effect";
+import type { Journal, Step } from "./journal.ts";
+import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, writeOf } from "./test/journal-store.ts";
+
+const scratch = async <A>(use: (file: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-journal-test-"));
+  try {
+    return await use(path.join(directory, "dispatch.sqlite"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+const fresh = { generation: "fresh" } as const;
+const names = { class: "message", route: "send" };
+const sent = (journal: Journal, claim: string) => journal.handoff(claim, Effect.void);
+const committed = (journal: Journal, claim: string) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome: "committed" }));
+
+describe("multi-key admission", () => {
+  test("each key one unit short refuses with every balance unchanged, and a full budget holds one claim with the vector 2, 3, 3", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const task = writeOf({ weight: 2, requests: 3 });
+              const short = [budgetOf({ classLimit: 1, routeLimit: 3, dayLimit: 3 }), budgetOf({ classLimit: 2, routeLimit: 2, dayLimit: 3 }), budgetOf({ classLimit: 2, routeLimit: 3, dayLimit: 2 })];
+              const refusals = yield* Effect.forEach(short, (budget) => Effect.flip(journal.admit(budget, task)));
+              expect(refusals).toMatchObject([{ _tag: "LimitReached", key: "class" }, { _tag: "LimitReached", key: "route" }, { _tag: "LimitReached", key: "day" }]);
+              const exact = budgetOf({ classLimit: 2, routeLimit: 3, dayLimit: 3 });
+              expect(yield* journal.balances("account-a", exact, names)).toMatchObject({ class: { spent: 0 }, route: { spent: 0 }, day: { spent: 0 } });
+              expect(yield* journal.claims).toEqual([]);
+              expect((yield* journal.admit(exact, task))._tag).toBe("Claimed");
+              expect(yield* journal.balances("account-a", exact, names)).toMatchObject({ class: { spent: 2 }, route: { spent: 3 }, day: { spent: 3 } });
+              expect((yield* journal.claims).length).toBe(1);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("two contenders for the last route slot and for the last day unit: one claim each time", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const yielding = { options: { at: (step: Step) => (step === "class" ? Effect.yieldNow : Effect.void) } };
+          const race = (journal: Journal, budget: ReturnType<typeof budgetOf>, account: string) =>
+            Effect.map(
+              Effect.all(
+                [journal.admit(budget, writeOf({ account, identity: `${account}-1` })), journal.admit(budget, writeOf({ account, identity: `${account}-2` }))].map((admission) => Effect.result(admission)),
+                { concurrency: 2 },
+              ),
+              (results) => results.map((result) => (result._tag === "Success" ? result.success._tag : `${result.failure._tag}`)).toSorted(),
+            );
+          const slot = yield* withJournal(file, (journal) => race(journal, budgetOf({ routeLimit: 1 }), "account-a"), { ...fresh, ...yielding });
+          const unit = yield* withJournal(file, (journal) => race(journal, budgetOf({ dayLimit: 1 }), "account-b"), yielding);
+          expect({ slot, unit }).toEqual({ slot: ["Claimed", "LimitReached"], unit: ["Claimed", "LimitReached"] });
+          expect(yield* withJournal(file, (journal) => Effect.map(journal.claims, (claims) => claims.map(({ account }) => account).toSorted()))).toEqual(["account-a", "account-b"]);
+        }),
+      ),
+    );
+  });
+
+  test("class limit 2 refuses the third call with the window end, a share of one half of 8 refuses the fifth with share, both after a reopen", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const two = budgetOf({ classLimit: 2 });
+          yield* withJournal(file, (journal) => Effect.forEach([1, 2], () => journal.admit(two, readOf({ class: "two" }))).pipe(Effect.asVoid), fresh);
+          const third = yield* withJournal(file, (journal) => Effect.flip(journal.admit(two, readOf({ class: "two" }))));
+          expect(third).toMatchObject({ _tag: "LimitReached", key: "class", resetAt: start + hour, share: false });
+          const eight = budgetOf({ classLimit: 8 });
+          yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.setShare("account-a", "class", "message", 1, 2);
+              yield* Effect.forEach([1, 2, 3, 4], (n) => journal.admit(eight, writeOf({ identity: `share-${n}` })));
+            }),
+          );
+          const fifth = yield* withJournal(file, (journal) => Effect.flip(journal.admit(eight, writeOf({ identity: "share-5" }))));
+          expect(fifth).toMatchObject({ _tag: "LimitReached", key: "class", resetAt: start + hour, share: true });
+          expect(yield* withJournal(file, (journal) => journal.balances("account-a", eight, names))).toMatchObject({ class: { limit: 8, effective: 4, shared: true, spent: 4 } });
+        }),
+      ),
+    );
+  });
+
+  test("a settled slot is reused 60 s after its last use and not 1 ms earlier", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const one = budgetOf({ routeLimit: 1 });
+              const first = yield* journal.admit(one, readOf());
+              yield* committed(journal, first.claim.id);
+              yield* advance(59_999);
+              expect(yield* Effect.flip(journal.admit(one, readOf()))).toMatchObject({ _tag: "LimitReached", key: "route", resetAt: start + 60_000 });
+              yield* advance(1);
+              expect((yield* journal.admit(one, readOf()))._tag).toBe("Claimed");
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("a day total reached over two routes below their own limits refuses the next call with key day after a reopen, counters unchanged", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf({ dayLimit: 2, routeLimit: 10 });
+          const routes = { a: { class: "message", route: "send" }, b: { class: "message", route: "post" } };
+          yield* withJournal(file, (journal) => Effect.forEach(Object.values(routes), ({ route }) => journal.admit(budget, writeOf({ route, identity: route }))), fresh);
+          const counters = (journal: Journal) => Effect.all([journal.balances("account-a", budget, routes.a), journal.balances("account-a", budget, routes.b), Effect.map(journal.claims, (claims) => claims.length)]);
+          const [before, refusal, after] = yield* withJournal(file, (journal) => Effect.all([counters(journal), Effect.flip(journal.admit(budget, writeOf({ route: routes.a.route, identity: "third" }))), counters(journal)]));
+          expect(refusal).toMatchObject({ _tag: "LimitReached", key: "day" });
+          expect(before).toMatchObject([{ class: { spent: 2 }, route: { spent: 1 }, day: { spent: 2 } }, { route: { spent: 1 }, day: { spent: 2 } }, 2]);
+          expect(after).toEqual(before);
+        }),
+      ),
+    );
+  });
+
+  test("a stored cooldown refuses a write 1 s before its deadline with no claim, survives a reopen and admits at the deadline", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const until = start + 60_000;
+          yield* withJournal(file, (journal) => journal.coolDown("account-a", "https://fixture.test", until), fresh);
+          yield* advance(59_000);
+          const refused = yield* withJournal(file, (journal) => Effect.all([Effect.flip(journal.admit(budgetOf(), writeOf())), journal.claims]));
+          expect(refused).toEqual([expect.objectContaining({ _tag: "CoolingDown", until }), []]);
+          yield* advance(1_000);
+          expect(yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), readOf()), ({ _tag }) => _tag))).toBe("Claimed");
+        }),
+      ),
+    );
+  });
+});
+
+describe("write identity", () => {
+  test("an intent resolves to its first record per scope and account, and a changed identity under it conflicts", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf({ intent: "i-1" }));
+              yield* committed(journal, first.claim.id);
+              const again = yield* journal.admit(budget, writeOf({ intent: "i-1" }));
+              expect(again).toMatchObject({ _tag: "Duplicate", claim: { id: first.claim.id, outcome: "committed" } });
+              expect(yield* Effect.flip(journal.admit(budget, writeOf({ intent: "i-1", identity: "identity-2" })))).toMatchObject({ _tag: "IntentConflict", claim: first.claim.id });
+              const tags = yield* Effect.forEach([writeOf({ intent: "i-2" }), writeOf({ intent: "i-1", scope: "profile-2" }), writeOf({ intent: "i-1", account: "account-b" })], (admission) =>
+                Effect.map(journal.admit(budget, admission), ({ _tag }) => _tag),
+              );
+              expect(tags).toEqual(["Claimed", "Claimed", "Claimed"]);
+              expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 3 } });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("equal content without an intent is a duplicate 599 s after settlement and a new claim at 600 s, and another profile never sees it", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf());
+              yield* committed(journal, first.claim.id);
+              yield* advance(599_000);
+              expect(yield* journal.admit(budget, writeOf())).toMatchObject({ _tag: "Duplicate", claim: { id: first.claim.id } });
+              expect((yield* journal.admit(budget, writeOf({ scope: "profile-2" })))._tag).toBe("Claimed");
+              yield* advance(1_000);
+              const later = yield* journal.admit(budget, writeOf());
+              expect(later._tag).toBe("Claimed");
+              expect(later.claim.id).not.toBe(first.claim.id);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("a maybe_committed write later settled as committed keeps equal content a duplicate until 600 s after that commit, not after its dispatch", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf());
+              yield* sent(journal, first.claim.id);
+              yield* journal.settle(first.claim.id, { outcome: "maybe_committed" });
+              yield* advance(900_000);
+              yield* journal.settle(first.claim.id, { outcome: "committed" });
+              yield* advance(599_000);
+              const duplicate = yield* journal.admit(budget, writeOf());
+              const counted = { claims: (yield* journal.claims).length, balances: yield* journal.balances("account-a", budget, names) };
+              expect({ duplicate, counted }).toMatchObject({ duplicate: { _tag: "Duplicate", claim: { id: first.claim.id } }, counted: { claims: 1, balances: { class: { spent: 1 }, day: { spent: 1 } } } });
+              yield* advance(1_000);
+              const later = yield* journal.admit(budget, writeOf());
+              expect(later._tag).toBe("Claimed");
+              expect(later.claim.id).not.toBe(first.claim.id);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("equal content without an intent stays a duplicate of an in-flight, maybe_committed or recovered write 600 s later, with no new claim or debit", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const sentAs = (journal: Journal, identity: string) => Effect.tap(Effect.map(journal.admit(budget, writeOf({ identity })), ({ claim }) => claim.id), (claim) => sent(journal, claim));
+          const reopened = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const unknown = yield* sentAs(journal, "unknown");
+                yield* journal.settle(unknown, { outcome: "maybe_committed" });
+                return [
+                  ["unknown", unknown],
+                  ["recovered", yield* sentAs(journal, "recovered")],
+                ] as const;
+              }),
+            fresh,
+          );
+          const retried = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const originals = [...reopened, ["in-flight", yield* sentAs(journal, "in-flight")] as const];
+              yield* advance(600_000);
+              const entries = yield* Effect.forEach(originals, ([identity, id]) => Effect.map(journal.admit(budget, writeOf({ identity })), ({ _tag, claim }) => ({ identity, _tag, same: claim.id === id })));
+              return { entries, claims: (yield* journal.claims).length, balances: yield* journal.balances("account-a", budget, names) };
+            }),
+          );
+          expect(retried).toMatchObject({
+            entries: ["unknown", "recovered", "in-flight"].map((identity) => ({ identity, _tag: "Duplicate", same: true })),
+            claims: 3,
+            balances: { class: { spent: 3 }, day: { spent: 3 } },
+          });
+        }),
+      ),
+    );
+  });
+
+  test("repeatOf naming a claimed, in-flight or maybe_committed write refuses with no claim or debit, and names a settled one", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              const repeat = writeOf({ repeatOf: original.claim.id });
+              const refused = () => Effect.map(Effect.flip(journal.admit(budget, repeat)), ({ _tag }) => _tag);
+              const pending = yield* refused();
+              yield* sent(journal, original.claim.id);
+              const inFlight = yield* refused();
+              yield* journal.settle(original.claim.id, { outcome: "maybe_committed" });
+              const unknown = yield* refused();
+              expect({ pending, inFlight, unknown }).toEqual({ pending: "RepeatInvalid", inFlight: "RepeatInvalid", unknown: "RepeatInvalid" });
+              expect((yield* journal.claims).map(({ id }) => id)).toEqual([original.claim.id]);
+              expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 1 }, day: { spent: 1 } });
+              yield* journal.settle(original.claim.id, { outcome: "committed" });
+              expect(yield* journal.admit(budget, repeat)).toMatchObject({ _tag: "Claimed", claim: { repeatOf: original.claim.id } });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("an ordinary retry resolves to the original and never to its repeat, and ages out with the original's window", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              yield* committed(journal, original.claim.id);
+              yield* advance(1_000);
+              const repeat = yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }));
+              yield* committed(journal, repeat.claim.id);
+              yield* advance(1_000);
+              expect(yield* journal.admit(budget, writeOf())).toMatchObject({ _tag: "Duplicate", claim: { id: original.claim.id } });
+              yield* advance(598_000);
+              const later = yield* journal.admit(budget, writeOf());
+              expect(later._tag).toBe("Claimed");
+              expect([original.claim.id, repeat.claim.id]).not.toContain(later.claim.id);
+              expect(yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }))).toMatchObject({ _tag: "Duplicate", claim: { id: repeat.claim.id } });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("repeatOf admits one further claim, concurrent equal repeats share it, and foreign or forged references refuse", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const original = yield* journal.admit(budget, writeOf());
+              yield* committed(journal, original.claim.id);
+              const repeat = yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }));
+              expect(repeat._tag).toBe("Claimed");
+              yield* committed(journal, repeat.claim.id);
+              expect(yield* journal.admit(budget, writeOf({ repeatOf: original.claim.id }))).toMatchObject({ _tag: "Duplicate", claim: { id: repeat.claim.id, repeatOf: original.claim.id } });
+              const other = yield* journal.admit(budget, writeOf({ identity: "identity-3" }));
+              yield* committed(journal, other.claim.id);
+              const both = yield* Effect.all([journal.admit(budget, writeOf({ identity: "identity-3", repeatOf: other.claim.id })), journal.admit(budget, writeOf({ identity: "identity-3", repeatOf: other.claim.id }))], { concurrency: 2 });
+              expect(new Set(both.map(({ claim }) => claim.id)).size).toBe(1);
+              const before = (yield* journal.claims).length;
+              const invalid = yield* Effect.forEach(
+                [writeOf({ scope: "profile-2", repeatOf: original.claim.id }), writeOf({ operation: "post.create", repeatOf: original.claim.id }), writeOf({ identity: "identity-9", repeatOf: original.claim.id }), writeOf({ repeatOf: "forged" })],
+                (admission) => Effect.map(Effect.flip(journal.admit(budget, admission)), ({ _tag }) => _tag),
+              );
+              expect(invalid).toEqual(["RepeatInvalid", "RepeatInvalid", "RepeatInvalid", "RepeatInvalid"]);
+              expect((yield* journal.claims).length).toBe(before);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+});
+
+describe("dispatch marker and fences", () => {
+  test("the marker transition happens once, commits the fence bump with it, and a read from before it is never storable", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const entity = "conversation:1";
+              const write = yield* journal.admit(budgetOf(), writeOf({ invalidates: [entity] }));
+              const before = yield* journal.fenceOf("account-a", entity);
+              expect(yield* journal.storable("account-a", entity, before)).toBe(true);
+              const during = yield* journal.handoff(write.claim.id, Effect.all([journal.fenceOf("account-a", entity), journal.storable("account-a", entity, before)]));
+              expect(during).toEqual([before + 1, false]);
+              expect(yield* Effect.flip(sent(journal, write.claim.id))).toMatchObject({ _tag: "NotDispatchable", state: "dispatched" });
+              const afterMarker = yield* journal.fenceOf("account-a", entity);
+              expect(yield* journal.storable("account-a", entity, afterMarker)).toBe(false);
+              yield* journal.settle(write.claim.id, { outcome: "committed" });
+              expect(yield* journal.storable("account-a", entity, afterMarker)).toBe(false);
+              expect(yield* journal.storable("account-a", entity, yield* journal.fenceOf("account-a", entity))).toBe(true);
+              expect(yield* journal.storable("account-b", entity, 0)).toBe(true);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("a cut after each key update leaves every balance unchanged and costs nothing on the next admission", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const cut = (target: Step) => ({ options: { at: (step: Step) => (step === target ? Effect.die(new Error(`cut at ${target}`)) : Effect.void) } });
+          yield* withJournal(file, (journal) => journal.claims, fresh);
+          for (const step of ["class", "route", "day", "claim"] as const) {
+            const exit = yield* withJournal(file, (journal) => Effect.exit(journal.admit(budget, writeOf())), cut(step));
+            expect(Exit.isFailure(exit)).toBe(true);
+            const after = yield* withJournal(file, (journal) => Effect.all([journal.balances("account-a", budget, names), journal.claims]));
+            expect(after).toEqual([expect.objectContaining({ class: expect.objectContaining({ spent: 0 }), route: expect.objectContaining({ spent: 0 }), day: expect.objectContaining({ spent: 0 }) }), []]);
+          }
+          yield* withJournal(file, (journal) => journal.admit(budget, writeOf()));
+          expect(yield* withJournal(file, (journal) => journal.balances("account-a", budget, names))).toMatchObject({ class: { spent: 1 }, route: { spent: 1 }, day: { spent: 1 } });
+        }),
+      ),
+    );
+  });
+
+  test("after a restart a marked claim reads maybe_committed and never dispatches again, and a markerless claim resumes without a second reservation", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const [marked, unmarked] = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const a = yield* journal.admit(budget, writeOf({ intent: "a", identity: "a" }));
+                yield* sent(journal, a.claim.id);
+                const b = yield* journal.admit(budget, writeOf({ intent: "b", identity: "b" }));
+                return [a.claim.id, b.claim.id] as const;
+              }),
+            fresh,
+          );
+          yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              expect(yield* journal.recover).toEqual({ unknown: [marked], eligible: [unmarked] });
+              expect(yield* journal.admit(budget, writeOf({ intent: "a", identity: "a" }))).toMatchObject({ _tag: "Duplicate", claim: { id: marked, state: "dispatched", outcome: "maybe_committed" } });
+              expect(yield* Effect.flip(sent(journal, marked))).toMatchObject({ _tag: "NotDispatchable" });
+              expect(yield* journal.admit(budget, writeOf({ intent: "b", identity: "b" }))).toMatchObject({ _tag: "Resumed", claim: { id: unmarked } });
+              yield* committed(journal, unmarked);
+              expect(yield* journal.balances("account-a", budget, names)).toMatchObject({ class: { spent: 2 }, day: { spent: 2 } });
+            }),
+          );
+        }),
+      ),
+    );
+  });
+
+  test("recovery frees an unsettled slot 60 s after its stamp and moves the fence past every epoch read before it", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const entity = "conversation:1";
+          const one = budgetOf({ routeLimit: 1 });
+          const sampled = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const write = yield* journal.admit(one, writeOf({ invalidates: [entity] }));
+                yield* sent(journal, write.claim.id);
+                return yield* journal.fenceOf("account-a", entity);
+              }),
+            fresh,
+          );
+          yield* advance(30_000);
+          yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              expect(yield* journal.storable("account-a", entity, sampled)).toBe(false);
+              expect(yield* journal.storable("account-a", entity, yield* journal.fenceOf("account-a", entity))).toBe(true);
+              yield* advance(59_999);
+              expect(yield* Effect.flip(journal.admit(one, writeOf({ identity: "next" })))).toMatchObject({ _tag: "LimitReached", key: "route", resetAt: start + 90_000 });
+              yield* advance(1);
+              expect((yield* journal.admit(one, writeOf({ identity: "next" })))._tag).toBe("Claimed");
+            }),
+          );
+        }),
+      ),
+    );
+  });
+
+  test("an occurrence selected with the marker resumes until consumed, and a duplicate occurrence is consumed when recorded", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const claim = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const write = yield* journal.admit(budgetOf(), writeOf({ account: "account-b" }));
+                yield* journal.handoff(write.claim.id, Effect.void, { source: "timer", place: "t1" });
+                yield* journal.consumeDuplicate({ source: "timer", place: "t2" }, write.claim.id);
+                return write.claim.id;
+              }),
+            fresh,
+          );
+          yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              expect(yield* journal.resumable).toEqual([{ source: "timer", place: "t1", claim }]);
+              yield* journal.settle(claim, { outcome: "committed" });
+              expect(yield* journal.resumable).toEqual([]);
+              expect((yield* journal.occurrences).map(({ place, disposition }) => [place, disposition])).toEqual([
+                ["t1", "dispatched"],
+                ["t2", "duplicate"],
+              ]);
+            }),
+          );
+        }),
+      ),
+    );
+  });
+});
+
+describe("request history", () => {
+  test("rows of two accounts keep account, operation, count, time and result, an extract holds one account's last 30 days, and a reopen keeps them", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withJournal(file, (journal) => journal.record({ account: "account-a", operation: "conversation.read", requests: 1, result: "succeeded" }), fresh);
+          yield* advance(30 * day + 1);
+          const now = start + 30 * day + 1;
+          yield* withJournal(file, (journal) =>
+            Effect.forEach(
+              [
+                { account: "account-a", operation: "conversation.read", requests: 2, result: "succeeded" },
+                { account: "account-a", operation: "message.send", requests: 1, result: "platformRefused" },
+                { account: "account-b", operation: "message.send", requests: 1, result: "cooldown" },
+                { account: "account-a", operation: "conversation.read", requests: 1, result: "sessionLost" },
+              ] as const,
+              (row) => journal.record(row),
+            ),
+          );
+          const extract = yield* withJournal(file, (journal) => journal.extract("account-a"));
+          expect(extract).toEqual([
+            { account: "account-a", operation: "conversation.read", requests: 2, at: now, result: "succeeded" },
+            { account: "account-a", operation: "message.send", requests: 1, at: now, result: "platformRefused" },
+            { account: "account-a", operation: "conversation.read", requests: 1, at: now, result: "sessionLost" },
+          ]);
+          expect(yield* withJournal(file, (journal) => journal.extract("account-b"))).toEqual([{ account: "account-b", operation: "message.send", requests: 1, at: now, result: "cooldown" }]);
+        }),
+      ),
+    );
+  });
+});
