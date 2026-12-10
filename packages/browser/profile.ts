@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { Clock, Duration, Effect, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
-import { holdersOf, processTable, type Row } from "./processes.ts";
+import { holdersOf, identityOf, processTable, type Row } from "./processes.ts";
 
 export type Layout = { readonly root: string; readonly profile: string; readonly generations: string; readonly record: string };
 
@@ -41,22 +41,37 @@ export const removeRecord = (layout: Layout) => Effect.sync(() => rmSync(layout.
 
 const settleWithin = Duration.seconds(25);
 
-const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined) => (row: Row) => {
-  if (recorded === undefined) return false;
-  if (row.pid === recorded.pid) return row.created === recorded.created;
-  return system === "win32" ? row.parent === recorded.pid : row.group === recorded.pid;
+const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, rows: ReadonlyArray<Row>) => {
+  if (recorded === undefined) return () => false;
+  const leader = rows.find((row) => row.pid === recorded.pid);
+  const sameLeader = leader === undefined || leader.created === recorded.created;
+  const bornAfter = (row: Row) => row.created !== undefined && BigInt(row.created) >= BigInt(recorded.created);
+  return (row: Row) => {
+    if (row.pid === recorded.pid) return row.created === recorded.created;
+    if (!sameLeader) return false;
+    return system === "win32" ? row.parent === recorded.pid && bornAfter(row) : row.group === recorded.pid;
+  };
 };
 
 const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: ReadonlyArray<Row>) =>
-  Effect.sync(() => {
-    const targets = system === "win32" ? rows.map((row) => row.pid) : [-recorded.pid, ...rows.map((row) => row.pid)];
-    for (const target of targets) {
-      try {
-        if (system === "win32") Bun.spawnSync(["taskkill.exe", "/T", "/F", "/PID", String(target)], { stdout: "ignore", stderr: "ignore" });
-        else process.kill(target, "SIGKILL");
-      } catch {}
-    }
-  });
+  system === "win32"
+    ? Effect.flatMap(
+        Effect.promise(() => import("./windows.ts")),
+        ({ terminateCreated }) =>
+          Effect.sync(() => {
+            for (const row of rows) if (row.created !== undefined) terminateCreated(row.pid, row.created);
+          }),
+      )
+    : Effect.sync(() => {
+        const kill = (target: number, identity: string | undefined) => {
+          if (identity === undefined || identityOf(system, Math.abs(target)) !== identity) return;
+          try {
+            process.kill(target, "SIGKILL");
+          } catch {}
+        };
+        kill(-recorded.pid, recorded.created);
+        for (const row of rows) kill(row.pid, row.created);
+      });
 
 const holdingNow = (system: NodeJS.Platform, layout: Layout) => Effect.map(processTable(system), (rows) => holdersOf(system, rows, layout.profile));
 
@@ -74,9 +89,10 @@ export const profileReleased = (layout: Layout, system: NodeJS.Platform = proces
 export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform) =>
   Effect.gen(function* () {
     const recorded = yield* Effect.map(readRecord(layout), (found) => (found._tag === "Some" ? found.value : undefined));
-    const { holders, unreadable } = yield* holdingNow(system, layout);
+    const rows = yield* processTable(system);
+    const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
-    const ours = holders.filter(recordedBy(system, recorded));
+    const ours = holders.filter(recordedBy(system, recorded, rows));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
     if (recorded !== undefined && ours.length > 0) {
       yield* endProcesses(system, recorded, ours);

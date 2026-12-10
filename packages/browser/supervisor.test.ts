@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Stream } from "effect";
 import { catalogErrorOf } from "./errors.ts";
+import { processTable } from "./processes.ts";
 import { type Layout, writeRecord } from "./profile.ts";
 import type { Launched } from "./launch.ts";
 import { generation, type Stopped, stopBrowser } from "./supervisor.ts";
@@ -217,6 +218,21 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
       } finally {
         reused.kill("SIGKILL");
         other.kill("SIGKILL");
+      }
+    });
+  }, 40_000);
+
+  test.skipIf(process.platform !== "linux")("a record with the start ticks of a running holder but another boot id authorizes no kill", async () => {
+    await withData(async (data, layout) => {
+      const holder = longRunning([`--user-data-dir=${layout.profile}`]);
+      try {
+        await Bun.sleep(300);
+        const identity = (await Effect.runPromise(processTable())).find((row) => row.pid === holder.pid)?.created ?? "";
+        await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: identity.replace(/^[^:]*:/, "00000000-0000-0000-0000-000000000000:"), profile: layout.profile }));
+        const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }))));
+        expect({ failure, alive: alive(holder.pid) }).toEqual({ failure: expect.objectContaining({ _tag: "ProfileHeld", reason: "foreign" }), alive: true });
+      } finally {
+        holder.kill("SIGKILL");
       }
     });
   }, 40_000);

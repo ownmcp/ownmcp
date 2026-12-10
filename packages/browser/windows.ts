@@ -13,6 +13,7 @@ const kernel = dlopen("kernel32.dll", {
   DeleteProcThreadAttributeList: { args: [T.ptr], returns: T.void },
   GetLastError: { args: [], returns: T.u32 },
   GetOverlappedResult: { args: [T.u64, T.ptr, T.ptr, T.i32], returns: T.i32 },
+  GetProcessTimes: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.ptr], returns: T.i32 },
   GetQueuedCompletionStatus: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
   InitializeProcThreadAttributeList: { args: [T.ptr, T.u32, T.u32, T.ptr], returns: T.i32 },
   IsProcessInJob: { args: [T.ptr, T.ptr, T.ptr], returns: T.i32 },
@@ -125,6 +126,22 @@ const makeRequestPipe = () => {
     throw new Error(`CreateFileW failed with error ${error}`);
   }
   return [client, server] as const;
+};
+
+const terminateAccess = 0x00000001 | 0x00001000;
+
+export const terminateCreated = (pid: number, created: string) => {
+  const opened = kernel.OpenProcess(terminateAccess, 0, pid);
+  if (!opened) return false;
+  const handle = BigInt(opened);
+  try {
+    const times = new BigUint64Array(4);
+    if (!kernel.GetProcessTimes(handle, ptr(times), ptr(times.subarray(1)), ptr(times.subarray(2)), ptr(times.subarray(3)))) return false;
+    if ((times[0] ?? 0n) / 10n !== BigInt(created) / 10n) return false;
+    return kernel.TerminateProcess(handle, 1) !== 0;
+  } finally {
+    kernel.CloseHandle(handle);
+  }
 };
 
 export type Writing = { readonly finished: () => boolean; readonly cancel: () => void };

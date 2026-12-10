@@ -27,6 +27,10 @@ const readable = (file: string) => {
   }
 };
 
+let bootId: string | undefined;
+
+const linuxBoot = () => (bootId ??= readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
+
 const linuxRow = (pid: number): Row | undefined => {
   try {
     const stat = readable(`/proc/${pid}/stat`);
@@ -42,7 +46,7 @@ const linuxRow = (pid: number): Row | undefined => {
       owner: owner === undefined ? undefined : Number(owner),
       parent: fields?.[1] === undefined ? undefined : Number(fields[1]),
       group: fields?.[2] === undefined ? undefined : Number(fields[2]),
-      created: fields?.[19],
+      created: fields?.[19] === undefined ? undefined : `${linuxBoot()}:${fields[19]}`,
       zombie: fields?.[0] === "Z",
       args,
     };
@@ -171,6 +175,15 @@ export const processTable = (system: NodeJS.Platform = process.platform) =>
     try: (): ReadonlyArray<Row> => (system === "win32" ? windowsTable() : system === "darwin" ? darwinTable() : linuxTable()),
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
   });
+
+export const identityOf = (system: NodeJS.Platform, pid: number) => {
+  if (system === "linux") return linuxRow(pid)?.created;
+  try {
+    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 const pathOf = (system: NodeJS.Platform) => (system === "win32" ? path.win32 : path.posix);
 
