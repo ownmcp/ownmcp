@@ -40,11 +40,14 @@ const hostErrnos: Errnos = { volume: [constants.errno.ENOSPC], quota: constants.
 interface Native {
   readonly code: number;
   readonly osErrno: number;
+  readonly message: string | undefined;
 }
+
+const ioMessage = "disk I/O error";
 
 const nativeOf = (cause: unknown, depth = 0): Native | undefined => {
   if (depth > 6 || typeof cause !== "object" || cause === null) return undefined;
-  if ("code" in cause && typeof cause.code === "number" && "osErrno" in cause && typeof cause.osErrno === "number") return { code: cause.code, osErrno: cause.osErrno };
+  if ("code" in cause && typeof cause.code === "number" && "osErrno" in cause && typeof cause.osErrno === "number") return { code: cause.code, osErrno: cause.osErrno, message: "message" in cause && typeof cause.message === "string" ? cause.message : undefined };
   if ("reason" in cause) {
     const found = nativeOf(cause.reason, depth + 1);
     if (found !== undefined) return found;
@@ -86,5 +89,12 @@ const evidenceAt = (sql: SqlClient.SqlClient, file: string, host: Host) =>
 
 export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) => Effect.map(evidenceAt(sql, file, host), (evidence) => limitOf(cause, evidence));
 
-export const exportDiagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) =>
-  Effect.map(evidenceAt(sql, file, host), (evidence): Limit | undefined => limitOf(cause, evidence) ?? (nativeOf(cause)?.code === sqliteError && belowOnePage(evidence) ? "volume" : undefined));
+const exportLimitOf = (cause: unknown, evidence: Evidence, platform: string): Limit | undefined => {
+  const native = nativeOf(cause);
+  if (native?.code !== sqliteError) return undefined;
+  if (native.message === ioMessage && (platformErrnos[platform] ?? hostErrnos).quota.includes(native.osErrno)) return "quota";
+  return belowOnePage(evidence) ? "volume" : undefined;
+};
+
+export const exportDiagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost, platform: string = process.platform) =>
+  Effect.map(evidenceAt(sql, file, host), (evidence): Limit | undefined => limitOf(cause, evidence, platform) ?? exportLimitOf(cause, evidence, platform));

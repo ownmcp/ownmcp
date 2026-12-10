@@ -90,8 +90,15 @@ export const fixedGrowth = (directories: ReadonlyArray<string>, available: numbe
 
 export const fullVolume = process.env["OWNMCP_TEST_FULL_VOLUME"];
 
-export const onFullVolume = async <A>(use: (directory: string) => Promise<A>) => {
-  const directory = await mkdtemp(path.join(fullVolume ?? tmpdir(), "full-"));
+export const quotaVolume = process.env["OWNMCP_TEST_QUOTA_VOLUME"];
+
+export const limitedVolumes = [
+  ["volume", fullVolume],
+  ["quota", quotaVolume],
+] as const;
+
+export const onVolume = async <A>(base: string | undefined, use: (directory: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(base ?? tmpdir(), "limited-"));
   try {
     return await use(directory);
   } finally {

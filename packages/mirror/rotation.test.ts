@@ -3,7 +3,7 @@ import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { copyFiles } from "./migrate.ts";
 import type { RotationStep } from "./rotation.ts";
-import { fullVolume, onFullVolume, scratch } from "./test/support.ts";
+import { limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
 const child = path.join(import.meta.dir, "test", "rotation-child.ts");
 
@@ -114,13 +114,15 @@ describe("key rotation with selector publication", () => {
     });
   });
 
-  test.skipIf(fullVolume === undefined)("a rotation whose volume fills after its grant fails with StorageFull on the volume and leaves the old pair serving", async () => {
-    await scratch((root) => onFullVolume(async (away) => {
-      expect((await run(root, "seed")).code).toBe(0);
-      expect(JSON.parse((await run(root, "exhausted", "none", away)).last)).toEqual({ rotated: "StorageFull", failure: { _tag: "StorageFull", store: "the mirror of account a", limit: "volume" } });
-      expect(await report(root)).toEqual({ recovered: [], ...before });
-    }));
-  });
+  for (const [limit, base] of limitedVolumes) {
+    test.skipIf(base === undefined)(`a rotation whose ${limit} runs out after its grant fails with StorageFull on the ${limit} and leaves the old pair serving`, async () => {
+      await scratch((root) => onVolume(base, async (away) => {
+        expect((await run(root, "seed")).code).toBe(0);
+        expect(JSON.parse((await run(root, "exhausted", "none", away)).last)).toEqual({ rotated: "StorageFull", failure: { _tag: "StorageFull", store: "the mirror of account a", limit } });
+        expect(await report(root)).toEqual({ recovered: [], ...before });
+      }));
+    });
+  }
 
   test("a completed rotation also removes the migration copy and partial export of the old generation", async () => {
     await scratch(async (root) => {

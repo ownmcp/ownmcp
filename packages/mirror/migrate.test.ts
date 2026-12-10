@@ -12,7 +12,7 @@ import { volumeGrowth } from "./storage-authority.ts";
 import { type Migrations, migrationsTable, open, opened } from "./store.ts";
 import { handlesAt, makeLog, markerBody, observation, openFence, outcome, type Provided, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { baseSet, chainSet, directSet, foldedHits, history, nextSet } from "./test/migration-sets.ts";
-import { fillingGrowth, fixedGrowth, fullVolume, onFullVolume, scratch } from "./test/support.ts";
+import { fillingGrowth, fixedGrowth, limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
 const refs = [
   ["a", "g1"],
@@ -163,15 +163,17 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
     });
   });
 
-  test.skipIf(fullVolume === undefined)("a migration whose volume fills after its grant fails with StorageFull on the volume, and the store opens at its history", async () => {
-    await onFullVolume(async (root) => {
-      await seed(root);
-      const before = await inspected(root, chainSet(), history);
-      const growth = fillingGrowth(Effect.runSync(fixedGrowth([root], 2 ** 40)), root);
-      const failed = await migrating(root, chainSet(), (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => error, onSuccess: () => "migrated" }), { growth });
-      expect({ failed, history: await inspected(root, chainSet(), history) }).toEqual({ failed: { _tag: "StorageFull", store: "the mirror of account a", limit: "volume" }, history: before });
+  for (const [limit, base] of limitedVolumes) {
+    test.skipIf(base === undefined)(`a migration whose ${limit} runs out after its grant fails with StorageFull on the ${limit}, and the store opens at its history`, async () => {
+      await onVolume(base, async (root) => {
+        await seed(root);
+        const before = await inspected(root, chainSet(), history);
+        const growth = fillingGrowth(Effect.runSync(fixedGrowth([root], 2 ** 40)), root);
+        const failed = await migrating(root, chainSet(), (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => error, onSuccess: () => "migrated" }), { growth });
+        expect({ failed, history: await inspected(root, chainSet(), history) }).toEqual({ failed: { _tag: "StorageFull", store: "the mirror of account a", limit }, history: before });
+      });
     });
-  });
+  }
 
   test("a future schema is refused before any write to the store file", async () => {
     await scratch(async (root) => {
