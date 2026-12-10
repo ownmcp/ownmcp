@@ -73,8 +73,7 @@ jobs:
         if: runner.os == 'Linux'
         run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
-        working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+        run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Start the Debian 13 build container that builds the DEB
         if: runner.os == 'Linux'

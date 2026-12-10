@@ -216,8 +216,7 @@ jobs:
         run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests openbox x11-utils xauth xdotool
       - &install-the-pinned-rust-toolchain
         name: Install the pinned Rust toolchain
-        working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+        run: bun scripts/rust-toolchain.ts
       - *restore-bun
       - &restore-cargo
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -447,8 +446,7 @@ jobs:
       - name: Install the system libraries of the WebView and the GNOME window manager
         run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick
       - name: Install the pinned Rust toolchain
-        working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --component rustfmt,clippy --no-self-update
+        run: bun scripts/rust-toolchain.ts
       - *restore-bun
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
