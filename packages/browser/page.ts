@@ -1,0 +1,61 @@
+declare const location: { readonly origin: string; readonly href: string };
+declare const document: { readonly cookie: string };
+
+export type PageRequest = {
+  readonly origin: string;
+  readonly method: string;
+  readonly url: string;
+  readonly body: string | undefined;
+  readonly headers: Readonly<Record<string, string>>;
+  readonly cookieHeaders: Readonly<Record<string, string>>;
+  readonly ceiling: number;
+};
+
+export type PageOutcome =
+  | { readonly kind: "reply"; readonly status: number; readonly headers: Readonly<Record<string, string>>; readonly body: string }
+  | { readonly kind: "originDenied" }
+  | { readonly kind: "redirected" }
+  | { readonly kind: "ceiling" }
+  | { readonly kind: "cookie"; readonly name: string }
+  | { readonly kind: "failed"; readonly message: string };
+
+export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
+  const target = new URL(request.url, location.href);
+  if (location.origin !== request.origin || target.origin !== request.origin) return { kind: "originDenied" };
+  const headers = new Headers(request.headers);
+  const jar = document.cookie.split(";").map((pair) => pair.trim());
+  for (const [header, cookie] of Object.entries(request.cookieHeaders)) {
+    const pair = jar.find((entry) => entry.startsWith(`${cookie}=`));
+    if (pair === undefined) return { kind: "cookie", name: cookie };
+    headers.set(header, decodeURIComponent(pair.slice(cookie.length + 1)));
+  }
+  let response: Response;
+  try {
+    response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store" });
+  } catch (error) {
+    return { kind: "failed", message: String(error) };
+  }
+  if (response.type === "opaqueredirect") return { kind: "redirected" };
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  for (;;) {
+    const read = await reader?.read();
+    if (read === undefined || read.done) break;
+    size += read.value.byteLength;
+    if (size > request.ceiling) {
+      await reader?.cancel();
+      return { kind: "ceiling" };
+    }
+    chunks.push(read.value);
+  }
+  const whole = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    whole.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return { kind: "reply", status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(whole) };
+};
+
+export const expressionOf = (request: PageRequest) => `(${inPage.toString()})(${JSON.stringify(request)})`;

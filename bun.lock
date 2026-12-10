@@ -85,10 +85,12 @@
       "version": "0.0.0",
       "dependencies": {
         "@ownmcp/contracts": "workspace:*",
+        "@ownmcp/core": "workspace:*",
         "effect": "4.2.0",
       },
       "devDependencies": {
         "@effect/platform-bun": "4.2.0",
+        "@ownmcp/fixture-site": "workspace:*",
       },
     },
     "packages/contracts": {
