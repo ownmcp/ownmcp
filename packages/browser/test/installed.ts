@@ -114,10 +114,11 @@ describe("the installed Google Chrome Stable", () => {
     });
   }, 120_000);
 
-  test("the Chrome of a killed engine is ended before the next start, which starts one Chrome", async () => {
+  test("a Chrome that outlives its killed engine is ended before the next start, which starts one Chrome", async () => {
     await withData(async (data, layout) => {
       const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "engine-child.ts"), executable, data], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
       const first = JSON.parse(new TextDecoder().decode((await engine.stdout.getReader().read()).value)) as { readonly pid: number };
+      if (process.platform !== "win32") process.kill(-first.pid, "SIGSTOP");
       engine.kill("SIGKILL");
       await engine.exited;
       const leftBehind = (await holders(layout)).length > 0;
