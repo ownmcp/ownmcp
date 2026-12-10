@@ -112,9 +112,13 @@ function Stop-Fixture($Directory) {
     $children = Get-FixtureChild -Directory $Directory
     foreach ($child in $children) { Stop-Process -Id $child.ProcessId -Force -ErrorAction SilentlyContinue }
     foreach ($child in $children) { Wait-Process -Id $child.ProcessId -Timeout 30 -ErrorAction SilentlyContinue }
+    $sid = (Get-LocalUser -Name $account -ErrorAction SilentlyContinue).SID.Value
+    $profileFilter = "SID = '$sid'"
+    if ($sid) { Get-CimInstance -ClassName Win32_UserProfile -Filter $profileFilter | Remove-CimInstance -ErrorAction Continue }
     Remove-LocalUser -Name $account -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $Directory -Recurse -Force -ErrorAction SilentlyContinue
     $left = @(Get-FixtureChild -Directory $Directory | ForEach-Object { "the child $($_.ProcessId)" })
+    if ($sid) { $left += @(Get-CimInstance -ClassName Win32_UserProfile -Filter $profileFilter | ForEach-Object { "the profile $($_.LocalPath)" }) }
     if (Get-LocalUser -Name $account -ErrorAction SilentlyContinue) { $left += "the account $account" }
     if (Test-Path -LiteralPath $Directory) { $left += "the directory $Directory" }
     if ($left.Count -gt 0) { throw "The fixture still has $($left -join ', ')." }
