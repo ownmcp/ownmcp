@@ -1,0 +1,50 @@
+name: chrome channels
+
+on:
+  schedule:
+    - cron: "41 4 * * 2"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fixture:
+    name: fixture recipe on Chrome ${{ matrix.channel }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - channel: beta
+            executable: /opt/google/chrome-beta/chrome
+          - channel: stable
+            executable: /opt/google/chrome/chrome
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      CHANNEL: ${{ matrix.channel }}
+      OWNMCP_E2E_CHROME: ${{ matrix.executable }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - name: Install the dependencies from the lockfile
+        run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the SQLCipher addon
+        run: bun packages/sqlcipher/build.ts build
+      - name: Install the newest Google Chrome package of the channel and record its build
+        run: |
+          package=$(mktemp --suffix=.deb)
+          chmod 644 "$package"
+          curl -fsSL --retry 3 -o "$package" "https://dl.google.com/linux/direct/google-chrome-${CHANNEL}_current_amd64.deb"
+          sudo apt-get install -y "$package"
+          sudo apt-get install -y --no-install-recommends xvfb xauth
+          echo "Google Chrome ${CHANNEL}: $("$OWNMCP_E2E_CHROME" --version)" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Run the fixture recipe end to end on the channel
+        run: xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:fixture
