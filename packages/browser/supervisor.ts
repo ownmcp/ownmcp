@@ -2,7 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { type BrowserFailure, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
+import { type BrowserFailure, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
 import { clearLeftovers, type Layout, removeRecord, writeRecord } from "./profile.ts";
@@ -35,7 +35,10 @@ export type Options = {
   readonly layout: Layout;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
+  readonly inFlight?: number;
 };
+
+export const inFlightLimit = 1024;
 
 export const stopSteps = { close: Duration.seconds(5), terminate: Duration.seconds(5), settle: Duration.seconds(25) } as const;
 
@@ -171,6 +174,12 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
       Effect.gen(function* () {
         const finished = yield* Deferred.poll(ended);
         if (Option.isSome(finished)) return yield* finished.value;
+        const limit = options.inFlight ?? inFlightLimit;
+        if (waiters.size >= limit) {
+          const overflow = new QueueOverflow({ limit });
+          yield* settle(overflow);
+          return yield* overflow;
+        }
         const id = ++next;
         const waiter = yield* Deferred.make<unknown, BrowserFailure>();
         waiters.set(id, waiter);

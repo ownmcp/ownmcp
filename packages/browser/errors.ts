@@ -21,7 +21,9 @@ export class ProfileHeld extends Schema.TaggedError<ProfileHeld>()("ProfileHeld"
   reason: Schema.Literals(["foreign", "unverifiable", "lingering"]),
 }) {}
 
-export type BrowserFailure = ChromeRefused | FrameTooLarge | PipeEnded | NoAnswer | Refused | SetupFailed | ProfileHeld;
+export class QueueOverflow extends Schema.TaggedError<QueueOverflow>()("QueueOverflow", { limit: Schema.Number }) {}
+
+export type BrowserFailure = ChromeRefused | FrameTooLarge | PipeEnded | NoAnswer | Refused | SetupFailed | ProfileHeld | QueueOverflow;
 
 const unavailable: ToolResultError = { _tag: "SessionUnavailable" };
 
@@ -33,6 +35,7 @@ const catalogClasses: { readonly [T in BrowserFailure["_tag"]]: ToolResultError 
   Refused: unavailable,
   SetupFailed: unavailable,
   ProfileHeld: unavailable,
+  QueueOverflow: unavailable,
 };
 
 export const catalogErrorOf = (failure: BrowserFailure): ToolResultError => catalogClasses[failure._tag];

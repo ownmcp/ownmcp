@@ -1,84 +1,9 @@
-import { beforeAll, describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { BunServices } from "@effect/platform-bun";
-import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
-import { FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Layer, Option, Ref, Schema, Scope } from "effect";
-import { type AppChromeExecutor, bindAppChrome } from "../executor.ts";
-import { locate } from "../locator.ts";
-import { layoutIn } from "../profile.ts";
-import { type Generation, generation } from "../supervisor.ts";
-
-const account = "account-a";
-
-const services = Layer.mergeAll(BunServices.layer, siteLayer);
-
-const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services> | Scope.Scope>) => Effect.runPromise(Effect.provide(Effect.scoped(effect), services));
-
-let executable = "";
-
-beforeAll(async () => {
-  executable = (await Effect.runPromise(locate)).executable;
-});
-
-const Created = Schema.Struct({ targetId: Schema.String });
-const Attached = Schema.Struct({ sessionId: Schema.String });
-const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
-
-const data = Effect.acquireRelease(
-  Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-executor-"))),
-  (directory) => Effect.promise(() => rm(directory, { recursive: true, force: true })),
-);
-
-const started = (directory: string) => generation({ executable, layout: layoutIn(directory) });
-
-const opened = (browser: Generation, origin: string) =>
-  Effect.gen(function* () {
-    const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: `${origin}/`, background: true }), Schema.decodeUnknownEffect(Created));
-    const { sessionId } = yield* Effect.flatMap(browser.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-    const evaluate = (expression: string) =>
-      Effect.map(
-        Effect.flatMap(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Evaluated)),
-        (evaluated) => evaluated.result.value,
-      );
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if ((yield* evaluate(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`)) === true) break;
-      yield* Effect.sleep(Duration.millis(100));
-    }
-    return { targetId, evaluate };
-  });
-
-const signIn = (page: Effect.Success<ReturnType<typeof opened>>, who: "a" | "b") =>
-  page.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "${who}" }) }).then((response) => response.status)`);
-
-const bound = (browser: Generation, target: string, origin: string, current: Effect.Effect<Option.Option<Generation>> = Effect.succeed(Option.some(browser))) =>
-  bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: { url: "/session", subject: ["account", "id"] } });
-
-const signedIn = Effect.gen(function* () {
-  const site = yield* FixtureSite;
-  const browser = yield* started(yield* data);
-  const page = yield* opened(browser, site.origin);
-  yield* signIn(page, "a");
-  const executor = yield* bound(browser, page.targetId, site.origin);
-  return { site, browser, page, executor };
-});
-
-const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, ...extra });
-
-const outcome = (effect: Effect.Effect<SessionReply, { readonly _tag: string }>) =>
-  Effect.map(Effect.exit(effect), (exit) => (Exit.isSuccess(exit) ? { status: exit.value.status } : { failure: Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag), Option.getOrUndefined) }));
-
-const waitFor = <A>(read: Effect.Effect<A>, holds: (value: A) => boolean) =>
-  Effect.gen(function* () {
-    let value = yield* read;
-    for (let attempt = 0; attempt < 50 && !holds(value); attempt++) {
-      yield* Effect.sleep(Duration.millis(100));
-      value = yield* read;
-    }
-    return value;
-  });
+import { describe, expect, test } from "bun:test";
+import type { SessionReply } from "@ownmcp/core/executor";
+import { FixtureSite } from "@ownmcp/fixture-site";
+import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
+import type { AppChromeExecutor } from "../executor.ts";
+import { bound, data, get, opened, outcome, run, signedIn, signedInAt, signIn, started, tagOf, waitFor } from "./chrome.ts";
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -182,5 +107,136 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ hidden: { failure: "UpstreamChanged" }, proofsOnly: 1, sent: { status: 201 }, effects: 1 });
+  }, 60_000);
+
+  test("a relative and an absolute read after the tab moved to the second origin fail, and neither origin sees the read", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        yield* page.evaluate(`location.href = ${JSON.stringify(`${site.secondOrigin}/landing`)}`);
+        const moved = yield* page.until(`location.origin === ${JSON.stringify(site.secondOrigin)} && document.readyState === "complete"`);
+        return {
+          moved,
+          relative: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
+          absolute: yield* outcome(executor.read(get("conversation.list", `${site.origin}/api/conversations`))),
+          second: (yield* site.secondOriginPaths).filter((path) => path !== "/landing" && path !== "/favicon.ico"),
+          reads: (yield* site.count("conversations")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ moved: true, relative: { failure: "SessionChanged" }, absolute: { failure: "SessionChanged" }, second: [], reads: 0 });
+  }, 60_000);
+
+  test("a reload while a read is in flight returns SessionChanged, and the reply never reaches the cache", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        const cache: Array<SessionReply> = [];
+        const hold = yield* site.hold("held", "before");
+        const read = yield* Effect.forkChild(outcome(Effect.tap(executor.read(get("held", "/api/held")), (reply) => Effect.sync(() => cache.push(reply)))));
+        yield* hold.reached;
+        yield* page.evaluate(`location.reload()`);
+        const reloaded = yield* page.until(`document.readyState === "complete" && performance.getEntriesByType("navigation")[0]?.type === "reload"`);
+        yield* hold.release;
+        return { reloaded, result: yield* Fiber.join(read), cache: cache.length, held: (yield* site.count("held")).requests };
+      }),
+    );
+    expect(observed).toEqual({ reloaded: true, result: { failure: "SessionChanged" }, cache: 0, held: 1 });
+  }, 60_000);
+
+  test("a child frame on the account origin is not bound as the top document", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const signing = yield* opened(browser, site.origin);
+        yield* signIn(signing, "a");
+        const framing = yield* opened(browser, site.secondOrigin);
+        const pages = (yield* site.count("page")).requests;
+        yield* framing.evaluate(`location.href = ${JSON.stringify(`${site.secondOrigin}/frame?src=${encodeURIComponent(`${site.origin}/`)}`)}`);
+        yield* framing.until(`location.pathname === "/frame" && document.readyState === "complete"`);
+        const framed = (yield* waitFor(site.count("page"), (counts) => counts.requests > pages)).requests > pages;
+        const sessions = (yield* site.count("session")).requests;
+        const binding = yield* Effect.exit(bound(browser, framing.targetId, site.origin));
+        return { framed, binding: tagOf(binding), proofs: (yield* site.count("session")).requests - sessions };
+      }),
+    );
+    expect(observed).toEqual({ framed: true, binding: "SessionUnavailable", proofs: 0 });
+  }, 60_000);
+
+  test("a document restored from the back-forward cache needs a fresh binding", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        yield* page.evaluate(`addEventListener("pageshow", (event) => { if (event.persisted) globalThis.restored = true; }); location.href = "/next"`);
+        yield* page.until(`location.pathname === "/next" && document.readyState === "complete"`);
+        yield* page.evaluate(`history.back()`);
+        const restored = yield* page.until(`globalThis.restored === true`);
+        return { restored, result: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))), reads: (yield* site.count("conversations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ restored: true, result: { failure: "SessionChanged" }, reads: 0 });
+  }, 60_000);
+
+  test("a navigation to a download keeps the bound document, and the next read reaches it", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        yield* page.evaluate(`globalThis.kept = true; location.href = "/download"`);
+        yield* waitFor(site.count("download"), (counts) => counts.requests > 0);
+        yield* Effect.sleep(Duration.seconds(1));
+        return {
+          kept: yield* page.evaluate(`globalThis.kept === true && location.pathname === "/"`),
+          result: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
+          downloads: (yield* site.count("download")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ kept: true, result: { status: 200 }, downloads: 1 });
+  }, 60_000);
+
+  test("a closed bound tab gives SessionUnavailable, and a second tab on the origin receives nothing", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, page, executor } = yield* signedIn;
+        yield* opened(browser, site.origin);
+        yield* browser.call("Target.closeTarget", { targetId: page.targetId });
+        const closed = yield* waitFor(Effect.exit(browser.call("Target.getTargetInfo", { targetId: page.targetId })), Exit.isFailure);
+        return { gone: Exit.isFailure(closed), result: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))), reads: (yield* site.count("conversations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ gone: true, result: { failure: "SessionUnavailable" }, reads: 0 });
+  }, 60_000);
+
+  test("a link from a page with prerender rules opens a new document, and the read fails with SessionChanged", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedInAt("/prerender");
+        yield* page.evaluate(`document.getElementById("next").click()`);
+        const activated = yield* page.until(`location.pathname === "/next" && document.readyState === "complete"`);
+        return { activated, result: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))), reads: (yield* site.count("conversations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ activated: true, result: { failure: "SessionChanged" }, reads: 0 });
+  }, 60_000);
+
+  test("a call over the in-flight limit retires the generation, and both calls fail with SessionUnavailable", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, executor } = yield* signedInAt("/", 1);
+        const hold = yield* site.hold("held", "before");
+        const first = yield* Effect.forkChild(outcome(executor.read(get("held", "/api/held"))));
+        yield* hold.reached;
+        const second = yield* outcome(executor.read(get("conversation.list", "/api/conversations")));
+        yield* hold.release;
+        return {
+          first: yield* Fiber.join(first),
+          second,
+          retired: tagOf(yield* Effect.exit(browser.call("Browser.getVersion", {}))),
+          reads: (yield* site.count("conversations")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ first: { failure: "SessionUnavailable" }, second: { failure: "SessionUnavailable" }, retired: "QueueOverflow", reads: 0 });
   }, 60_000);
 });
