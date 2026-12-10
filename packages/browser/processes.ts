@@ -1,3 +1,4 @@
+import { dlopen, FFIType, ptr } from "bun:ffi";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -13,7 +14,6 @@ export type Row = {
   readonly created: string | undefined;
   readonly zombie: boolean;
   readonly args: ReadonlyArray<string> | undefined;
-  readonly command: string | undefined;
 };
 
 const vanished = (error: unknown) => error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH");
@@ -45,7 +45,6 @@ const linuxRow = (pid: number): Row | undefined => {
       created: fields?.[19],
       zombie: fields?.[0] === "Z",
       args,
-      command: args?.join(" "),
     };
   } catch {
     return undefined;
@@ -59,14 +58,51 @@ const linuxTable = () =>
 
 const darwinLine = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}) ?(.*)$/;
 
-const darwinTable = () =>
-  execFileSync("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } })
+const kernArgmax = 8;
+const kernProcargs2 = 49;
+
+const openArguments = () => {
+  const { sysctl } = dlopen("/usr/lib/libSystem.B.dylib", { sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 } }).symbols;
+  const limitName = Int32Array.of(1, kernArgmax);
+  const limit = Int32Array.of(0);
+  const limitSize = BigUint64Array.of(4n);
+  if (sysctl(ptr(limitName), 2, ptr(limit), ptr(limitSize), null, 0n) !== 0) throw new Error("sysctl kern.argmax failed");
+  const buffer = Buffer.alloc(limit[0] ?? 0);
+  return (pid: number): ReadonlyArray<string> | undefined => {
+    const name = Int32Array.of(1, kernProcargs2, pid);
+    const size = BigUint64Array.of(BigInt(buffer.length));
+    if (sysctl(ptr(name), 3, ptr(buffer), ptr(size), null, 0n) !== 0) return undefined;
+    const end = Number(size[0]);
+    if (end < 4) return undefined;
+    const count = buffer.readInt32LE(0);
+    let position = buffer.indexOf(0, 4);
+    if (position === -1 || position >= end) return undefined;
+    while (position < end && buffer[position] === 0) position++;
+    const args: Array<string> = [];
+    while (args.length < count) {
+      const stop = buffer.indexOf(0, position);
+      if (stop === -1 || stop >= end) return undefined;
+      args.push(buffer.toString("utf8", position, stop));
+      position = stop + 1;
+    }
+    return args;
+  };
+};
+
+let darwinArguments: ReturnType<typeof openArguments> | undefined;
+
+const darwinTable = () => {
+  const argumentsOf = (darwinArguments ??= openArguments());
+  return execFileSync("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } })
     .split("\n")
     .flatMap((line): Array<Row> => {
       const match = darwinLine.exec(line);
       if (match === null) return [];
-      return [{ pid: Number(match[1]), name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created: match[6], zombie: match[5]?.startsWith("Z") ?? false, args: undefined, command: match[7] }];
+      const pid = Number(match[1]);
+      const args = match[7]?.includes("user-data-dir") ? argumentsOf(pid) : [];
+      return [{ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created: match[6], zombie: match[5]?.startsWith("Z") ?? false, args }];
     });
+};
 
 const windowsScript = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
@@ -126,7 +162,7 @@ const windowsTable = () => {
   const entries = (Array.isArray(parsed) ? parsed : [parsed]) as ReadonlyArray<WindowsEntry>;
   return entries.map((entry): Row => {
     const args = entry.l === null ? undefined : windowsArgs(entry.l);
-    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: false, args, command: entry.l ?? undefined };
+    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: false, args };
   });
 };
 
@@ -150,26 +186,11 @@ export const canonical = (system: NodeJS.Platform, value: string) => {
 
 const switchPattern = (system: NodeJS.Platform) => (system === "win32" ? /^(?:--|-|\/)user-data-dir=(.*)$/is : /^(?:--|-)user-data-dir=(.*)$/s);
 
-const valuesInCommand = (command: string) => {
-  const values: Array<string> = [];
-  const pattern = /(?:^| )--?user-data-dir=/g;
-  for (let match = pattern.exec(command); match !== null; match = pattern.exec(command)) {
-    const rest = command.slice(match.index + match[0].length);
-    const next = /\s--?[a-z]/i.exec(rest);
-    values.push(next === null ? rest : rest.slice(0, next.index));
-  }
-  return values;
-};
-
 export const profilesOf = (system: NodeJS.Platform, row: Row): ReadonlyArray<string> | undefined => {
-  if (row.args !== undefined) {
-    const pattern = switchPattern(system);
-    const values = row.args.slice(1).flatMap((arg) => pattern.exec(arg)?.[1] ?? []);
-    const last = values.at(-1);
-    return last === undefined ? [] : [last];
-  }
-  if (row.command !== undefined) return valuesInCommand(row.command).slice(-1);
-  return undefined;
+  if (row.args === undefined) return undefined;
+  const pattern = switchPattern(system);
+  const last = row.args.slice(1).flatMap((arg) => pattern.exec(arg)?.[1] ?? []).at(-1);
+  return last === undefined ? [] : [last];
 };
 
 export type Holding = { readonly holders: ReadonlyArray<Row>; readonly unreadable: ReadonlyArray<Row> };

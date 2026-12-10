@@ -3,9 +3,11 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { holdersOf, type Row, windowsArgs } from "./processes.ts";
+import { Effect } from "effect";
+import { holdersOf, processTable, type Row, windowsArgs } from "./processes.ts";
+import { longRunning } from "./test/support.ts";
 
-const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, command: undefined, ...fields });
+const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
 
 const held = (system: NodeJS.Platform, rows: ReadonlyArray<Row>, profile: string) => {
   const { holders, unreadable } = holdersOf(system, rows, profile);
@@ -40,27 +42,28 @@ describe("profile holders", () => {
           row(20, { args: line("--user-data-dir=C:\\Users\\a\\AppData\\Local\\dev.ownmcp.desktop\\profile") }),
           row(21, { args: line("/USER-DATA-DIR=c:\\users\\A\\appdata\\local\\DEV.OWNMCP.DESKTOP\\PROFILE\\\\") }),
           row(22, { args: line("--user-data-dir=C:\\Users\\a\\AppData\\Local\\Google\\Chrome\\User Data") }),
-          row(23, { name: "chrome.exe", args: undefined, command: undefined }),
-          row(24, { name: "svchost.exe", args: undefined, command: undefined }),
+          row(23, { name: "chrome.exe", args: undefined }),
+          row(24, { name: "svchost.exe", args: undefined }),
         ],
         "C:\\Users\\a\\AppData\\Local\\dev.ownmcp.desktop\\profile",
       ),
     ).toEqual({ holders: [20, 21], unreadable: [23] });
   });
 
-  test("on macOS the command line names the profile even when its path has spaces", () => {
-    const profile = "/Users/a/Library/Application Support/dev.ownmcp.desktop/profile";
-    expect(
-      held(
-        "darwin",
-        [
-          row(30, { command: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=${profile} --remote-debugging-pipe` }),
-          row(31, { command: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=${profile.toUpperCase()}` }),
-          row(32, { command: `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome --user-data-dir=/tmp/other --app=${profile}` }),
-        ],
-        profile,
-      ),
-    ).toEqual({ holders: [30, 31], unreadable: [] });
+  test("a running process with the profile switch, a path with a space and a trailing URL holds the profile", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    const profile = path.join(root, "Application Support", "profile");
+    mkdirSync(profile, { recursive: true });
+    const holder = longRunning([`--user-data-dir=${profile}`, "https://example.com/"]);
+    try {
+      await Bun.sleep(300);
+      const { holders, unreadable } = await Effect.runPromise(Effect.map(processTable(), (rows) => holdersOf(process.platform, rows, profile)));
+      expect({ holders: holders.map((entry) => entry.pid), unreadable: unreadable.map((entry) => entry.pid).includes(holder.pid) }).toEqual({ holders: [holder.pid], unreadable: false });
+    } finally {
+      holder.kill("SIGKILL");
+      await holder.exited;
+      await rm(root, { recursive: true, force: true });
+    }
   });
 
   test.skipIf(process.platform === "win32")("a symlinked path to the profile holds it", async () => {
