@@ -1,0 +1,143 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, readdirSync } from "node:fs";
+import { homedir } from "node:os";
+import path from "node:path";
+import { Duration, Effect, Exit } from "effect";
+import { locate } from "../locator.ts";
+import { generation } from "../supervisor.ts";
+import { foreground } from "./foreground.ts";
+import { alive, holders, run, withData } from "./support.ts";
+
+const userDumps =
+  process.platform === "win32"
+    ? path.join(process.env["LOCALAPPDATA"] ?? path.join(homedir(), "AppData", "Local"), "Google", "Chrome", "User Data", "Crashpad")
+    : process.platform === "darwin"
+      ? path.join(homedir(), "Library", "Application Support", "Google", "Chrome", "Crashpad")
+      : path.join(homedir(), ".config", "google-chrome", "Crash Reports");
+
+const dumpWait = process.platform === "win32" ? undefined : Duration.seconds(10);
+
+const filesIn = (directory: string) => (existsSync(directory) ? readdirSync(directory, { recursive: true, encoding: "utf8" }).map((name) => path.join(directory, name)) : []);
+
+const dumpsIn = (directory: string) => filesIn(directory).filter((file) => /\.dmp$/i.test(file));
+
+let executable = "";
+let anchor: Bun.Subprocess | undefined;
+
+beforeAll(async () => {
+  executable = (await Effect.runPromise(locate)).executable;
+  if (process.platform === "linux" && process.env["DISPLAY"] !== undefined) {
+    anchor = Bun.spawn(["xterm", "-title", "foreground anchor"], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+    await Bun.sleep(1500);
+  }
+});
+
+afterAll(() => anchor?.kill());
+
+describe("the installed Google Chrome Stable", () => {
+  test("is located at M158 or later, and the generation answers as that build", async () => {
+    await withData(async (_data, layout) => {
+      const installation = await Effect.runPromise(locate);
+      const product = await run(Effect.scoped(Effect.map(generation({ executable, layout }), (opened) => opened.version.product)));
+      expect({ major: Number(installation.version.split(".")[0]) >= 158, product }).toEqual({ major: true, product: `Chrome/${installation.version}` });
+    });
+  }, 60_000);
+
+  test("twenty starts leave the frontmost window unchanged", async () => {
+    const current = await foreground();
+    const before = current();
+    expect(before).not.toBe("");
+    const changes: Array<string> = [];
+    for (let start = 0; start < 20; start++) {
+      await withData(async (_data, layout) => {
+        const watching = setInterval(() => {
+          const now = current();
+          if (now !== "" && now !== before) changes.push(now);
+        }, 100);
+        try {
+          await run(Effect.scoped(Effect.flatMap(generation({ executable, layout }), () => Effect.sleep(Duration.millis(300)))));
+        } finally {
+          clearInterval(watching);
+        }
+      });
+    }
+    expect(changes).toEqual([]);
+  }, 300_000);
+
+  test("ten stops with one open page end at step 1, and no process of the profile remains", async () => {
+    const stops: Array<unknown> = [];
+    for (let stop = 0; stop < 10; stop++) {
+      await withData(async (_data, layout) => {
+        const stopped = await run(
+          Effect.gen(function* () {
+            const opened = yield* Effect.scoped(
+              Effect.gen(function* () {
+                const started = yield* generation({ executable, layout });
+                yield* started.call("Target.createTarget", { url: "about:blank", background: true });
+                return started;
+              }),
+            );
+            return yield* opened.stopped;
+          }),
+        );
+        stops.push({ step: stopped.step, within: (stopped.leaderMs ?? Infinity) < 5000, zero: stopped.zeroMs !== undefined, left: await holders(layout) });
+      });
+    }
+    expect(stops).toEqual(Array.from({ length: 10 }, () => ({ step: 1, within: true, zero: true, left: [] })));
+  }, 300_000);
+
+  test("a renderer crash writes no dump outside the generation directory", async () => {
+    await withData(async (data, layout) => {
+      const before = { user: new Set(filesIn(userDumps)), data: new Set(dumpsIn(data)) };
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable, layout });
+            const created = (yield* opened.call("Target.createTarget", { url: "data:text/html,<p>crash</p>", background: true })) as { readonly targetId: string };
+            yield* Effect.sleep(Duration.millis(1000));
+            const attached = (yield* opened.call("Target.attachToTarget", { targetId: created.targetId, flatten: true })) as { readonly sessionId: string };
+            yield* Effect.ignore(opened.call("Page.crash", undefined, attached.sessionId, Duration.seconds(2)));
+            const deadline = Date.now() + Duration.toMillis(dumpWait ?? Duration.seconds(5));
+            while (dumpsIn(opened.crashDumps).length === 0 && Date.now() < deadline) yield* Effect.sleep(Duration.millis(100));
+            yield* Effect.sleep(Duration.millis(1000));
+            return { directory: opened.directory, generation: dumpsIn(opened.crashDumps).length, outside: dumpsIn(data).filter((file) => !file.startsWith(opened.crashDumps) && !before.data.has(file)) };
+          }),
+        ),
+      );
+      const user = filesIn(userDumps).filter((file) => !before.user.has(file));
+      expect({ user, outside: observed.outside, generation: dumpWait === undefined ? "optional" : observed.generation > 0, removed: !existsSync(observed.directory) }).toEqual({
+        user: [],
+        outside: [],
+        generation: dumpWait === undefined ? "optional" : true,
+        removed: true,
+      });
+    });
+  }, 120_000);
+
+  test("a Chrome that outlives its killed engine is ended before the next start, which starts one Chrome", async () => {
+    await withData(async (data, layout) => {
+      const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "engine-child.ts"), executable, data], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+      const first = JSON.parse(new TextDecoder().decode((await engine.stdout.getReader().read()).value)) as { readonly pid: number };
+      if (process.platform !== "win32") process.kill(-first.pid, "SIGSTOP");
+      engine.kill("SIGKILL");
+      await engine.exited;
+      const leftBehind = (await holders(layout)).length > 0;
+      const next = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable, layout });
+            return { oldAlive: alive(first.pid), newHolds: (yield* Effect.promise(() => holders(layout))).includes(opened.pid) };
+          }),
+        ),
+      );
+      expect({ leftBehind: process.platform === "win32" ? "job" : leftBehind, ...next, left: await holders(layout) }).toEqual({ leftBehind: process.platform === "win32" ? "job" : true, oldAlive: false, newHolds: true, left: [] });
+    });
+  }, 120_000);
+
+  test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
+    await withData(async (_data, layout) => {
+      const exit = await run(Effect.exit(Effect.scoped(generation({ executable, layout, budget: 64 }))));
+      expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
+    });
+  }, 60_000);
+});

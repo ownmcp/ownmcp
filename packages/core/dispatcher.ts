@@ -83,6 +83,8 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "UpstreamChanged",
   "TargetMismatch",
   "NotDispatchable",
+  "OriginDenied",
+  "Redirected",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -148,7 +150,7 @@ const gated = (inner: Executor, allowance: Allowance) => {
         spent.set(request.operation, used + 1);
         return Effect.flatMap(send(request), (reply) => screened(request, reply));
       });
-  const executor: Executor = { read: pass(inner.read), write: pass(inner.write) };
+  const executor: Executor = { prepare: inner.prepare, read: pass(inner.read), write: pass(inner.write) };
   return { executor, sent: () => total };
 };
 
@@ -249,12 +251,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
           yield* settled(claim, binding, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown", gate.sent());
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, binding, { outcome: "rejected" }, historyOf(failure), gate.sent());
           return yield* Effect.fail(toolErrorOf(failure));
         }
         yield* settled(claim, binding, { outcome: "maybe_committed" }, "outcomeUnknown", gate.sent());
-        return yield* Effect.fail(outcomeUnknown);
+        return yield* Effect.fail(failure._tag === "Redirected" ? toolErrorOf(failure) : outcomeUnknown);
       });
 
     const write = (tool: string, binding: WriteBinding, input: Json) =>

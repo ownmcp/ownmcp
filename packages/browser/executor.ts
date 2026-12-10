@@ -1,0 +1,192 @@
+import { ceilings } from "@ownmcp/core/dispatcher";
+import {
+  CeilingReached,
+  type ExecutorFailure,
+  OriginDenied,
+  Redirected,
+  ReplyLost,
+  SessionChanged,
+  type SessionReply,
+  type SessionRequest,
+  SessionUnavailable,
+  UpstreamChanged,
+} from "@ownmcp/core/executor";
+import { Duration, Effect, Option, Schema } from "effect";
+import { attach, browserOf, type Session } from "./cdp.ts";
+import type { BrowserFailure } from "./errors.ts";
+import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
+import type { Generation } from "./supervisor.ts";
+
+export type Proof = { readonly url: string; readonly subject: ReadonlyArray<string> };
+
+export type Binding = {
+  readonly generation: Generation;
+  readonly current: Effect.Effect<Option.Option<Generation>>;
+  readonly target: string;
+  readonly account: string;
+  readonly subject: string;
+  readonly origin: string;
+  readonly proof: Proof;
+  readonly bodyCeiling?: number;
+};
+
+export type AppChromeExecutor = {
+  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
+  readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
+  readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
+};
+
+const ContextCreated = Schema.Struct({ context: Schema.Struct({ id: Schema.Number, uniqueId: Schema.String }) });
+
+const isContext = Schema.is(ContextCreated);
+
+const PageOutcomeSchema = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("reply"), status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
+  Schema.Struct({ kind: Schema.Literals(["originDenied", "redirected", "ceiling", "ready", "stale"]) }),
+  Schema.Struct({ kind: Schema.Literal("cookie"), name: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("failed"), message: Schema.String }),
+]);
+
+const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
+
+const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+const lost = (account: string) => (failure: BrowserFailure) => (failure._tag === "Refused" ? new SessionChanged({ account }) : new SessionUnavailable({ account }));
+
+const originOf = (url: string) => {
+  try {
+    return new URL(url).origin;
+  } catch {
+    return undefined;
+  }
+};
+
+const subjectAt = (value: unknown, path: ReadonlyArray<string>): string | undefined => {
+  let current = value;
+  for (const key of path) {
+    if (typeof current !== "object" || current === null || !(key in current)) return undefined;
+    current = Reflect.get(current, key);
+  }
+  return typeof current === "string" ? current : undefined;
+};
+
+export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor, SessionChanged | SessionUnavailable> =>
+  Effect.gen(function* () {
+    const { account } = binding;
+    const unavailable = new SessionUnavailable({ account });
+    const changed = new SessionChanged({ account });
+    const ceiling = binding.bodyCeiling ?? ceilings.bodyBytes;
+    const browser = browserOf(binding.generation);
+    const session: Session = yield* Effect.mapError(attach(binding.generation, binding.target), () => unavailable);
+
+    const target = Effect.mapError(browser("Target.getTargetInfo", { targetId: binding.target }), () => unavailable);
+    const topFrame = Effect.map(Effect.mapError(session.send("Page.getFrameTree", {}), lost(account)), (tree) => tree.frameTree.frame);
+    const world = (frameId: string) =>
+      Effect.gen(function* () {
+        const created = yield* session.after(
+          Effect.andThen(session.send("Runtime.enable", {}), session.send("Page.createIsolatedWorld", { frameId, worldName: "ownmcp" })),
+          "Runtime.executionContextCreated",
+          (params, made) => isContext(params) && params.context.id === made.executionContextId,
+          Duration.seconds(5),
+        );
+        if (!isContext(created)) return yield* unavailable;
+        const context = created.context.uniqueId;
+        yield* session.send("Runtime.evaluate", { expression: bindingMarker, uniqueContextId: context, awaitPromise: true, returnByValue: true });
+        return context;
+      }).pipe(Effect.mapError(() => unavailable));
+
+    const info = (yield* target).targetInfo;
+    if (info.type !== "page" || info.subtype !== undefined) return yield* unavailable;
+    yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
+    const top = yield* topFrame;
+    if (originOf(top.url) !== binding.origin) return yield* unavailable;
+    const anchor = { generation: binding.generation.directory, loaderId: top.loaderId, context: yield* world(top.id) };
+
+    const boundDocument = Effect.gen(function* () {
+      const now = yield* topFrame;
+      if (now.loaderId !== anchor.loaderId || originOf(now.url) !== binding.origin) return yield* changed;
+      return anchor.context;
+    });
+
+    const inPage = (request: PageRequest, operation: string, context: string) =>
+      Effect.gen(function* () {
+        const evaluated = yield* Effect.mapError(
+          session.send("Runtime.evaluate", { expression: expressionOf(request), uniqueContextId: context, awaitPromise: true, returnByValue: true }, Duration.seconds(60)),
+          lost(account),
+        );
+        if (evaluated.exceptionDetails !== undefined) return yield* new ReplyLost({ operation });
+        const outcome = yield* Option.match(decodeOutcome(evaluated.result.value), {
+          onNone: () => Effect.fail(new ReplyLost({ operation })),
+          onSome: (decoded): Effect.Effect<PageOutcome> => Effect.succeed(decoded),
+        });
+        return outcome.kind === "stale" ? yield* changed : outcome;
+      });
+
+    const authority = Effect.gen(function* () {
+      const current = yield* binding.current;
+      if (Option.isNone(current)) return yield* unavailable;
+      if (current.value.directory !== anchor.generation) return yield* changed;
+      yield* target;
+      return yield* boundDocument;
+    });
+
+    const proved = (context: string) =>
+      Effect.gen(function* () {
+        const outcome = yield* inPage({ origin: binding.origin, method: "GET", url: binding.proof.url, body: undefined, headers: {}, cookieHeaders: {}, ceiling, send: true }, "proof", context);
+        if (outcome.kind !== "reply" || outcome.status !== 200) return yield* changed;
+        const subject = Option.map(decodeJson(outcome.body), (value) => subjectAt(value, binding.proof.subject));
+        if (Option.getOrUndefined(subject) !== binding.subject) return yield* changed;
+      }).pipe(Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+
+    const cookieFailure = (name: string, operation: string) =>
+      Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>
+        Effect.fail(cookies.some((cookie) => cookie.name === name && cookie.httpOnly) ? new UpstreamChanged({ operation }) : unavailable),
+      );
+
+    const run = (request: SessionRequest, send: boolean, effect: "read" | "write") =>
+      Effect.gen(function* () {
+        if (request.account !== account) return yield* changed;
+        const context = yield* authority;
+        yield* proved(context);
+        const outcome = yield* inPage(
+          {
+            origin: binding.origin,
+            method: request.method,
+            url: request.url,
+            body: request.body,
+            headers: request.headers ?? {},
+            cookieHeaders: request.cookieHeaders ?? {},
+            ceiling,
+            send,
+          },
+          request.operation,
+          context,
+        );
+        switch (outcome.kind) {
+          case "originDenied":
+            return yield* new OriginDenied({ operation: request.operation });
+          case "redirected":
+            return yield* new Redirected({ operation: request.operation });
+          case "ceiling":
+            return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
+          case "cookie":
+            return yield* cookieFailure(outcome.name, request.operation);
+          case "failed":
+            return yield* new ReplyLost({ operation: request.operation });
+          case "ready":
+            return undefined;
+          case "reply":
+            if (effect === "read") yield* proved(context);
+            return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
+        }
+      });
+
+    const replied = (request: SessionRequest, effect: "read" | "write") =>
+      Effect.flatMap(run(request, true, effect), (reply) => (reply === undefined ? Effect.fail(new ReplyLost({ operation: request.operation })) : Effect.succeed(reply)));
+
+    return {
+      prepare: (request) => Effect.asVoid(run(request, false, "write")),
+      read: (request) => replied(request, "read"),
+      write: (request) => replied(request, "write"),
+    } satisfies AppChromeExecutor;
+  });

@@ -10,6 +10,8 @@ export interface SessionRequest {
   readonly method: string;
   readonly url: string;
   readonly body?: string;
+  readonly headers?: Readonly<Record<string, string>>;
+  readonly cookieHeaders?: Readonly<Record<string, string>>;
 }
 
 export interface SessionReply {
@@ -22,14 +24,17 @@ export class SessionChanged extends Schema.TaggedError<SessionChanged>()("Sessio
 export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String }) {}
+export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
+export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
 
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
 
 export interface Executor {
+  readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
   readonly write: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, Admitted>;
 }
@@ -76,9 +81,11 @@ export const tokenThenWrite = <I, T, O, B, E, R>(
     const key = yield* readWith(roles.live, input);
     if (key !== roles.target) return yield* new TargetMismatch({ operation: roles.live.request(input).operation });
     const token = yield* readWith(roles.token, input);
+    const request = roles.write.request({ input, token });
+    yield* (yield* SessionExecutor).prepare(request);
     const send = Effect.gen(function* () {
       const executor = yield* SessionExecutor;
-      return yield* roles.write.decode(yield* executor.write(roles.write.request({ input, token })));
+      return yield* roles.write.decode(yield* executor.write(request));
     });
     return yield* handoff(send);
   });

@@ -7,6 +7,7 @@
   "dependencies": {
     "@effect/platform-bun": "4.2.0",
     "@ownmcp/actions": "workspace:*",
+    "@ownmcp/browser": "workspace:*",
     "@ownmcp/contracts": "workspace:*",
     "@ownmcp/core": "workspace:*",
     "@ownmcp/format": "workspace:*",

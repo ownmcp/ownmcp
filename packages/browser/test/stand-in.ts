@@ -1,0 +1,101 @@
+import { createReadStream, writeSync } from "node:fs";
+import path from "node:path";
+
+type Transport = {
+  readonly write: (text: string) => void;
+  readonly listen: (onData: (text: string) => void, onEnd: () => void) => void;
+};
+
+const fileDescriptors: Transport = {
+  write: (text) => writeSync(4, text),
+  listen: (onData, onEnd) => {
+    createReadStream("", { fd: 3 })
+      .on("data", (chunk) => onData(chunk.toString()))
+      .on("end", onEnd);
+  },
+};
+
+const pipeHandles = async (argument: string): Promise<Transport> => {
+  const { dlopen, FFIType: T, ptr } = await import("bun:ffi");
+  const kernel = dlopen("kernel32.dll", {
+    PeekNamedPipe: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr, T.ptr], returns: T.i32 },
+    ReadFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
+    WriteFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
+  }).symbols;
+  const [input = 0n, output = 0n] = argument.slice(argument.indexOf("=") + 1).split(",").map(BigInt);
+  return {
+    write: (text) => {
+      const data = Buffer.from(text);
+      const written = Uint32Array.of(0);
+      kernel.WriteFile(output, ptr(data), data.length, ptr(written), null);
+    },
+    listen: (onData, onEnd) => {
+      const poll = () => {
+        const pending = Uint32Array.of(0);
+        if (!kernel.PeekNamedPipe(input, null, 0, null, ptr(pending), null)) return onEnd();
+        if (pending[0]) {
+          const data = Buffer.alloc(pending[0]);
+          const received = Uint32Array.of(0);
+          kernel.ReadFile(input, ptr(data), data.length, ptr(received), null);
+          onData(data.subarray(0, received[0]).toString());
+        }
+        setTimeout(poll, 5);
+      };
+      poll();
+    },
+  };
+};
+
+const mode = process.env["STAND_IN_MODE"] ?? path.basename(process.execPath, ".exe").replace(/^chrome-/, "");
+const handles = process.argv.find((argument) => argument.startsWith("--remote-debugging-io-pipes="));
+const self = handles === undefined ? [process.execPath, import.meta.path] : [process.execPath];
+
+if (process.argv.includes("--stand-in-helper")) {
+  const parent = process.ppid;
+  process.on("SIGTERM", () => {
+    if (mode !== "ignores-terminate") process.exit(0);
+  });
+  setInterval(() => {
+    if (mode !== "obedient") return;
+    try {
+      process.kill(parent, 0);
+    } catch {
+      process.exit(0);
+    }
+  }, 50);
+} else {
+  const transport = handles === undefined ? fileDescriptors : await pipeHandles(handles);
+  const helper = Bun.spawn([...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env });
+  helper.unref();
+  const reply = (message: unknown) => transport.write(`${JSON.stringify(message)}\0`);
+  let held = "";
+  transport.listen(
+    (chunk) => {
+      held += chunk;
+      for (let end = held.indexOf("\0"); end !== -1; end = held.indexOf("\0")) {
+        const request = JSON.parse(held.slice(0, end)) as { readonly id: number; readonly method: string };
+        held = held.slice(end + 1);
+        if (request.method === "Browser.getVersion") {
+          if (mode === "oversized") transport.write("x".repeat(2 * 1024 * 1024));
+          else {
+            reply({ method: "Target.targetCreated", params: { targetInfo: { type: "browser" } } });
+            reply({ id: request.id, result: { product: "Chrome/158.0.0.0", revision: "@0", protocolVersion: "1.3" } });
+          }
+        } else if (request.method === "Browser.close") {
+          if (mode === "obedient") {
+            reply({ id: request.id, result: {} });
+            process.exit(0);
+          }
+          if (mode === "exits-without-reply") setTimeout(() => process.exit(0), 500);
+        } else reply({ id: request.id, error: { message: `${request.method} is not served` } });
+      }
+    },
+    () => {
+      if (mode === "obedient") process.exit(0);
+    },
+  );
+  process.on("SIGTERM", () => {
+    if (mode !== "ignores-terminate") process.exit(0);
+  });
+  setInterval(() => {}, 1000);
+}
