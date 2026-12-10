@@ -5,7 +5,7 @@ import path from "node:path";
 import { Effect } from "effect";
 import { type SessionReply, SessionExecutor, type SessionRequest } from "./executor.ts";
 import { Admitted, type Journal } from "./journal.ts";
-import { makeHarness, recording, replaying, unobserved } from "./recorder.ts";
+import { makeHarness, recording, replaying, Unrecorded, unobserved } from "./recorder.ts";
 import { budgetOf, runAt, withJournal, writeOf } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
 import { writeCall } from "./test/stand-in.ts";
@@ -76,6 +76,45 @@ describe("journal seam", () => {
       { name: "faithful", generatedAgrees: true, callerExpectation: true, absent: "ReplyLost" },
       { name: "faulty", generatedAgrees: true, callerExpectation: false, absent: "ReplyLost" },
     ]);
+  });
+
+  test("replay serves recorded requests in order and refuses a differing request without consuming its entry", async () => {
+    const entries = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const { recorder } = yield* recorded(journal, ({ request }) => (request.url.endsWith("/lost") ? "lost" : ok(JSON.stringify({ recipient: "refused" }))));
+        yield* Effect.forEach(["refused", "lost"], (recipient) => writeCall(journal, budgetOf(), writeOf({ identity: recipient }), send(recipient))).pipe(Effect.provideService(SessionExecutor, recorder.executor));
+        return yield* recorder.entries;
+      }),
+    );
+    const expected = send("refused");
+    const differing: ReadonlyArray<readonly [string, "read" | "write", SessionRequest]> = [
+      ["later entry", "write", send("lost")],
+      ["effect", "read", expected],
+      ["account", "write", { ...expected, account: "account-b" }],
+      ["operation", "write", { ...expected, operation: "post.create" }],
+      ["method", "write", { ...expected, method: "PUT" }],
+      ["url", "write", { ...expected, url: "/send/other" }],
+      ["body", "write", { ...expected, body: "bye" }],
+    ];
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const executor = yield* replaying(entries);
+        const outcome = (effect: "read" | "write", request: SessionRequest) =>
+          executor[effect](request).pipe(
+            Effect.map((reply) => reply.body),
+            Effect.catch((failure) => Effect.succeed(failure._tag)),
+            Effect.catchDefect((defect) => Effect.succeed(defect instanceof Unrecorded ? "Unrecorded" : String(defect))),
+          );
+        const refused = yield* Effect.forEach(differing, ([field, effect, request]) => Effect.map(outcome(effect, request), (result) => [field, result]));
+        return { refused, first: yield* outcome("write", expected), second: yield* outcome("write", send("lost")), after: yield* outcome("write", expected) };
+      }).pipe(Effect.provideService(Admitted, { claim: "replay", account: "account-a" })),
+    );
+    expect(observed).toEqual({
+      refused: differing.map(([field]) => [field, "Unrecorded"]),
+      first: JSON.stringify({ recipient: "refused" }),
+      second: "ReplyLost",
+      after: "Unrecorded",
+    });
   });
 
   test("the shared harness fails its final step naming the dispatch or journal record that no step named", async () => {

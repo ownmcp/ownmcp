@@ -39,14 +39,17 @@ export const recording = <E>(inner: Executor, stateOf: (claim: string) => Effect
     return { executor, entries: Ref.get(log) };
   });
 
+const sameRequest = (left: SessionRequest, right: SessionRequest) =>
+  left.account === right.account && left.operation === right.operation && left.method === right.method && left.url === right.url && left.body === right.body;
+
 export const replaying = (entries: ReadonlyArray<Recorded>) =>
   Effect.gen(function* () {
     const remaining = yield* Ref.make(entries);
     const next = (effect: "read" | "write", request: SessionRequest) =>
       Effect.flatMap(
-        Ref.modify(remaining, (left) => {
-          const index = left.findIndex((entry) => entry.effect === effect && entry.request.operation === request.operation);
-          return index < 0 ? [undefined, left] : [left[index], left.toSpliced(index, 1)];
+        Ref.modify(remaining, (left): [Recorded | undefined, ReadonlyArray<Recorded>] => {
+          const [entry, ...rest] = left;
+          return entry !== undefined && entry.effect === effect && sameRequest(entry.request, request) ? [entry, rest] : [undefined, left];
         }),
         (entry): Effect.Effect<SessionReply, ExecutorFailure> => {
           if (entry === undefined) return Effect.die(new Unrecorded({ operation: request.operation }));
