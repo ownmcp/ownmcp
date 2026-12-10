@@ -13,6 +13,7 @@ export type Stopped = {
   readonly leaderMs: number | undefined;
   readonly zeroMs: number | undefined;
   readonly helpersKilled: boolean;
+  readonly resolved: boolean;
 };
 
 export type Version = { readonly product: string; readonly revision: string; readonly protocolVersion: string };
@@ -59,45 +60,50 @@ const textOf = (frame: Uint8Array) => {
   }
 };
 
-const waitFor = (holds: Effect.Effect<boolean>, within: Duration.Duration, since: number) =>
+const waitFor = (holds: Effect.Effect<boolean>, deadline: number, since: number) =>
   Effect.gen(function* () {
-    const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
     for (;;) {
-      const now = yield* Clock.currentTimeMillis;
-      if (yield* holds) return now - since;
-      if (now >= deadline) return undefined;
+      if ((yield* Clock.currentTimeMillis) >= deadline) return undefined;
+      const held = yield* holds;
+      const observed = yield* Clock.currentTimeMillis;
+      if (held) return observed <= deadline ? observed - since : undefined;
       yield* Effect.sleep(Duration.millis(50));
     }
   });
 
-const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>) =>
+export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>, steps: { readonly [S in keyof typeof stopSteps]: Duration.Duration } = stopSteps) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
+    const after = (duration: Duration.Duration) => Effect.map(Clock.currentTimeMillis, (now) => now + Duration.toMillis(duration));
     const gone = Effect.map(launched.alive, (alive) => !alive);
     const empty = Effect.flatMap(launched.members, (count) => (count === 0 ? released : Effect.succeed(false)));
     yield* Effect.ignore(launched.send(nulFrame({ id: 0, method: "Browser.close" })));
     let step: Stopped["step"] = 1;
-    let leaderMs = yield* waitFor(gone, stopSteps.close, started);
+    let leaderMs = yield* waitFor(gone, started + Duration.toMillis(steps.close), started);
     if (leaderMs === undefined) {
       step = 2;
       yield* launched.closePipes;
       yield* launched.terminate;
-      leaderMs = yield* waitFor(gone, stopSteps.terminate, started);
+      leaderMs = yield* waitFor(gone, yield* after(steps.terminate), started);
     }
     if (leaderMs === undefined) {
       step = 3;
       yield* launched.kill;
-      leaderMs = yield* waitFor(gone, stopSteps.settle, started);
+      leaderMs = yield* waitFor(gone, yield* after(steps.settle), started);
     }
-    const exited = yield* Clock.currentTimeMillis;
-    let zeroMs = yield* waitFor(empty, stopSteps.close, started);
+    if (leaderMs === undefined) {
+      yield* launched.closePipes;
+      return { step, leaderMs, zeroMs: undefined, helpersKilled: false, resolved: false } satisfies Stopped;
+    }
+    const exited = started + leaderMs;
+    let zeroMs = yield* waitFor(empty, exited + Duration.toMillis(steps.close), started);
     const helpersKilled = zeroMs === undefined;
     if (helpersKilled) {
       yield* launched.kill;
-      zeroMs = yield* waitFor(empty, Duration.millis(Math.max(0, exited + Duration.toMillis(stopSteps.settle) - (yield* Clock.currentTimeMillis))), started);
+      zeroMs = yield* waitFor(empty, exited + Duration.toMillis(steps.settle), started);
     }
     yield* launched.closePipes;
-    return { step, leaderMs, zeroMs, helpersKilled } satisfies Stopped;
+    return { step, leaderMs, zeroMs, helpersKilled, resolved: zeroMs !== undefined } satisfies Stopped;
   });
 
 const creationOf = (pid: number) =>
@@ -192,7 +198,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.gen(function* () {
         const result = yield* stopBrowser(launched, profileReleased(layout));
         yield* Deferred.succeed(stopped, result);
-        if (result.zeroMs !== undefined) yield* removeRecord(layout);
+        if (result.resolved) yield* removeRecord(layout);
       }),
     );
     const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(60)).pipe(

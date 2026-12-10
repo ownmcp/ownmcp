@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit } from "effect";
+import { Duration, Effect, Exit, Stream } from "effect";
 import { catalogErrorOf } from "./errors.ts";
 import { type Layout, writeRecord } from "./profile.ts";
-import { generation, type Stopped } from "./supervisor.ts";
+import type { Launched } from "./launch.ts";
+import { generation, type Stopped, stopBrowser } from "./supervisor.ts";
 import { alive, holders, longRunning, run, standInExecutable, withData } from "./test/support.ts";
 
 const stopsOf = (executable: string, layout: Layout) =>
@@ -18,6 +19,52 @@ const stopsOf = (executable: string, layout: Layout) =>
 const posixOnly = test.skipIf(process.platform === "win32");
 
 const shape = (stopped: Stopped) => ({ step: stopped.step, helpersKilled: stopped.helpersKilled, zero: stopped.zeroMs !== undefined });
+
+const scripted = (alive: () => boolean, members: () => number): Launched => ({
+  pid: 0,
+  send: () => Effect.void,
+  incoming: Stream.empty,
+  broken: Effect.never,
+  closePipes: Effect.void,
+  alive: Effect.sync(alive),
+  members: Effect.sync(members),
+  terminate: Effect.void,
+  kill: Effect.void,
+});
+
+const shortSteps = { close: Duration.millis(500), terminate: Duration.millis(500), settle: Duration.millis(2000) };
+
+describe("the stop of a browser", () => {
+  test("a zero that the check observes after the first deadline counts as late, and the stop kills the helpers", async () => {
+    let checks = 0;
+    const released = Effect.suspend(() => (checks++ === 0 ? Effect.as(Effect.sleep(Duration.millis(800)), true) : Effect.succeed(true)));
+    const stopped = await Effect.runPromise(stopBrowser(scripted(() => false, () => 0), released, shortSteps));
+    expect({ step: stopped.step, helpersKilled: stopped.helpersKilled, observedAfterCheck: (stopped.zeroMs ?? 0) >= 800, resolved: stopped.resolved }).toEqual({
+      step: 1,
+      helpersKilled: true,
+      observedAfterCheck: true,
+      resolved: true,
+    });
+  });
+
+  test("a leader that outlives the forced kill ends the stop unresolved without a further wait for helpers", async () => {
+    let counted = 0;
+    const stopped = await Effect.runPromise(
+      stopBrowser(
+        scripted(
+          () => true,
+          () => {
+            counted++;
+            return 0;
+          },
+        ),
+        Effect.succeed(true),
+        shortSteps,
+      ),
+    );
+    expect({ ...stopped, counted }).toEqual({ step: 3, leaderMs: undefined, zeroMs: undefined, helpersKilled: false, resolved: false, counted: 0 });
+  });
+});
 
 describe("ChromeSupervisor with a stand-in browser", () => {
   posixOnly("a browser that answers Browser.close ends at step 1 with no process of the profile left", async () => {
