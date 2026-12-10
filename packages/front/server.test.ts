@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { Client } from "@modelcontextprotocol/client";
+import { controlProperties } from "@ownmcp/contracts/controls";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
+import { writeControls } from "@ownmcp/core/describe";
 import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
 import type { JsonObject, Meta, ToolDefinition } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
@@ -231,9 +233,9 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     const write = (await connected.listTools()).tools.find((tool) => tool.name === "write");
     expect(write).toMatchObject({
       title: "Write a value",
-      description: "Writes a value.",
+      description: `Writes a value.\n\n${writeControls}`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" } } },
+      inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" }, ...controlProperties } },
       outputSchema: { type: "object", required: ["tool"] },
     });
   });
@@ -250,6 +252,15 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     expect(result.structuredContent).toEqual({ tool: "write" });
     expect(result.content).toEqual([{ type: "text", text: '{"tool":"write"}' }]);
     expect(fixture.calls).toEqual([{ tool: "write", input: { value: "hello" } }]);
+  });
+
+  test("hands the write controls to the dispatcher beside the checked content, and refuses joint controls with zero dispatches", async () => {
+    const fixture = await host();
+    const connected = await fixture.open();
+    await connected.callTool("write", { value: "hello", intentId: "intent-1" });
+    const joint = await connected.callTool("write", { value: "hello", intentId: "intent-1", repeatOf: "claim-1" });
+    expect(fixture.calls).toEqual([{ tool: "write", input: { value: "hello", intentId: "intent-1" } }]);
+    expect(joint).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [""] } } } });
   });
 
   test("reads the ui:// resource", async () => {

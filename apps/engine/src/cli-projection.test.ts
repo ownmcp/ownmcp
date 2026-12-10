@@ -29,6 +29,20 @@ describe("the command line projected from declarations", () => {
     ]);
   });
 
+  test("hands an intent id to the call unchanged beside field flags and beside --input, and refuses an empty one", async () => {
+    const intentId = " Ä-1\u00a0台北 ";
+    const outputs = await Promise.all([
+      run(["note", "keep", "--text", "hi", "--intent-id", intentId, "--json"]),
+      run(["note", "keep", "--input", "-", "--intent-id", intentId, "--json"], JSON.stringify({ text: "hi" })),
+      run(["note", "keep", "--text", "hi", "--intent-id", "", "--json"]),
+    ]);
+    expect(outputs.map(({ exitCode, output }) => ({ exitCode, output: output?.error?._tag ?? output }))).toEqual([
+      { exitCode: 0, output: { text: "hi", intentId } },
+      { exitCode: 0, output: { text: "hi", intentId } },
+      { exitCode: 1, output: "InputInvalid" },
+    ]);
+  });
+
   test("reaches a three-word command path and takes its nested, open input from standard input", async () => {
     const input = { filter: { kinds: ["a", "b"] }, labels: { team: "x", any: "y" } };
     expect(await run(["app", "records", "export", "--input", "-", "--json"], JSON.stringify(input))).toEqual({ exitCode: 0, output: input });
