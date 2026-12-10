@@ -222,10 +222,10 @@ fn a_release_bound_to_another_updater_key_fails() {
 }
 
 #[test]
-fn an_updater_key_recorded_under_another_key_id_fails() {
+fn an_updater_key_recorded_under_another_key_id_withdraws_the_key() {
     let (_directory, store) = store();
     let error = run(&store, "mislabeled-key", &request("0.2.0")).expect_err("the key ID differs");
-    assert!(matches!(error, Error::Binding { field: "keyId", .. }), "{error}");
+    assert!(matches!(error, Error::KeyBinding { .. }) && error.withdraws_key(), "{error}");
 }
 
 #[test]

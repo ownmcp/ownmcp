@@ -77,6 +77,10 @@ pub enum Error {
         role: String,
     },
     NoUpdaterKey,
+    KeyBinding {
+        expected: String,
+        actual: Option<String>,
+    },
     KeyChanged {
         expected: String,
         actual: String,
@@ -107,6 +111,7 @@ impl fmt::Display for Error {
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
             Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
+            Self::KeyBinding { expected, actual } => write!(f, "the target {UPDATER_KEY} binds keyId to {actual:?}, and its key has {expected}"),
             Self::KeyChanged { expected, actual } => write!(
                 f,
                 "the top-level targets role authorizes the updater key {actual}, and the update check uses {expected}"
@@ -124,7 +129,7 @@ impl std::error::Error for Error {}
 
 impl Error {
     pub fn withdraws_key(&self) -> bool {
-        matches!(self, Self::NoUpdaterKey | Self::MalformedKey(_))
+        matches!(self, Self::NoUpdaterKey | Self::MalformedKey(_) | Self::KeyBinding { .. })
     }
 }
 
@@ -136,7 +141,7 @@ impl From<tough::error::Error> for Error {
 
 pub async fn key(store: &Store, shipped_root: &[u8], transport: impl Transport + 'static, repository: &Repository) -> Result<UpdaterKey, Error> {
     let _lock = store.lock()?;
-    Ok(verified(store, shipped_root, transport, repository).await?.1)
+    verified(store, shipped_root, transport, repository).await?.key
 }
 
 pub async fn select(
@@ -148,22 +153,35 @@ pub async fn select(
     key: &UpdaterKey,
 ) -> Result<StagedTarget, Error> {
     let _lock = store.lock()?;
-    let (loaded, authorized) = verified(store, shipped_root, transport, repository).await?;
+    let verified = verified(store, shipped_root, transport, repository).await?;
+    let authorized = verified.key?;
     if authorized != *key {
         return Err(Error::KeyChanged {
             expected: key.key_id.clone(),
             actual: authorized.key_id,
         });
     }
-    release(store, &loaded, request, key).await
+    let staged = release(store, &verified.loaded, request, key).await;
+    if let Err(error) = commit(store, &verified.loaded, &verified.scratch) {
+        if let Ok(staged) = &staged {
+            let _ = std::fs::remove_file(&staged.path);
+        }
+        return Err(error);
+    }
+    staged
 }
 
-async fn verified(
-    store: &Store,
-    shipped_root: &[u8],
-    transport: impl Transport + 'static,
-    repository: &Repository,
-) -> Result<(tough::Repository, UpdaterKey), Error> {
+struct Verified {
+    loaded: tough::Repository,
+    scratch: PathBuf,
+    key: Result<UpdaterKey, Error>,
+}
+
+fn commit(store: &Store, loaded: &tough::Repository, scratch: &Path) -> Result<(), Error> {
+    store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, scratch)
+}
+
+async fn verified(store: &Store, shipped_root: &[u8], transport: impl Transport + 'static, repository: &Repository) -> Result<Verified, Error> {
     let committed = store.committed()?;
     let trusted = match &committed {
         Some(state) => serde_json::to_vec(&state.root).map_err(Error::Corrupt)?,
@@ -189,9 +207,9 @@ async fn verified(
         keys::distinct_root(&root)?;
     }
     keys::distinct_delegations(&loaded.targets().signed)?;
-    store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, &scratch)?;
-    let key = updater_key(&loaded).await?;
-    Ok((loaded, key))
+    let key = updater_key(&loaded).await;
+    commit(store, &loaded, &scratch)?;
+    Ok(Verified { loaded, scratch, key })
 }
 
 fn parse_root(bytes: &[u8]) -> Result<Signed<Root>, Error> {
@@ -229,8 +247,7 @@ async fn updater_key(loaded: &tough::Repository) -> Result<UpdaterKey, Error> {
     let key_id = keys::minisign_key_id(&text)?;
     let recorded = descriptor.custom.get("keyId").and_then(Value::as_str);
     if recorded != Some(key_id.as_str()) {
-        return Err(Error::Binding {
-            field: "keyId",
+        return Err(Error::KeyBinding {
             expected: key_id,
             actual: recorded.map(str::to_owned),
         });
