@@ -197,22 +197,29 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     });
 
   type Outcome = { readonly id: string; readonly outcome: "completed" | "remaining" } | { readonly id: string; readonly outcome: "skipped"; readonly reason: SkipReason };
-  type Plan = { readonly id: string; readonly intent: Intent; readonly recorded: boolean };
+  type Plan = { readonly id: string; readonly intent: Intent; readonly recorded: boolean; readonly retired?: Intent };
+
+  const swept = (intent: Intent) =>
+    Effect.gen(function* () {
+      let replaced = false;
+      for (const recorded of intent.files.toSorted((left, right) => Number(left.file === intent.primary) - Number(right.file === intent.primary))) {
+        const exit = yield* Effect.exit(unlinked(recorded, intent.slot));
+        if (Exit.isFailure(exit)) return undefined;
+        if (exit.value === "replaced") replaced = true;
+        yield* at(recorded.file);
+      }
+      return Exit.isSuccess(yield* Effect.exit(forgotten(intent))) ? { replaced } : undefined;
+    });
 
   const removed = (plan: Plan) =>
     Effect.gen(function* () {
       const { id, intent } = plan;
-      if (!plan.recorded && Exit.isFailure(yield* Effect.exit(written(intent)))) return { id, outcome: "remaining" } satisfies Outcome;
-      const ordered = intent.files.toSorted((left, right) => Number(left.file === intent.primary) - Number(right.file === intent.primary));
-      let replaced = false;
-      for (const recorded of ordered) {
-        const exit = yield* Effect.exit(unlinked(recorded, intent.slot));
-        if (Exit.isFailure(exit)) return { id, outcome: "remaining" } satisfies Outcome;
-        if (exit.value === "replaced" && !plan.recorded) replaced = true;
-        yield* at(recorded.file);
-      }
-      if (Exit.isFailure(yield* Effect.exit(forgotten(intent)))) return { id, outcome: "remaining" } satisfies Outcome;
-      return replaced ? ({ id, outcome: "skipped", reason: "Replaced" } satisfies Outcome) : ({ id, outcome: "completed" } satisfies Outcome);
+      const remaining = { id, outcome: "remaining" } satisfies Outcome;
+      if (plan.retired !== undefined && (yield* swept(plan.retired)) === undefined) return remaining;
+      if (!plan.recorded && Exit.isFailure(yield* Effect.exit(written(intent)))) return remaining;
+      const done = yield* swept(intent);
+      if (done === undefined) return remaining;
+      return done.replaced && !plan.recorded ? ({ id, outcome: "skipped", reason: "Replaced" } satisfies Outcome) : ({ id, outcome: "completed" } satisfies Outcome);
     });
 
   const owned = (account: string, plans: ReadonlyArray<Plan>) =>
@@ -270,15 +277,16 @@ export const makeReclaimer = (options: ReclaimOptions) => {
           outcomes.push({ id, outcome: "skipped", reason: "Unverifiable" });
           continue;
         }
-        const intent = read.value;
-        if (intent !== undefined) {
-          plans.push({ id, intent, recorded: true });
+        const retained = read.value;
+        if (retained?.id === id) {
+          plans.push({ id, intent: retained, recorded: true });
           continue;
         }
         const copy = offered.get(id);
         if (copy !== undefined) {
           const files = copy.items.flatMap((item) => (item.identity === undefined ? [] : [{ file: item.file, identity: item.identity }]));
-          plans.push({ id, recorded: false, intent: { id, slot, kind: copy.kind, account: copy.account, generation: copy.generation ?? null, destination: copy.destination, primary: copy.primary, files } });
+          const intent = { id, slot, kind: copy.kind, account: copy.account, generation: copy.generation ?? null, destination: copy.destination, primary: copy.primary, files };
+          plans.push({ id, recorded: false, intent, ...(retained === undefined ? {} : { retired: retained }) });
           continue;
         }
         const other = bySlot.get(slot);

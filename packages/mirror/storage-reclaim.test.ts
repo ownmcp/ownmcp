@@ -248,6 +248,49 @@ describe("storage reclaim", () => {
       expect(result).toEqual({ first: [0, 1], second: [1, 0], copy: false, ledger: [] });
     }));
 
+  test("a new copy in the slot of a retained intent is reported completed only after its own files are removed", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const ledger = path.join(installation, "storage", "reclaim");
+      const held = path.join(installation, "held-intent");
+      const mirror = path.join(installation, "mirror");
+      const copy = migrationCopyOf(mirror, "a", "g1");
+      let blocked = "";
+      const block = () =>
+        Effect.sync(() => {
+          const intent = readdirSync(ledger).find((name) => name.endsWith(".json"));
+          if (blocked !== "" || intent === undefined) return;
+          blocked = path.join(ledger, intent);
+          renameSync(blocked, held);
+          mkdirSync(blocked);
+          writeFileSync(path.join(blocked, "entry"), "");
+        });
+      const result = await reclaiming(
+        installation,
+        (reclaimer) =>
+          Effect.gen(function* () {
+            const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
+            const first = yield* copyId;
+            const retained = yield* reclaimer.reclaim([first]);
+            yield* Effect.sync(() => {
+              rmSync(blocked, { recursive: true });
+              renameSync(held, blocked);
+            });
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+                yield* exported(yield* openStore({ path: storeFile(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations }), copy, key);
+              }),
+            );
+            const next = yield* copyId;
+            const settled = yield* reclaimer.reclaim([next]);
+            return { retained: retained.remaining.length, distinct: next !== first, completed: settled.completed, copy: existsSync(copy), ledger: readdirSync(ledger) };
+          }),
+        { at: block },
+      );
+      expect({ ...result, completed: result.completed.length }).toEqual({ retained: 1, distinct: true, completed: 1, copy: false, ledger: [] });
+    }));
+
   test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
     scratch(async (installation) => {
       await setup(installation);
