@@ -1,5 +1,5 @@
 use futures_util::stream::{self, StreamExt};
-use ownmcp_trust::{Error, Repository, Request, Selected, Store, select};
+use ownmcp_trust::{Error, Repository, Request, StagedTarget, Store, UpdaterKey, key, select};
 use semver::Version;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -35,17 +35,32 @@ fn request(version: &str) -> Request {
     }
 }
 
-fn run_with(store: &Store, scenario: &str, transport: impl Transport + 'static, request: &Request) -> Result<Selected, Error> {
-    let shipped = fs::read(fixtures().join("root.json")).expect("the shipped root exists");
+#[derive(Debug)]
+struct Selected {
+    key: UpdaterKey,
+    target: StagedTarget,
+}
+
+fn block_on<T>(cycle: impl Future<Output = T>) -> T {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
         .expect("a runtime")
-        .block_on(async {
-            tokio::time::timeout(Duration::from_secs(30), select(store, &shipped, transport, &repository(scenario), request))
-                .await
-                .expect("the update cycle ends")
-        })
+        .block_on(async { tokio::time::timeout(Duration::from_secs(30), cycle).await.expect("the update cycle ends") })
+}
+
+fn shipped() -> Vec<u8> {
+    fs::read(fixtures().join("root.json")).expect("the shipped root exists")
+}
+
+fn run_with(store: &Store, scenario: &str, transport: impl Transport + Clone + 'static, request: &Request) -> Result<Selected, Error> {
+    let shipped = shipped();
+    let repository = repository(scenario);
+    block_on(async {
+        let key = key(store, &shipped, transport.clone(), &repository).await?;
+        let target = select(store, &shipped, transport, &repository, request, &key).await?;
+        Ok(Selected { key, target })
+    })
 }
 
 fn run(store: &Store, scenario: &str, request: &Request) -> Result<Selected, Error> {
@@ -176,6 +191,27 @@ fn targets_signed_by_an_unauthorized_key_fail_and_commit_nothing() {
     let error = run(&store, "wrong-key", &request("0.2.0")).expect_err("the targets role does not verify");
     assert!(matches!(error, Error::Tough(_)), "{error}");
     assert_eq!(store.root_version().expect("the store reads"), None);
+}
+
+#[test]
+fn a_key_other_than_the_authorized_one_stages_nothing() {
+    let (directory, store) = store();
+    let shipped = shipped();
+    let repository = repository("current");
+    let authorized = block_on(key(&store, &shipped, FilesystemTransport, &repository)).expect("the current release verifies");
+    let others = [
+        UpdaterKey {
+            pubkey: "another key".into(),
+            ..authorized.clone()
+        },
+        UpdaterKey {
+            key_id: "0102030405060708".into(),
+            ..authorized
+        },
+    ];
+    let errors = others.map(|other| block_on(select(&store, &shipped, FilesystemTransport, &repository, &request("0.2.0"), &other)).map(|_| ()));
+    assert!(errors.iter().all(|error| matches!(error, Err(Error::KeyChanged { .. }))), "{errors:?}");
+    assert!(fs::read_dir(directory.path().join("trust/staged")).map_or(true, |mut entries| entries.next().is_none()));
 }
 
 #[test]

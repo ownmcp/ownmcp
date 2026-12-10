@@ -64,12 +64,7 @@ pub struct StagedTarget {
     pub name: String,
     pub path: PathBuf,
     pub length: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selected {
-    pub key: UpdaterKey,
-    pub target: StagedTarget,
+    pub sha256: String,
 }
 
 #[derive(Debug)]
@@ -82,6 +77,10 @@ pub enum Error {
         role: String,
     },
     NoUpdaterKey,
+    KeyChanged {
+        expected: String,
+        actual: String,
+    },
     MalformedKey(&'static str),
     NoTarget(String),
     Binding {
@@ -108,6 +107,10 @@ impl fmt::Display for Error {
             Self::Tough(error) => write!(f, "the release metadata does not verify: {error}"),
             Self::DuplicateKey { role } => write!(f, "the {role} role lists one public key under two key IDs"),
             Self::NoUpdaterKey => write!(f, "the top-level targets role authorizes no {UPDATER_KEY}"),
+            Self::KeyChanged { expected, actual } => write!(
+                f,
+                "the top-level targets role authorizes the updater key {actual}, and the update check uses {expected}"
+            ),
             Self::MalformedKey(reason) => write!(f, "the authorized updater key is malformed: {reason}"),
             Self::NoTarget(name) => write!(f, "the release metadata lists no target {name}"),
             Self::Binding { field, expected, actual } => write!(f, "the target binds {field} to {actual:?}, and the request needs {expected}"),
@@ -125,14 +128,36 @@ impl From<tough::error::Error> for Error {
     }
 }
 
+pub async fn key(store: &Store, shipped_root: &[u8], transport: impl Transport + 'static, repository: &Repository) -> Result<UpdaterKey, Error> {
+    let _lock = store.lock()?;
+    Ok(verified(store, shipped_root, transport, repository).await?.1)
+}
+
 pub async fn select(
     store: &Store,
     shipped_root: &[u8],
     transport: impl Transport + 'static,
     repository: &Repository,
     request: &Request,
-) -> Result<Selected, Error> {
+    key: &UpdaterKey,
+) -> Result<StagedTarget, Error> {
     let _lock = store.lock()?;
+    let (loaded, authorized) = verified(store, shipped_root, transport, repository).await?;
+    if authorized != *key {
+        return Err(Error::KeyChanged {
+            expected: key.key_id.clone(),
+            actual: authorized.key_id,
+        });
+    }
+    release(store, &loaded, request, key).await
+}
+
+async fn verified(
+    store: &Store,
+    shipped_root: &[u8],
+    transport: impl Transport + 'static,
+    repository: &Repository,
+) -> Result<(tough::Repository, UpdaterKey), Error> {
     let committed = store.committed()?;
     let trusted = match &committed {
         Some(state) => serde_json::to_vec(&state.root).map_err(Error::Corrupt)?,
@@ -160,8 +185,7 @@ pub async fn select(
     keys::distinct_delegations(&loaded.targets().signed)?;
     let key = updater_key(&loaded).await?;
     store.commit(serde_json::to_value(loaded.root()).map_err(Error::Corrupt)?, &scratch)?;
-    let target = release(store, &loaded, request, &key).await?;
-    Ok(Selected { key, target })
+    Ok((loaded, key))
 }
 
 fn parse_root(bytes: &[u8]) -> Result<Signed<Root>, Error> {
@@ -245,5 +269,6 @@ async fn release(store: &Store, loaded: &tough::Repository, request: &Request, k
             actual: length,
         });
     }
-    Ok(StagedTarget { name, path, length })
+    let sha256 = descriptor.hashes.sha256.iter().map(|byte| format!("{byte:02x}")).collect();
+    Ok(StagedTarget { name, path, length, sha256 })
 }

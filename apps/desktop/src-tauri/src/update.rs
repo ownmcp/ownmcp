@@ -1,4 +1,6 @@
+use crate::releases::Releases;
 use ownmcp_supervisor::{Paused, Supervisor};
+use ownmcp_trust::{StagedTarget, UpdaterKey};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
@@ -6,7 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Error, Update, Updater, UpdaterBuilder, UpdaterExt};
+use tauri_plugin_updater::{Update, Updater, UpdaterBuilder, UpdaterExt};
 use tokio::sync::Mutex;
 
 pub const TARGET: &str = if cfg!(target_os = "macos") {
@@ -104,6 +106,17 @@ pub trait Apply: Send + Sync {
     fn apply(&self, update: &Update, bytes: &[u8]) -> tauri_plugin_updater::Result<()>;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Unreachable,
+    Refused,
+}
+
+pub trait Trust: Send + Sync {
+    fn key(&self) -> impl Future<Output = Option<UpdaterKey>> + Send;
+    fn select(&self, version: &str, file: &str, key: &UpdaterKey) -> impl Future<Output = Result<StagedTarget, Refusal>> + Send;
+}
+
 pub enum Host {
     Deb,
     Bundle(PathBuf),
@@ -141,7 +154,7 @@ fn writable(path: &Path) -> bool {
     fs::metadata(path).is_ok_and(|metadata| !metadata.permissions().readonly())
 }
 
-type Build = Box<dyn Fn() -> tauri_plugin_updater::Result<Updater> + Send + Sync>;
+type Build = Box<dyn Fn(&str) -> tauri_plugin_updater::Result<Updater> + Send + Sync>;
 
 pub fn configured(builder: UpdaterBuilder) -> tauri_plugin_updater::Result<Updater> {
     builder
@@ -151,10 +164,11 @@ pub fn configured(builder: UpdaterBuilder) -> tauri_plugin_updater::Result<Updat
         .build()
 }
 
-pub struct Updates<S, A> {
+pub struct Updates<S, A, T> {
     dir: PathBuf,
     host: Host,
     updater: Build,
+    trust: T,
     stop: S,
     apply: A,
     slot: Mutex<()>,
@@ -164,12 +178,13 @@ const RELEASE: &str = "candidate.json";
 const BYTES: &str = "candidate.bin";
 const ATTEMPTS: &str = "attempts";
 
-impl<S: Stop, A: Apply> Updates<S, A> {
-    pub fn new(dir: PathBuf, host: Host, updater: Build, stop: S, apply: A) -> Updates<S, A> {
+impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
+    pub fn new(dir: PathBuf, host: Host, updater: Build, trust: T, stop: S, apply: A) -> Updates<S, A, T> {
         Updates {
             dir,
             host,
             updater,
+            trust,
             stop,
             apply,
             slot: Mutex::new(()),
@@ -180,7 +195,10 @@ impl<S: Stop, A: Apply> Updates<S, A> {
         let Ok(_slot) = self.slot.try_lock() else {
             return Checked::Busy;
         };
-        let Ok(updater) = (self.updater)() else {
+        let Some(key) = self.trust.key().await else {
+            return Checked::Failed { phase: Phase::Feed };
+        };
+        let Ok(updater) = (self.updater)(&key.pubkey) else {
             return Checked::Failed { phase: Phase::Feed };
         };
         let update = match updater.check().await {
@@ -191,10 +209,27 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             }
             Ok(Some(_)) | Err(_) => return Checked::Failed { phase: Phase::Feed },
         };
-        let bytes = match update.download(|_, _| {}, || {}).await {
-            Ok(bytes) => bytes,
-            Err(error) => return Checked::Failed { phase: phase_of(&error) },
+        let Some(file) = update
+            .download_url
+            .path_segments()
+            .and_then(|mut segments| segments.next_back())
+            .filter(|file| !file.is_empty())
+        else {
+            return Checked::Failed { phase: Phase::Feed };
         };
+        let staged = match self.trust.select(&update.version, file, &key).await {
+            Ok(staged) => staged,
+            Err(Refusal::Unreachable) => return Checked::Failed { phase: Phase::Download },
+            Err(Refusal::Refused) => return Checked::Failed { phase: Phase::Integrity },
+        };
+        let read = fs::read(&staged.path);
+        let _ = fs::remove_file(&staged.path);
+        let Ok(bytes) = read else {
+            return Checked::Failed { phase: Phase::Store };
+        };
+        if bytes.len() as u64 != staged.length || digest(&bytes) != staged.sha256 || update.verify(&bytes).is_err() {
+            return Checked::Failed { phase: Phase::Integrity };
+        }
         match self.keep(&update, &bytes) {
             Ok(()) => Checked::Candidate { version: update.version },
             Err(_) => Checked::Failed { phase: Phase::Store },
@@ -264,7 +299,10 @@ impl<S: Stop, A: Apply> Updates<S, A> {
             Some(receipt) => receipt.release,
             None => current,
         };
-        let Ok(updater) = (self.updater)() else {
+        let Some(key) = self.trust.key().await else {
+            return Applied::Deferred;
+        };
+        let Ok(updater) = (self.updater)(&key.pubkey) else {
             return Applied::Deferred;
         };
         let cached = match updater.restore_update(release.clone()) {
@@ -376,15 +414,18 @@ impl Apply for Installer {
     }
 }
 
-pub type Shell = Updates<Supervised, Installer>;
+pub type Shell = Updates<Supervised, Installer, Releases>;
 
 pub fn shell(app: &AppHandle, supervisor: Supervisor) -> Result<Shell, Box<dyn std::error::Error>> {
     let handle = app.clone();
-    let updater: Build = Box::new(move || configured(handle.updater_builder()));
+    let updater: Build = Box::new(move |pubkey| configured(handle.updater_builder().pubkey(pubkey)));
+    let dir = app.path().app_data_dir()?.join("update");
+    let trust = Releases::new(dir.join("trust"), app.package_info().version.clone());
     Ok(Updates::new(
-        app.path().app_data_dir()?.join("update"),
+        dir,
         Host::current()?,
         updater,
+        trust,
         Supervised(supervisor),
         Installer(app.clone()),
     ))
@@ -400,13 +441,6 @@ fn offer(update: &Update) -> (&str, &str, &str) {
 
 fn digest(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn phase_of(error: &Error) -> Phase {
-    match error {
-        Error::Minisign(_) | Error::SignedVersionMismatch { .. } | Error::MissingSignedVersion | Error::Base64(_) | Error::SignatureUtf8(_) => Phase::Integrity,
-        _ => Phase::Download,
-    }
 }
 
 fn made(dir: &Path) -> io::Result<()> {
@@ -465,9 +499,10 @@ fn durable(path: &Path, bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::{ATTEMPTS, AttemptId, BYTES, Build, Checked, Host, Phase, RELEASE, Receipt, STALL, Stage, TARGET, Updates};
-    use super::{Applied, Apply, Stop, configured, digest};
+    use super::{Applied, Apply, Refusal, Stop, Trust, configured, digest};
+    use ownmcp_trust::{StagedTarget, UpdaterKey};
     use std::path::{Path, PathBuf};
-    use std::sync::atomic::{AtomicU32, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::mpsc::{Receiver, Sender, channel};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -509,6 +544,7 @@ mod tests {
         reply: Mutex<Reply>,
         package: Mutex<Vec<u8>>,
         hook: Mutex<Option<Hook>>,
+        downloads: AtomicU32,
         port: u16,
     }
 
@@ -561,6 +597,7 @@ mod tests {
             reply: Mutex::new(OFFER),
             package: Mutex::new(PACKAGE.to_vec()),
             hook: Mutex::new(None),
+            downloads: AtomicU32::new(0),
             port: listener.local_addr().unwrap().port(),
         });
         let serving = feed.clone();
@@ -577,6 +614,9 @@ mod tests {
                         }
                     }
                     let path = String::from_utf8_lossy(&request).split_whitespace().nth(1).unwrap_or_default().to_owned();
+                    if path.starts_with("/package") {
+                        feed.downloads.fetch_add(1, Ordering::SeqCst);
+                    }
                     let Some((status, body)) = feed.answer(&path) else {
                         tokio::time::sleep(STALL * 6).await;
                         return;
@@ -600,7 +640,42 @@ mod tests {
     fn built(app: &App<MockRuntime>, feed: &Feed) -> Build {
         let handle = app.handle().clone();
         let endpoint: tauri::Url = format!("http://127.0.0.1:{}/feed", feed.port).parse().unwrap();
-        Box::new(move || configured(handle.updater_builder().endpoints(vec![endpoint.clone()])?))
+        Box::new(move |pubkey| configured(handle.updater_builder().pubkey(pubkey).endpoints(vec![endpoint.clone()])?))
+    }
+
+    struct Mirror {
+        feed: Arc<Feed>,
+        dir: PathBuf,
+        signed: Mutex<Vec<u8>>,
+        listed: AtomicBool,
+    }
+
+    impl Trust for Mirror {
+        async fn key(&self) -> Option<UpdaterKey> {
+            let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+            Some(UpdaterKey {
+                key_id: "BA7B8A4804B796C5".into(),
+                pubkey: shipped["plugins"]["updater"]["pubkey"].as_str()?.into(),
+            })
+        }
+
+        async fn select(&self, _: &str, file: &str, _: &UpdaterKey) -> Result<StagedTarget, Refusal> {
+            if !self.listed.load(Ordering::SeqCst) {
+                return Err(Refusal::Refused);
+            }
+            let Some(("200 OK", bytes)) = self.feed.answer(&format!("/{file}")) else {
+                return Err(Refusal::Unreachable);
+            };
+            let path = self.dir.join(file);
+            std::fs::write(&path, bytes).unwrap();
+            let signed = self.signed.lock().unwrap().clone();
+            Ok(StagedTarget {
+                name: file.into(),
+                path,
+                length: signed.len() as u64,
+                sha256: digest(&signed),
+            })
+        }
     }
 
     fn scratch() -> PathBuf {
@@ -674,7 +749,7 @@ mod tests {
         _app: App<MockRuntime>,
         feed: Arc<Feed>,
         dir: PathBuf,
-        updates: Arc<Updates<Engine, Native>>,
+        updates: Arc<Updates<Engine, Native, Mirror>>,
     }
 
     impl Rig {
@@ -710,7 +785,13 @@ mod tests {
         let feed = feed().await;
         let dir = scratch();
         let engine = Engine { dir: dir.clone(), ..engine };
-        let updates = Arc::new(Updates::new(dir.clone(), host, built(&app, &feed), engine, native));
+        let trust = Mirror {
+            feed: feed.clone(),
+            dir: scratch(),
+            signed: Mutex::new(PACKAGE.to_vec()),
+            listed: AtomicBool::new(true),
+        };
+        let updates = Arc::new(Updates::new(dir.clone(), host, built(&app, &feed), trust, engine, native));
         Rig { _app: app, feed, dir, updates }
     }
 
@@ -775,6 +856,41 @@ mod tests {
                 ]
             );
             assert!(stalled < STALL * 2, "the stalled feed held the check for {stalled:?}");
+        });
+    }
+
+    #[test]
+    fn a_release_the_trust_store_does_not_select_is_neither_downloaded_nor_kept() {
+        tauri::async_runtime::block_on(async {
+            let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
+            rig.updates.trust.listed.store(false, Ordering::SeqCst);
+            let refused = (rig.updates.check().await, rig.kept());
+            rig.updates.trust.listed.store(true, Ordering::SeqCst);
+            let selected = (rig.updates.check().await, rig.kept());
+            assert_eq!(
+                (refused, selected, rig.feed.downloads.load(Ordering::SeqCst)),
+                (
+                    (Checked::Failed { phase: Phase::Integrity }, false),
+                    (Checked::Candidate { version: "0.1.1".into() }, true),
+                    0
+                )
+            );
+        });
+    }
+
+    #[test]
+    fn staged_bytes_that_differ_from_the_signed_target_are_not_kept() {
+        tauri::async_runtime::block_on(async {
+            let rig = rig(Host::Nsis, Engine::default(), Native::default()).await;
+            let mut flipped = PACKAGE.to_vec();
+            flipped[0] ^= 1;
+            let mut outcomes = Vec::new();
+            for signed in [PACKAGE[..PACKAGE.len() - 1].to_vec(), flipped, PACKAGE.to_vec()] {
+                *rig.updates.trust.signed.lock().unwrap() = signed;
+                outcomes.push((rig.updates.check().await, rig.kept()));
+            }
+            let refused = (Checked::Failed { phase: Phase::Integrity }, false);
+            assert_eq!(outcomes, [refused.clone(), refused, (Checked::Candidate { version: "0.1.1".into() }, true)]);
         });
     }
 
