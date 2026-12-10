@@ -1,6 +1,6 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { Clock, Duration, Effect, Result, type Schema } from "effect";
+import { Clock, Duration, Effect, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import {
   CeilingReached,
@@ -64,6 +64,23 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 };
 
 export type Session = { readonly account: string; readonly scope: string };
+
+export class SessionBound extends Schema.TaggedError<SessionBound>()("SessionBound", { account: Schema.String, scope: Schema.String }) {}
+
+const sessions = new WeakMap<Journal, Set<string>>();
+
+const bind = (journal: Journal, session: Session) => {
+  const key = JSON.stringify([session.account, session.scope]);
+  return Effect.acquireRelease(
+    Effect.suspend(() => {
+      const bound = sessions.get(journal) ?? new Set<string>();
+      if (bound.has(key)) return Effect.fail(new SessionBound(session));
+      sessions.set(journal, bound.add(key));
+      return Effect.void;
+    }),
+    () => Effect.sync(() => sessions.get(journal)?.delete(key)),
+  );
+};
 
 type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | TargetMismatch | NotDispatchable;
 
@@ -175,6 +192,7 @@ const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultE
 
 export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, budget: Budget, bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined }, session: Session) =>
   Effect.gen(function* () {
+    yield* bind(journal, session);
     const context = yield* Effect.context<SessionExecutor | Digest.Digest>();
     const held = new Set<string>();
 
@@ -218,20 +236,27 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
       Effect.gen(function* () {
         const { live, token, write: send, target } = binding.task;
         const gate = gated(yield* SessionExecutor, binding.allowance);
-        const ran = yield* sorted(
-          tokenThenWrite({ live, token, write: send, target: target(content) }, content, (sending) => journal.handoff(claim, sending)).pipe(Effect.provideService(SessionExecutor, gate.executor)),
-        );
+        const marker = { set: false };
+        const handoff = <A, E, R>(sending: Effect.Effect<A, E, R>) =>
+          journal.handoff(
+            claim,
+            Effect.suspend(() => {
+              marker.set = true;
+              return sending;
+            }),
+          );
+        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate.executor)));
         if (Result.isSuccess(ran)) {
           yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
           return yield* fitted(ran.success);
         }
         const failure = ran.failure;
-        if (failure._tag === "NotDispatchable") return yield* Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
-        if ((yield* Effect.orDie(journal.stateOf(claim))) === "claimed") {
-          yield* Effect.orDie(journal.release(claim, gate.sent()));
+        if (!marker.set) {
+          const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
+          if (own) yield* Effect.orDie(journal.release(claim, gate.sent()));
           yield* Effect.orDie(recorded(binding, gate.sent(), historyOf(failure)));
           if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
-          return yield* Effect.fail(toolErrorOf(failure));
+          return yield* own ? Effect.fail(toolErrorOf(failure)) : Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
           yield* coolDown(binding, failure.until);

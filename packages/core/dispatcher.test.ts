@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Deferred, Effect, Fiber, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
 import { Digest } from "effect/crypto";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding } from "./dispatcher.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Journal } from "./journal.ts";
@@ -73,7 +73,7 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}) =>
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session) =>
   makeDispatcher<Tools>(
     journal,
     budgetOf(),
@@ -82,7 +82,7 @@ const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowanc
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
       conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
     },
-    session,
+    bound,
   ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provide(Digest.layerWebCrypto));
 
 const callOf =
@@ -138,6 +138,8 @@ const ledger = (journal: Journal, names: { readonly class: string; readonly rout
   );
 
 const sends = { class: "message", route: "send" } as const;
+
+const fresh = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
@@ -348,43 +350,74 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toMatchObject({ outcome: { error: { class: "UpstreamChanged" } }, sent: 1, spent: { class: 0, route: 1, day: 1 }, history: [1], claims: [["released", "not_sent"]] });
   });
 
-  test("a retry of a write another call still holds sends nothing and reports an unknown outcome, and a lost marker race returns the receipt", async () => {
-    const observed = await scratch((file) =>
-      runAt(
-        withJournal(
-          file,
-          (journal) =>
-            Effect.gen(function* () {
-              const origin = makeOrigin(site());
-              const held = yield* pausing(origin.executor);
-              const one = callOf(yield* dispatcherOf(journal, held.executor));
-              const first = yield* Effect.forkChild(one("message_send", { text: "hello", intentId: "i" }));
-              yield* held.reached;
-              const retry = yield* one("message_send", { text: "hello", intentId: "i" });
-              yield* held.open;
-              const same = { first: yield* Fiber.join(first), retry, sent: origin.sent().length };
-              const earlier = (yield* Effect.orDie(journal.claims)).map(({ id }) => id);
-              const racing = yield* pausing(origin.executor);
-              const slow = callOf(yield* dispatcherOf(journal, racing.executor));
-              const fast = callOf(yield* dispatcherOf(journal, origin.executor));
-              const lost = yield* Effect.forkChild(slow("message_send", { text: "hello", intentId: "j" }));
-              yield* racing.reached;
-              const won = yield* fast("message_send", { text: "hello", intentId: "j" });
-              yield* racing.open;
-              const result = yield* Fiber.join(lost);
-              const claim = (yield* Effect.orDie(journal.claims)).find(({ id }) => !earlier.includes(id));
-              return { same, other: { lost: result, won, claim: claim?.id ?? "" }, mutations: origin.mutations() };
-            }),
-          { generation: "fresh" },
-        ),
-      ),
+  test("a retry of a write another call still holds sends nothing and reports an unknown outcome", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* paused.reached;
+        const retry = yield* call("message_send", { text: "hello", intentId: "i" });
+        const sentByRetry = origin.sent().length;
+        yield* paused.open;
+        return { first: yield* Fiber.join(first), retry, sentByRetry, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+      }),
     );
     expect(observed).toEqual({
-      same: { first: { result: { text: "sent" } }, retry: unknownOutcome, sent: 3 },
-      other: { lost: { result: { duplicateOf: observed.other.claim, outcome: "committed" } }, won: { result: { text: "sent" } }, claim: observed.other.claim },
-      mutations: 2,
+      first: { result: { text: "sent" } },
+      retry: unknownOutcome,
+      sentByRetry: 0,
+      sent: 3,
+      spent: { class: 1, route: 3, day: 3 },
+      history: [3],
+      claims: [["settled", "committed"]],
     });
   });
+
+  test("a second dispatcher for the same account and scope on one journal is refused while the first lives", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const built = (bound: Session) => Effect.map(Effect.result(dispatcherOf(journal, origin.executor, {}, bound)), (result) => (Result.isSuccess(result) ? "built" : result.failure._tag));
+        const living = yield* Effect.scoped(
+          Effect.gen(function* () {
+            yield* dispatcherOf(journal, origin.executor);
+            return { same: yield* built(session), account: yield* built({ ...session, account: "account-b" }), scope: yield* built({ ...session, scope: "profile-2" }) };
+          }),
+        );
+        return { ...living, after: yield* built(session) };
+      }),
+    );
+    expect(observed).toEqual({ same: "SessionBound", account: "built", scope: "built", after: "built" });
+  });
+
+  test("a write whose claim the journal marked meanwhile returns that claim's receipt and neither settles nor releases it", async () => {
+    const run = (live: string) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.live" ? ok(live) : undefined)));
+          const paused = yield* pausing(origin.executor);
+          const call = callOf(yield* dispatcherOf(journal, paused.executor));
+          const fiber = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+          yield* paused.reached;
+          const id = (yield* Effect.orDie(journal.claims))[0]?.id ?? "";
+          yield* Effect.orDie(journal.handoff(id, Effect.void));
+          yield* Effect.orDie(journal.settle(id, { outcome: "committed" }));
+          yield* paused.open;
+          const outcome = yield* Fiber.join(fiber);
+          const { claims } = yield* ledger(journal, sends);
+          return { outcome, id, claims, sent: origin.sent().map(({ request }) => request.operation) };
+        }),
+      );
+    const observed = await Promise.all([run("c1"), run("c2")]);
+    const receipt = (index: number) => ({ result: { duplicateOf: observed[index]?.id ?? "", outcome: "committed" } });
+    expect(observed).toEqual([
+      { outcome: receipt(0), id: observed[0]?.id ?? "", claims: [["settled", "committed"]], sent: ["conversation.live", "csrf.token"] },
+      { outcome: receipt(1), id: observed[1]?.id ?? "", claims: [["settled", "committed"]], sent: ["conversation.live"] },
+    ]);
+  });
+
   test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
     const short = await staged(
       site(({ request }) => (request.operation === "conversation.list" ? ok(keys(5)) : undefined)),
