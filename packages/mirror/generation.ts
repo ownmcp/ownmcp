@@ -216,7 +216,8 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
   const rebuilt = (slot: Slot, fresh: boolean, atCommitPoint: AtCommitPoint) =>
     Effect.scoped(Effect.gen(function* () {
       const grown = yield* growing;
-      const at = (point: CommitPoint) => Effect.andThen(grown, Effect.provideService(atCommitPoint(point, slot), SqlClient.SqlClient, sql));
+      const reached = (point: CommitPoint) => Effect.provideService(atCommitPoint(point, slot), SqlClient.SqlClient, sql);
+      const at = (point: CommitPoint) => Effect.andThen(grown, reached(point));
       if (fresh) {
         yield* emptied(slot);
         yield* at("C0");
@@ -229,7 +230,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       yield* drained(slot);
       yield* at("before C*");
       if (!(yield* committed(slot))) return "failed" as const;
-      yield* at("C*");
+      yield* reached("C*");
       return "rebuilt" as const;
     }));
 
