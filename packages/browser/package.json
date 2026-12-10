@@ -5,15 +5,18 @@
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {
+    "./executor": "./executor.ts",
     "./locator": "./locator.ts",
     "./profile": "./profile.ts",
     "./supervisor": "./supervisor.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/core": "workspace:*",
     "effect": "4.2.0"
   },
   "devDependencies": {
-    "@effect/platform-bun": "4.2.0"
+    "@effect/platform-bun": "4.2.0",
+    "@ownmcp/fixture-site": "workspace:*"
   }
 }
