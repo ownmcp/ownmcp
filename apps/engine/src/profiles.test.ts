@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, Option, Result, Stream } from "effect";
 import { scratch } from "../test/harness.ts";
 import { closedGrant, layerProfiles, Profiles } from "./profiles.ts";
 
-const stageOne = {
+const withoutGrants = {
   profiles: [
     { id: "default", label: "first-assistant", usedAt: "2026-12-01T09:30:00.000Z", desktopControl: true },
     { id: "work", desktopControl: false },
@@ -33,8 +33,8 @@ const tagOf = <A, E extends { readonly _tag: string }>(result: Result.Result<A, 
 const grantsOf = (profiles: Profiles) => Effect.all({ default: profiles.grant("default"), work: profiles.grant("work") });
 
 describe("grant storage", () => {
-  test("a stage 1 store loads with a grant per profile that grants no account, and keeps its profiles", async () => {
-    const file = storeWith(stageOne);
+  test("a store without grants loads with a grant per profile that grants no account, and keeps its profiles", async () => {
+    const file = storeWith(withoutGrants);
     const loaded = await opened(
       file,
       Effect.gen(function* () {
@@ -52,7 +52,7 @@ describe("grant storage", () => {
   });
 
   test("a grant survives a restart beside the labels, times of use and switches of every profile", async () => {
-    const file = storeWith(stageOne);
+    const file = storeWith(withoutGrants);
     await opened(file, Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted("work"))));
     const reloaded = await opened(
       file,
@@ -71,7 +71,7 @@ describe("grant storage", () => {
   });
 
   test("a stored grant of a profile that does not exist is dropped, and an unreadable store grants no account", async () => {
-    const orphaned = storeWith({ ...stageOne, grants: [granted("work"), granted("ghost")] });
+    const orphaned = storeWith({ ...withoutGrants, grants: [granted("work"), granted("ghost")] });
     await opened(orphaned, Effect.flatMap(Profiles, (profiles) => profiles.setGroup("default", true)));
     const written = JSON.parse(fs.readFileSync(orphaned, "utf8")) as { readonly grants: readonly Grant[] };
     const unreadable = storeWith("{ not json");
@@ -83,7 +83,7 @@ describe("grant storage", () => {
   });
 
   test("a grant for an unknown profile is refused, and a grant whose save fails leaves the held grant unchanged", async () => {
-    const file = storeWith(stageOne);
+    const file = storeWith(withoutGrants);
     const answers = await opened(
       file,
       Effect.gen(function* () {
@@ -99,7 +99,7 @@ describe("grant storage", () => {
   });
 
   test("the grant stream of a profile emits on a grant change and stays quiet on a change of its label", async () => {
-    const file = storeWith(stageOne);
+    const file = storeWith(withoutGrants);
     const seen = await opened(
       file,
       Effect.gen(function* () {

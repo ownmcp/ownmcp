@@ -97,7 +97,7 @@ describe("platform admission", () => {
     expect(seen).toEqual({ work: "GrantDenied", owner: { sent: send.name }, unnamed: "GrantDenied", dispatched: [send.name] });
   });
 
-  test("an equal write, a changed write, an unused id and an alias after a reduction to read get one answer and touch no record (rows 1419, 1421)", async () => {
+  test("an equal write, a changed write, an unused id and an alias after a reduction to read get one answer and touch no record", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { sendTool, postTool, call, grant, dispatched, lookups } = yield* engine;
