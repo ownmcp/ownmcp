@@ -242,16 +242,16 @@ jobs:
       - name: Run the mirror suite on the installed addon
         timeout-minutes: 20
         run: bun apps/engine/test/installed-store.ts mirror apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json
-      - name: Run P2.4 on the installed ICU library and data
+      - name: Check the installed ICU library and data
         timeout-minutes: 20
         run: bun apps/engine/test/installed-unicode.ts positive apps/desktop/target/release/bundle packages/icu/test packages/icu/build/*-*/build-record.json
-      - name: Run B4 stored search generations on the installed ICU library and data
+      - name: Build stored search generations on the installed ICU library and data
         timeout-minutes: 30
         run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
-      - name: Run P2.3 mirror handle lifetimes on the installed engine
+      - name: Check mirror handle lifetimes on the installed engine
         timeout-minutes: 30
         run: bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
-      - name: Install, remove and reinstall the package in the stage 1 cases
+      - name: Install, remove and reinstall the package
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

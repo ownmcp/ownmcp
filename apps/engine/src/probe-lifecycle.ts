@@ -352,8 +352,8 @@ const cellDisconnect = (root: string, variant: Variant) => {
       const order = { fence: first(log, "fence", "a"), interrupt: first(log, "interrupt", "a"), close: first(log, "close", "a"), published: first(log, "published", "a") };
       const nextOpen = first(log, "open", "a", order.published);
       return {
-        L1: { passed: shared[0] === shared[1] && seqs(log, "open", "a").filter((seq) => seq < order.fence).length === 1, opensBeforeRetire: seqs(log, "open", "a").filter((seq) => seq < order.fence).length },
-        L2: {
+        "shared-handle": { passed: shared[0] === shared[1] && seqs(log, "open", "a").filter((seq) => seq < order.fence).length === 1, opensBeforeRetire: seqs(log, "open", "a").filter((seq) => seq < order.fence).length },
+        "disconnect-order": {
           passed:
             borrowers.every((tag) => tag === "StoreRetired") &&
             status === "closed" &&
@@ -368,8 +368,8 @@ const cellDisconnect = (root: string, variant: Variant) => {
           order: { ...order, nextOpen },
           liveAtMost: liveAtMost(log, "a"),
         },
-        L6: { passed: reopened.row && reopened.hits.includes("marker-a-g1") && heldWrite === undefined, reopened, heldWriteRolledBack: heldWrite === undefined },
-        L7: { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
+        "reopened-marker": { passed: reopened.row && reopened.hits.includes("marker-a-g1") && heldWrite === undefined, reopened, heldWriteRolledBack: heldWrite === undefined },
+        "sibling-progress": { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
       };
     }),
     whileRetiring(progress, during),
@@ -397,7 +397,7 @@ const cellLock = (root: string, variant: Variant) =>
       const closeBefore = seqs(log, "close", "a").filter((seq) => seq > order.interrupt && seq < order.published).length;
       const endBeforeClose = first(log, "borrow-end", "a", order.interrupt) < first(log, "close", "a", order.interrupt);
       return {
-        L3: {
+        "lock-retirement": {
           passed:
             unobserved === "StoreLocked" &&
             afterUnlock === "success" &&
@@ -459,9 +459,9 @@ const cellWriter = (root: string, variant: Variant) => {
       const missingAcks = acks.filter((id) => !present.includes(id));
       const extra = present.filter((id) => !acks.includes(id));
       return {
-        L4: { passed: whileOpen.wal > 0 && whileOpen.shm > 0, whileOpen, afterClose },
-        L5: { passed: writerOutcome === "StoreRetired" && missingAcks.length === 0 && extra.length <= 1, writerOutcome, acks: acks.length, present: present.length, missingAcks, extra },
-        L7: { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
+        "sidecar-files": { passed: whileOpen.wal > 0 && whileOpen.shm > 0, whileOpen, afterClose },
+        "acknowledged-writes": { passed: writerOutcome === "StoreRetired" && missingAcks.length === 0 && extra.length <= 1, writerOutcome, acks: acks.length, present: present.length, missingAcks, extra },
+        "sibling-progress": { passed: during.length === 1 && during[0] === true && siblingResult.failed === 0 && count(log, "open", "b") === 1, whileRetiring: during, sibling: siblingResult, opensB: count(log, "open", "b") },
       };
     }),
     whileRetiring(progress, during),
@@ -495,7 +495,7 @@ const cellSubstitute = (root: string, variant: Variant) =>
     const order = { g1Open: g1Open?.seq ?? -1, g1Close: g1Close?.seq ?? -1, g2Open: g2Open?.seq ?? -1 };
     const g1RetainedReadable = Exit.isSuccess(readable) && readable.value;
     return {
-      result: { L8: { passed: ran.result.before.row && ran.result.after.row && order.g1Close >= 0 && order.g1Close < order.g2Open && g1RetainedReadable, ...order, g1RetainedReadable } },
+      result: { "generation-substitute": { passed: ran.result.before.row && ran.result.after.row && order.g1Close >= 0 && order.g1Close < order.g2Open && g1RetainedReadable, ...order, g1RetainedReadable } },
       log: ran.log,
     };
   });
@@ -513,7 +513,7 @@ const cellOpener = (root: string, variant: Variant) =>
       vault.held.delete("a");
       yield* Deferred.succeed(hold.release, undefined);
       const [second] = yield* exits([two]);
-      return { L9: { passed: second === "success" && count(log, "open", "a") === 1, second, opens: count(log, "open", "a") } };
+      return { "interrupted-opener": { passed: second === "success" && count(log, "open", "a") === 1, second, opens: count(log, "open", "a") } };
     }),
   );
 
@@ -534,7 +534,7 @@ const cellShutdown = (root: string, variant: Variant) =>
     const ordered = (account: string) => Math.max(...seqs(log, "borrow-end", account)) < Math.min(...seqs(log, "close", account));
     return {
       result: {
-        L10: {
+        "shutdown-order": {
           passed: borrowers.every((tag) => tag === "StoreRetired") && ordered("a") && ordered("b") && count(log, "open", "a") === count(log, "close", "a") && count(log, "open", "b") === count(log, "close", "b"),
           borrowers,
           a: { ends: seqs(log, "borrow-end", "a"), closes: seqs(log, "close", "a") },
@@ -570,7 +570,7 @@ const cellBare = (root: string) =>
       const second = yield* Effect.exit(Effect.scoped(Effect.flatMap(RcMap.get(map, "a"), (sql) => sql`SELECT count(*) AS n FROM entity`)));
       const most = liveAtMost(log, "a");
       yield* Fiber.interrupt(one);
-      return { result: { L0: { passed: most === 2 && Exit.isSuccess(second), hazard: most === 2, liveAtMost: most, opens: count(log, "open", "a") } }, log };
+      return { result: { "ungated-second-handle": { passed: most === 2 && Exit.isSuccess(second), hazard: most === 2, liveAtMost: most, opens: count(log, "open", "a") } }, log };
     }).pipe(Effect.scoped, Effect.provideService(Carrier, counted(native, log)), Effect.provideService(Credentials, vaultCredentials(vault)));
   });
 

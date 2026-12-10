@@ -41,7 +41,7 @@ const withBodies = (directory: string, bodies: ReadonlyArray<string>) =>
   });
 
 describe("stored search", () => {
-  test("the 15-body, 27-query corpus matches its expected list on the keyed store and again after a restart (row 1397)", async () => {
+  test("the 15-body, 27-query corpus matches its expected list on the keyed store and again after a restart", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const run = (mirror: Mirror) => Effect.forEach(corpus.queries, ({ query }) => outcomeOf({ query, accounts: [account(mirror)] }));
@@ -75,7 +75,7 @@ describe("stored search", () => {
     expect([astral.repeat(256), astral.repeat(257), "a\0b", "\uD800", ""].map((query) => validQuery(query)?._tag ?? "valid")).toEqual(["valid", "InputInvalid", "InputInvalid", "InputInvalid", "InputInvalid"]);
   });
 
-  test("with a row budget of 2 and the first match on a later page, an empty partial page advances to the hit once and claims no exhaustion (row 1398)", async () => {
+  test("with a row budget of 2 and the first match on a later page, an empty partial page advances to the hit once and claims no exhaustion", async () => {
     await scratch(async (directory) => {
       const all = await runMirror(Effect.flatMap(withBodies(directory, [family, family, "pair \u{1F468}\u200D\u{1F469} here"]), (mirror) => pages({ query: "\u{1F468}\u200D\u{1F469}", rows: 2, accounts: [account(mirror)] })));
       expect(all.map(({ hits, exhausted, negative, progress }) => ({ hits: hits.map(({ id }) => id), exhausted, negative, state: progress[0]?.state }))).toEqual([
@@ -85,7 +85,7 @@ describe("stored search", () => {
     });
   });
 
-  test("byte and time limits return partial pages that together hold every hit once, and an oversized row is reported as ResultTooLarge (row 1398)", async () => {
+  test("byte and time limits return partial pages that together hold every hit once, and an oversized row is reported as ResultTooLarge", async () => {
     await scratch(async (directory) => {
       const bodies = Array.from({ length: 6 }, (_, index) => `harbour note ${index}`);
       const outcome = await runMirror(
@@ -107,7 +107,7 @@ describe("stored search", () => {
     });
   });
 
-  test("the family fixture has the match [10,21) and the snippet [2,29), and the snippet equals its slice of the body (row 1398)", async () => {
+  test("the family fixture has the match [10,21) and the snippet [2,29), and the snippet equals its slice of the body", async () => {
     await scratch(async (directory) => {
       const body = `I met the ${family} at the park.`;
       const page = await runMirror(Effect.flatMap(withBodies(directory, [body]), (mirror) => search({ query: family, snippetBytes: 41, accounts: [account(mirror)] })));
@@ -117,7 +117,7 @@ describe("stored search", () => {
     });
   });
 
-  test("a six-byte allowance yields the original decomposed Café at [7,12), and five bytes yield ResultTooLarge (row 1398)", async () => {
+  test("a six-byte allowance yields the original decomposed Café at [7,12), and five bytes yield ResultTooLarge", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
@@ -133,12 +133,12 @@ describe("stored search", () => {
     expect(snippetOf(unicode, "noël", [0, 2], 4)).toEqual({ start: 0, end: 2, text: "no" });
   });
 
-  test("under the default allowance a match of 4,096 bytes returns its text, and one of 4,097 bytes has no snippet (row 1398, at the snippet seam)", () => {
+  test("under the default allowance a match of 4,096 bytes returns its text, and one of 4,097 bytes has no snippet", () => {
     const body = "x".repeat(5_000);
     expect([snippetOf(unicode, body, [0, 4_096], 4_096)?.text.length, snippetOf(unicode, body, [0, 4_097], 4_096)]).toEqual([4_096, undefined]);
   });
 
-  test("six representable rows with JSON escapes under a 1,000-byte ceiling arrive over several pages that each fit the ceiling (row 1398)", async () => {
+  test("six representable rows with JSON escapes under a 1,000-byte ceiling arrive over several pages that each fit the ceiling", async () => {
     await scratch(async (directory) => {
       const all = await runMirror(Effect.flatMap(withBodies(directory, Array.from({ length: 6 }, () => 'needle "q" \\')), (mirror) => pages({ query: "needle", responseBytes: 1_000, accounts: [account(mirror)] })));
       expect({ ids: all.flatMap(({ hits }) => hits.map(({ id }) => id)), fit: all.every((page) => Buffer.byteLength(JSON.stringify(page), "utf8") <= 1_000), several: all.length > 1 }).toEqual({
@@ -260,7 +260,7 @@ describe("stored search", () => {
     });
   });
 
-  test("a whole-request negative needs a verified interval for every account, and an unchecked account gives none (row 1398)", async () => {
+  test("a whole-request negative needs a verified interval for every account, and an unchecked account gives none", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
