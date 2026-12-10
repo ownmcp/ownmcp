@@ -150,25 +150,20 @@ const screened = (request: SessionRequest, reply: SessionReply) =>
     return reply;
   });
 
-const gated = (inner: Executor, allowance: Allowance) => {
+const gated = (inner: Executor, allowance: Allowance, spend: Effect.Effect<void>): Executor => {
   const spent = new Map<string, number>();
   let total = 0;
-  let sent = 0;
   const pass =
-    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, counted: Effect.Effect<void>) =>
     (request: SessionRequest) =>
       Effect.suspend(() => {
         const used = spent.get(request.operation) ?? 0;
         if (total >= allowance.invocation || used >= (allowance.roles[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
         total += 1;
         spent.set(request.operation, used + 1);
-        return Effect.flatMap(Effect.result(send(request)), (result) => {
-          sent += 1;
-          return Result.isSuccess(result) ? screened(request, result.success) : Effect.fail(result.failure);
-        });
+        return Effect.flatMap(Effect.andThen(counted, send(request)), (reply) => screened(request, reply));
       });
-  const executor: Executor = { read: pass(inner.read), write: pass(inner.write) };
-  return { executor, sent: () => sent };
+  return { read: pass(inner.read, spend), write: pass(inner.write, Effect.void) };
 };
 
 const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
@@ -214,41 +209,35 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
 
     const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
 
-    const recorded = (binding: Binding, sent: number, result: HistoryResult) =>
-      sent > 0 ? journal.record({ account: session.account, operation: binding.operation, requests: sent, result }) : Effect.void;
+    const settled = (claim: string, settlement: Settlement, result: HistoryResult) => Effect.orDie(journal.settle(claim, settlement, result));
 
-    const settled = (claim: string, binding: Binding, settlement: Settlement, result: HistoryResult, sent: number) =>
-      Effect.orDie(Effect.andThen(journal.settle(claim, settlement, sent), recorded(binding, sent, result)));
+    const kept = (claim: string) => Effect.orDie(journal.account(claim, "outcomeUnknown"));
 
-    const kept = (binding: WriteBinding, claim: string, sent: number) =>
-      Effect.orDie(
-        Effect.gen(function* () {
-          if (sent === 0 || (yield* journal.stateOf(claim)) !== "claimed") return;
-          yield* journal.charge(claim, sent);
-          yield* recorded(binding, sent, "outcomeUnknown");
-        }),
-      );
+    const gateOf = (claim: string, allowance: Allowance) =>
+      Effect.gen(function* () {
+        return gated(yield* SessionExecutor, allowance, Effect.orDie(journal.spend(claim)));
+      });
 
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
         const admitted = yield* sorted(journal.admit(budget, admissionOf(binding, "read")));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
-        const gate = gated(yield* SessionExecutor, binding.allowance);
-        const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate.executor)));
+        const gate = yield* gateOf(claim, binding.allowance);
+        const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
         if (Result.isSuccess(ran)) {
-          yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
+          yield* settled(claim, { outcome: "committed" }, "succeeded");
           return yield* fitted(ran.success);
         }
         if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
-        yield* settled(claim, binding, { outcome: "rejected" }, historyOf(ran.failure), gate.sent());
+        yield* settled(claim, { outcome: "rejected" }, historyOf(ran.failure));
         return yield* Effect.fail(toolErrorOf(ran.failure));
       });
 
     const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject) =>
       Effect.gen(function* () {
         const { live, token, write: send, target } = binding.task;
-        const gate = gated(yield* SessionExecutor, binding.allowance);
+        const gate = yield* gateOf(claim, binding.allowance);
         const marker = { set: false };
         const handoff = <A, E, R>(sending: Effect.Effect<A, E, R>) =>
           journal.handoff(
@@ -258,35 +247,34 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
               return sending;
             }),
           );
-        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate.executor))).pipe(
-          Effect.onError(() => kept(binding, claim, gate.sent())),
+        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate))).pipe(
+          Effect.onError(() => kept(claim)),
         );
         if (Result.isSuccess(ran)) {
-          yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
+          yield* settled(claim, { outcome: "committed" }, "succeeded");
           return yield* fitted(ran.success);
         }
         const failure = ran.failure;
         if (!marker.set) {
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
-          if (own) yield* Effect.orDie(journal.release(claim, gate.sent()));
-          yield* Effect.orDie(recorded(binding, gate.sent(), historyOf(failure)));
+          yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
           if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
           return yield* own ? Effect.fail(toolErrorOf(failure)) : Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
           yield* coolDown(binding, failure.until);
-          yield* settled(claim, binding, { outcome: "rejected" }, "cooldown", gate.sent());
+          yield* settled(claim, { outcome: "rejected" }, "cooldown");
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled") {
-          yield* settled(claim, binding, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown", gate.sent());
+          yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
         if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
-          yield* settled(claim, binding, { outcome: "rejected" }, historyOf(failure), gate.sent());
+          yield* settled(claim, { outcome: "rejected" }, historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
-        yield* settled(claim, binding, { outcome: "maybe_committed" }, "outcomeUnknown", gate.sent());
+        yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
         return yield* Effect.fail(outcomeUnknown);
       });
 

@@ -6,7 +6,7 @@ import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, UpstreamChanged } from "./executor.ts";
+import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Journal } from "./journal.ts";
 import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
@@ -106,20 +106,22 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
     ),
   );
 
-const pausing = (inner: Executor, operation = "conversation.live") =>
+const pausing = (inner: Executor, operation = "conversation.live", delivered = false) =>
   Effect.gen(function* () {
     const reached = yield* Deferred.make<void>();
     const opened = yield* Deferred.make<void>();
-    let reads = 0;
-    const executor: Executor = {
-      read: (request) =>
+    let seen = 0;
+    const waits = Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened));
+    const paused =
+      <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+      (request: SessionRequest) =>
         Effect.suspend(() => {
-          if (request.operation !== operation) return inner.read(request);
-          reads += 1;
-          return reads === 1 ? Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), inner.read(request)) : inner.read(request);
-        }),
-      write: inner.write,
-    };
+          if (request.operation !== operation) return send(request);
+          seen += 1;
+          if (seen !== 1) return send(request);
+          return delivered ? Effect.tap(send(request), () => waits) : Effect.andThen(waits, send(request));
+        });
+    const executor: Executor = { read: paused(inner.read), write: paused(inner.write) };
     return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
   });
 
@@ -418,8 +420,8 @@ describe("the dispatcher over the journal and the session executor", () => {
     ]);
   });
 
-  test("an interrupted write keeps its sent requests charged, and a retry of the same intent charges its own requests on top", async () => {
-    const run = (retried: string) =>
+  test("an interrupted write keeps every request it handed over charged, and a retry of the same intent charges its own requests on top", async () => {
+    const run = (delivered: boolean, retried: string) =>
       fresh((journal) =>
         Effect.gen(function* () {
           let lives = 0;
@@ -430,20 +432,77 @@ describe("the dispatcher over the journal and the session executor", () => {
               return ok(lives === 1 ? "c1" : retried);
             }),
           );
-          const paused = yield* pausing(origin.executor, "csrf.token");
+          const paused = yield* pausing(origin.executor, "csrf.token", delivered);
           const call = callOf(yield* dispatcherOf(journal, paused.executor));
           const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "k" }));
           yield* paused.reached;
           yield* Fiber.interrupt(first);
-          const interrupted = origin.sent().length;
+          const interrupted = { sent: origin.sent().length, history: (yield* ledger(journal, sends)).history };
           const retry = yield* call("message_send", { text: "hello", intentId: "k" });
-          return { interrupted, retry, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+          const after = yield* ledger(journal, sends);
+          return { interrupted, retry, sent: origin.sent().length, unsentButCharged: after.spent.day - origin.sent().length, ...after };
         }),
       );
-    expect(await Promise.all([run("c1"), run("c2")])).toMatchObject([
-      { interrupted: 1, retry: { result: { text: "sent" } }, sent: 4, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] },
-      { interrupted: 1, retry: { error: { class: "UpstreamChanged" } }, sent: 2, spent: { class: 0, route: 2, day: 2 }, history: [1, 1], claims: [["released", "not_sent"]] },
+    expect(await Promise.all([run(false, "c1"), run(false, "c2"), run(true, "c1")])).toMatchObject([
+      { interrupted: { sent: 1, history: [2] }, retry: { result: { text: "sent" } }, sent: 4, unsentButCharged: 1, spent: { class: 1, route: 5, day: 5 }, history: [2, 3], claims: [["settled", "committed"]] },
+      { interrupted: { sent: 1, history: [2] }, retry: { error: { class: "UpstreamChanged" } }, sent: 2, unsentButCharged: 1, spent: { class: 0, route: 3, day: 3 }, history: [2, 1], claims: [["released", "not_sent"]] },
+      { interrupted: { sent: 2, history: [2] }, retry: { result: { text: "sent" } }, sent: 5, unsentButCharged: 0, spent: { class: 1, route: 5, day: 5 }, history: [2, 3], claims: [["settled", "committed"]] },
     ]);
+  });
+
+  test("a write cut off without cleanup after its live read is charged by recovery, and its retry charges its own requests on top", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const paused = yield* pausing(origin.executor, "conversation.live", true);
+                const call = callOf(yield* dispatcherOf(journal, paused.executor));
+                yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "k" }));
+                yield* paused.reached;
+              }),
+            { generation: "fresh" },
+          );
+          return yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* Effect.orDie(journal.recover);
+              const recovered = (yield* ledger(journal, sends)).history;
+              const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor))("message_send", { text: "hello", intentId: "k" });
+              return { recovered, retry, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+            }),
+          );
+        }),
+      ),
+    );
+    expect(observed).toEqual({ recovered: [1], retry: { result: { text: "sent" } }, sent: 4, spent: { class: 1, route: 4, day: 4 }, history: [1, 3], claims: [["settled", "committed"]] });
+  });
+
+  test("a write interrupted after its mutation reached the origin keeps all its requests in the history and never sends again", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "message.send", true);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "m" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        yield* Effect.orDie(journal.recover);
+        const recovered = yield* ledger(journal, sends);
+        const results = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
+        const before = origin.sent().length;
+        const retry = yield* call("message_send", { text: "hello", intentId: "m" });
+        return { recovered, results, retry, sentByRetry: origin.sent().length - before };
+      }),
+    );
+    expect(observed).toEqual({
+      recovered: { spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["dispatched", "maybe_committed"]] },
+      results: ["outcomeUnknown"],
+      retry: unknownOutcome,
+      sentByRetry: 0,
+    });
   });
 
   test("a write resumed on a later day moves its reservation into that day", async () => {
