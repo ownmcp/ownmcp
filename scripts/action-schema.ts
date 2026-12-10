@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { $ } from "bun";
 import { JsonPointer, Schema } from "effect";
 import { actions, effectOf } from "../packages/actions/registry.ts";
-import { type Gap, type Located, within } from "../packages/format/inclusion.ts";
+import { type Gap, within } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
 
 type JsonObject = { readonly [name: string]: Json };
@@ -13,7 +13,7 @@ const ActionSchema = Schema.Struct({ effect: Schema.Literals(["read", "write"]),
 
 const SnapshotSchema = Schema.Struct({
   actions: Schema.Record(Schema.String, ActionSchema),
-  breaking: Schema.optionalKey(Schema.Struct({ base: Schema.String, names: Schema.Array(Schema.String) })),
+  breaking: Schema.optionalKey(Schema.Struct({ base: Schema.String, candidate: Schema.String, names: Schema.Array(Schema.String) })),
 });
 
 export type Action = typeof ActionSchema.Type;
@@ -47,13 +47,23 @@ export const digestOf = (actions: Actions) => `sha256:${createHash("sha256").upd
 
 export const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const located = ({ $defs, ...schema }: JsonObject): Located => ({ schema, definitions: isObject($defs) ? $defs : {} });
+type Side = "input" | "output";
+
+interface Scope {
+  readonly side: Side;
+  readonly base: JsonObject;
+  readonly candidate: JsonObject;
+  readonly sameDefinitions: boolean;
+}
+
+export const at = (value: Json | undefined, name: string) => (isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined);
+
+const definitionsOf = (document: JsonObject): JsonObject => {
+  const definitions = at(document, "$defs");
+  return isObject(definitions) ? definitions : {};
+};
 
 const pointer = (path: ReadonlyArray<string>) => path.map((token) => `/${JsonPointer.escapeToken(token)}`).join("");
-
-const described = (side: "input" | "output", what: string) => (gap: Gap) => `${what} at /${side}${pointer(gap.path)}: ${gap.reason}`;
-
-const inconclusive = (gap: Gap) => gap.inconclusive === true;
 
 const read = new Set(["$ref", "$defs", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "title", "description", "examples", "default"]);
 
@@ -69,6 +79,8 @@ const subschemas = (name: string, value: Json): ReadonlyArray<Json> =>
 const unreadIn = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...subschemas(name, value).flatMap(unreadIn)]))] : [];
 
+const hasReference = (schema: Json | undefined): boolean => isObject(schema) && Object.entries(schema).some(([name, value]) => name === "$ref" || subschemas(name, value).some(hasReference));
+
 const openedSchema = (schema: Json): Json => (isObject(schema) ? opened(schema) : schema);
 
 const opened = (schema: JsonObject): JsonObject =>
@@ -80,38 +92,95 @@ const opened = (schema: JsonObject): JsonObject =>
     ),
   );
 
+const inconclusive = (gap: Gap) => gap.inconclusive === true;
+
+const gapsOf = ({ side, base, candidate }: Scope, before: Json, after: Json, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const [released, next] = [{ schema: before, definitions: base }, { schema: after, definitions: candidate }];
+  const described = (what: string) => (gap: Gap) => `${what} at /${side}${pointer([...path, ...gap.path])}: ${gap.reason}`;
+  return side === "input"
+    ? [...within(released, next, true).map(described("the candidate refuses an input the base accepts")), ...within(next, released, false).filter(inconclusive).map(described("the comparison is inconclusive"))]
+    : [
+        ...within(next, { schema: openedSchema(before), definitions: opened(base) }, false).map(described("the candidate returns an output the base does not")),
+        ...within(released, next, false).filter(inconclusive).map(described("the comparison is inconclusive")),
+      ];
+};
+
 const members = (base: Json | undefined, candidate: Json | undefined) => [...new Set([...Object.keys(isObject(base) ? base : {}), ...Object.keys(isObject(candidate) ? candidate : {})])];
 
-export const at = (value: Json | undefined, name: string) => (isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined);
+const target = (schema: Json | undefined, definitions: JsonObject, seen: ReadonlySet<string> = new Set()): Json | undefined => {
+  const reference = at(schema, "$ref");
+  if (typeof reference !== "string" || !reference.startsWith("#/$defs/") || seen.has(reference)) return schema;
+  return target(at(definitions, JsonPointer.unescapeToken(reference.slice("#/$defs/".length))), definitions, new Set([...seen, reference]));
+};
 
-const unreadChanges = (base: Json | undefined, candidate: Json | undefined, path: ReadonlyArray<string>): ReadonlyArray<{ readonly path: ReadonlyArray<string>; readonly keywords: ReadonlyArray<string> }> => {
-  if (Bun.deepEquals(base, candidate, true)) return [];
-  const own = members(base, candidate).filter((name) => !read.has(name));
-  if (own.length > 0 || !isObject(base) || !isObject(candidate)) {
+const without = (schema: JsonObject, name: string): JsonObject => Object.fromEntries(Object.entries(schema).filter(([key]) => key !== name));
+
+const listAt = (schema: JsonObject, name: string): ReadonlyArray<Json> => {
+  const value = at(schema, name);
+  return Array.isArray(value) ? value : [];
+};
+
+const dropped = ({ side }: Scope, base: JsonObject, candidate: JsonObject, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (side === "input") return [];
+  const required = new Set(listAt(base, "required"));
+  const kept = at(candidate, "properties");
+  return members(at(base, "properties"), undefined)
+    .filter((name) => !required.has(name) && !(isObject(kept) && Object.hasOwn(kept, name)))
+    .map((name) => `the candidate drops the output field /${side}${pointer([...path, "properties", name])}`);
+};
+
+const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | undefined, path: ReadonlyArray<string>, visited: ReadonlySet<string> = new Set()): ReadonlyArray<string> => {
+  const references = [at(before, "$ref"), at(after, "$ref")];
+  const key = JSON.stringify(references);
+  if (references.some((reference) => reference !== undefined) && visited.has(key)) return [];
+  const seen = new Set([...visited, key]);
+  const [base, candidate] = [target(before, scope.base), target(after, scope.candidate)];
+  if (base === undefined || candidate === undefined) return [];
+  if (Bun.deepEquals(base, candidate, true) && (scope.sameDefinitions || !hasReference(base))) return [];
+  const inconclusiveHere = (keywords: ReadonlyArray<string>) => [`the comparison is inconclusive at /${scope.side}${pointer(path)}: the comparator does not read ${keywords.join(", ")}`];
+  if (!isObject(base) || !isObject(candidate)) {
     const keywords = [...new Set([...unreadIn(base), ...unreadIn(candidate)])];
-    return keywords.length === 0 ? [] : [{ path, keywords }];
+    return keywords.length === 0 ? [] : inconclusiveHere(keywords);
   }
+  const unread = members(base, candidate).filter((name) => !read.has(name));
+  const united = [base, candidate].some((node) => Object.hasOwn(node, "anyOf"));
+  const [alternatives, replacements] = [base, candidate].map((node) => (Object.hasOwn(node, "anyOf") ? listAt(node, "anyOf") : [node]));
+  const pure = [base, candidate].every((node) => !Object.hasOwn(node, "anyOf") || members(node, undefined).length === 1);
+  if (united && pure && unread.every((name) => name === "anyOf") && alternatives !== undefined && replacements !== undefined && alternatives.length > 0 && replacements.length > 0) {
+    const [held, holders] = scope.side === "input" ? [alternatives, replacements] : [replacements, alternatives];
+    const pair = (index: number, other: number) => {
+      const place = [...path, "anyOf", String(scope.side === "input" ? index : other)];
+      const [before, after] = scope.side === "input" ? [held[index] ?? true, holders[other] ?? true] : [holders[other] ?? true, held[index] ?? true];
+      return [...gapsOf(scope, before, after, place), ...unreadChanges(scope, before, after, place, seen)];
+    };
+    return [...held.keys()].flatMap((index) => {
+      if ([...holders.keys()].some((other) => pair(index, other).length === 0)) return [];
+      return index < holders.length ? pair(index, index) : [`no alternative holds /${scope.side}${pointer([...path, "anyOf", String(index)])} of the ${scope.side === "input" ? "base" : "candidate"}`];
+    });
+  }
+  if (unread.includes("anyOf") || !unread.every((name) => Bun.deepEquals(at(base, name), at(candidate, name), true))) return inconclusiveHere([...new Set([...unreadIn(base), ...unreadIn(candidate)])]);
+  const shared = (map: string) => {
+    const kept = at(candidate, map);
+    return members(at(base, map), undefined).filter((name) => isObject(kept) && Object.hasOwn(kept, name));
+  };
   return [
-    ...["properties", "$defs"].flatMap((map) => members(at(base, map), at(candidate, map)).flatMap((name) => unreadChanges(at(at(base, map), name), at(at(candidate, map), name), [...path, map, name]))),
-    ...["items", "additionalProperties"].flatMap((name) => unreadChanges(at(base, name), at(candidate, name), [...path, name])),
+    ...dropped(scope, base, candidate, path),
+    ...shared("properties").flatMap((name) => unreadChanges(scope, at(at(base, "properties"), name), at(at(candidate, "properties"), name), [...path, "properties", name], seen)),
+    ...["items", "additionalProperties"].flatMap((name) => unreadChanges(scope, at(base, name), at(candidate, name), [...path, name], seen)),
   ];
 };
 
-const unread = (side: "input" | "output", before: Action, after: Action) =>
-  unreadChanges(before[side], after[side], []).map(({ path, keywords }) => `the comparison is inconclusive at /${side}${pointer(path)}: the comparator does not read ${keywords.join(", ")}`);
-
-const changesOf = (before: Action, after: Action): ReadonlyArray<string> => {
-  const [input, output] = [{ base: located(before.input), candidate: located(after.input) }, { base: located(before.output), open: located(opened(before.output)), candidate: located(after.output) }];
-  return [
-    ...(before.effect === "read" && after.effect === "write" ? ["the action now writes"] : []),
-    ...unread("input", before, after),
-    ...unread("output", before, after),
-    ...within(input.base, input.candidate, true).map(described("input", "the candidate refuses an input the base accepts")),
-    ...within(output.candidate, output.open, false).map(described("output", "the candidate returns an output the base does not")),
-    ...within(input.candidate, input.base, false).filter(inconclusive).map(described("input", "the comparison is inconclusive")),
-    ...within(output.base, output.candidate, false).filter(inconclusive).map(described("output", "the comparison is inconclusive")),
-  ];
+const sideChanges = (side: Side, before: JsonObject, after: JsonObject): ReadonlyArray<string> => {
+  const scope = { side, base: definitionsOf(before), candidate: definitionsOf(after), sameDefinitions: Bun.deepEquals(definitionsOf(before), definitionsOf(after), true) };
+  const [released, next] = [without(before, "$defs"), without(after, "$defs")];
+  return [...gapsOf(scope, released, next, []), ...unreadChanges(scope, released, next, [])];
 };
+
+const changesOf = (before: Action, after: Action): ReadonlyArray<string> => [
+  ...(before.effect === "read" && after.effect === "write" ? ["the action now writes"] : []),
+  ...sideChanges("input", before.input, after.input),
+  ...sideChanges("output", before.output, after.output),
+];
 
 export const breaksOf = (base: Actions, candidate: Actions): ReadonlyArray<Break> =>
   Object.entries(base).flatMap(([action, before]) => {
@@ -119,8 +188,9 @@ export const breaksOf = (base: Actions, candidate: Actions): ReadonlyArray<Break
     return (after === undefined ? ["the action is gone"] : changesOf(before, after)).map((reason) => ({ action, reason }));
   });
 
-export const acceptedBy = (base: Snapshot, candidate: Snapshot): ReadonlySet<string> =>
-  new Set(candidate.breaking !== undefined && candidate.breaking.base === digestOf(base.actions) ? candidate.breaking.names : []);
+export const bound = (base: Snapshot, candidate: Snapshot) => candidate.breaking !== undefined && candidate.breaking.base === digestOf(base.actions) && candidate.breaking.candidate === digestOf(candidate.actions);
+
+export const acceptedBy = (base: Snapshot, candidate: Snapshot): ReadonlySet<string> => new Set(bound(base, candidate) ? (candidate.breaking?.names ?? []) : []);
 
 export const verdict = (base: Snapshot, candidate: Snapshot, accepted = acceptedBy(base, candidate)): ReadonlyArray<string> => {
   const breaks = breaksOf(base.actions, candidate.actions);
@@ -138,9 +208,8 @@ const firstParent = async () => {
 };
 
 const baseAt = async (ref: string) => {
-  await $`git rev-parse --quiet --verify ${`${ref}^{commit}`}`.quiet();
-  const shown = await $`git show ${ref}:${snapshotPath}`.nothrow().quiet();
-  return shown.exitCode === 0 ? decodeSnapshot(shown.text()) : undefined;
+  const listed = await $`git ls-tree --name-only ${ref} -- ${snapshotPath}`.text();
+  return listed.trim() === "" ? undefined : decodeSnapshot(await $`git show ${`${ref}:${snapshotPath}`}`.text());
 };
 
 const compare = async (ref: string) => {
@@ -150,9 +219,7 @@ const compare = async (ref: string) => {
     return 0;
   }
   const candidate = decodeSnapshot(await Bun.file(snapshotFile).text());
-  if (candidate.breaking !== undefined && candidate.breaking.base !== digestOf(base.actions)) {
-    console.log(`"breaking" names the base ${candidate.breaking.base}, and ${ref} has ${digestOf(base.actions)}, so it accepts no change.`);
-  }
+  if (candidate.breaking !== undefined && !bound(base, candidate)) console.log(`"breaking" names other digests than ${ref} and ${snapshotPath}, so it accepts no change.`);
   const failures = verdict(base, candidate);
   for (const failure of failures) console.log(`::error file=${snapshotPath}::${failure}`);
   if (failures.length > 0) console.log(`To accept a breaking change, run: bun scripts/action-schema.ts --base ${ref} --break "<action>"`);
@@ -162,8 +229,9 @@ const compare = async (ref: string) => {
 const write = async (base: string | undefined, names: ReadonlyArray<string>) => {
   const before = base === undefined ? undefined : await baseAt(base);
   if (names.length > 0 && before === undefined) throw new Error(`--break needs --base with a ref that holds ${snapshotPath}.`);
-  const breaking = before === undefined || names.length === 0 ? {} : { breaking: { base: digestOf(before.actions), names } };
-  await Bun.write(snapshotFile, render({ actions: currentActions(), ...breaking }));
+  const actions = currentActions();
+  const breaking = before === undefined || names.length === 0 ? {} : { breaking: { base: digestOf(before.actions), candidate: digestOf(actions), names } };
+  await Bun.write(snapshotFile, render({ actions, ...breaking }));
   return 0;
 };
 

@@ -1,16 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { Json } from "../packages/format/source.ts";
-import { type Action, type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
+import { type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
 
 const committed = decodeSnapshot(await Bun.file(snapshotFile).text());
 
 const base: Actions = committed.actions;
-
-const changed = (name: string, change: (action: Action) => Action): Actions => {
-  const action = base[name];
-  if (action === undefined) throw new Error(`The snapshot has no action "${name}".`);
-  return { ...base, [name]: change(action) };
-};
 
 const replacedAt = (value: Json | undefined, [head, ...rest]: ReadonlyArray<string>, replace: (present: Json | undefined) => Json): Json => {
   if (head === undefined) return replace(value);
@@ -18,37 +12,51 @@ const replacedAt = (value: Json | undefined, [head, ...rest]: ReadonlyArray<stri
   return { ...(isObject(value) ? value : {}), [head]: replacedAt(at(value, head), rest, replace) };
 };
 
-const withSchema = (name: string, side: "input" | "output", path: ReadonlyArray<string>, replace: (present: Json | undefined) => Json) =>
-  changed(name, (action) => {
-    const replaced = replacedAt(action[side], path, replace);
-    if (!isObject(replaced)) throw new Error(`The ${side} of "${name}" is no object.`);
-    return { ...action, [side]: replaced };
-  });
-
-const withInput = (name: string, property: string, schema: Json, required = false) => {
-  const added = withSchema(name, "input", ["properties", property], () => schema);
-  const action = added[name];
-  return required && action !== undefined ? { ...added, [name]: { ...action, input: { ...action.input, required: [...(Array.isArray(action.input.required) ? action.input.required : []), property] } } } : added;
+const changed = (name: string, side: "input" | "output" | "effect", path: ReadonlyArray<string>, replace: (present: Json | undefined) => Json, from: Actions = base): Actions => {
+  const action = from[name];
+  if (action === undefined) throw new Error(`The snapshot has no action "${name}".`);
+  if (side === "effect") return { ...from, [name]: { ...action, effect: action.effect === "read" ? "write" : "read" } };
+  const replaced = replacedAt(action[side], path, replace);
+  if (!isObject(replaced)) throw new Error(`The ${side} of "${name}" is no object.`);
+  return { ...from, [name]: { ...action, [side]: replaced } };
 };
+
+const set = (value: Json) => () => value;
+
+const appended = (name: string) => (present: Json | undefined) => [...(Array.isArray(present) ? present : []), name];
+
+const omitted = (name: string) => (present: Json | undefined) => (isObject(present) ? Object.fromEntries(Object.entries(present).filter(([key]) => key !== name)) : true);
 
 const judged = (before: Actions, after: Actions, breaking?: Snapshot["breaking"]) => verdict({ actions: before }, { actions: after, ...(breaking === undefined ? {} : { breaking }) });
 
+const labels = ["properties", "profiles", "items", "properties"];
+
+const patterned = { type: "string", pattern: "^[a-z]+$" };
+
 describe("the action schema snapshot", () => {
-  test("api/actions.json holds the output of its generator", async () => {
-    expect(await Bun.file(snapshotFile).text()).toBe(render({ ...committed, actions: currentActions() }));
+  test("api/actions.json holds the output of its generator, and breaking names the digest of its actions", async () => {
+    expect({ text: await Bun.file(snapshotFile).text(), bound: committed.breaking === undefined || committed.breaking.candidate === digestOf(committed.actions) }).toEqual({
+      text: render({ ...committed, actions: currentActions() }),
+      bound: true,
+    });
   });
 
-  test("a removed output field, a new required input, a narrowed input enum, a new write effect and a removed action each break", () => {
-    const enumBase = withInput("settings set", "mode", { type: "string", enum: ["light", "dark"] });
-    const outputless = withSchema("status show", "output", ["required"], () => []);
+  test("a removed or renamed output field, a new required input, a narrowed enum, a new write effect and a removed action each break", () => {
+    const required = changed("settings set", "input", ["required"], appended("verbose"), changed("settings set", "input", ["properties", "verbose"], set({ type: "boolean" })));
+    const modes = (values: ReadonlyArray<string>) => changed("settings set", "input", ["properties", "mode"], set({ type: "string", enum: values }));
+    const unlabelled = changed("client list", "output", labels, omitted("label"));
     expect({
-      removedField: judged(base, outputless),
-      requiredInput: judged(base, withInput("settings set", "verbose", { type: "boolean" }, true)),
-      narrowedEnum: judged(enumBase, withInput("settings set", "mode", { type: "string", enum: ["light"] })),
-      writes: judged(base, changed("client list", (action) => ({ ...action, effect: "write" }))),
+      removedRequired: judged(base, changed("status show", "output", ["required"], set([]))),
+      removedOptional: judged(base, unlabelled),
+      renamed: judged(base, changed("client list", "output", [...labels, "displayName"], set({ type: "string" }), unlabelled)),
+      requiredInput: judged(base, required),
+      narrowedEnum: judged(modes(["light", "dark"]), modes(["light"])),
+      writes: judged(base, changed("client list", "effect", [], set(null))),
       removed: judged(base, Object.fromEntries(Object.entries(base).filter(([name]) => name !== "client list"))),
     }).toEqual({
-      removedField: ['"status show" breaks: the candidate returns an output the base does not at /output/required: the other side requires version.'],
+      removedRequired: ['"status show" breaks: the candidate returns an output the base does not at /output/required: the other side requires version.'],
+      removedOptional: ['"client list" breaks: the candidate drops the output field /output/properties/profiles/items/properties/label.'],
+      renamed: ['"client list" breaks: the candidate drops the output field /output/properties/profiles/items/properties/label.'],
       requiredInput: ['"settings set" breaks: the candidate refuses an input the base accepts at /input/required: the other side requires verbose.'],
       narrowedEnum: ['"settings set" breaks: the candidate refuses an input the base accepts at /input/properties/mode: the other side refuses the value "dark".'],
       writes: ['"client list" breaks: the action now writes.'],
@@ -56,35 +64,48 @@ describe("the action schema snapshot", () => {
     });
   });
 
-  test("a change under a keyword the comparator does not read breaks as inconclusive", () => {
-    const tagged = (tags: ReadonlyArray<string>) => withSchema("settings show", "input", ["properties", "effectiveFor", "anyOf", "0", "properties", "_tag", "enum"], () => tags);
-    const patterned = withSchema("client group", "input", ["properties", "id", "pattern"], () => "^[a-z]+$");
-    expect({ narrowedUnion: judged(tagged(["group", "client"]), tagged(["group"])), pattern: judged(base, patterned) }).toEqual({
-      narrowedUnion: ['"settings show" breaks: the comparison is inconclusive at /input/properties/effectiveFor: the comparator does not read anyOf, pattern.'],
+  test("a narrowed enum in a union and a changed pattern break", () => {
+    const tagged = (values: ReadonlyArray<string>) => changed("settings show", "input", ["properties", "effectiveFor", "anyOf", "0", "properties", "_tag", "enum"], set(values));
+    expect({
+      narrowedUnion: judged(tagged(["group", "client"]), tagged(["group"])),
+      pattern: judged(base, changed("client group", "input", ["properties", "id", "pattern"], set("^[a-z]+$"))),
+    }).toEqual({
+      narrowedUnion: ['"settings show" breaks: the candidate refuses an input the base accepts at /input/properties/effectiveFor/anyOf/0/properties/_tag: the other side refuses the value "client".'],
       pattern: ['"client group" breaks: the comparison is inconclusive at /input/properties/id: the comparator does not read pattern.'],
     });
   });
 
-  test("an optional input, a new output field, a new action and a write that turns read pass", () => {
+  test("optional inputs, output fields, union members, a removed output alternative, a new action and a write that turns read pass", () => {
     const statusShow = base["status show"];
     if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
+    const alternatives = ["properties", "effective", "anyOf"];
+    const mode = (schema: Json) => changed("settings set", "input", ["properties", "mode"], set(schema));
     expect({
-      optionalInput: judged(base, withInput("settings show", "verbose", { type: "boolean" })),
-      newOutputField: judged(base, withSchema("status show", "output", ["properties", "build"], () => ({ type: "string" }))),
+      optionalInput: judged(base, changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }))),
+      patternedInput: judged(base, changed("schema", "input", ["properties", "profile"], set(patterned))),
+      outputField: judged(base, changed("status show", "output", ["properties", "build"], set(patterned))),
+      unionField: judged(base, changed("settings show", "output", [...alternatives, "0", "properties", "detail"], set({ type: "string" }))),
+      removedAlternative: judged(base, changed("settings show", "output", alternatives, (present) => (Array.isArray(present) ? present.slice(0, 1) : []))),
+      widenedEnum: judged(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
       newAction: judged(base, { ...base, "status trace": statusShow }),
-      reads: judged(base, changed("settings set", (action) => ({ ...action, effect: "read" }))),
-    }).toEqual({ optionalInput: [], newOutputField: [], newAction: [], reads: [] });
+      reads: judged(base, changed("settings set", "effect", [], set(null))),
+    }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], widenedEnum: [], newAction: [], reads: [] });
   });
 
-  test("breaking accepts a named change only against the base whose digest it records", () => {
-    const after = changed("client list", (action) => ({ ...action, effect: "write" }));
+  test("breaking accepts a named change only between the two digests it records", () => {
+    const writes = changed("client list", "effect", [], set(null));
+    const required = changed("schema", "input", ["required"], appended("action"));
+    const accepted = { base: digestOf(base), candidate: digestOf(writes), names: ["client list"] };
+    const elsewhere = changed("settings show", "input", ["properties", "verbose"], set({ type: "boolean" }));
     expect({
-      bound: judged(base, after, { base: digestOf(base), names: ["client list"] }),
-      otherBase: judged(base, after, { base: digestOf(after), names: ["client list"] }),
-      otherName: judged(base, after, { base: digestOf(base), names: ["settings set"] }),
+      bound: judged(base, writes, accepted),
+      otherBase: judged(elsewhere, changed("client list", "effect", [], set(null), elsewhere), accepted),
+      otherCandidate: judged(base, required, { ...accepted, names: ["schema"] }),
+      otherName: judged(base, writes, { ...accepted, names: ["settings set"] }),
     }).toEqual({
       bound: [],
       otherBase: ['"client list" breaks: the action now writes.'],
+      otherCandidate: ['"schema" breaks: the candidate refuses an input the base accepts at /input/required: the other side requires action.'],
       otherName: ['"client list" breaks: the action now writes.', '"breaking" names "settings set", and that action has no breaking change.'],
     });
   });
