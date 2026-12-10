@@ -1,0 +1,89 @@
+import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+
+const main = path.join(import.meta.dir, "main.ts");
+const identifier = "dev.ownmcp.desktop";
+
+const placed = (home: string) => {
+  if (process.platform === "darwin") return { env: { HOME: home }, data: path.join(home, "Library", "Application Support", identifier) };
+  if (process.platform === "win32") return { env: { LOCALAPPDATA: home }, data: path.join(home, identifier) };
+  return { env: { HOME: home, XDG_DATA_HOME: path.join(home, "data") }, data: path.join(home, "data", identifier) };
+};
+
+const files = {
+  "mirror/a/selector.json": JSON.stringify({ generation: "g1", file: path.join("g1", "mirror.db") }),
+  "mirror/a/g1/mirror.db": "x".repeat(8192),
+  "mirror/a/g1/mirror.db.migration": "y".repeat(4096),
+  "profile/Default/Preferences": "{}",
+  "staging/download-1.part": "z".repeat(5000),
+  "media/photo-1.jpg": "w".repeat(9000),
+};
+
+const hashes = (directory: string) => {
+  const found: Record<string, string> = {};
+  const walk = (current: string) => {
+    for (const name of readdirSync(current).toSorted()) {
+      const file = path.join(current, name);
+      if (statSync(file).isDirectory()) walk(file);
+      else found[path.relative(directory, file)] = createHash("sha256").update(readFileSync(file)).digest("hex");
+    }
+  };
+  walk(directory);
+  return found;
+};
+
+describe("ownmcp-engine doctor --storage", () => {
+  test("reads the installation's storage from disk with the engine stopped, marks the live fields unknown and changes no byte", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "ownmcp-doctor-storage-"));
+    try {
+      const { env, data } = placed(home);
+      for (const [name, body] of Object.entries(files)) {
+        const file = path.join(data, ...name.split("/"));
+        mkdirSync(path.dirname(file), { recursive: true });
+        writeFileSync(file, body);
+      }
+      const before = hashes(data);
+      const inherited = Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]])));
+      const run = async (args: ReadonlyArray<string>) => {
+        const child = Bun.spawn([process.execPath, main, "doctor", "--storage", ...args], { env: { ...inherited, ...env }, stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+        const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+        return { stdout, stderr, exitCode };
+      };
+      const json = await run(["--json"]);
+      expect({ exitCode: json.exitCode, stderr: json.stderr }).toEqual({ exitCode: 0, stderr: "" });
+      const report = JSON.parse(json.stdout) as {
+        readonly roots: ReadonlyArray<string>;
+        readonly destinations: ReadonlyArray<{ readonly quota: unknown; readonly available: unknown }>;
+        readonly items: ReadonlyArray<{ readonly file: string; readonly category: string; readonly payload: unknown }>;
+        readonly leases: unknown;
+      };
+      const categoryOf = (name: string) => report.items.find((item) => item.file === path.join(...name.split("/")))?.category;
+      expect({
+        roots: report.roots,
+        database: report.items.find((item) => item.file === path.join("mirror", "a", "g1", "mirror.db"))?.payload,
+        copy: categoryOf("mirror/a/g1/mirror.db.migration"),
+        media: categoryOf("media/photo-1.jpg"),
+        quota: report.destinations.map(({ quota }) => quota),
+        available: report.destinations.map(({ available }) => typeof available),
+        leases: report.leases,
+      }).toEqual({
+        roots: ["mirror", "profile", "staging", "media"],
+        database: { unknown: "storeClosed" },
+        copy: "migrationCopy",
+        media: "media",
+        quota: [{ unknown: "engineStopped" }],
+        available: ["number"],
+        leases: { unknown: "engineStopped" },
+      });
+      const plain = await run([]);
+      expect({ exitCode: plain.exitCode, destination: plain.stdout.startsWith("destination "), database: plain.stdout.includes("  database: 1 files") }).toEqual({ exitCode: 0, destination: true, database: true });
+      expect(hashes(data)).toEqual(before);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+});

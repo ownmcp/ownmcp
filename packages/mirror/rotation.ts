@@ -5,8 +5,9 @@ import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
 import { copyFiles } from "./migrate.ts";
+import type { Growth } from "./storage-authority.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
-import { keyBytes, type Migrations, open, storeFiles } from "./store.ts";
+import { allocatedBytes, keyBytes, type Migrations, mirrorStore, open, storeBytes, storeFiles } from "./store.ts";
 
 export class RotationFailed extends Schema.TaggedError<RotationFailed>()("RotationFailed", { account: Schema.String, step: Schema.String, detail: Schema.String }) {}
 
@@ -60,6 +61,7 @@ export interface RotationOptions {
   readonly migrations: Migrations;
   readonly directoryOf: (account: string) => string;
   readonly fileOf: (account: string, generation: string) => string;
+  readonly growth: Growth;
   readonly removeCredential: (ref: CredentialRef) => Effect.Effect<boolean>;
   readonly at?: (step: RotationStep, account: string) => Effect.Effect<void>;
 }
@@ -94,6 +96,9 @@ export const makeRotator = (options: RotationOptions) => {
 
   const steps = (account: string, source: string, target: string) =>
     Effect.gen(function* () {
+      const sourceFile = options.fileOf(account, source);
+      const pool = options.growth.poolOf(sourceFile);
+      const reservation = yield* options.growth.reserve({ operation: "rotation", purpose: "observation", peak: [{ pool, bytes: 2 * storeBytes(sourceFile) }] });
       const credentials = yield* Credentials;
       const key = crypto.getRandomValues(new Uint8Array(keyBytes));
       yield* credentials.create(refOf(account, target), key);
@@ -104,10 +109,11 @@ export const makeRotator = (options: RotationOptions) => {
         Effect.gen(function* () {
           const sql = yield* open(storeOf(account, source, yield* keyFor(refOf(account, source), "retained")));
           const state = { digest: yield* digestOf(sql), engine: yield* engineOf(sql) };
-          yield* exported(sql, options.fileOf(account, target), key);
+          yield* options.growth.exhausted(mirrorStore(account), sql, options.fileOf(account, target))(exported(sql, options.fileOf(account, target), key));
           return state;
         }),
       );
+      yield* Effect.orDie(reservation.grew(pool, allocatedBytes(options.fileOf(account, target))));
       yield* at("exported", account);
       yield* Effect.scoped(
         Effect.gen(function* () {
@@ -132,7 +138,7 @@ export const makeRotator = (options: RotationOptions) => {
       Effect.gen(function* () {
         yield* release;
         yield* Effect.orDie(fence.rotating(account, source, target));
-        const outcome = yield* Effect.exit(steps(account, source, target));
+        const outcome = yield* Effect.exit(Effect.scoped(steps(account, source, target)));
         yield* settled(account, source, target, settle);
         return yield* Exit.map(outcome, () => target);
       }),

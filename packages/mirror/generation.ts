@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import { Clock, Effect, Exit, Fiber, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
+import type { BoundReached, Growth } from "./storage-authority.ts";
+import { pragmaNumber } from "./store.ts";
 import type { UnicodeService } from "./unicode.ts";
 
 export const slots = ["a", "b"] as const;
@@ -59,6 +61,13 @@ export type Settled = "current" | "rebuilt" | "failed";
 
 type Written = <A, E>(change: Effect.Effect<A, E>) => Effect.Effect<A, E | SqlError.SqlError>;
 
+export interface RebuildGrowth {
+  readonly reserve: Growth["reserve"];
+  readonly pool: string;
+}
+
+export const indexFactor = 8;
+
 export const versionsOf = (unicode: UnicodeService): Versions => ({ ...unicode.info.versions, dataSha256: unicode.info.dataSha256 });
 
 const same = (left: Versions, right: Versions) => left.icu === right.icu && left.unicode === right.unicode && left.data === right.data && left.dataSha256 === right.dataSha256;
@@ -91,7 +100,7 @@ export const slotDigest = (sql: SqlClient.SqlClient, slot: Slot) =>
 
 const unchanged: AtCommitPoint = () => Effect.void;
 
-export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeService, written: Written) => {
+export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeService, written: Written, growth?: RebuildGrowth) => {
   const loaded = versionsOf(unicode);
   const now = Clock.currentTimeMillis;
   const rows = generationRows(sql);
@@ -173,10 +182,11 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }),
     );
 
-  const committed = (slot: Slot) =>
+  const committed = (slot: Slot, grown: Effect.Effect<void, BoundReached | SqlError.SqlError>) =>
     written(
       Effect.gen(function* () {
         yield* refreshed(slot, -1);
+        yield* grown;
         const integrity = yield* Effect.exit(sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}, rank) VALUES ('integrity-check', 1)`));
         const [counted] = yield* sql<{ readonly texts: number; readonly live: number }>`SELECT (SELECT count(*) FROM ${sql(text(slot))}) AS texts, (SELECT count(*) FROM entity WHERE removed_at IS NULL) AS live`;
         if (Exit.isFailure(integrity) || counted === undefined || counted.texts !== counted.live) {
@@ -189,9 +199,26 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }),
     );
 
+  const pageBytes = Effect.map(Effect.all([pragmaNumber(sql, "page_count"), pragmaNumber(sql, "page_size")]), ([count, size]) => count * size);
+  const liveBytes = Effect.map(sql<{ readonly bytes: number }>`SELECT coalesce(sum(body_bytes), 0) AS bytes FROM entity WHERE removed_at IS NULL`, ([row]) => row?.bytes ?? 0);
+
+  const growing = Effect.gen(function* () {
+    if (growth === undefined) return Effect.void;
+    const { pool } = growth;
+    const reservation = yield* growth.reserve({ operation: "index rebuild", purpose: "optional", peak: [{ pool, bytes: indexFactor * (yield* liveBytes) }] });
+    let counted = yield* pageBytes;
+    return Effect.gen(function* () {
+      const now = yield* pageBytes;
+      if (now > counted) yield* reservation.grew(pool, now - counted);
+      counted = Math.max(counted, now);
+    });
+  });
+
   const rebuilt = (slot: Slot, fresh: boolean, atCommitPoint: AtCommitPoint) =>
-    Effect.gen(function* () {
-      const at = (point: CommitPoint) => Effect.provideService(atCommitPoint(point, slot), SqlClient.SqlClient, sql);
+    Effect.scoped(Effect.gen(function* () {
+      const grown = yield* growing;
+      const reached = (point: CommitPoint) => Effect.provideService(atCommitPoint(point, slot), SqlClient.SqlClient, sql);
+      const at = (point: CommitPoint) => Effect.andThen(grown, reached(point));
       if (fresh) {
         yield* emptied(slot);
         yield* at("C0");
@@ -203,10 +230,10 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       }
       yield* drained(slot);
       yield* at("before C*");
-      if (!(yield* committed(slot))) return "failed" as const;
-      yield* at("C*");
+      if (!(yield* committed(slot, grown))) return "failed" as const;
+      yield* reached("C*");
       return "rebuilt" as const;
-    });
+    }));
 
   const prepared = (at: AtCommitPoint) =>
     Effect.gen(function* () {

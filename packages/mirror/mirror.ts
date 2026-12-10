@@ -1,7 +1,8 @@
 import { Clock, Effect, Schema } from "effect";
-import { SqlClient, type SqlError } from "effect/sql";
+import { SqlClient, SqlError } from "effect/sql";
 import type { Migrations } from "./store.ts";
-import { type AtCommitPoint, type Generation, index, makeGenerations, slotSchema, slots, unindexed } from "./generation.ts";
+import { type AtCommitPoint, type Generation, index, makeGenerations, type RebuildGrowth, slotSchema, slots, unindexed } from "./generation.ts";
+import type { StorageFull } from "./storage-authority.ts";
 import { Unicode } from "./unicode.ts";
 
 export const Author = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
@@ -118,6 +119,8 @@ const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribut
 
 export interface MirrorOptions {
   readonly atCommitPoint?: AtCommitPoint;
+  readonly growth?: RebuildGrowth;
+  readonly storage?: { readonly store: string; readonly diagnose: (cause: SqlError.SqlError) => Effect.Effect<StorageFull["limit"] | undefined> };
 }
 
 export const makeMirror = (options: MirrorOptions = {}) =>
@@ -134,7 +137,16 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       }
     });
 
-    const written = <A, E>(change: Effect.Effect<A, E>) => sql.withTransaction(Effect.andThen(purged, change));
+    const transacted = <A, E>(change: Effect.Effect<A, E>) => sql.withTransaction(Effect.andThen(purged, change));
+
+    const failed = (cause: SqlError.SqlError): Effect.Effect<never, SqlError.SqlError | StorageFull> => {
+      const { storage } = options;
+      if (storage === undefined) return Effect.fail(cause);
+      return Effect.flatMap(storage.diagnose(cause), (limit) => Effect.fail(limit === undefined ? cause : ({ _tag: "StorageFull", store: storage.store, limit } satisfies StorageFull)));
+    };
+
+    const written = <A, E>(change: Effect.Effect<A, E>): Effect.Effect<A, E | SqlError.SqlError | StorageFull> =>
+      Effect.catch(transacted(change), (error: E | SqlError.SqlError): Effect.Effect<never, E | SqlError.SqlError | StorageFull> => (error instanceof SqlError.SqlError ? failed(error) : Effect.fail(error)));
 
     for (const slot of slots) {
       const setting = yield* sql<{ readonly v: number }>`SELECT v FROM ${sql(`${index(slot)}_config`)} WHERE k = 'secure-delete'`;
@@ -143,14 +155,14 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       yield* sql.unsafe(`INSERT INTO ${index(slot)} (${index(slot)}) VALUES ('optimize')`);
     }
 
-    yield* written(Effect.void);
+    yield* transacted(Effect.void);
 
-    const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, written);
+    const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
     const settled = yield* opened(options.atCommitPoint);
 
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
 
-    const put = (observation: Observation): Effect.Effect<Written, SqlError.SqlError> =>
+    const put = (observation: Observation): Effect.Effect<Written, SqlError.SqlError | StorageFull> =>
       written(
         Effect.gen(function* () {
           const { kind, id, retention, revision, body } = observation;
@@ -184,7 +196,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         }),
       );
 
-    const remove = (kind: string, id: string, scope: string, revision: number): Effect.Effect<Written, SqlError.SqlError> =>
+    const remove = (kind: string, id: string, scope: string, revision: number): Effect.Effect<Written, SqlError.SqlError | StorageFull> =>
       written(
         Effect.gen(function* () {
           const known = yield* existing(kind, id);

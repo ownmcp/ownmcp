@@ -53,12 +53,18 @@ const dataHome = absoluteOr("XDG_DATA_HOME", () => path.join(os.homedir(), ".loc
 
 const localAppData = absoluteOr("LOCALAPPDATA", () => path.join(os.homedir(), "AppData", "Local"));
 
-const profilesIn = (directory: string) => path.join(directory, "profiles.json");
+export const dataDirectoryOn: { readonly [S in System]: Effect.Effect<string> } = {
+  darwin: Effect.sync(applicationSupport),
+  linux: Effect.map(Effect.orDie(dataHome), (home) => path.join(home, identifier)),
+  win32: Effect.map(Effect.orDie(localAppData), (home) => path.join(home, identifier)),
+};
 
 export const profilesFileOn: { readonly [S in System]: Effect.Effect<string> } = {
-  darwin: Effect.sync(() => profilesIn(applicationSupport())),
-  linux: Effect.map(Effect.orDie(dataHome), (home) => profilesIn(path.join(home, identifier))),
-  win32: Effect.map(Effect.orDie(localAppData), (home) => profilesIn(path.join(home, identifier))),
+  darwin: Effect.map(dataDirectoryOn.darwin, (directory) => path.join(directory, "profiles.json")),
+  linux: Effect.map(dataDirectoryOn.linux, (directory) => path.join(directory, "profiles.json")),
+  win32: Effect.map(dataDirectoryOn.win32, (directory) => path.join(directory, "profiles.json")),
 };
+
+export const dataDirectory = dataDirectoryOn[system];
 
 export const profilesFile = profilesFileOn[system];

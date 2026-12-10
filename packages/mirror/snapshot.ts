@@ -1,9 +1,13 @@
 import { createHash } from "node:crypto";
 import { closeSync, mkdirSync, openSync } from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 import { applicationId, keyBytes } from "./store.ts";
+
+export class ExportIoFailed extends Schema.TaggedError<ExportIoFailed>()("ExportIoFailed", { code: Schema.String }) {}
+
+const codeOf = (cause: unknown) => (typeof cause === "object" && cause !== null && "code" in cause && typeof cause.code === "string" ? cause.code : "unknown");
 
 const digits = new TextEncoder().encode("0123456789abcdef");
 const [ex, quote] = new TextEncoder().encode("x'");
@@ -22,9 +26,12 @@ const keyLiteral = (key: Uint8Array) => {
 
 export const exported = (sql: SqlClient.SqlClient, file: string, key: Uint8Array) =>
   Effect.gen(function* () {
-    yield* Effect.sync(() => {
-      mkdirSync(path.dirname(file), { recursive: true });
-      closeSync(openSync(file, "wx", 0o600));
+    yield* Effect.try({
+      try: () => {
+        mkdirSync(path.dirname(file), { recursive: true });
+        closeSync(openSync(file, "wx", 0o600));
+      },
+      catch: (cause) => new ExportIoFailed({ code: codeOf(cause) }),
     });
     const literal = keyLiteral(key);
     yield* sql.unsafe("ATTACH DATABASE ? AS staged KEY ?", [file, literal]).unprepared.pipe(Effect.ensuring(Effect.sync(() => literal.fill(0))));

@@ -7,7 +7,7 @@ import { versionsOf } from "./generation.ts";
 import { type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { cache, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
-import { scratch } from "./test/support.ts";
+import { fixedGrowth, scratch } from "./test/support.ts";
 
 const found = (mirror: Mirror, query: string) =>
   Effect.map(search({ query, accounts: [{ account: "a", scopes: ["granted"], mirror }] }), (page) => page.hits.map(({ id }) => id));
@@ -222,6 +222,22 @@ describe("the mirror store", () => {
         }),
       );
       expect(outcome).toEqual({ checked: false, rebuilt: true, hits: ["m1", "m2", "m3", "m4"] });
+    });
+  });
+
+  test("an index rebuild without capacity for its bounded peak is deferred, and the validated slot keeps answering", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const growth = yield* fixedGrowth([directory], 4096);
+          const { mirror } = yield* mirrorAt(file, "fresh", mirrorMigrations, { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } });
+          for (const index of [1, 2, 3]) yield* mirror.put(observation(`m${index}`, `harbour message ${index} ${"x".repeat(400)}`));
+          const rebuilt = yield* Effect.match(mirror.reindexed("b"), { onFailure: (error) => (error._tag === "GrowthDeferred" ? error.reason : error._tag), onSuccess: (done) => done });
+          return { rebuilt, slot: (yield* mirror.active).slot, hits: yield* found(mirror, "harbour") };
+        }),
+      );
+      expect(outcome).toEqual({ rebuilt: "NoCapacity", slot: "a", hits: ["m1", "m2", "m3"] });
     });
   });
 

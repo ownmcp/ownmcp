@@ -4,6 +4,7 @@ import { SqlClient } from "effect/sql";
 import { keyFor } from "../credential.ts";
 import { mirrorAcquire } from "../lifetime.ts";
 import { copyOf, makeMigrator } from "../migrate.ts";
+import { volumeGrowth } from "../storage-authority.ts";
 import { opened } from "../store.ts";
 import { handlesAt, makeLog, markerBody, openFence, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 import { chainSet, foldedHits, history } from "./migration-sets.ts";
@@ -49,7 +50,7 @@ await runLifetime(
     yield* Effect.scoped(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, refs, log, { acquire: mirrorAcquire((account, generation) => storeFile(root, account, generation), "linux", migrations) });
-        const migrator = makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), at: (point) => (point === "committed" && step === "kill-after" ? kill("after") : point === "partial" && step === "kill-partial" ? kill("partial") : Effect.void) });
+        const migrator = makeMigrator({ handles, migrations, fileOf: (account, generation) => storeFile(root, account, generation), growth: yield* volumeGrowth([root]), at: (point) => (point === "committed" && step === "kill-after" ? kill("after") : point === "partial" && step === "kill-partial" ? kill("partial") : Effect.void) });
         yield* migrator.migrate("a", "g1");
         const read = yield* handles.borrow("a", ({ mirror, sql }) =>
           Effect.gen(function* () {

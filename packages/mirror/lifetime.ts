@@ -4,7 +4,9 @@ import { Credentials, keyFor, type Purpose, type StoreState } from "./credential
 import type { Fence } from "./fence.ts";
 import { lockOf } from "./gate.ts";
 import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
-import { type Migrations, open } from "./store.ts";
+import type { Growth } from "./storage-authority.ts";
+import { diagnosed } from "./storage-limit.ts";
+import { type Migrations, mirrorStore, open } from "./store.ts";
 
 export const Retirement = Schema.Literals(["Disconnected", "Locked", "Shutdown"]);
 export type Retirement = typeof Retirement.Type;
@@ -269,13 +271,15 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations) =>
+  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations, growth?: Growth) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const locked = lockOf(platform);
       if (locked !== undefined) return yield* locked;
       const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
-      const sql = yield* open({ path: pathOf(key.account, key.generation), key: value, identity: key.account, generation: "retained", migrations });
-      const mirror = yield* makeMirror().pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const file = pathOf(key.account, key.generation);
+      const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
+      const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
+      const mirror = yield* makeMirror(growth === undefined ? { storage } : { storage, growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return { sql, mirror } satisfies Lifetime;
     });

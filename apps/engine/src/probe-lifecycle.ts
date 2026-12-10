@@ -10,6 +10,7 @@ import { type HandleKey, type Handles, type HolderOf, type Lifetime, type Lifeti
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
 import { makeRotator, type RotationStep, selected } from "@ownmcp/mirror/rotation";
 import { search } from "@ownmcp/mirror/search";
+import { volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { open } from "@ownmcp/mirror/store";
 import { layerInstalled as unicodeInstalled, Unicode } from "@ownmcp/mirror/unicode";
 import { Cause, Console, Deferred, Effect, Exit, Fiber, Layer, Option, Predicate, RcMap, Schema, Scope, Semaphore } from "effect";
@@ -748,6 +749,7 @@ const rotating = <A, E>(root: string, halt: Halt | undefined, body: (handles: Ha
     return yield* Effect.gen(function* () {
       const fence = yield* openFence(root);
       const generation = (yield* selected(path.join(root, "a")))?.generation ?? "g1";
+      const growth = yield* volumeGrowth([root]);
       return yield* Effect.scoped(
         Effect.flatMap(handlesOf(root, "rcmap", log, fence, [["a", generation], ["b", "g1"]]), (handles) =>
           body(
@@ -758,6 +760,7 @@ const rotating = <A, E>(root: string, halt: Halt | undefined, body: (handles: Ha
               migrations: mirrorMigrations,
               directoryOf: (account) => path.join(root, account),
               fileOf: (account, target) => storeFile(root, account, target),
+              growth,
               removeCredential: removedKey(root, vault),
               at: (step) => (halt === `after-${step}` ? halted(halt) : Effect.void),
             }),

@@ -17,6 +17,11 @@
     "./rotation": "./rotation.ts",
     "./search": "./search.ts",
     "./snapshot": "./snapshot.ts",
+    "./storage": "./storage.ts",
+    "./storage-authority": "./storage-authority.ts",
+    "./storage-doctor": "./storage-doctor.ts",
+    "./storage-limit": "./storage-limit.ts",
+    "./storage-reclaim": "./storage-reclaim.ts",
     "./store": "./store.ts",
     "./unicode": "./unicode.ts"
   },

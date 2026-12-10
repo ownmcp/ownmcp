@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { existsSync, lstatSync, statSync } from "node:fs";
 import type { Carrier as Native, Connection as Handle, Statement as Prepared, Value } from "@ownmcp/sqlcipher";
 import { Effect, Layer, Predicate, Schema, Semaphore, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
@@ -25,7 +25,19 @@ export type RefusalReason = typeof RefusalReason.Type;
 
 export class StoreRefused extends Schema.TaggedError<StoreRefused>()("StoreRefused", { reason: RefusalReason, detail: Schema.String }) {}
 
+export const mirrorStore = (account: string) => `the mirror of account ${account}`;
+
 export const storeFiles = (file: string) => ({ store: file, wal: `${file}-wal`, shm: `${file}-shm` });
+
+export const storeBytes = (file: string) => [file, `${file}-wal`].reduce((total, part) => total + (existsSync(part) ? statSync(part).size : 0), 0);
+
+export const allocatedBytes = (file: string) => {
+  const stats = statSync(file);
+  return process.platform === "win32" ? stats.size : stats.blocks * 512;
+};
+
+export const pragmaNumber = (sql: SqlClient.SqlClient, name: "page_size" | "page_count" | "freelist_count" | "max_page_count") =>
+  Effect.map(sql.unsafe<Record<string, unknown>>(`PRAGMA ${name}`), ([row]) => Number(Object.values(row ?? {})[0] ?? Number.NaN));
 
 export type Migrations = Readonly<Record<string, Effect.Effect<void, unknown, SqlClient.SqlClient>>>;
 
