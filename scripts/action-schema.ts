@@ -57,8 +57,17 @@ const inconclusive = (gap: Gap) => gap.inconclusive === true;
 
 const read = new Set(["$ref", "$defs", "type", "properties", "required", "additionalProperties", "items", "enum", "const", "minimum", "maximum", "minLength", "maxLength", "minItems", "maxItems", "title", "description", "examples", "default"]);
 
+const schemaMaps = new Set(["properties", "$defs", "patternProperties"]);
+
+const schemaLists = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
+
+const schemaSlots = new Set(["items", "additionalProperties", "not", "propertyNames"]);
+
+const subschemas = (name: string, value: Json): ReadonlyArray<Json> =>
+  schemaMaps.has(name) && isObject(value) ? Object.values(value) : schemaLists.has(name) && Array.isArray(value) ? value : schemaSlots.has(name) ? [value] : [];
+
 const unreadIn = (schema: Json | undefined): ReadonlyArray<string> =>
-  isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...(Array.isArray(value) ? value.flatMap(unreadIn) : unreadIn(value))]))] : [];
+  isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...subschemas(name, value).flatMap(unreadIn)]))] : [];
 
 const members = (base: Json | undefined, candidate: Json | undefined) => [...new Set([...Object.keys(isObject(base) ? base : {}), ...Object.keys(isObject(candidate) ? candidate : {})])];
 
