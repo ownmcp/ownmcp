@@ -1,29 +1,36 @@
 import { spawn } from "node:child_process";
-import { createReadStream, writeSync } from "node:fs";
+import { createReadStream, type ReadStream, writeSync } from "node:fs";
 import path from "node:path";
 
 type Transport = {
   readonly write: (text: string) => void;
   readonly listen: (onData: (text: string) => void, onEnd: () => void) => void;
+  readonly closeRequests: () => void;
 };
 
-const fileDescriptors: Transport = {
-  write: (text) => writeSync(4, text),
-  listen: (onData, onEnd) => {
-    createReadStream("", { fd: 3 })
-      .on("data", (chunk) => onData(chunk.toString()))
-      .on("end", onEnd);
-  },
+const fileDescriptors = (): Transport => {
+  let requests: ReadStream | undefined;
+  return {
+    write: (text) => writeSync(4, text),
+    listen: (onData, onEnd) => {
+      requests = createReadStream("", { fd: 3 })
+        .on("data", (chunk) => onData(chunk.toString()))
+        .on("end", onEnd);
+    },
+    closeRequests: () => requests?.destroy(),
+  };
 };
 
 const pipeHandles = async (argument: string): Promise<Transport> => {
   const { dlopen, FFIType: T, ptr } = await import("bun:ffi");
   const kernel = dlopen("kernel32.dll", {
+    CloseHandle: { args: [T.ptr], returns: T.i32 },
     PeekNamedPipe: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr, T.ptr], returns: T.i32 },
     ReadFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
     WriteFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
   }).symbols;
   const [input = 0n, output = 0n] = argument.slice(argument.indexOf("=") + 1).split(",").map(BigInt);
+  let closed = false;
   return {
     write: (text) => {
       const data = Buffer.from(text);
@@ -32,6 +39,7 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
     },
     listen: (onData, onEnd) => {
       const poll = () => {
+        if (closed) return;
         const pending = Uint32Array.of(0);
         if (!kernel.PeekNamedPipe(input, null, 0, null, ptr(pending), null)) return onEnd();
         if (pending[0]) {
@@ -43,6 +51,10 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
         setTimeout(poll, 5);
       };
       poll();
+    },
+    closeRequests: () => {
+      closed = true;
+      kernel.CloseHandle(input);
     },
   };
 };
@@ -68,10 +80,10 @@ if (process.argv.includes("--stand-in-helper")) {
     }
   }, 50);
 } else {
-  const transport = handles === undefined ? fileDescriptors : await pipeHandles(handles);
+  const transport = handles === undefined ? fileDescriptors() : await pipeHandles(handles);
   const [program = process.execPath, ...rest] = [...self, "--stand-in-helper", ...process.argv.slice(2).filter((argument) => argument !== handles)];
   if (mode === "lingering") spawn(program, rest, { detached: true, stdio: "ignore", env: process.env }).unref();
-  else Bun.spawn([program, ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env }).unref();
+  else if (mode !== "closes-requests") Bun.spawn([program, ...rest], { stdin: "ignore", stdout: "ignore", stderr: "ignore", env: process.env }).unref();
   const reply = (message: unknown) => transport.write(`${JSON.stringify(message)}\0`);
   let held = "";
   transport.listen(
@@ -85,6 +97,7 @@ if (process.argv.includes("--stand-in-helper")) {
           else {
             reply({ method: "Target.targetCreated", params: { targetInfo: { type: "browser" } } });
             reply({ id: request.id, result: { product: "Chrome/158.0.0.0", revision: "@0", protocolVersion: "1.3" } });
+            if (mode === "closes-requests") transport.closeRequests();
           }
         } else if (request.method === "Browser.close") {
           if (obedient) {

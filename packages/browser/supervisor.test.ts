@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { Effect, Exit } from "effect";
+import { Duration, Effect, Exit } from "effect";
 import { catalogErrorOf } from "./errors.ts";
 import { type Layout, writeRecord } from "./profile.ts";
 import { generation, type Stopped } from "./supervisor.ts";
@@ -59,6 +59,21 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     await withData(async (data, layout) => {
       const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, admission: Effect.void, budget: 1024 * 1024 }))));
       expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
+    });
+  }, 40_000);
+
+  posixOnly("a browser that closes its request pipe and keeps its reply pipe open fails the pending call with PipeEnded", async () => {
+    await withData(async (data, layout) => {
+      const failure = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "closes-requests"), layout, admission: Effect.void });
+            yield* Effect.sleep(Duration.millis(500));
+            return yield* Effect.flip(opened.call("Target.getTargets", undefined, undefined, Duration.seconds(5)));
+          }),
+        ),
+      );
+      expect(failure._tag).toBe("PipeEnded");
     });
   }, 40_000);
 

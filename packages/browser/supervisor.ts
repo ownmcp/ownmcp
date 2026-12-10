@@ -146,6 +146,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         for (const waiter of waiters.values()) yield* Deferred.fail(waiter, failure);
         waiters.clear();
       });
+    yield* Effect.forkScoped(Effect.flatMap(launched.broken, settle));
     const deliver = (frame: Uint8Array) =>
       Effect.gen(function* () {
         const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
@@ -178,8 +179,10 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
           yield* settle(failure);
           return yield* failure;
         }
-        const answer = yield* Effect.timeoutOption(Deferred.await(waiter), within);
-        waiters.delete(id);
+        const answer = yield* Effect.ensuring(
+          Effect.timeoutOption(Deferred.await(waiter), within),
+          Effect.sync(() => waiters.delete(id)),
+        );
         if (Option.isNone(answer)) return yield* new NoAnswer({ method });
         return answer.value;
       }).pipe(Effect.mapError((failure) => (failure._tag === "Refused" ? new Refused({ method, detail: failure.detail }) : failure)));
