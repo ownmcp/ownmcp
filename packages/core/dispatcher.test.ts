@@ -8,7 +8,7 @@ import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
+import { type Executor, type ExecutorFailure, OriginDenied, Redirected, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import type { Authorities } from "./attempt.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
@@ -305,6 +305,29 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toEqual([
       { result: cooldown("2026-12-10T09:02:00.000Z"), outcomes: ["rejected"], mutations: 1 },
       { result: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
+    ]);
+  });
+
+  test("a redirected write stays maybe committed and returns Redirected, and a write the page refuses for its origin is rejected", async () => {
+    const observed = await Promise.all(
+      [new Redirected({ operation: "message.send" }), new OriginDenied({ operation: "message.send" })].map((failure) =>
+        staged(
+          site(({ effect }) => (effect === "write" ? failure : undefined)),
+          ({ call, origin, journal }) =>
+            Effect.gen(function* () {
+              const result = yield* call("message_send", { text: "hello" });
+              const again = yield* call("message_send", { text: "hello" });
+              const claims = yield* Effect.orDie(journal.claims);
+              return { result, again, outcomes: claims.map(({ outcome }) => outcome), mutations: origin.mutations() };
+            }),
+        ),
+      ),
+    );
+    const redirected = { error: { class: "Redirected", code: "redirected", nextAction: { kind: "repair_integration" } } };
+    const denied = { error: { class: "OriginDenied", code: "origin_denied", nextAction: { kind: "repair_integration" } } };
+    expect(observed).toEqual([
+      { result: redirected, again: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
+      { result: denied, again: denied, outcomes: ["rejected", "rejected"], mutations: 2 },
     ]);
   });
 
