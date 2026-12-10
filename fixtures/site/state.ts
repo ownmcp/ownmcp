@@ -8,7 +8,9 @@ export const otherAccount = (account: AccountId): AccountId => (account === "a" 
 
 export type WriteOperation = "send" | "transport";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker";
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker" | "stream";
+
+export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
 export type Side = "before" | "after";
 
@@ -59,6 +61,7 @@ export const makeState = Effect.sync(() => {
   const receipts = new Map<string, Receipt>();
   const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
+  const streamEnds = { cancelled: 0, completed: 0 };
 
   const bump = (operation: Operation, field: keyof Counts) => {
     const current = counts.get(operation) ?? zero;
@@ -101,6 +104,11 @@ export const makeState = Effect.sync(() => {
     secondOriginRequest: Effect.sync(() => {
       armed.secondOriginRequests += 1;
     }),
+    streamEnds: Effect.sync((): StreamEnds => ({ ...streamEnds })),
+    streamEnded: (end: keyof StreamEnds) =>
+      Effect.sync(() => {
+        streamEnds[end] += 1;
+      }),
     signIn: (account: AccountId) =>
       Effect.sync(() => {
         const id = crypto.randomUUID();
