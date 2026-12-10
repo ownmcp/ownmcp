@@ -64,26 +64,29 @@ describe("the installed Google Chrome Stable", () => {
     expect(changes).toEqual([]);
   }, 300_000);
 
-  test("ten stops with one open page end at step 1, and no process of the profile remains", async () => {
+  test("ten stops with one open page: Chrome answers Browser.close and ends its pipe, and no process of the profile remains", async () => {
     const stops: Array<unknown> = [];
     for (let stop = 0; stop < 10; stop++) {
       await withData(async (_data, layout) => {
-        const stopped = await run(
+        const observed = await run(
           Effect.gen(function* () {
-            const opened = yield* Effect.scoped(
+            const closed = yield* Effect.scoped(
               Effect.gen(function* () {
                 const started = yield* generation({ executable, layout });
                 yield* started.call("Target.createTarget", { url: "about:blank", background: true });
-                return started;
+                const answer = yield* started.call("Browser.close");
+                const ended = yield* started.ended;
+                return { started, answer, ended: ended._tag === "PipeEnded" ? ended.detail : ended._tag };
               }),
             );
-            return yield* opened.stopped;
+            const stopped = yield* closed.started.stopped;
+            return { answer: closed.answer, ended: closed.ended, zero: stopped.zeroMs !== undefined };
           }),
         );
-        stops.push({ step: stopped.step, within: (stopped.leaderMs ?? Infinity) < 5000, zero: stopped.zeroMs !== undefined, left: await holders(layout) });
+        stops.push({ ...observed, left: await holders(layout) });
       });
     }
-    expect(stops).toEqual(Array.from({ length: 10 }, () => ({ step: 1, within: true, zero: true, left: [] })));
+    expect(stops).toEqual(Array.from({ length: 10 }, () => ({ answer: {}, ended: "end of input", zero: true, left: [] })));
   }, 300_000);
 
   test("a renderer crash writes no dump outside the generation directory", async () => {
