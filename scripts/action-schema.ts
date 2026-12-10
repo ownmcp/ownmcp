@@ -81,7 +81,8 @@ const subschemas = (name: string, value: Json): ReadonlyArray<Json> =>
 const unreadIn = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...subschemas(name, value).flatMap(unreadIn)]))] : [];
 
-const hasReference = (schema: Json | undefined): boolean => isObject(schema) && Object.entries(schema).some(([name, value]) => name === "$ref" || subschemas(name, value).some(hasReference));
+const hasReference = (schema: Json | undefined): boolean =>
+  Array.isArray(schema) ? schema.some(hasReference) : isObject(schema) && Object.entries(schema).some(([name, value]) => name === "$ref" || subschemas(name, value).some(hasReference));
 
 const openedSchema = (schema: Json): Json => (isObject(schema) ? opened(schema) : schema);
 
