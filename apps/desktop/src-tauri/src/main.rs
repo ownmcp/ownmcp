@@ -798,6 +798,7 @@ fn main() {
                 Retirement::NotRetired(pid) => eprintln!("engine not retired {pid:?}"),
                 Retirement::Unanswered => eprintln!("engine not retired unanswered"),
             }
+            app.state::<Owner>().0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).take();
         }
         _ => {}
     });
