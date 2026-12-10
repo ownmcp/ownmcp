@@ -243,6 +243,21 @@ export const catalog: {
         readonly summary: "No browser session of this account can be reached.";
         readonly next: () => NextAction;
     };
+    readonly UnicodeUnavailable: {
+        readonly code: "unicode_unavailable";
+        readonly summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.";
+        readonly next: () => NextAction;
+    };
+    readonly CarrierUnavailable: {
+        readonly code: "carrier_unavailable";
+        readonly summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.";
+        readonly next: () => NextAction;
+    };
+    readonly StoreRefused: {
+        readonly code: "store_refused";
+        readonly summary: "A local store does not fit this version of ownmcp, so it stays closed.";
+        readonly next: () => NextAction;
+    };
 };
 
 // @public (undocumented)
@@ -297,6 +312,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly NetworkUnavailable: Schema.TaggedStruct<"NetworkUnavailable", {}>;
     readonly SessionChanged: Schema.TaggedStruct<"SessionChanged", {}>;
     readonly SessionUnavailable: Schema.TaggedStruct<"SessionUnavailable", {}>;
+    readonly UnicodeUnavailable: Schema.TaggedStruct<"UnicodeUnavailable", {}>;
+    readonly CarrierUnavailable: Schema.TaggedStruct<"CarrierUnavailable", {}>;
+    readonly StoreRefused: Schema.TaggedStruct<"StoreRefused", {}>;
     readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
         until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
         untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
@@ -328,7 +346,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
-    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable">;
+    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused">;
     readonly nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -348,8 +366,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
-    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
+    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{

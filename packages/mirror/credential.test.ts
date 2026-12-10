@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Formatter, Inspectable, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "./carrier.ts";
-import { type CredentialRef, credentialId, Credentials, found, keyFor, layerFor, type Lookup, missing, storeStateOf, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, found, keyFor, layerFor, type Lookup, missing, removal, removedWith, storeStateOf, unavailable } from "./credential.ts";
 import { protectedOpen, StoreLocked } from "./gate.ts";
 import { StoreRefused } from "./store.ts";
 import { bodies, carrier, hashes, keyOf, optionsOf, scratch, withStore, write } from "./test/support.ts";
@@ -23,6 +23,7 @@ const scripted = (entries: ReadonlyArray<readonly [CredentialRef, Lookup]>, riva
         table.set(credentialId(ref), winner);
         return winner;
       }),
+    remove: (ref) => Effect.sync(() => (table.delete(credentialId(ref)) ? removal : missing)),
   });
   return { counts, layer, table };
 };
@@ -203,5 +204,12 @@ describe("the layer per system", () => {
     expect(loads).toEqual({ linux: 0, win32: 0 });
     expect((await ask("linux"))[0]).toEqual(missing);
     expect(loads).toEqual({ linux: 1, win32: 0 });
+  });
+
+  test("darwin removes no key and reports BLOCKED-MAC-CARRIER, and a removal through it dies locked instead of reading removed", async () => {
+    const removed = await Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.remove(refOf("a"))).pipe(Effect.provide(layerFor("darwin"))));
+    const through = await Effect.runPromise(Effect.exit(Effect.flatMap(Credentials, (credentials) => removedWith(credentials)(refOf("a")))).pipe(Effect.provide(layerFor("darwin"))));
+    const died = Exit.isFailure(through) ? Cause.squash(through.cause) : through.value;
+    expect({ removed, through: died instanceof StoreLocked ? died.cause : died }).toEqual({ removed: unavailable("BLOCKED-MAC-CARRIER"), through: "BLOCKED-MAC-CARRIER" });
   });
 });

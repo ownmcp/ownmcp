@@ -290,9 +290,12 @@ jobs:
       - name: Build stored search generations on the installed ICU library and data
         timeout-minutes: 30
         run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
+      - name: Install the Secret Service for the installed lifecycle
+        if: runner.os == 'Linux'
+        run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
       - name: Check mirror handle lifetimes on the installed engine
         timeout-minutes: 30
-        run: bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
+        run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
       - name: Install, remove and reinstall the package
         timeout-minutes: 20
         run: ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a' || '' }} bun run e2e:installed apps/desktop/target/release/bundle

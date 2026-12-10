@@ -46,6 +46,9 @@ describe("the error catalog", () => {
       SettingHistoryUnavailable: "setting_history_unavailable",
       SessionChanged: "session_changed",
       SessionUnavailable: "session_unavailable",
+      UnicodeUnavailable: "unicode_unavailable",
+      CarrierUnavailable: "carrier_unavailable",
+      StoreRefused: "store_refused",
     });
   });
 });
@@ -172,7 +175,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(31 * 31);
+    expect(pairs).toHaveLength(34 * 34);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")

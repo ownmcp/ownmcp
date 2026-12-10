@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Effect, Exit, Schema } from "effect";
 import type { Fence } from "./fence.ts";
@@ -155,7 +155,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     });
 
   const pendingIntents = Effect.try({
-    try: () => (existsSync(options.ledger) ? readdirSync(options.ledger).filter((name) => name.endsWith(".json")).map((name) => decodeIntent(readFileSync(path.join(options.ledger, name), "utf8"))) : []),
+    try: () => (lstatSync(options.ledger, { throwIfNoEntry: false }) === undefined ? [] : readdirSync(options.ledger).filter((name) => name.endsWith(".json")).map((name) => decodeIntent(readFileSync(path.join(options.ledger, name), "utf8")))),
     catch: ioFailed("readIntent"),
   });
 

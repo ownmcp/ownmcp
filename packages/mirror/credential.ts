@@ -12,15 +12,20 @@ export interface CredentialRef {
 
 export type Lookup = { readonly _tag: "Found"; readonly key: Redacted.Redacted<Uint8Array> } | { readonly _tag: "Missing" } | { readonly _tag: "Unavailable"; readonly cause: LockCause };
 
+export type Removal = { readonly _tag: "Removed" } | Exclude<Lookup, { readonly _tag: "Found" }>;
+
+export const removal: Removal = { _tag: "Removed" };
+
 export const found = (key: Uint8Array): Lookup => ({ _tag: "Found", key: Redacted.make(key) });
-export const missing: Lookup = { _tag: "Missing" };
-export const unavailable = (cause: LockCause): Lookup => ({ _tag: "Unavailable", cause });
+export const missing: Extract<Lookup, { readonly _tag: "Missing" }> = { _tag: "Missing" };
+export const unavailable = (cause: LockCause): Extract<Lookup, { readonly _tag: "Unavailable" }> => ({ _tag: "Unavailable", cause });
 
 export class Credentials extends Context.Service<
   Credentials,
   {
     readonly lookup: (ref: CredentialRef) => Effect.Effect<Lookup>;
     readonly create: (ref: CredentialRef, key: Uint8Array) => Effect.Effect<Lookup>;
+    readonly remove: (ref: CredentialRef) => Effect.Effect<Removal>;
   }
 >()("ownmcp/mirror/Credentials") {}
 
@@ -57,6 +62,9 @@ export const keyFor = (ref: CredentialRef, generation: "fresh" | "retained") =>
     }
   });
 
+export const removedWith = (credentials: Credentials["Service"]) => (ref: CredentialRef) =>
+  Effect.flatMap(credentials.remove(ref), (removed) => (removed._tag === "Unavailable" ? Effect.die(new StoreLocked({ cause: removed.cause })) : Effect.succeed(removed._tag === "Removed")));
+
 export type StoreState = "ready" | "locked" | "key_missing" | "closed" | "unknown";
 
 export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean): StoreState => {
@@ -70,7 +78,7 @@ export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean
 
 const held = unavailable("BLOCKED-MAC-CARRIER");
 
-export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held) });
+export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held), remove: () => Effect.succeed(held) });
 
 export type Loaders = Readonly<Record<"linux" | "win32", () => Promise<Layer.Layer<Credentials>>>>;
 

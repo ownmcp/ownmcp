@@ -2,7 +2,7 @@ import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { type Duration, Effect, Layer, Option } from "effect";
-import { credentialAttributes, type CredentialRef, Credentials, found, type Lookup, unavailable } from "./credential.ts";
+import { credentialAttributes, type CredentialRef, Credentials, found, type Lookup, missing, type Removal, unavailable } from "./credential.ts";
 
 export type Pause = "afterSearch" | "beforeCreate";
 
@@ -13,7 +13,7 @@ export interface Provider {
 }
 
 export interface Request {
-  readonly op: "lookup" | "create";
+  readonly op: "lookup" | "create" | "remove";
   readonly attributes: Readonly<Record<string, string>>;
   readonly key: Uint8Array | undefined;
   readonly cancellable: number;
@@ -23,11 +23,16 @@ export interface Request {
   readonly dropCreateReply: boolean;
 }
 
-export type Answer = { readonly _tag: "Found"; readonly bytes: Uint8Array } | Exclude<Lookup, { readonly _tag: "Found" }>;
+export type Answer = { readonly _tag: "Found"; readonly bytes: Uint8Array } | Removal;
 
 export type Reply = { readonly paused: Pause; readonly turn: number } | { readonly lookup: Answer; readonly provider: Provider };
 
-const lookupOf = (answer: Answer): Lookup => (answer._tag === "Found" ? found(answer.bytes) : answer);
+const lookupOf = (answer: Answer): Lookup => {
+  if (answer._tag === "Found") return found(answer.bytes);
+  return answer._tag === "Removed" ? missing : answer;
+};
+
+const removalOf = (answer: Answer): Removal => (answer._tag === "Found" ? unavailable("Indeterminate") : answer);
 
 export interface Settled {
   readonly lookup: Lookup;
@@ -75,12 +80,12 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
   const gate = new SharedArrayBuffer(4);
   const turn = new Int32Array(gate);
   let cancelledAt: number | undefined;
-  const finish = (lookup: Lookup) => {
+  const finish = (answer: Answer) => {
     worker.terminate();
     api.g_object_unref(cancellable);
-    options.settled?.({ lookup, afterCancelMs: cancelledAt === undefined ? undefined : Date.now() - cancelledAt });
+    options.settled?.({ lookup: lookupOf(answer), afterCancelMs: cancelledAt === undefined ? undefined : Date.now() - cancelledAt });
   };
-  return Effect.callback<Lookup>((resume) => {
+  return Effect.callback<Answer>((resume) => {
     worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if ("paused" in data) {
         void Effect.runPromise(options.pause?.[data.paused] ?? Effect.void).then(() => {
@@ -90,9 +95,8 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
         return;
       }
       options.provider?.(data.provider);
-      const lookup = lookupOf(data.lookup);
-      finish(lookup);
-      resume(Effect.succeed(lookup));
+      finish(data.lookup);
+      resume(Effect.succeed(data.lookup));
     };
     worker.onerror = () => {
       finish(indeterminate);
@@ -106,7 +110,7 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
   });
 };
 
-const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined, options: LinuxOptions) =>
+const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined, options: LinuxOptions): Effect.Effect<Answer> =>
   Effect.gen(function* () {
     const api = yield* Effect.try({ try: gio, catch: () => indeterminate });
     const cancellable = api.g_cancellable_new();
@@ -117,7 +121,7 @@ const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined,
           op,
           attributes: credentialAttributes(ref),
           key,
-          lockFile: op === "create" ? lockFileOf() : undefined,
+          lockFile: op === "lookup" ? undefined : lockFileOf(),
           pauses: pausesOf(options.pause),
           dropCreateReply: options.dropCreateReply ?? false,
         },
@@ -133,6 +137,7 @@ const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined,
 
 export const layerLinux = (options: LinuxOptions = {}) =>
   Layer.succeed(Credentials)({
-    lookup: (ref) => run("lookup", ref, undefined, options),
-    create: (ref, key) => run("create", ref, key, options),
+    lookup: (ref) => Effect.map(run("lookup", ref, undefined, options), lookupOf),
+    create: (ref, key) => Effect.map(run("create", ref, key, options), lookupOf),
+    remove: (ref) => Effect.map(run("remove", ref, undefined, options), removalOf),
   });

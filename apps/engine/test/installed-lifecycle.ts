@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Schema } from "effect";
-import { type Environment, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
+import { type Environment, onFinish, open, row, run, scratch, script, startDaemon, until, verdict } from "./harness.ts";
 import { identifier, type Ran, shown, type Target, targets } from "./installed-targets.ts";
 
 const variants = ["rcmap", "scope"] as const;
@@ -67,11 +67,35 @@ const treeHashes = (directory: string) => {
   return found;
 };
 
-const dataHome = (work: string): { readonly env: Record<string, string>; readonly data: string } => {
-  const home = path.join(work, "doctor-home");
+const dataHome = (work: string, name = "doctor-home"): { readonly env: Record<string, string>; readonly data: string } => {
+  const home = path.join(work, name);
   if (process.platform === "darwin") return { env: { HOME: home }, data: path.join(home, "Library", "Application Support", identifier) };
   if (process.platform === "win32") return { env: { LOCALAPPDATA: home }, data: path.join(home, identifier) };
   return { env: { XDG_DATA_HOME: home }, data: path.join(home, identifier) };
+};
+
+const StartCheck = Schema.Struct({
+  selector: Schema.String,
+  a: Schema.optional(Schema.String),
+  b: Schema.optional(Schema.String),
+  keys: Schema.Struct({ g1: Schema.String, g2: Schema.String }),
+  stores: Schema.Struct({ g1: Schema.Boolean, g2: Schema.Boolean }),
+  copies: Schema.Number,
+  intents: Schema.Number,
+  rotations: Schema.Array(Schema.String),
+});
+
+const startChild = path.join(import.meta.dir, "mirror-start-child.ts");
+
+const unlockedKeyring = async (env: Environment, home: string) => {
+  fs.mkdirSync(home, { recursive: true });
+  const daemon = Bun.spawn(["gnome-keyring-daemon", "--unlock", "--components=secrets"], { env: { ...env, HOME: home, XDG_DATA_HOME: path.join(home, "share") }, stdin: new TextEncoder().encode("ownmcp-ci"), stdout: "ignore", stderr: "ignore" });
+  await daemon.exited;
+  await until(
+    async () => (await run(["gdbus", "call", "--session", "--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus", "--method", "org.freedesktop.DBus.NameHasOwner", "org.freedesktop.secrets"], { env })).stdout.includes("true"),
+    10_000,
+    "The unlocked keyring on the session bus",
+  );
 };
 
 const rotationHalts = ["credential", "exported", "reopened", "verified", "renamed", "published", "removed"] as const;
@@ -240,6 +264,40 @@ await script(async () => {
         JSON.stringify(report.reclaim) === engineStopped &&
         JSON.stringify(treeHashes(doctorHome.data)) === JSON.stringify(beforeDoctor),
       `report ${JSON.stringify(report).slice(0, 1_500)}, seed ${seededMirror.shown}, ${shown(doctored)}`,
+    ),
+  );
+
+  const startRow = "the installed daemon answers after it recovers a rotation killed after the selector rename and an open reclaim intent, and after the stop the selected pair opens, the old key is gone and the intent is settled";
+  if (process.platform === "darwin") {
+    await row(startRow, async () => open("BLOCKED-MAC-CARRIER: the macOS credential layer holds no key"));
+    return;
+  }
+  if (process.platform === "linux") await unlockedKeyring(env, path.join(work, "keyring-home"));
+  const startHome = dataHome(work, "start-home");
+  const childEnv: Environment = { ...env, ...startHome.env, OWNMCP_START_CREDENTIALS: "system", OWNMCP_TEST_ADDON: target.addon };
+  const child = (...args: ReadonlyArray<string>) => run([process.execPath, startChild, startHome.data, ...args], { env: childEnv, cwd: work, timeoutMs: 120_000 });
+  const checkedState = async () => {
+    const ran = await child("check");
+    const line = ran.stdout.trim().split(/\r?\n/u).at(-1) ?? "";
+    const value: unknown = line.startsWith("{") ? JSON.parse(line) : undefined;
+    return { ran, state: Schema.is(StartCheck)(value) ? value : undefined };
+  };
+  const prepared = [await child("seed"), await child("copy", "b", "copy"), await child("reclaim", "b", "unlink"), await child("rotate", "a", "renamed")];
+  const before = await checkedState();
+  const engine = await startDaemon(target.engine, { ...env, ...startHome.env });
+  await engine.stop();
+  const after = await checkedState();
+  const cleaned = await child("clean");
+  const expectedBefore = { selector: "g2", keys: { g1: "Found", g2: "Found" }, stores: { g1: true, g2: true }, copies: 2, intents: 1, rotations: ["a"] };
+  const expectedAfter = { selector: "g2", a: "start marker a zebra", b: "start marker b zebra", keys: { g1: "Missing", g2: "Found" }, stores: { g1: false, g2: true }, copies: 0, intents: 0, rotations: [] };
+  const { a: _a, b: _b, ...beforeShape } = before.state ?? { a: undefined, b: undefined };
+  await row(startRow, async () =>
+    verdict(
+      prepared[0]?.exitCode === 0 &&
+        prepared.slice(1).every((ran) => ran.exitCode !== 0) &&
+        JSON.stringify(beforeShape) === JSON.stringify(expectedBefore) &&
+        JSON.stringify(after.state) === JSON.stringify(expectedAfter),
+      `before ${JSON.stringify(before.state)}, after ${JSON.stringify(after.state)}, clean ${cleaned.stdout.trim()}, prepared ${prepared.map((ran) => `${ran.exitCode} ${ran.stdout.trim().slice(-200)} ${ran.stderr.trim().slice(-400)}`).join(" | ")}, check ${shown(after.ran)}`,
     ),
   );
 });

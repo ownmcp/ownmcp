@@ -1,9 +1,10 @@
+import { ptr } from "bun:ffi";
 import { afterAll, describe, expect, test } from "bun:test";
 import path from "node:path";
 import { Cause, Effect, Exit, Layer, Redacted } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { layerAt } from "./carrier.ts";
-import { type CredentialRef, credentialId, Credentials, keyFor, missing, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, keyFor, missing, removal, unavailable } from "./credential.ts";
 import { errors, layerWindows, removed, stored, type Win32, win32 } from "./credential-windows.ts";
 import { protectedOpen } from "./gate.ts";
 import { bodies, carrier, hashes, keyOf, optionsOf, scratch, withStore, write } from "./test/support.ts";
@@ -35,6 +36,56 @@ const refusedRetained = async (directory: string, ref: CredentialRef, layer: Lay
   );
   return { failure: Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined, same: JSON.stringify(await hashes(directory)) === JSON.stringify(before) };
 };
+
+const removeOf = (ref: CredentialRef) => Effect.flatMap(Credentials, (credentials) => credentials.remove(ref));
+
+const memory = (entries: ReadonlyArray<readonly [string, Uint8Array]>, deleteError?: number) => {
+  const table = new Map(entries.map(([target, key]) => [target, Buffer.from(key)]));
+  const kept: Buffer[] = [];
+  let last = 0;
+  const targetOf = (name: Buffer) => name.toString("utf16le").replace(/\0+$/u, "");
+  const api: Win32 = {
+    CredReadW: (target, _type, _flags, out) => {
+      const blob = table.get(targetOf(target));
+      if (blob === undefined) {
+        last = errors.notFound;
+        return 0;
+      }
+      const credential = Buffer.alloc(80);
+      credential.writeUInt32LE(blob.length, 32);
+      credential.writeBigUInt64LE(BigInt(ptr(blob)), 40);
+      credential.writeUInt32LE(2, 48);
+      kept.push(credential);
+      out[0] = BigInt(ptr(credential));
+      return 1;
+    },
+    CredWriteW: () => 0,
+    CredDeleteW: (target) => {
+      if (deleteError === undefined && table.delete(targetOf(target))) return 1;
+      last = deleteError ?? errors.notFound;
+      return 0;
+    },
+    CredFree: () => undefined,
+    GetLastError: () => last,
+    CreateMutexW: () => 1n,
+    WaitForSingleObject: () => 0,
+    ReleaseMutex: () => 1,
+    CloseHandle: () => 1,
+  };
+  return { api, table };
+};
+
+describe("a WinCred removal", () => {
+  test("deletes the credential, so the next lookup and a second removal read missing, and a denied deletion keeps the key and reads Denied", async () => {
+    const ref = refOf("removed");
+    const kept = memory([[credentialId(ref), keyOf(21)]]);
+    const layer = layerWindows({ api: () => kept.api });
+    const [first, after, second] = await ask(layer, Effect.all([removeOf(ref), lookupOf(ref), removeOf(ref)]));
+    const denied = memory([[credentialId(ref), keyOf(22)]], errors.accessDenied);
+    const refused = await ask(layerWindows({ api: () => denied.api }), removeOf(ref));
+    expect({ first, after, second, left: kept.table.size, refused, stays: denied.table.size }).toEqual({ first: removal, after: missing, second: missing, left: 0, refused: unavailable("Denied"), stays: 1 });
+  });
+});
 
 const failing = (code: number): Win32 => ({ ...win32(), CredReadW: () => 0, GetLastError: () => code });
 
@@ -97,6 +148,13 @@ describe.skipIf(process.platform !== "win32")("the WinCred credential service", 
     created.push(ref);
     const [made, read] = await ask(layerWindows(), Effect.flatMap(Credentials, (credentials) => Effect.all([credentials.create(ref, keyOf(13)), credentials.lookup(ref)])));
     expect([made, read].map((lookup) => (lookup._tag === "Found" ? Redacted.value(lookup.key) : lookup))).toEqual([keyOf(13), keyOf(13)]);
+  });
+
+  test("a created credential is removed from WinCred, and the next lookup reads missing", async () => {
+    const ref = refOf("remove");
+    created.push(ref);
+    const [made, gone, after] = await ask(layerWindows(), Effect.flatMap(Credentials, (credentials) => Effect.all([credentials.create(ref, keyOf(23)), credentials.remove(ref), credentials.lookup(ref)])));
+    expect({ made: made._tag, gone, after }).toEqual({ made: "Found", gone: removal, after: missing });
   });
 
   test("two creators at once get one winner, and the winner reopens its store", async () => {

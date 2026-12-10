@@ -4,7 +4,7 @@ import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Effect, Exit, Fiber, Layer, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { layerActions } from "./actions.ts";
-import { daemon } from "./daemon.ts";
+import { daemon, Mirror } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import { engineTool, makeToolbox } from "./tools.ts";
@@ -58,7 +58,7 @@ describe("a daemon that gets a stop signal", () => {
     const called = Promise.withResolvers<void>();
     const answer = Promise.withResolvers<void>();
     const toolbox = makeToolbox({ tools: [slowTool(called.resolve, answer.promise)], resources: [] });
-    const fiber = Effect.runFork(daemon(toolbox, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), layerActions))));
+    const fiber = Effect.runFork(daemon(toolbox, target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(60_000), layerActions, Layer.succeed(Mirror)({ _tag: "Absent" })))));
     cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
     let admitted: Duplex | undefined;
     for (const deadline = Date.now() + 5_000; admitted === undefined && Date.now() < deadline; await turn()) {
@@ -108,7 +108,7 @@ describe("a daemon that gets a stop signal", () => {
         },
       };
       const fiber = yield* Effect.forkChild(
-        daemon(makeToolbox({ tools: [largeTool], resources: [] }), socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions))),
+        daemon(makeToolbox({ tools: [largeTool], resources: [] }), socketIn("/nonexistent/ownmcp-shutdown-test")).pipe(Effect.provide(Layer.mergeAll(transport, SessionTransport.native(60_000), layerActions, Layer.succeed(Mirror)({ _tag: "Absent" })))),
       );
       const accept = yield* Effect.promise(() => within(accepted.promise));
       accept(duplex);

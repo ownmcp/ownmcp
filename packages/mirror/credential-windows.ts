@@ -1,7 +1,7 @@
 import { dlopen, FFIType, ptr, read, toArrayBuffer } from "bun:ffi";
 import { createHash } from "node:crypto";
 import { Duration, Effect, Layer } from "effect";
-import { type CredentialRef, credentialId, Credentials, found, type Lookup, missing, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, found, type Lookup, missing, removal, unavailable } from "./credential.ts";
 
 const { i32, u32, u64, ptr: pointer } = FFIType;
 
@@ -45,7 +45,7 @@ const waitAbandoned = 0x80;
 
 export const errors = { lost: 0, accessDenied: 5, notFound: 1168, noSuchLogonSession: 1312 } as const;
 
-export const lookupOfError = (code: number): Lookup => {
+export const lookupOfError = (code: number): Exclude<Lookup, { readonly _tag: "Found" }> => {
   if (code === errors.notFound) return missing;
   if (code === errors.noSuchLogonSession) return unavailable("LogonSetAbsent");
   if (code === errors.accessDenied) return unavailable("Denied");
@@ -142,6 +142,21 @@ export const layerWindows = (options: WindowsOptions = {}) => {
           const after = stored(api(), target).lookup;
           yield* options.afterReadBack ?? Effect.void;
           return after._tag === "Missing" ? unavailable("Indeterminate") : after;
+        }),
+      ),
+    remove: (ref: CredentialRef) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const target = credentialId(ref);
+          const held = yield* mutex(api(), target, bound);
+          if (held === undefined) return unavailable("Indeterminate");
+          const before = stored(api(), target).lookup;
+          if (before._tag !== "Found") return before;
+          if (!removed(api(), target)) {
+            const refused = lookupOfError(api().GetLastError());
+            if (refused._tag !== "Missing") return refused;
+          }
+          return stored(api(), target).lookup._tag === "Missing" ? removal : unavailable("Indeterminate");
         }),
       ),
   });

@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Effect, Exit } from "effect";
 import { copyFiles } from "./migrate.ts";
-import type { RotationStep } from "./rotation.ts";
+import { type RotationStep, selected, selectorName } from "./rotation.ts";
 import { limitedVolumes, onVolume, scratch } from "./test/support.ts";
 
 const child = path.join(import.meta.dir, "test", "rotation-child.ts");
@@ -44,6 +45,21 @@ describe("key rotation with selector publication", () => {
       });
     });
   }
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a selector in an account directory that cannot be searched fails the read instead of reading as no selector", async () => {
+    await scratch(async (root) => {
+      const directory = path.join(root, "a");
+      mkdirSync(directory);
+      writeFileSync(path.join(directory, selectorName), JSON.stringify({ generation: "g2", file: path.join("g2", "mirror.db") }));
+      chmodSync(directory, 0o000);
+      try {
+        expect(Exit.isFailure(await Effect.runPromise(Effect.exit(selected(directory))))).toBe(true);
+      } finally {
+        chmodSync(directory, 0o700);
+      }
+      expect((await Effect.runPromise(selected(directory)))?.generation).toBe("g2");
+    });
+  });
 
   test.skipIf(process.platform === "win32")("a restart after a kill between the selector rename and the directory sync removes no pair while the directory cannot be synced, and settles on the new pair once it can", async () => {
     await scratch(async (root) => {

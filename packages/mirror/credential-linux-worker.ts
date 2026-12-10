@@ -47,6 +47,7 @@ const secret = dlopen("libsecret-1.so.0", {
   secret_item_get_locked: { args: [P], returns: i32 },
   secret_item_load_secret_sync: { args: [P, P, P], returns: i32 },
   secret_item_get_secret: { args: [P], returns: P },
+  secret_item_delete_sync: { args: [P, P, P], returns: i32 },
   secret_value_new: { args: [P, i64, P], returns: P },
   secret_value_get: { args: [P, P], returns: P },
   secret_value_unref: { args: [P], returns: V },
@@ -280,6 +281,25 @@ const createIn = (service: Address, connection: Address, request: Request, cance
   }
 };
 
+const removeIn = (service: Address, request: Request, cancellable: bigint): Answer => {
+  const descriptor = locked(request.lockFile, cancellable);
+  try {
+    const items = search(service, request.attributes, cancellable);
+    try {
+      if (items.length === 0) return { _tag: "Missing" };
+      if (items.some((item) => secret.secret_item_get_locked(item) !== 0)) return unavailable("ItemLocked");
+      for (const item of items) checked((error) => secret.secret_item_delete_sync(item, cancellable, error));
+    } finally {
+      for (const item of items) gio.g_object_unref(item);
+    }
+    const left = search(service, request.attributes, cancellable);
+    for (const item of left) gio.g_object_unref(item);
+    return left.length === 0 ? { _tag: "Removed" } : unavailable("Indeterminate");
+  } finally {
+    closeSync(descriptor);
+  }
+};
+
 const answer = (request: Request): { readonly lookup: Answer; readonly provider: Provider } => {
   const cancellable = BigInt(request.cancellable);
   let provider: Provider = { owner: undefined, backend: undefined, algorithms: undefined };
@@ -292,7 +312,7 @@ const answer = (request: Request): { readonly lookup: Answer; readonly provider:
       provider = { owner: ownerOf(connection, cancellable), backend: backendOf(connection, cancellable), algorithms: string(secret.secret_service_get_session_algorithms(service)) };
       const lookup = (() => {
         try {
-          return request.op === "lookup" ? lookupIn(service, request, cancellable) : createIn(service, connection, request, cancellable);
+          return request.op === "lookup" ? lookupIn(service, request, cancellable) : request.op === "create" ? createIn(service, connection, request, cancellable) : removeIn(service, request, cancellable);
         } catch (error) {
           if (error instanceof Stopped) return error.lookup;
           throw error;

@@ -124,6 +124,8 @@ const gated = async <A, E>(file: string, generation: "fresh" | "retained", optio
 
 const lookup = (options: LinuxOptions) => Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.lookup(ref)).pipe(Effect.provide(layerLinux(options))));
 
+const remove = () => Effect.runPromise(Effect.flatMap(Credentials, (credentials) => credentials.remove(ref)).pipe(Effect.provide(layerLinux({}))));
+
 const digest = (file: string) => (existsSync(file) ? createHash("sha256").update(readFileSync(file)).digest("hex") : "absent");
 const files = (directory: string) => readdirSync(directory).toSorted();
 
@@ -233,6 +235,20 @@ const cells: Readonly<Record<string, (directory: string) => Promise<Verdict>>> =
     const items = await python("count", attributes);
     const reopened = await opensMarker(file);
     return { pass: Exit.isSuccess(created.exit) && items === "1" && reopened.pass, observed: { created: created.failure === undefined ? "ok" : described(created.failure), items, reopened: reopened.observed } };
+  },
+  "1479 remove deletes the key, a second removal reads missing, and a locked item stays": async () => {
+    await keyring("unlocked");
+    await python("store", login, "32", attributes);
+    const removed = await remove();
+    const left = await python("count", attributes);
+    const after = await lookup({});
+    const again = await remove();
+    await python("store", login, "32", attributes);
+    await python("lock", login);
+    const locked = await remove();
+    const kept = await python("count", attributes);
+    const observed = { removed, left, after: after._tag, again, locked, kept };
+    return { pass: JSON.stringify(observed) === JSON.stringify({ removed: { _tag: "Removed" }, left: "0", after: "Missing", again: { _tag: "Missing" }, locked: { _tag: "Unavailable", cause: "ItemLocked" }, kept: "1" }), observed };
   },
   "1480 a removed expected item reads key-missing": async (directory) => {
     await keyring("unlocked");

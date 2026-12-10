@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -211,6 +211,25 @@ describe("storage reclaim", () => {
       expect({ repopulated: readFileSync(first, "utf8"), others: [copy, `${copy}-wal`, `${copy}-shm`].filter((file) => file !== first).map(existsSync), ledger: readdirSync(path.join(installation, "storage", "reclaim")) }).toEqual({
         repopulated: "a new file at the unlinked path",
         others: [false, false],
+        ledger: [],
+      });
+    }));
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("a start over a ledger directory that cannot be searched fails with readIntent and keeps the intent, and a start after access returns completes it", () =>
+    scratch(async (installation) => {
+      await spawned(installation, "seed");
+      const copy = migrationCopyOf(path.join(installation, "mirror"), "a", "g1");
+      const killed = await spawned(installation, "reclaim");
+      const id = killed.stdout.trim().split("\n").find((line) => line.startsWith("id "))?.slice(3) ?? "";
+      const storage = path.join(installation, "storage");
+      chmodSync(storage, 0o000);
+      const failure = await reclaiming(installation, (reclaimer) => Effect.flip(reclaimer.recovered)).finally(() => chmodSync(storage, 0o700));
+      expect({ tag: failure._tag, operation: "operation" in failure ? failure.operation : null, intents: readdirSync(path.join(storage, "reclaim")).length }).toEqual({ tag: "ReclaimIoFailed", operation: "readIntent", intents: 1 });
+      const recovered = await spawned(installation, "recover");
+      expect({ code: recovered.code, result: JSON.parse(recovered.stdout.trim()), left: [copy, `${copy}-wal`, `${copy}-shm`].filter((file) => existsSync(file)), ledger: readdirSync(path.join(storage, "reclaim")) }).toEqual({
+        code: 0,
+        result: { completed: [id], remaining: [], skipped: [] },
+        left: [],
         ledger: [],
       });
     }));

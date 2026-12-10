@@ -1,8 +1,27 @@
+import { createHmac } from "node:crypto";
+import { lstatSync } from "node:fs";
+import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
+import { catalog } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
+import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
+import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
+import { makeEraser } from "@ownmcp/mirror/erase";
+import { StoreLocked } from "@ownmcp/mirror/gate";
+import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
+import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
+import { mirrorMigrations } from "@ownmcp/mirror/mirror";
+import { makeRotator } from "@ownmcp/mirror/rotation";
+import { borrowedPages, selectedFrom } from "@ownmcp/mirror/storage";
+import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
+import { storeName } from "@ownmcp/mirror/storage-doctor";
+import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
+import { open, StoreRefused } from "@ownmcp/mirror/store";
+import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Deferred, Effect, Exit, Fiber, FiberSet, Option, Scope, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
+import type { Reactivity } from "effect/reactivity";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { Principal, Profiles } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
@@ -13,6 +32,109 @@ import { Transport } from "./transport.ts";
 import { version } from "./version.ts";
 
 const shutdownGrace = "5 seconds";
+
+export type MirrorServices = Carrier | Credentials | Unicode | Reactivity.Reactivity;
+
+export interface MirrorPlace {
+  readonly installation: string;
+  readonly services: Layer.Layer<MirrorServices, unknown>;
+}
+
+export type MirrorState =
+  | { readonly _tag: "Absent" }
+  | { readonly _tag: "Unavailable"; readonly detail: string }
+  | { readonly _tag: "Started"; readonly handles: Handles; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+
+export class Mirror extends Context.Service<Mirror, MirrorState>()("ownmcp/engine/Mirror") {}
+
+export const mirrorLayout = (installation: string) => {
+  const root = path.join(installation, "mirror");
+  return {
+    root,
+    fence: path.join(installation, "fence", "fence.db"),
+    ledger: path.join(installation, "storage", "reclaim"),
+    directoryOf: (account: string) => path.join(root, account),
+    fileOf: (account: string, generation: string) => path.join(root, account, generation, storeName),
+  };
+};
+
+const fenceRef = { purpose: "journal", account: "fence", generation: "0" } as const;
+
+export const openFence = (installation: string, generation: "fresh" | "retained") =>
+  Effect.gen(function* () {
+    const key = yield* keyFor(fenceRef, generation);
+    return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity: "fence", generation, migrations: fenceMigrations }));
+  });
+
+const reclaimSecret = Effect.map(keyFor(fenceRef, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
+
+const recovered = (handles: Handles, fence: Fence, growth: Growth, installation: string) =>
+  Effect.gen(function* () {
+    const { root, ledger, directoryOf, fileOf } = mirrorLayout(installation);
+    const removeCredential = removedWith(yield* Credentials);
+    for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
+      const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
+      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential }).recovered);
+    }
+    yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential }).recovered);
+    const pages = borrowedPages(handles, fileOf);
+    const reclaimer = makeReclaimer({
+      root: { kind: "mirror", path: root, storeName },
+      secret: yield* reclaimSecret,
+      ledger,
+      installation,
+      lease: handles,
+      owners: fence,
+      selected: selectedFrom(directoryOf, fence.lifetimes),
+      usable: (account, generation) => Effect.map(pages(account, generation), (read) => read !== undefined),
+    });
+    yield* Effect.exit(reclaimer.recovered);
+    return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
+  });
+
+const started = (place: MirrorPlace) =>
+  Effect.gen(function* () {
+    if ((yield* Effect.sync(() => lstatSync(mirrorLayout(place.installation).fence, { throwIfNoEntry: false }))) === undefined) return { _tag: "Absent" } satisfies MirrorState;
+    const services = yield* Layer.build(place.services);
+    return yield* Effect.provideContext(
+      Effect.gen(function* () {
+        const fence = yield* openFence(place.installation, "retained");
+        const rows = yield* fence.lifetimes;
+        const growth = yield* volumeGrowth([place.installation]);
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(place.installation).fileOf, process.platform, mirrorMigrations, growth) });
+        return { _tag: "Started", handles, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, place.installation) } satisfies MirrorState;
+      }),
+      services,
+    );
+  });
+
+const isStorageFull = (error: unknown): error is StorageFull => typeof error === "object" && error !== null && "_tag" in error && error._tag === "StorageFull";
+
+const projected = (error: unknown) => {
+  if (error instanceof UnicodeUnavailable || error instanceof CarrierUnavailable || error instanceof StoreRefused) return { tag: error._tag, code: catalog[error._tag].code, reason: error.reason };
+  if (error instanceof StoreLocked) return { tag: error._tag, code: catalog.StoreLocked.code, reason: error.cause };
+  if (isStorageFull(error)) return { tag: error._tag, code: catalog.StorageFull.code, reason: error.limit };
+  return { tag: typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect", code: undefined, reason: undefined };
+};
+
+const described = (error: unknown) => {
+  const { tag, code, reason } = projected(error);
+  return `${tag}${code === undefined ? "" : ` (${code})`}${reason === undefined ? "" : `: ${reason}`}`;
+};
+
+export const layerMirror = (place: MirrorPlace) =>
+  Layer.effect(Mirror)(Effect.catchCause(started(place), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
+
+const mirrorLine = (mirror: MirrorState) => {
+  switch (mirror._tag) {
+    case "Absent":
+      return "mirror: no stores";
+    case "Unavailable":
+      return `mirror unavailable: ${mirror.detail}`;
+    case "Started":
+      return `mirror: ${mirror.accounts.length} accounts, ${mirror.refused.length} refused after recovery`;
+  }
+};
 
 const signals = ["SIGTERM", "SIGINT"] as const;
 
@@ -36,6 +158,7 @@ export const daemon = (toolbox: Effect.Effect<Toolbox>, target?: Endpoint) =>
       const report = (error: Error) => void log(Effect.logError(error.message));
       const front: Front = { identity: { name: "ownmcp", version }, catalog, dispatcher, onError: report };
       const stopping = yield* Deferred.make<void>();
+      yield* Effect.logInfo(mirrorLine(yield* Mirror));
 
       const visibleTo = (profile: string) =>
         Stream.zipLatest(catalog.tools, profiles.changes(profile)).pipe(

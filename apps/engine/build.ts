@@ -71,7 +71,8 @@ const compile = async (entry: string, outfile: string, flags: readonly string[],
   try {
     const metafile = path.join(work, "meta.json");
     const define = `OWNMCP_BUILD=${JSON.stringify(buildMarker(hostBuild()))}`;
-    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, "--define", define, `--metafile=${metafile}`, entry, "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
+    const mirror = path.join(import.meta.dir, "..", "..", "packages", "mirror");
+    const child = Bun.spawn([process.execPath, "build", "--compile", ...flags, "--define", define, `--metafile=${metafile}`, "--root", mirror, entry, path.join(mirror, "credential-linux-worker.ts"), "--outfile", outfile], { stdout: "pipe", stderr: "pipe" });
     const [output, errors, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
     if (exitCode !== 0) throw new Error(`bun build exited with ${exitCode}.\n${output}${errors}`);
     const meta: Metafile = await Bun.file(metafile).json();

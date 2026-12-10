@@ -2,12 +2,16 @@ import { actionCommands } from "@ownmcp/actions/cli";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { actions } from "@ownmcp/actions/registry";
 import * as BunServices from "@effect/platform-bun/BunServices";
+import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
+import { layerFor } from "@ownmcp/mirror/credential";
+import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
 import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
 import { callEngine } from "./cli.ts";
-import { daemon } from "./daemon.ts";
-import { profilesFile } from "./endpoint.ts";
+import { daemon, layerMirror, type MirrorPlace } from "./daemon.ts";
+import { dataDirectory, profilesFile } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
 import { probeSearch } from "./probe-search.ts";
@@ -63,13 +67,26 @@ const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, pro
 
 const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
+const installedMirror = (installation: string): MirrorPlace => ({
+  installation,
+  services: Layer.mergeAll(layerFor(), carrierInstalled, unicodeInstalled, Reactivity.layer),
+});
+
+const daemonServices = (daemonLayer: Layer.Layer<never>) =>
+  Layer.unwrap(
+    Effect.gen(function* () {
+      const mirror = layerMirror(installedMirror(yield* dataDirectory));
+      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions).pipe(Layer.provideMerge(mirror));
+    }),
+  );
+
 const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
         Effect.provide(
           supervised ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))) : daemon(toolbox),
-          Layer.merge(daemonLayer, Layer.unwrap(Effect.map(profilesFile, layerProfiles))),
+          daemonServices(daemonLayer),
         ),
       ),
       Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
@@ -98,7 +115,6 @@ const engineLayer = (grace: number) =>
     Transport.layer,
     SessionTransport.native(grace),
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
-    layerActions,
   ).pipe(Layer.provideMerge(stderrLogger));
 
 const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
