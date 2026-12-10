@@ -20,7 +20,7 @@ const answer = (grant: Grant, call: Call, current: ReadonlyArray<CurrentTool> = 
 const names = (grant: Grant, current: ReadonlyArray<CurrentTool> = tools) => listed(grant, accounts, current).map(({ name }) => name);
 
 describe("checkGrant", () => {
-  test("hides a read that no grant covers, keeps a write visible under read and denies it, and hides a retired name (rows 1418, 1423)", () => {
+  test("hides a read that no grant covers, keeps a write visible under read and denies it, and hides a retired name", () => {
     const retired = [write];
     expect({
       readWrite: [names(allAccounts("readWrite")), answer(allAccounts("readWrite"), { tool: write.name, account: "a1" })],

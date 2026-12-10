@@ -119,7 +119,7 @@ const exits = <A, E>(fibers: ReadonlyArray<Fiber.Fiber<A, E>>) => Effect.forEach
 const bounded = <A, E, R>(effect: Effect.Effect<A, E, R>) => Effect.map(Effect.timeoutOption(effect, "20 seconds"), Option.getOrUndefined);
 
 describe("mirror handle lifetimes under the admission gate", () => {
-  test("two concurrent borrowers of one account share one native handle per open lifetime (P2.3 L1)", async () => {
+  test("two concurrent borrowers of one account share one native handle per open lifetime", async () => {
     let observed: (seen: { readonly same: boolean; readonly opens: number }) => void = () => undefined;
     const seen = new Promise<{ readonly same: boolean; readonly opens: number }>((resolve) => {
       observed = resolve;
@@ -133,7 +133,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     await ran;
   });
 
-  test("a disconnect retires two held borrowers and a racing read, closes the one connection before it publishes closed, and a reconnect reads the marker and its hit while B keeps working (P2.3 L2, L6, L7; row 1456 store half)", async () => {
+  test("a disconnect retires two held borrowers and a racing read, closes the one connection before it publishes closed, and a reconnect reads the marker and its hit while B keeps working", async () => {
     const progress: Progress = { started: 0, failed: 0, done: [] };
     const during: Array<boolean> = [];
     const { result, log } = await scenario(
@@ -179,7 +179,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(seqs(log, "open", "b").length).toBe(1);
   });
 
-  test("a borrower whose use finishes during the retirement gets StoreRetired, not its result (P2.3 L2 suppression)", async () => {
+  test("a borrower whose use finishes during the retirement gets StoreRetired, not its result", async () => {
     const { result } = await scenario(ab, (handles) =>
       Effect.gen(function* () {
         const started = yield* Deferred.make<void>();
@@ -196,7 +196,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toBeInstanceOf(StoreRetired);
   });
 
-  test("a borrower that signals from inside its use is registered before a lock retirement that runs right after, and an unlock readmits the next borrow (P2.3 L3)", async () => {
+  test("a borrower that signals from inside its use is registered before a lock retirement that runs right after, and an unlock readmits the next borrow", async () => {
     const { result, log } = await scenario([["a", "g1"]], (handles, { vault }) =>
       bounded(
         Effect.gen(function* () {
@@ -220,7 +220,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(first(log, "close", "a", interrupt)).toBeLessThan(first(log, "published", "a"));
   });
 
-  test("a lookup that fails while the vault is locked is not cached, so the borrow right after the unlock opens the store (P2.3 L3)", async () => {
+  test("a lookup that fails while the vault is locked is not cached, so the borrow right after the unlock opens the store", async () => {
     const { result } = await scenario([["a", "g1"]], (handles, { vault }) =>
       Effect.gen(function* () {
         vault.locked.add("a");
@@ -233,7 +233,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toEqual({ locked: "StoreLocked", unlocked: "success" });
   });
 
-  test("a direct writer retired mid-loop keeps every acknowledged write after the reopen, and its interrupted transaction leaves nothing (P2.3 L5)", async () => {
+  test("a direct writer retired mid-loop keeps every acknowledged write after the reopen, and its interrupted transaction leaves nothing", async () => {
     const { result } = await scenario(ab, (handles) =>
       bounded(
         Effect.gen(function* () {
@@ -266,7 +266,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result?.extra).toBeLessThanOrEqual(1);
   });
 
-  test("a shutdown with held borrowers on two accounts ends every borrower before its store closes, once per open (P2.3 L10)", async () => {
+  test("a shutdown with held borrowers on two accounts ends every borrower before its store closes, once per open", async () => {
     const fibers: Array<Fiber.Fiber<unknown, unknown>> = [];
     const { log } = await scenario(ab, (handles) =>
       Effect.gen(function* () {
@@ -284,7 +284,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     }
   });
 
-  test("the fence row is committed while the held borrower still runs, before any interrupt (P2.3 L11)", async () => {
+  test("the fence row is committed while the held borrower still runs, before any interrupt", async () => {
     const seen: Array<{ readonly fenced: boolean; readonly running: boolean }> = [];
     const probe: { fiber: Fiber.Fiber<unknown, unknown> | undefined } = { fiber: undefined };
     await scenario(
@@ -307,7 +307,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(seen).toEqual([{ fenced: true, running: true }]);
   });
 
-  test("the same raw id stays per account, and a signed-out account keeps serving its eligible mirror rows with source and readAt (row 1458 store half)", async () => {
+  test("the same raw id stays per account, and a signed-out account keeps serving its eligible mirror rows with source and readAt", async () => {
     const { result } = await scenario(ab, (handles) =>
       Effect.gen(function* () {
         const readAt = Date.now();
@@ -327,7 +327,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result.a[1]).toBeUndefined();
     expect(result.b?.body).toBe("B conversation");
   });
-  test("a disconnect after a lock retirement, or queued behind one, keeps the store closed after the unlock until connect (row 1456)", async () => {
+  test("a disconnect after a lock retirement, or queued behind one, keeps the store closed after the unlock until connect", async () => {
     const { result } = await scenario(ab, (handles, { vault }) =>
       bounded(
         Effect.gen(function* () {
@@ -355,7 +355,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
   });
 
   for (const variant of ["disconnect", "erase"] as const) {
-    test(`an unlock read whose credential lookup returns after a completed ${variant} stays refused, the fence stays fenced, and A gets no new open (row 1456)`, async () => {
+    test(`an unlock read whose credential lookup returns after a completed ${variant} stays refused, the fence stays fenced, and A gets no new open`, async () => {
       const { result, log } = await scenario(ab, (handles, { vault, fence, root }) =>
         bounded(
           Effect.gen(function* () {
@@ -380,7 +380,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     });
   }
 
-  test("a disconnect whose caller is interrupted while a held borrower finishes still closes the store, and connect reopens it (row 1456)", async () => {
+  test("a disconnect whose caller is interrupted while a held borrower finishes still closes the store, and connect reopens it", async () => {
     const fenced = Deferred.makeUnsafe<void>();
     const { result } = await scenario(
       ab,
@@ -406,7 +406,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toEqual({ slowOutcome: "StoreRetired", status: "closed", reopened: { row: true, hits: ["marker-a-g1"] } });
   });
 
-  test("a disconnect whose fence write fails leaves the store open for the next borrow and for a later disconnect (row 1456)", async () => {
+  test("a disconnect whose fence write fails leaves the store open for the next borrow and for a later disconnect", async () => {
     const failures = { left: 1 };
     const { result } = await scenario(
       ab,
@@ -424,7 +424,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
     expect(result).toEqual({ failed: "defect", after: "success", status: "closed" });
   });
 
-  test("from the start of a shutdown a connect and a borrow of an already retired account are refused while another account drains (P2.3 L10)", async () => {
+  test("from the start of a shutdown a connect and a borrow of an already retired account are refused while another account drains", async () => {
     const late: Array<string> = [];
     let draining: () => void = () => undefined;
     const drained = new Promise<void>((resolve) => {
@@ -456,7 +456,7 @@ describe("mirror handle lifetimes under the admission gate", () => {
   });
 });
 
-describe("the erasure seam (row 1457)", () => {
+describe("the erasure seam", () => {
   const child = path.join(import.meta.dir, "test", "erase-child.ts");
   const run = async (root: string, step: string) => {
     const spawned = Bun.spawn([process.execPath, child, root, step], { stdout: "pipe", stderr: "pipe" });
@@ -569,7 +569,7 @@ describe("the erasure seam (row 1457)", () => {
     });
   });
 
-  test("an erase killed after its durable intent completes at the next start after the release, and the retry repeats zero removals (P2.3 L13)", async () => {
+  test("an erase killed after its durable intent completes at the next start after the release, and the retry repeats zero removals", async () => {
     await scratch(async (root) => {
       expect((await run(root, "seed")).code).toBe(0);
       const killed = await run(root, "erase");

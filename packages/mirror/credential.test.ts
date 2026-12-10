@@ -136,7 +136,7 @@ describe("the key effect of the protected open", () => {
   });
 });
 
-describe("two accounts with separate keys (row 1459)", () => {
+describe("two accounts with separate keys", () => {
   test("a locked service, a missing entry and a wrong key for A give distinct states, open A only for the wrong key, leave A's files and let B read and write", async () => {
     await scratch(async (directory) => {
       const a = await seeded(directory, "a.db", keyOf(1));
@@ -167,7 +167,7 @@ describe("two accounts with separate keys (row 1459)", () => {
   });
 });
 
-describe("the store state seam (row 1497)", () => {
+describe("the store state seam", () => {
   test("a failed service reads locked and a conclusive miss reads key_missing, each for its own store, an opened store reads ready and a stale observation reads unknown", () => {
     const locked = Exit.fail(new StoreLocked({ cause: "ServiceAbsent" }));
     const keyMissing = Exit.fail(new StoreRefused({ reason: "KeyMissing", detail: "the credential service holds no key for this store" }));

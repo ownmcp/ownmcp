@@ -29,7 +29,7 @@ const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(Effect.result(
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
 
 describe("write lookups", () => {
-  test("deny an equal write, a changed write under a known id, an unused id and an alias after a reduction to read, with one answer and zero lookups (rows 1419, 1421)", () => {
+  test("deny an equal write, a changed write under a known id, an unused id and an alias after a reduction to read, with one answer and zero lookups", () => {
     const { journal, lookups } = journalOf([[scope("k1"), committed]]);
     const reduced = current(owner, "read");
     const answers = [

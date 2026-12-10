@@ -46,7 +46,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("a mirrored read keeps source mirror, its readAt and its attribution with a null name across a restart (row 1392)", async () => {
+  test("a mirrored read keeps source mirror, its readAt and its attribution with a null name across a restart", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const reads = await runMirror(
@@ -67,7 +67,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration (row 1394)", async () => {
+  test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const extended = { ...mirrorMigrations, "0003_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
@@ -225,7 +225,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("an update replaces its term, and an older replay after a removal keeps the tombstone (row 1395)", async () => {
+  test("an update replaces its term, and an older replay after a removal keeps the tombstone", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
@@ -243,7 +243,7 @@ describe("the mirror store", () => {
   });
 
   for (const trigger of ["insert", "update", "delete"] as const) {
-    test(`with the ${trigger} trigger disabled, the rank-1 integrity check finds the drift that the default check passes, withdraws search, and a rebuild restores the hits (row 1395)`, async () => {
+    test(`with the ${trigger} trigger disabled, the rank-1 integrity check finds the drift that the default check passes, withdraws search, and a rebuild restores the hits`, async () => {
       await scratch(async (directory) => {
         const outcome = await runMirror(
           Effect.gen(function* () {
@@ -266,7 +266,7 @@ describe("the mirror store", () => {
     });
   }
 
-  test("a removed term leaves the active blocks of the index with secure deletion and the secure_delete pragma (row 1395)", async () => {
+  test("a removed term leaves the active blocks of the index with secure deletion and the secure_delete pragma", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
@@ -282,7 +282,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("a term deleted before secure deletion was enabled leaves the active blocks once the store opens again (row 1395)", async () => {
+  test("a term deleted before secure deletion was enabled leaves the active blocks once the store opens again", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const outcome = await runMirror(
@@ -305,7 +305,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("a maximum age of 0 leaves no row and no posting, also over an earlier copy (row 1424)", async () => {
+  test("a maximum age of 0 leaves no row and no posting, also over an earlier copy", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(
         Effect.gen(function* () {
@@ -321,7 +321,7 @@ describe("the mirror store", () => {
     });
   });
 
-  test("occurrences keep one position per scope across body expiry and restart, a repair emits none, and an equal-revision conflict survives (row 1396)", async () => {
+  test("occurrences keep one position per scope across body expiry and restart, a repair emits none, and an equal-revision conflict survives", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
       const outcome = await runMirror(
