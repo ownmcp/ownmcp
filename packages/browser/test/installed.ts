@@ -42,7 +42,7 @@ describe("the installed Google Chrome Stable", () => {
   test("is located at M158 or later, and the generation answers as that build", async () => {
     await withData(async (_data, layout) => {
       const installation = await Effect.runPromise(locate);
-      const product = await run(Effect.scoped(Effect.map(generation({ executable, layout }), (opened) => opened.version.product)));
+      const product = await run(Effect.scoped(Effect.map(generation({ executable, layout, admission: Effect.void }), (opened) => opened.version.product)));
       expect({ major: Number(installation.version.split(".")[0]) >= 158, product }).toEqual({ major: true, product: `Chrome/${installation.version}` });
     });
   }, 60_000);
@@ -59,7 +59,7 @@ describe("the installed Google Chrome Stable", () => {
           if (now !== "" && now !== before) changes.push(now);
         }, 100);
         try {
-          await run(Effect.scoped(Effect.flatMap(generation({ executable, layout }), () => Effect.sleep(Duration.millis(300)))));
+          await run(Effect.scoped(Effect.flatMap(generation({ executable, layout, admission: Effect.void }), () => Effect.sleep(Duration.millis(300)))));
         } finally {
           clearInterval(watching);
         }
@@ -76,7 +76,7 @@ describe("the installed Google Chrome Stable", () => {
           Effect.gen(function* () {
             const closed = yield* Effect.scoped(
               Effect.gen(function* () {
-                const started = yield* generation({ executable, layout });
+                const started = yield* generation({ executable, layout, admission: Effect.void });
                 yield* started.call("Target.createTarget", { url: "about:blank", background: true });
                 const answer = yield* started.call("Browser.close");
                 const ended = yield* started.ended;
@@ -99,7 +99,7 @@ describe("the installed Google Chrome Stable", () => {
       const observed = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const opened = yield* generation({ executable, layout });
+            const opened = yield* generation({ executable, layout, admission: Effect.void });
             const created = (yield* opened.call("Target.createTarget", { url: "data:text/html,<p>crash</p>", background: true })) as { readonly targetId: string };
             yield* Effect.sleep(Duration.millis(1000));
             const attached = (yield* opened.call("Target.attachToTarget", { targetId: created.targetId, flatten: true })) as { readonly sessionId: string };
@@ -132,7 +132,7 @@ describe("the installed Google Chrome Stable", () => {
       const next = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const opened = yield* generation({ executable, layout });
+            const opened = yield* generation({ executable, layout, admission: Effect.void });
             return { oldAlive: alive(first.pid), newHolds: (yield* Effect.promise(() => holders(layout))).includes(opened.pid) };
           }),
         ),
@@ -143,7 +143,7 @@ describe("the installed Google Chrome Stable", () => {
 
   test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
-      const exit = await run(Effect.exit(Effect.scoped(generation({ executable, layout, budget: 64 }))));
+      const exit = await run(Effect.exit(Effect.scoped(generation({ executable, layout, admission: Effect.void, budget: 64 }))));
       expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
     });
   }, 60_000);

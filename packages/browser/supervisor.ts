@@ -27,9 +27,10 @@ export type Generation = {
   readonly stopped: Effect.Effect<Stopped>;
 };
 
-export type Options = {
+export type Options<E> = {
   readonly executable: string;
   readonly layout: Layout;
+  readonly admission: Effect.Effect<void, E>;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
 };
@@ -118,9 +119,10 @@ export const chromeArguments = (layout: Layout) => [
   "--disable-background-networking",
 ];
 
-export const generation = (options: Options): Effect.Effect<Generation, BrowserFailure, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
+export const generation = <E>(options: Options<E>): Effect.Effect<Generation, BrowserFailure | E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const { layout } = options;
+    yield* options.admission;
     yield* clearLeftovers(layout);
     const directory = path.join(layout.generations, crypto.randomUUID());
     const crashDumps = path.join(directory, "crash-dumps");

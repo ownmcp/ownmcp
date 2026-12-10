@@ -189,6 +189,11 @@ jobs:
           else
             bun run e2e:browser
           fi
+      - &hold-chrome-back-while-the-gnome
+        name: Hold Chrome back while the GNOME keyring is not ready
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: bash .github/gnome-keyring.sh
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -412,6 +417,7 @@ jobs:
       - *bun-run-e2e-local-boundary
       - *bun-run-e2e-development
       - *test-the-browser-supervisor-against-google
+      - *hold-chrome-back-while-the-gnome
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
