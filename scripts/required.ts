@@ -77,9 +77,14 @@ const committed = async (get: Get, repo: string, { workflow }: Check, head: stri
   return { workflow, expectedJobs: jobNames(Bun.YAML.parse(Buffer.from(content, "base64").toString("utf8"))) };
 };
 
+const landed = async (get: Get, repo: string, head: string, branch: string): Promise<boolean> => {
+  const status = field((await get(`repos/${repo}/compare/${head}...${branch}?per_page=1`)).body, "status");
+  return status === "identical" || status === "ahead";
+};
+
 export const evaluateHead = async ({ get, repo, head, defaultBranch }: { readonly get: Get; readonly repo: string; readonly head: string; readonly defaultBranch: string }): Promise<Verdict> => {
   const ciRun = await latestRun(get, repo, head, ci);
-  const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo;
+  const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo && (await landed(get, repo, head, defaultBranch));
   const ciVerdict = await evaluateRun(get, repo, pushed ? await committed(get, repo, ci, head) : ci, ciRun);
   if (ciVerdict.state !== "success" || ciRun?.event !== "pull_request") return ciVerdict;
   const review = await evaluateRun(get, repo, dependencyReview, await latestRun(get, repo, head, dependencyReview));
