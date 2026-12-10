@@ -19,9 +19,9 @@ export const expectedFiles = [
   "usr/bin/ownmcp-stdio",
   "usr/lib/OwnMCP/repair.txt",
   "usr/share/applications/OwnMCP.desktop",
-  "usr/share/icons/hicolor/32x32/apps/ownmcp.png",
-  "usr/share/icons/hicolor/128x128/apps/ownmcp.png",
-  "usr/share/icons/hicolor/256x256@2/apps/ownmcp.png",
+  "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
+  "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png",
+  "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png",
   gstPlugin.file,
 ] as const;
 

@@ -9,7 +9,7 @@ type Read = { readonly exitCode: number; readonly text: string };
 const port = Number(process.env.DRILL_PORT ?? "47811");
 const next = process.env.DRILL_NEXT ?? "0.1.1";
 const bundle = path.join(os.homedir(), "Applications", "OwnMCP.app");
-const binary = path.join(bundle, "Contents", "MacOS", "ownmcp");
+const binary = path.join(bundle, "Contents", "MacOS", "ownmcp-desktop");
 const drill = path.join(os.homedir(), "ownmcp-update-drill");
 const log = path.join(drill, "log");
 
