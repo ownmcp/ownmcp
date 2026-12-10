@@ -251,6 +251,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const stateOf = (claim: string) => Effect.map(claimById(claim), (row) => row?.state ?? "absent");
 
+  const find = (claim: string) => Effect.map(claimById(claim), (row) => (row === undefined ? undefined : claimOf(row)));
+
   const marked = (claim: string, occurrence: Occurrence | undefined) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -371,7 +373,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const claims = Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim ORDER BY created_at, id`, (rows) => rows.map(claimOf));
 
-  return { admit, handoff, settle, release, recover, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
+  return { admit, handoff, settle, release, recover, find, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

@@ -20,7 +20,7 @@ import {
   type UpstreamChanged,
 } from "./executor.ts";
 import { identityOf } from "./identity.ts";
-import type { Admission, Budget, Claim, HistoryResult, Journal, Settlement } from "./journal.ts";
+import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import type { ToolDefinition, WriteTool } from "./tool.ts";
@@ -65,7 +65,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
 
 export type Session = { readonly account: string; readonly scope: string };
 
-type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | TargetMismatch;
+type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | TargetMismatch | NotDispatchable;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -80,6 +80,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "CeilingReached",
   "UpstreamChanged",
   "TargetMismatch",
+  "NotDispatchable",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -90,12 +91,15 @@ const sorted = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect
     return isFailure(result.failure) ? Effect.succeed(Result.fail(result.failure)) : Effect.die(result.failure);
   });
 
-const toolErrorOf = (failure: Failure): ToolResultError => (failure._tag === "UpstreamChanged" || failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure));
+const toolErrorOf = (failure: Failure): ToolResultError => {
+  if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
+  return failure._tag === "UpstreamChanged" || failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
+};
 
 const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "Throttled") return "cooldown";
   if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable") return "sessionLost";
-  return failure._tag === "ReplyLost" ? "outcomeUnknown" : "platformRefused";
+  return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
 
 const outcomeUnknown: ToolResultError = { _tag: "OutcomeUnknown" };
@@ -166,12 +170,13 @@ const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "
 
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
-const receiptOf = (claim: Claim): Effect.Effect<Json, ToolResultError> =>
-  claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
+const receiptOf = (claim: Claim | undefined): Effect.Effect<Json, ToolResultError> =>
+  claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
 
 export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, budget: Budget, bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined }, session: Session) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<SessionExecutor | Digest.Digest>();
+    const held = new Set<string>();
 
     const admissionOf = (binding: Binding, effect: Admission["effect"]): Admission => ({
       account: session.account,
@@ -208,23 +213,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         return yield* Effect.fail(toolErrorOf(ran.failure));
       });
 
-    const write = (binding: WriteBinding, input: Json) =>
+    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject) =>
       Effect.gen(function* () {
-        const split = splitControls(input);
-        if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
-        const { content, controls } = split.success;
         const { live, token, write: send, target } = binding.task;
-        if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
-        const admission: Admission = {
-          ...admissionOf(binding, "write"),
-          identity: yield* identityOf(content),
-          ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
-          ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
-        };
-        const admitted = yield* sorted(journal.admit(budget, admission));
-        if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
-        if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
-        const claim = admitted.success.claim.id;
         const gate = gated(yield* SessionExecutor, binding.allowance);
         const ran = yield* sorted(
           tokenThenWrite({ live, token, write: send, target: target(content) }, content, (sending) => journal.handoff(claim, sending)).pipe(Effect.provideService(SessionExecutor, gate.executor)),
@@ -234,6 +225,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
           return yield* fitted(ran.success);
         }
         const failure = ran.failure;
+        if (failure._tag === "NotDispatchable") return yield* Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
         if ((yield* Effect.orDie(journal.stateOf(claim))) === "claimed") {
           yield* Effect.orDie(journal.release(claim, gate.sent()));
           if (gate.sent() > 0) yield* Effect.orDie(journal.record({ account: session.account, operation: binding.operation, requests: gate.sent(), result: historyOf(failure) }));
@@ -255,6 +247,28 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         }
         yield* settled(claim, binding, { outcome: "maybe_committed" }, "outcomeUnknown", gate.sent());
         return yield* Effect.fail(outcomeUnknown);
+      });
+
+    const write = (binding: WriteBinding, input: Json) =>
+      Effect.gen(function* () {
+        const split = splitControls(input);
+        if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
+        const { content, controls } = split.success;
+        const { live, token } = binding.task;
+        if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
+        const admission: Admission = {
+          ...admissionOf(binding, "write"),
+          identity: yield* identityOf(content),
+          ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
+          ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
+        };
+        const admitted = yield* sorted(journal.admit(budget, admission));
+        if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
+        if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
+        const claim = admitted.success.claim.id;
+        if (held.has(claim)) return yield* Effect.fail(outcomeUnknown);
+        held.add(claim);
+        return yield* Effect.ensuring(dispatched(binding, claim, content), Effect.sync(() => held.delete(claim)));
       });
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));

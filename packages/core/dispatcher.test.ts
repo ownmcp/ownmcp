@@ -3,35 +3,21 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Effect, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
-import { type Allowance, type Bindings, ceilings, makeDispatcher, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, type Role, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding } from "./dispatcher.ts";
+import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Journal } from "./journal.ts";
+import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
-import type { ReadTool, ToolDefinition, WriteTool } from "./tool.ts";
+import type { ReadTool, ToolDefinition } from "./tool.ts";
 
 type Json = Schema.Json;
 
-const fixture = "https://fixture.test";
-const session = { account: "account-a", scope: "profile-1" };
-
-const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 const parseList = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Array(Schema.Json)));
 
-const requestOf =
-  (operation: string, method = "GET") =>
-  (input: Json): SessionRequest => ({ account: session.account, operation, method, url: `${fixture}/${operation}?input=${encodeURIComponent(JSON.stringify(input))}` });
-
-const decoded = (operation: string) => (reply: SessionReply) => Effect.mapError(parse(reply.body), () => new UpstreamChanged({ operation }));
-
-const jsonRole = (operation: string): Role<Json, Json> => ({ request: requestOf(operation), decode: decoded(operation) });
-
-const Text = Schema.Struct({ text: Schema.String });
-
-const send = { name: "message_send", description: "Sends a message.", input: Text, output: Text, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true } } as const satisfies WriteTool;
 const list = { name: "conversation_list", description: "Lists conversations.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
 const read = { name: "conversation_read", description: "Reads a conversation.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
 
@@ -44,22 +30,6 @@ type Blocked<T> = [T] extends [Effect.Effect<SessionReply, ExecutorFailure, neve
 export type AWriteToolWithoutBindingIsRefused = Holds<Fits<Record<never, never>, typeof send> extends false ? true : false>;
 export type AReadToolWithoutBindingKeepsItsHandler = Holds<Fits<Record<never, never>, typeof list>>;
 export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<ReturnType<Executor["write"]>>>;
-
-const writeBinding: WriteBinding = {
-  operation: "message.send",
-  origin: fixture,
-  class: "message",
-  route: "send",
-  weight: 1,
-  allowance: { invocation: 3, roles: { "conversation.live": 1, "csrf.token": 1, "message.send": 1 } },
-  task: {
-    kind: "tokenThenWrite",
-    live: { request: requestOf("conversation.live"), decode: (reply) => Effect.succeed(reply.body) },
-    token: jsonRole("csrf.token"),
-    write: { request: ({ input }) => ({ ...requestOf("message.send", "POST")(input), body: JSON.stringify(input) }), decode: decoded("message.send") },
-    target: () => "c1",
-  },
-};
 
 const readBinding = (allowance: Allowance): ReadBinding => ({ operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
 
@@ -78,27 +48,6 @@ const listBinding = (allowance: Allowance): ReadBinding => ({
   },
 });
 
-const keys = (length: number) => JSON.stringify(Array.from({ length }, (_, index) => `c${index}`));
-
-const site =
-  (special: (sent: Sent) => Answer | undefined = () => undefined) =>
-  (sent: Sent): Answer => {
-    const answered = special(sent);
-    if (answered !== undefined) return answered;
-    switch (sent.request.operation) {
-      case "conversation.list":
-        return ok(keys(5));
-      case "conversation.live":
-        return ok("c1");
-      case "csrf.token":
-        return ok(JSON.stringify("t1"));
-      case "message.send":
-        return ok(JSON.stringify({ text: "sent" }));
-      default:
-        return ok(JSON.stringify({ id: "c" }));
-    }
-  };
-
 const throttled = (headers: Readonly<Record<string, string>>, body = ""): SessionReply => ({ status: 429, headers, body });
 
 interface Allowances {
@@ -108,7 +57,7 @@ interface Allowances {
 }
 
 interface Stage {
-  readonly call: (tool: Tools["name"], input: Json) => Effect.Effect<{ readonly result: Json } | { readonly error: unknown }>;
+  readonly call: (tool: Tools["name"], input: Json) => Effect.Effect<Called>;
   readonly origin: ReturnType<typeof makeOrigin>;
   readonly journal: Journal;
 }
@@ -122,6 +71,25 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
   }
 };
 
+type Called = { readonly result: Json } | { readonly error: unknown };
+
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}) =>
+  makeDispatcher<Tools>(
+    journal,
+    budgetOf(),
+    {
+      message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
+      conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
+      conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
+    },
+    session,
+  ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provide(Digest.layerWebCrypto));
+
+const callOf =
+  (dispatcher: Dispatcher) =>
+  (tool: Tools["name"], input: Json): Effect.Effect<Called> =>
+    Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
+
 const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}) =>
   scratch((file) =>
     runAt(
@@ -130,24 +98,30 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(answer);
-            const dispatcher = yield* makeDispatcher<Tools>(
-              journal,
-              budgetOf(),
-              {
-                message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
-                conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
-                conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
-              },
-              session,
-            ).pipe(Effect.provideService(SessionExecutor, origin.executor), Effect.provide(Digest.layerWebCrypto));
-            const call: Stage["call"] = (tool, input) =>
-              Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
-            return yield* use({ call, origin, journal });
+            const dispatcher = yield* dispatcherOf(journal, origin.executor, allowances);
+            return yield* use({ call: callOf(dispatcher), origin, journal });
           }),
         { generation: "fresh" },
       ),
     ),
   );
+
+const pausing = (inner: Executor) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const opened = yield* Deferred.make<void>();
+    let lives = 0;
+    const executor: Executor = {
+      read: (request) =>
+        Effect.suspend(() => {
+          if (request.operation !== "conversation.live") return inner.read(request);
+          lives += 1;
+          return lives === 1 ? Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), inner.read(request)) : inner.read(request);
+        }),
+      write: inner.write,
+    };
+    return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
+  });
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
@@ -356,5 +330,43 @@ describe("the dispatcher over the journal and the session executor", () => {
         }),
     );
     expect(observed).toMatchObject({ outcome: { error: { class: "UpstreamChanged" } }, sent: 1, spent: { class: 0, route: 1, day: 1 }, history: [1], claims: [["released", "not_sent"]] });
+  });
+
+  test("a retry of a write another call still holds sends nothing and reports an unknown outcome, and a lost marker race returns the receipt", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site());
+              const held = yield* pausing(origin.executor);
+              const one = callOf(yield* dispatcherOf(journal, held.executor));
+              const first = yield* Effect.forkChild(one("message_send", { text: "hello", intentId: "i" }));
+              yield* held.reached;
+              const retry = yield* one("message_send", { text: "hello", intentId: "i" });
+              yield* held.open;
+              const same = { first: yield* Fiber.join(first), retry, sent: origin.sent().length };
+              const earlier = (yield* Effect.orDie(journal.claims)).map(({ id }) => id);
+              const racing = yield* pausing(origin.executor);
+              const slow = callOf(yield* dispatcherOf(journal, racing.executor));
+              const fast = callOf(yield* dispatcherOf(journal, origin.executor));
+              const lost = yield* Effect.forkChild(slow("message_send", { text: "hello", intentId: "j" }));
+              yield* racing.reached;
+              const won = yield* fast("message_send", { text: "hello", intentId: "j" });
+              yield* racing.open;
+              const result = yield* Fiber.join(lost);
+              const claim = (yield* Effect.orDie(journal.claims)).find(({ id }) => !earlier.includes(id));
+              return { same, other: { lost: result, won, claim: claim?.id ?? "" }, mutations: origin.mutations() };
+            }),
+          { generation: "fresh" },
+        ),
+      ),
+    );
+    expect(observed).toEqual({
+      same: { first: { result: { text: "sent" } }, retry: unknownOutcome, sent: 3 },
+      other: { lost: { result: { duplicateOf: observed.other.claim, outcome: "committed" } }, won: { result: { text: "sent" } }, claim: observed.other.claim },
+      mutations: 2,
+    });
   });
 });
