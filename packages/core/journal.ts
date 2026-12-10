@@ -274,12 +274,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const { account, origin, route } = admission;
-        if (admission.effect === "write") {
-          const found = yield* matching(admission, now);
-          if (found !== undefined) return resolved(found);
-        }
+        const found = admission.effect === "write" ? yield* matching(admission, now) : undefined;
+        if (found !== undefined && found.state !== "claimed") return resolved(found);
         const [cooling] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
         if (cooling !== undefined) return yield* new CoolingDown({ until: cooling.until });
+        if (found !== undefined) return resolved(found);
         const classWindow = budget.classWindow(now);
         const dayWindow = budget.dayWindow(now);
         const classLimit = yield* effective(account, "class", admission.class, budget.classLimit, now);

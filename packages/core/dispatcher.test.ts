@@ -606,6 +606,36 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toEqual([start + historySpan + 1]);
   });
 
+  test("a resumed write waits out an active cooldown with no request and no change to its claim, and a settled duplicate still returns its receipt", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "r" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        const done = yield* call("message_send", { text: "done", intentId: "s" });
+        yield* Effect.orDie(journal.coolDown(session.account, fixture, start + 120_000));
+        const before = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        const resumed = yield* call("message_send", { text: "hello", intentId: "r" });
+        const duplicate = yield* call("message_send", { text: "done", intentId: "s" });
+        const after = { sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+        const settled = (yield* Effect.orDie(journal.claims)).find(({ state }) => state === "settled")?.id ?? "";
+        return { done, resumed, duplicate, settled, before, after };
+      }),
+    );
+    expect(observed).toEqual({
+      done: { result: { text: "sent" } },
+      resumed: cooldown("2026-12-10T09:02:00.000Z"),
+      duplicate: { result: { duplicateOf: observed.settled, outcome: "committed" } },
+      settled: observed.settled,
+      before: observed.before,
+      after: observed.before,
+    });
+    expect(observed.before.claims.map((claim) => claim.join(" ")).toSorted()).toEqual(["claimed ", "settled committed"]);
+  });
+
   test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
     const short = await staged(
       site(({ request }) => (request.operation === "conversation.list" ? ok(keys(5)) : undefined)),
