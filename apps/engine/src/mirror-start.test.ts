@@ -161,7 +161,7 @@ describe("a daemon that starts over mirror stores", () => {
     await interrupted(root, "rotate", "b", "renamed");
     const sealed = mirrorLayout(root).directoryOf("a");
     chmodSync(sealed, 0o300);
-    cleanups.push(async () => chmodSync(sealed, 0o700));
+    cleanups.unshift(async () => chmodSync(sealed, 0o700));
     const daemonRun = await running(placeAt(root));
     expect(await daemonRun.listening()).toBe(true);
     const mirror = await daemonRun.mirror;
