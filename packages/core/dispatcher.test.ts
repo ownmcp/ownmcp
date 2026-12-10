@@ -129,7 +129,7 @@ const pausing = (inner: Executor, operation = "conversation.live", delivered = f
           if (seen !== 1) return send(request);
           return delivered ? Effect.tap(send(request), () => waits) : Effect.andThen(waits, send(request));
         });
-    const executor: Executor = { read: paused(inner.read), write: paused(inner.write) };
+    const executor: Executor = { prepare: inner.prepare, read: paused(inner.read), write: paused(inner.write) };
     return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
   });
 

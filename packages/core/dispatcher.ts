@@ -180,7 +180,7 @@ const gated = (inner: Executor, allowance: Allowance, spend: Effect.Effect<void>
         spent.set(request.operation, used + 1);
         return Effect.flatMap(Effect.andThen(counted, send(request)), (reply) => screened(request, reply));
       });
-  return { read: pass(inner.read, spend), write: pass(inner.write, Effect.void) };
+  return { prepare: inner.prepare, read: pass(inner.read, spend), write: pass(inner.write, Effect.void) };
 };
 
 const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
