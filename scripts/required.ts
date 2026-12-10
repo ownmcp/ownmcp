@@ -1,19 +1,22 @@
 import { client, field, type Get, GitHubError, isObject, pages, type Post, readEvent, workflowText } from "./github.ts";
 
-export type Check = { readonly workflow: string; readonly expectedJobs: readonly string[]; readonly introducedJobs?: readonly string[] };
+type Shape = readonly string[];
+export type Check = { readonly workflow: string; readonly shapes: readonly [Shape, ...Shape[]] };
 
 export const ci: Check = {
   workflow: ".github/workflows/ci.yml",
-  expectedJobs: ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
+  shapes: [
+    ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
+    ["platform ubuntu-latest", "platform macos-latest", "windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"],
+  ],
 };
-export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", expectedJobs: ["dependency review"] };
+export const dependencyReview: Check = { workflow: ".github/workflows/dependency-review.yml", shapes: [["dependency review"]] };
 
 export type Job = { readonly name: string; readonly conclusion: string | null };
 export type State = "success" | "failure" | "pending";
 export type Verdict = { readonly state: State; readonly summary: string; readonly url?: string };
 
-export const verdict = ({ workflow, expectedJobs, introducedJobs = [] }: Check, jobs: readonly Job[]): Verdict => {
-  const required = [...expectedJobs, ...introducedJobs.filter((name) => jobs.some((job) => job.name === name))];
+const judge = (workflow: string, required: Shape, jobs: readonly Job[]): Verdict => {
   const problems = [
     ...required.flatMap((name) => {
       const runs = jobs.filter((job) => job.name === name);
@@ -25,6 +28,11 @@ export const verdict = ({ workflow, expectedJobs, introducedJobs = [] }: Check, 
     ...jobs.filter((job) => !required.includes(job.name)).map((job) => `${workflow} holds the job ${job.name}, which the verdict does not expect.`),
   ];
   return problems.length ? { state: "failure", summary: problems.join(" ") } : { state: "success", summary: `The ${required.length} jobs of ${workflow} succeeded.` };
+};
+
+export const verdict = ({ workflow, shapes }: Check, jobs: readonly Job[]): Verdict => {
+  const judged = shapes.map((shape) => ({ matches: shape.filter((name) => jobs.some((job) => job.name === name)).length, result: judge(workflow, shape, jobs) }));
+  return judged.find(({ result }) => result.state === "success")?.result ?? judged.reduce((closest, next) => (next.matches > closest.matches ? next : closest)).result;
 };
 
 export const headOf = (event: unknown): string => {
@@ -74,7 +82,7 @@ const jobNames = (workflow: unknown): readonly string[] => {
 const committed = async (get: Get, repo: string, { workflow }: Check, head: string): Promise<Check> => {
   const content = field((await get(`repos/${repo}/contents/${workflow}?ref=${head}`)).body, "content");
   if (typeof content !== "string") throw new GitHubError(`GitHub returned no content for ${workflow} at ${head}.`);
-  return { workflow, expectedJobs: jobNames(Bun.YAML.parse(Buffer.from(content, "base64").toString("utf8"))) };
+  return { workflow, shapes: [jobNames(Bun.YAML.parse(Buffer.from(content, "base64").toString("utf8")))] };
 };
 
 const landed = async (get: Get, repo: string, head: string, branch: string): Promise<boolean> => {
