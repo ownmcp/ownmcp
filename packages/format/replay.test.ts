@@ -4,6 +4,7 @@ import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
 import { type CompiledRecipe, validateRecipe } from "./document.ts";
 import { boundLength, type CaseVerdict, runCase, runCases } from "./replay.ts";
+import type { Json } from "./source.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -296,6 +297,59 @@ describe("runCase", () => {
       { _tag: "error", error: "UpstreamChanged" },
       { _tag: "result", value: { items, continuation: "listConversations:p2" } },
     ]);
+  });
+
+  const linkedPages = compiled((document) => {
+    const list = at(document, "operations", "listConversations");
+    list.paging = { kind: "nextLink", next: "#/next" };
+    at(list, "request").query = [{ name: "limit", value: "{limit}" }];
+  });
+  const firstPage = "http://127.0.0.1:8787/api/conversations?limit=2";
+  const resumedAt = (link: string) => `listConversations:${encodeURIComponent(link)}`;
+  const pageCase = (id: string, url: string, reply: Json, expect: ReplayCase["expect"], continuation?: string): ReplayCase => ({
+    id,
+    tool: "list_conversations",
+    input: { limit: 2 },
+    ...(continuation === undefined ? {} : { continuation }),
+    expect,
+    exchanges: [{ request: { method: "GET", url }, reply: { status: 200, json: reply } }],
+  });
+
+  test("follows a full next link as the continuation and requests exactly that link for the next page", async () => {
+    const link = "http://127.0.0.1:8787/api/conversations?after=c2";
+    const items = [{ id: "c1" }, { id: "c2" }];
+    const verdicts = await Effect.runPromise(
+      runCases(linkedPages, [
+        pageCase("first", firstPage, { items, next: link }, { result: { items, continuation: resumedAt(link) } }),
+        pageCase("last", link, { items: [{ id: "c3" }], next: null }, { result: { items: [{ id: "c3" }] } }, resumedAt(link)),
+      ]),
+    );
+    expect(verdicts.map(summary)).toEqual([0, 1].map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+  });
+
+  test("refuses a next link that leaves the origin or the path of its list, from the site and from the caller", async () => {
+    const items = [{ id: "c1" }];
+    const fromSite = await Promise.all(
+      ["http://evil.example/api/conversations?after=c1", "http://127.0.0.1:8787/api/other?after=c1", "/api/conversations?after=c1"].map(async (next) =>
+        observed(await run(pageCase("site", firstPage, { items, next }, { result: { items } }), linkedPages)),
+      ),
+    );
+    const fromCaller = await Promise.all(
+      ["http://evil.example/api/conversations?after=c1", "http://127.0.0.1:8787/api/other?after=c1"].map(async (link) =>
+        observed(await run(pageCase("caller", link, { items, next: null }, { result: { items } }, resumedAt(link)), linkedPages)),
+      ),
+    );
+    expect({ fromSite, fromCaller }).toEqual({
+      fromSite: [
+        { attempts: 1, outcome: { _tag: "error", error: "OriginDenied" } },
+        { attempts: 1, outcome: { _tag: "error", error: "UpstreamChanged" } },
+        { attempts: 1, outcome: { _tag: "error", error: "UpstreamChanged" } },
+      ],
+      fromCaller: [
+        { attempts: 0, outcome: { _tag: "error", error: "OriginDenied" } },
+        { attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
+      ],
+    });
   });
 
   test("fails an unused required exchange", async () => {

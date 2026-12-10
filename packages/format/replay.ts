@@ -1,6 +1,6 @@
 import { Effect, Ref, Result } from "effect";
 import type { ErrorClass, RecordedReply, ReplayCase } from "./cases.ts";
-import { type CompiledRecipe, type RoleName, rolesOf } from "./document.ts";
+import { type CompiledRecipe, type Paging, type RoleName, rolesOf } from "./document.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
 import { compileSelector, evaluate, readBody, select } from "./selector.ts";
@@ -63,6 +63,20 @@ const cursorIn = (text: string, fragment: string): Result.Result<string | undefi
   return typeof value === "number" ? Result.succeed(String(value)) : Result.fail("UpstreamChanged");
 };
 
+const linked = (base: string, link: string, elsewhere: ErrorTag): Result.Result<string, ErrorTag> => {
+  if (!URL.canParse(link)) return Result.fail(elsewhere);
+  const [from, to] = [new URL(base), new URL(link)];
+  if (to.origin !== from.origin) return Result.fail("OriginDenied");
+  return to.pathname === from.pathname && to.hash === "" ? Result.succeed(to.href) : Result.fail(elsewhere);
+};
+
+const nextOf = (paging: Paging | undefined, text: string, base: string): Result.Result<string | undefined, ErrorTag> => {
+  if (paging?.kind !== "cursor" && paging?.kind !== "nextLink") return Result.succeed(undefined);
+  const found = cursorIn(text, paging.next);
+  if (paging.kind === "cursor" || Result.isFailure(found) || found.success === undefined) return found;
+  return linked(base, found.success, "UpstreamChanged");
+};
+
 export const continuationOf = (operation: string, cursor: string) => `${operation}:${encodeURIComponent(cursor)}`;
 
 const cursorOf = (operation: string, continuation: string | undefined) => {
@@ -96,7 +110,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         (claim) => (claim._tag === "Claimed" ? Effect.succeed(claim.reply) : Effect.fail<Halt>(claim)),
       );
 
-    const call = (id: string, roles: ReadonlyMap<RoleName, Json>, cursor?: string): Effect.Effect<Called, Halt> =>
+    const call = (id: string, roles: ReadonlyMap<RoleName, Json>, resumed?: string): Effect.Effect<Called, Halt> =>
       Effect.gen(function* () {
         const operation = recipe.operations.get(id);
         if (operation === undefined) return yield* refused("UpstreamChanged");
@@ -107,7 +121,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const missingCookies: string[] = [];
         const valueOf = (name: string): Json | undefined => {
           const slot = own(slots, name);
-          if (slot === undefined) return declaration.paging?.kind === "cursor" && declaration.paging.slot === name ? cursor : undefined;
+          if (slot === undefined) return declaration.paging?.kind === "cursor" && declaration.paging.slot === name ? resumed : undefined;
           if (slot.from === "input") return own(given, slot.field);
           if (slot.from === "role") {
             const output = roles.get(slot.role);
@@ -124,7 +138,9 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const built = buildRequest(declaration, operation.origin, valueOf);
         if (missingCookies.length > 0) return yield* refused("UpstreamChanged");
         if (Result.isFailure(built)) return yield* refused(built.failure._tag === "RouteRefused" && built.failure.reason === "foreignOrigin" ? "OriginDenied" : "InputInvalid");
-        const reply = yield* send(built.success);
+        const target = declaration.paging?.kind === "nextLink" && resumed !== undefined ? linked(built.success.url, resumed, "InputInvalid") : Result.succeed(built.success.url);
+        if (Result.isFailure(target)) return yield* refused(target.failure);
+        const reply = yield* send({ ...built.success, url: target.success });
         if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
         const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
         if (mapped !== undefined) return yield* refused(mapped.error);
@@ -132,7 +148,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const text = "text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null);
         const projected = evaluate(operation.projection, text, operation.output.codec);
         if (Result.isFailure(projected)) return yield* refused("UpstreamChanged");
-        const next = declaration.paging?.kind === "cursor" ? cursorIn(text, declaration.paging.next) : Result.succeed(undefined);
+        const next = nextOf(declaration.paging, text, built.success.url);
         if (Result.isFailure(next)) return yield* refused(next.failure);
         return { value: projected.success, next: next.success };
       });
@@ -151,12 +167,12 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         }
         case "listPaged": {
           const paging = recipe.operations.get(task.list)?.declaration.paging;
-          if (paging !== undefined && paging.kind !== "cursor") {
-            return yield* Effect.fail<Halt>({ _tag: "Unsupported", reason: `the replay executor builds the cursor paging kind alone; ${paging.kind} is built with the first recipe that binds it` });
+          if (paging !== undefined && paging.kind !== "cursor" && paging.kind !== "nextLink") {
+            return yield* Effect.fail<Halt>({ _tag: "Unsupported", reason: `the replay executor builds the cursor and nextLink paging kinds alone; ${paging.kind} is built with the first recipe that binds it` });
           }
-          const cursor = cursorOf(task.list, replayCase.continuation);
-          if (Result.isFailure(cursor)) return yield* refused(cursor.failure);
-          const page = yield* call(task.list, roles, cursor.success);
+          const resumed = cursorOf(task.list, replayCase.continuation);
+          if (Result.isFailure(resumed)) return yield* refused(resumed.failure);
+          const page = yield* call(task.list, roles, resumed.success);
           return page.next === undefined ? { items: page.value } : { items: page.value, continuation: continuationOf(task.list, page.next) };
         }
         case "listThenDetail": {
