@@ -53,9 +53,9 @@ export type Open = { readonly _tag: "Open"; readonly closesAt: Option.Option<Dat
 
 export type OutsideSchedule = Extract<CatalogError, { readonly _tag: "OutsideSchedule" }>;
 
-type Segment = { readonly from: number; readonly until: number; readonly offset: number };
+export type Segment = { readonly from: number; readonly until: number; readonly offset: number };
 
-const segmentsOf = (reader: ZoneReader, zone: TimeZone, from: number, until: number): Result.Result<ReadonlyArray<Segment>, TimeOutOfRange> =>
+export const segmentsOf = (reader: ZoneReader, zone: TimeZone, from: number, until: number): Result.Result<ReadonlyArray<Segment>, TimeOutOfRange> =>
   Result.gen(function* () {
     const segments: Array<Segment> = [];
     let start = from;
