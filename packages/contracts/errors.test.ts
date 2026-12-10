@@ -207,8 +207,8 @@ describe("the classes of stage 2", () => {
     expect(lines(error).filter((line) => line.startsWith("Engine advice:"))).toEqual([advice]);
   });
 
-  test("reports a timed share with an unknown reset by its reason, with no instant and no wait", () => {
-    const shown = (["shareExpired", "shareTimeUnavailable"] as const).map((reason) => toToolResult({ _tag: "RateLimited", reason }));
+  test("reports a rate limit with no reset by its reason, with no instant and no wait", () => {
+    const shown = (["shareExpired", "shareTimeUnavailable", "requestAllowance"] as const).map((reason) => toToolResult({ _tag: "RateLimited", reason }));
     expect(shown.map((result) => ({ meta: result._meta[errorMeta], text: result.content[0].text }))).toEqual([
       {
         meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
@@ -217,6 +217,10 @@ describe("the classes of stage 2", () => {
       {
         meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
         text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "Share time unavailable."', askTheUser].join("\n"),
+      },
+      {
+        meta: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } },
+        text: ["RateLimited (rate_limited): The call reached a limit of its action class.", 'Engine diagnostic: "The action needs more requests per call than its binding allows."', askTheUser].join("\n"),
       },
     ]);
   });

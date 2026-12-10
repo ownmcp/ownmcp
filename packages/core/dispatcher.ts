@@ -157,6 +157,11 @@ const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFail
   }
 };
 
+const carries = (allowance: Allowance, operations: ReadonlyArray<string>) =>
+  allowance.invocation >= operations.length && operations.every((operation) => (allowance.roles[operation] ?? 0) >= operations.filter((named) => named === operation).length);
+
+const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "requestAllowance" });
+
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
 const receiptOf = (claim: Claim): Effect.Effect<Json, ToolResultError> =>
@@ -206,6 +211,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
         const { content, controls } = split.success;
+        const { live, token, write: send, target } = binding.task;
+        if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
           ...admissionOf(binding, "write"),
           identity: yield* identityOf(content),
@@ -217,7 +224,6 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
         const claim = admitted.success.claim.id;
         const gate = gated(yield* SessionExecutor, binding.allowance);
-        const { live, token, write: send, target } = binding.task;
         const ran = yield* sorted(
           tokenThenWrite({ live, token, write: send, target: target(content) }, content, (sending) => journal.handoff(claim, sending)).pipe(Effect.provideService(SessionExecutor, gate.executor)),
         );
