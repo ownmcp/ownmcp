@@ -167,6 +167,86 @@
       ]
     },
     {
+      "id": "first-page",
+      "tool": "list_conversations",
+      "input": {},
+      "expect": {
+        "result": {
+          "items": [
+            {
+              "id": "a-1",
+              "title": "Conversation 1 of Ada"
+            },
+            {
+              "id": "a-2",
+              "title": "Conversation 2 of Ada"
+            }
+          ],
+          "continuation": "listConversations:http%3A%2F%2F127.0.0.1%3A8787%2Fapi%2Fconversations%3Fcursor%3D2"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1",
+                  "title": "Conversation 1 of Ada"
+                },
+                {
+                  "id": "a-2",
+                  "title": "Conversation 2 of Ada"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations?cursor=2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "last-page",
+      "tool": "list_conversations",
+      "input": {},
+      "continuation": "listConversations:http%3A%2F%2F127.0.0.1%3A8787%2Fapi%2Fconversations%3Fcursor%3D4",
+      "expect": {
+        "result": {
+          "items": [
+            {
+              "id": "a-5",
+              "title": "Conversation 5 of Ada"
+            }
+          ]
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations?cursor=4"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-5",
+                  "title": "Conversation 5 of Ada"
+                }
+              ],
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
       "id": "two",
       "tool": "list_conversation_details",
       "input": {},
