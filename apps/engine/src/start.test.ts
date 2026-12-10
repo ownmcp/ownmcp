@@ -8,6 +8,7 @@ import { DesktopApp, desktopApp } from "./launch.ts";
 import type { Duplex } from "./session.ts";
 import { knownProfile, reach, start } from "./shim.ts";
 import { Transport } from "./transport.ts";
+import { inBound, windowTrace } from "../test/window.ts";
 
 const target = socketIn("/nonexistent/ownmcp-start-test");
 
@@ -167,42 +168,18 @@ const liveServices = (first: () => Duplex | "absent", seen: { attempts: number; 
 
 const bound = Duration.millis(600);
 
-const trace: string[] = [];
-
-const hold = (millis: number) => {
-  trace.push("thread held");
-  Bun.sleepSync(millis);
-};
-
-const tracing = (live: Clock.Clock): Clock.Clock => ({
-  currentTimeMillisUnsafe: () => live.currentTimeMillisUnsafe(),
-  currentTimeMillis: live.currentTimeMillis,
-  currentTimeNanosUnsafe: () => live.currentTimeNanosUnsafe(),
-  currentTimeNanos: live.currentTimeNanos,
-  monotonicTimeNanosUnsafe: () => live.monotonicTimeNanosUnsafe(),
-  monotonicTimeNanos: live.monotonicTimeNanos,
-  sleep: (duration) =>
-    Duration.equals(duration, bound)
-      ? Effect.andThen(
-          Effect.sync(() => trace.push("window armed")),
-          Effect.andThen(live.sleep(duration), Effect.sync(() => trace.push("window ended"))),
-        )
-      : live.sleep(duration),
-});
+const trace = windowTrace(bound);
 
 const timed = async (run: Effect.Effect<unknown, { readonly _tag: string }, Transport | DesktopApp | Scope.Scope>, first: () => Duplex | "absent" = () => "absent") => {
   const seen = { attempts: 0, launches: 0 };
-  trace.length = 0;
-  const exit = await Effect.runPromiseExit(Clock.clockWith((live) => Effect.scoped(run).pipe(Effect.provide(liveServices(first, seen)), Effect.provideService(Clock.Clock, tracing(live)))));
-  return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", order: [...trace], ...seen };
+  const exit = await Effect.runPromiseExit(trace.run(Effect.scoped(run).pipe(Effect.provide(liveServices(first, seen)))));
+  return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", order: trace.order(), ...seen };
 };
 
 const blocking = Effect.sync(() => {
-  hold(200);
+  trace.hold(200);
   return target;
 });
-
-const inBound = ["window armed", "thread held", "window ended"];
 
 describe("the start window on the live clock", () => {
   test("ends at its bound when a discovery holds the thread for a third of it", async () => {
@@ -212,7 +189,7 @@ describe("the start window on the live clock", () => {
 
   test("tries no endpoint and starts no desktop app after a discovery that outlasts it", async () => {
     const outlasting = Effect.sync(() => {
-      hold(700);
+      trace.hold(700);
       return target;
     });
     const seen = await timed(reach(outlasting, bound));
@@ -221,7 +198,7 @@ describe("the start window on the live clock", () => {
 
   test("starts no desktop app after a check of a selected client profile that outlasts it", async () => {
     const outlasting = () => {
-      hold(700);
+      trace.hold(700);
       return "absent" as const;
     };
     const seen = await timed(start(Effect.succeed(target), "work", bound), outlasting);
@@ -230,7 +207,7 @@ describe("the start window on the live clock", () => {
 
   test("ends at its bound when the check of a selected client profile holds the thread for a third of it", async () => {
     const held = () => {
-      hold(200);
+      trace.hold(200);
       return "absent" as const;
     };
     const seen = await timed(start(Effect.succeed(target), "work", bound), held);

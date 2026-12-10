@@ -4,6 +4,7 @@ import { TestClock } from "effect/testing";
 import { decodeSupport, type Observation, observe, supportOf } from "./doctor.ts";
 import { socketIn } from "./endpoint.ts";
 import { EndpointAbsent, EndpointForeign, EndpointUnavailable, EndpointUnsafe } from "./errors.ts";
+import { inBound, windowTrace } from "../test/window.ts";
 
 const target = socketIn("/nonexistent/ownmcp-doctor-test");
 
@@ -91,14 +92,13 @@ describe("the bounded doctor read", () => {
 
 describe("the doctor deadline on the live clock", () => {
   test("ends at its bound when a resolution holds the thread for a third of it and the engine stays silent", async () => {
+    const trace = windowTrace(Duration.millis(600));
     const blocking = Effect.sync(() => {
-      Bun.sleepSync(200);
+      trace.hold(200);
       return target;
     });
-    const begun = performance.now();
-    const observation = await Effect.runPromise(observe(blocking, () => Effect.never, Duration.millis(600)));
-    const elapsed = performance.now() - begun;
-    expect({ engine: observation.engine, inBound: elapsed >= 590 && elapsed < 750 }).toEqual({ engine: "not_answering", inBound: true });
+    const observation = await Effect.runPromise(trace.run(observe(blocking, () => Effect.never, Duration.millis(600))));
+    expect({ engine: observation.engine, order: trace.order() }).toEqual({ engine: "not_answering", order: inBound });
   });
 
   test("reports not answering and reads nothing after a resolution that outlasts its bound, also when the resolution then fails", async () => {
