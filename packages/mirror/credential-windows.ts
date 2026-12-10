@@ -1,7 +1,7 @@
 import { dlopen, FFIType, ptr, read, toArrayBuffer } from "bun:ffi";
 import { createHash } from "node:crypto";
 import { Duration, Effect, Layer } from "effect";
-import { type CredentialRef, credentialId, Credentials, found, type Lookup, missing, removal, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, found, type Lookup, missing, ready, removal, unavailable } from "./credential.ts";
 
 const { i32, u32, u64, ptr: pointer } = FFIType;
 
@@ -159,5 +159,6 @@ export const layerWindows = (options: WindowsOptions = {}) => {
           return stored(api(), target).lookup._tag === "Missing" ? removal : unavailable("Indeterminate");
         }),
       ),
+    keyring: Effect.succeed(ready),
   });
 };

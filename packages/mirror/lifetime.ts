@@ -2,7 +2,7 @@ import { Deferred, Effect, Exit, Fiber, FiberSet, RcMap, Schema, Scope, Semaphor
 import { SqlClient } from "effect/sql";
 import { Credentials, keyFor, type Purpose, type StoreState } from "./credential.ts";
 import type { Fence } from "./fence.ts";
-import { lockOf } from "./gate.ts";
+import { lockOf, StoreLocked } from "./gate.ts";
 import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
@@ -211,6 +211,14 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 
     const retire = (account: string, reason: "Disconnected" | "Locked") => permit(account).withPermits(1)(retireHeld(account, reason));
 
+    const admitBrowser = (account: string) =>
+      Effect.gen(function* () {
+        const keyring = yield* credentials.keyring;
+        if (keyring._tag === "Ready") return;
+        yield* retire(account, "Locked");
+        return yield* new StoreLocked({ cause: keyring.cause });
+      });
+
     const connectHeld = (account: string, generation?: string) =>
       Effect.gen(function* () {
         const state = states.get(account);
@@ -265,7 +273,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       }),
     );
 
-    return { borrow, retire, connect, exclusive, status, signOut, signIn, session };
+    return { borrow, retire, admitBrowser, connect, exclusive, status, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;

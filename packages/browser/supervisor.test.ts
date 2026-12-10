@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import path from "node:path";
 import { Effect, Exit } from "effect";
 import { catalogErrorOf } from "./errors.ts";
@@ -9,7 +10,7 @@ import { alive, holders, longRunning, run, standInExecutable, withData } from ".
 const stopsOf = (executable: string, layout: Layout) =>
   run(
     Effect.gen(function* () {
-      const started = yield* Effect.scoped(Effect.map(generation({ executable, layout }), (opened) => opened));
+      const started = yield* Effect.scoped(Effect.map(generation({ executable, layout, admission: Effect.void }), (opened) => opened));
       return yield* started.stopped;
     }),
   );
@@ -56,7 +57,7 @@ describe("ChromeSupervisor with a stand-in browser", () => {
 
   posixOnly("a frame over the budget fails the generation before its reply is decoded, and no process of the profile remains", async () => {
     await withData(async (data, layout) => {
-      const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, budget: 1024 * 1024 }))));
+      const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, admission: Effect.void, budget: 1024 * 1024 }))));
       expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
     });
   }, 40_000);
@@ -67,7 +68,7 @@ describe("ChromeSupervisor with a stand-in browser", () => {
       const failure = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout });
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
             yield* Effect.ignore(opened.call("Browser.close"));
             yield* opened.ended;
             return yield* Effect.flip(opened.call("Browser.getVersion"));
@@ -92,7 +93,7 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
       const next = await run(
         Effect.scoped(
           Effect.gen(function* () {
-            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout });
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
             const current = yield* Effect.promise(() => holders(layout));
             return { pid: opened.pid, oldAlive: alive(first.pid), current: current.length, includesNew: current.includes(opened.pid) };
           }),
@@ -121,12 +122,20 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
     });
   }, 40_000);
 
+  test("a refused admission fails the generation with its error and starts no process on the profile", async () => {
+    await withData(async (data, layout) => {
+      const refusal = { _tag: "KeyringLocked" } as const;
+      const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.fail(refusal) }))));
+      expect({ failure, started: await holders(layout), recorded: existsSync(layout.record) }).toEqual({ failure: refusal, started: [], recorded: false });
+    });
+  }, 40_000);
+
   test("a process on the profile that the record does not name stops the start, ends nothing, and the error names the profile", async () => {
     await withData(async (data, layout) => {
       const foreign = longRunning([`--user-data-dir=${layout.profile}`]);
       try {
         await Bun.sleep(300);
-        const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout }))));
+        const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }))));
         expect({ failure, foreign: alive(foreign.pid), started: (await holders(layout)).filter((pid) => pid !== foreign.pid) }).toEqual({
           failure: expect.objectContaining({ _tag: "ProfileHeld", profile: layout.profile, reason: "foreign" }),
           foreign: true,

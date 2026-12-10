@@ -8,7 +8,7 @@ if (executable === undefined || data === undefined) process.exit(2);
 await run(
   Effect.scoped(
     Effect.gen(function* () {
-      const started = yield* generation({ executable, layout: layoutIn(data) });
+      const started = yield* generation({ executable, layout: layoutIn(data), admission: Effect.void });
       console.log(JSON.stringify({ pid: started.pid }));
       return yield* Effect.never;
     }),
