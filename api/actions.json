@@ -1,0 +1,281 @@
+{
+  "actions": {
+    "schema": {
+      "effect": "read",
+      "input": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "names"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "effect": {
+                "type": "string",
+                "enum": [
+                  "read",
+                  "write"
+                ]
+              },
+              "input": {
+                "type": "object"
+              },
+              "output": {
+                "type": "object"
+              }
+            },
+            "required": [
+              "name",
+              "effect",
+              "input",
+              "output"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "status show": {
+      "effect": "read",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "version"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "settings show": {
+      "effect": "read",
+      "input": {
+        "type": "object",
+        "properties": {
+          "effectiveFor": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "_tag": {
+                    "type": "string",
+                    "enum": [
+                      "group"
+                    ]
+                  },
+                  "profile": {
+                    "type": "string",
+                    "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                  }
+                },
+                "required": [
+                  "_tag"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "autostart": {
+            "type": "boolean"
+          },
+          "effective": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "available"
+                    ]
+                  }
+                },
+                "required": [
+                  "state"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "blocked"
+                    ]
+                  },
+                  "source": {
+                    "type": "string",
+                    "enum": [
+                      "group_off"
+                    ]
+                  }
+                },
+                "required": [
+                  "state",
+                  "source"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          }
+        },
+        "required": [
+          "autostart"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "settings set": {
+      "effect": "write",
+      "input": {
+        "type": "object",
+        "properties": {
+          "autostart": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "autostart"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "autostart": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "autostart"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "client list": {
+      "effect": "read",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "profiles": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "usedAt": {
+                  "type": "string"
+                },
+                "desktopControl": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "id",
+                "desktopControl"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "profiles"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "client group": {
+      "effect": "write",
+      "input": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+          },
+          "desktopControl": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "desktopControl"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+          },
+          "label": {
+            "type": "string"
+          },
+          "usedAt": {
+            "type": "string"
+          },
+          "desktopControl": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "desktopControl"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
