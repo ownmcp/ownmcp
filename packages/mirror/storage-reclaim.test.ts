@@ -313,6 +313,70 @@ describe("storage reclaim", () => {
       expect({ missing, completed, parents: ["sync storage", "sync "].every((event) => beforeRemoval.includes(event)) }).toEqual({ missing: true, completed: 1, parents: true });
     }));
 
+  test("a batch of a retained intent and its slot's new copy keeps the new copy's intent while the new copy remains, and a retry completes it", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const ledger = path.join(installation, "storage", "reclaim");
+      const held = path.join(installation, "held-intent");
+      const mirror = path.join(installation, "mirror");
+      const copy = migrationCopyOf(mirror, "a", "g1");
+      let blocked = "";
+      let failing = false;
+      const block = () =>
+        Effect.sync(() => {
+          const intent = readdirSync(ledger).find((name) => name.endsWith(".json"));
+          if (blocked !== "" || intent === undefined) return;
+          blocked = path.join(ledger, intent);
+          renameSync(blocked, held);
+          mkdirSync(blocked);
+          writeFileSync(path.join(blocked, "entry"), "");
+        });
+      const host: Host = {
+        ...nodeHost,
+        lstat: (file) => {
+          if (failing && file.includes(".reclaim-") && existsSync(file)) {
+            failing = false;
+            throw Object.assign(new Error("EIO: i/o error, lstat"), { code: "EIO" });
+          }
+          return nodeHost.lstat(file);
+        },
+      };
+      const intentIds = () => readdirSync(ledger).filter((name) => name.endsWith(".json")).map((name) => (JSON.parse(readFileSync(path.join(ledger, name), "utf8")) as { readonly id: string }).id);
+      const result = await reclaiming(
+        installation,
+        (reclaimer) =>
+          Effect.gen(function* () {
+            const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
+            const old = yield* copyId;
+            yield* reclaimer.reclaim([old]);
+            yield* Effect.sync(() => {
+              rmSync(blocked, { recursive: true });
+              renameSync(held, blocked);
+            });
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+                yield* exported(yield* openStore({ path: storeFile(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations }), copy, key);
+              }),
+            );
+            const next = yield* copyId;
+            failing = true;
+            const batch = yield* reclaimer.reclaim([next, old]);
+            const kept = intentIds();
+            const retried = yield* reclaimer.reclaim([next]);
+            return {
+              batch: { remaining: batch.remaining.map((id) => id === next), completed: batch.completed.map((id) => id === old) },
+              kept: kept.map((id) => id === next),
+              retried: retried.completed.map((id) => id === next),
+              left: readdirSync(path.dirname(copy)).filter((name) => name.startsWith(path.basename(copy))),
+              ledger: readdirSync(ledger),
+            };
+          }),
+        { at: block, host },
+      );
+      expect(result).toEqual({ batch: { remaining: [true], completed: [true] }, kept: [true], retried: [true], left: [], ledger: [] });
+    }));
+
   test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
     scratch(async (installation) => {
       await setup(installation);

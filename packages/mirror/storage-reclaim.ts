@@ -143,7 +143,9 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     Effect.try({
       try: () => {
         for (const directory of new Set(intent.files.map(({ file }) => path.dirname(file)))) if (existsSync(directory)) directorySynced(directory);
-        rmSync(intentFile(intent.slot), { force: true });
+        const file = intentFile(intent.slot);
+        if (existsSync(file) && decodeIntent(readFileSync(file, "utf8")).id !== intent.id) return;
+        rmSync(file, { force: true });
         directorySynced(options.ledger);
       },
       catch: ioFailed("writeIntent"),
@@ -224,14 +226,19 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       return Exit.isSuccess(yield* Effect.exit(forgotten(intent))) ? { replaced } : undefined;
     });
 
-  const removed = (plan: Plan) =>
+  const removed = (plan: Plan, settled: Set<string>) =>
     Effect.gen(function* () {
       const { id, intent } = plan;
       const remaining = { id, outcome: "remaining" } satisfies Outcome;
-      if (plan.retired !== undefined && (yield* swept(plan.retired)) === undefined) return remaining;
+      if (plan.recorded && settled.has(intent.id)) return { id, outcome: "completed" } satisfies Outcome;
+      if (plan.retired !== undefined) {
+        if ((yield* swept(plan.retired)) === undefined) return remaining;
+        settled.add(plan.retired.id);
+      }
       if (!plan.recorded && Exit.isFailure(yield* Effect.exit(written(intent)))) return remaining;
       const done = yield* swept(intent);
       if (done === undefined) return remaining;
+      settled.add(intent.id);
       return done.replaced && !plan.recorded ? ({ id, outcome: "skipped", reason: "Replaced" } satisfies Outcome) : ({ id, outcome: "completed" } satisfies Outcome);
     });
 
@@ -245,9 +252,10 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       const selected = yield* options.selected(account);
       if (selected === undefined || !(yield* options.usable(account, selected))) return all("Unverifiable");
       const outcomes: Array<Outcome> = [];
+      const settled = new Set<string>();
       for (const plan of plans) {
         if (plan.intent.kind === "stagedGeneration" && plan.intent.generation === selected) outcomes.push({ id: plan.id, outcome: "skipped", reason: "Leased" });
-        else outcomes.push(yield* removed(plan));
+        else outcomes.push(yield* removed(plan, settled));
       }
       return outcomes;
     });
