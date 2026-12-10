@@ -14,6 +14,7 @@ mod links;
 mod pipe;
 #[cfg(feature = "webview-probe")]
 mod probe;
+mod releases;
 mod update;
 
 use bridge::Bridge;
