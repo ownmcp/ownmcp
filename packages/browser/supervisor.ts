@@ -2,7 +2,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Option, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { type BrowserFailure, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
+import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
@@ -128,6 +128,7 @@ export const chromeArguments = (layout: Layout) => [
 export const generation = <E>(options: Options<E>): Effect.Effect<Generation, BrowserFailure | E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
   Effect.gen(function* () {
     const { layout } = options;
+    const budget = options.budget ?? frameBudget;
     yield* options.admission;
     yield* clearLeftovers(layout);
     const directory = path.join(layout.generations, crypto.randomUUID());
@@ -166,7 +167,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       });
     yield* Effect.forkScoped(
       launched.incoming.pipe(
-        nulFrames(options.budget ?? frameBudget),
+        nulFrames(budget),
         Stream.runForEach(deliver),
         Effect.matchEffect({ onSuccess: () => settle(new PipeEnded({ detail: "end of input" })), onFailure: settle }),
       ),
@@ -177,9 +178,11 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         const finished = yield* Deferred.poll(ended);
         if (Option.isSome(finished)) return yield* finished.value;
         const id = ++next;
+        const frame = nulFrame({ id, method, ...(params === undefined ? {} : { params }), ...(sessionId === undefined ? {} : { sessionId }) });
+        if (frame.length > budget) return yield* new FrameTooLarge({ budget });
         const waiter = yield* Deferred.make<unknown, BrowserFailure>();
         waiters.set(id, waiter);
-        const sent = yield* Effect.exit(launched.send(nulFrame({ id, method, ...(params === undefined ? {} : { params }), ...(sessionId === undefined ? {} : { sessionId }) })));
+        const sent = yield* Effect.exit(launched.send(frame));
         if (sent._tag === "Failure") {
           const failure = new PipeEnded({ detail: "the request could not be written" });
           yield* settle(failure);

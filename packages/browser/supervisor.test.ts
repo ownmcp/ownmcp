@@ -124,6 +124,43 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
+  test("a browser that stops reading its requests fails a call over the pipe buffer within the call deadline, and the stop reaches step 2 on time", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.gen(function* () {
+          const held = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const opened = yield* generation({ executable: standInExecutable(data, "holds-requests"), layout, admission: Effect.void });
+              yield* Effect.sleep(Duration.millis(500));
+              const started = Date.now();
+              const failure = yield* Effect.flip(opened.call("Runtime.evaluate", { expression: "x".repeat(512 * 1024) }, undefined, Duration.seconds(3)));
+              return { opened, failure: failure._tag, callMs: Date.now() - started };
+            }),
+          );
+          const stopped = yield* held.opened.stopped;
+          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < 10_000, resolved: stopped.resolved };
+        }),
+      );
+      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: 2, leaderOnTime: true, resolved: true });
+    });
+  }, 60_000);
+
+  test("a request over the frame budget fails with FrameTooLarge before it is sent, and the generation keeps answering", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, budget: 1024 * 1024 });
+            const failure = yield* Effect.flip(opened.call("Runtime.evaluate", { expression: "x".repeat(2 * 1024 * 1024) }));
+            const after = (yield* opened.call("Browser.getVersion")) as { readonly product: string };
+            return { failure: failure._tag, after: after.product };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ failure: "FrameTooLarge", after: "Chrome/158.0.0.0" });
+    });
+  }, 40_000);
+
   posixOnly("a request on a closed pipe fails with a catalog error, and the engine keeps its process id", async () => {
     await withData(async (data, layout) => {
       const engine = process.pid;

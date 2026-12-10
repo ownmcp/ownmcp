@@ -1,13 +1,18 @@
 import { dlopen, FFIType as T, ptr } from "bun:ffi";
 
 const kernel = dlopen("kernel32.dll", {
+  CancelIoEx: { args: [T.u64, T.ptr], returns: T.i32 },
   CloseHandle: { args: [T.ptr], returns: T.i32 },
+  CreateEventW: { args: [T.ptr, T.i32, T.i32, T.ptr], returns: T.u64 },
+  CreateFileW: { args: [T.ptr, T.u32, T.u32, T.ptr, T.u32, T.u32, T.u64], returns: T.u64 },
+  CreateNamedPipeW: { args: [T.ptr, T.u32, T.u32, T.u32, T.u32, T.u32, T.u32, T.ptr], returns: T.u64 },
   CreateIoCompletionPort: { args: [T.i64, T.ptr, T.u64, T.u32], returns: T.ptr },
   CreateJobObjectW: { args: [T.ptr, T.ptr], returns: T.ptr },
   CreatePipe: { args: [T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
   CreateProcessW: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.i32, T.u32, T.ptr, T.ptr, T.ptr, T.ptr], returns: T.i32 },
   DeleteProcThreadAttributeList: { args: [T.ptr], returns: T.void },
   GetLastError: { args: [], returns: T.u32 },
+  GetOverlappedResult: { args: [T.u64, T.ptr, T.ptr, T.i32], returns: T.i32 },
   GetQueuedCompletionStatus: { args: [T.ptr, T.ptr, T.ptr, T.ptr, T.u32], returns: T.i32 },
   InitializeProcThreadAttributeList: { args: [T.ptr, T.u32, T.u32, T.ptr], returns: T.i32 },
   IsProcessInJob: { args: [T.ptr, T.ptr, T.ptr], returns: T.i32 },
@@ -22,7 +27,12 @@ const kernel = dlopen("kernel32.dll", {
   TerminateProcess: { args: [T.ptr, T.u32], returns: T.i32 },
   UpdateProcThreadAttribute: { args: [T.ptr, T.u32, T.u64, T.ptr, T.u64, T.ptr, T.ptr], returns: T.i32 },
   WaitForSingleObject: { args: [T.ptr, T.u32], returns: T.u32 },
+  LocalFree: { args: [T.u64], returns: T.u64 },
   WriteFile: { args: [T.ptr, T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
+}).symbols;
+
+const advapi = dlopen("advapi32.dll", {
+  ConvertStringSecurityDescriptorToSecurityDescriptorW: { args: [T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
 }).symbols;
 
 const manager = dlopen("rstrtmgr.dll", {
@@ -43,6 +53,16 @@ const newProcess = 6;
 const listCapacity = 1024;
 const moreData = 234;
 const processInfoSize = 668;
+const invalidHandle = 0xffff_ffff_ffff_ffffn;
+const pipeAccessOutbound = 0x00000002;
+const overlappedIo = 0x40000000;
+const firstPipeInstance = 0x00080000;
+const rejectRemoteClients = 0x00000008;
+const genericRead = 0x80000000;
+const openExisting = 3;
+const pipeBuffer = 65536;
+const ioPending = 997;
+const ioIncomplete = 996;
 
 const check = <A>(value: A, operation: string): NonNullable<A> => {
   if (!value) throw new Error(`${operation} failed with error ${kernel.GetLastError()}`);
@@ -66,15 +86,48 @@ const environmentBlock = (environment: Readonly<Record<string, string>>) =>
     "utf16le",
   );
 
-const makePipe = () => {
+const inheritable = () => {
   const security = view(24);
   security.setUint32(0, 24, true);
   security.setUint32(16, 1, true);
+  return security;
+};
+
+const makePipe = () => {
+  const security = inheritable();
   const read = view(8);
   const write = view(8);
-  check(kernel.CreatePipe(ptr(read), ptr(write), ptr(security), 65536), "CreatePipe");
+  check(kernel.CreatePipe(ptr(read), ptr(write), ptr(security), pipeBuffer), "CreatePipe");
   return [handleAt(read), handleAt(write)] as const;
 };
+
+const ownerOnly = () => {
+  const descriptor = view(8);
+  check(advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(ptr(wide("D:P(A;;GA;;;OW)(A;;GA;;;SY)")), 1, ptr(descriptor), null), "ConvertStringSecurityDescriptorToSecurityDescriptorW");
+  return handleAt(descriptor);
+};
+
+const makeRequestPipe = () => {
+  const name = wide(`\\\\.\\pipe\\ownmcp-chrome-${crypto.randomUUID()}`);
+  const descriptor = ownerOnly();
+  const attributes = view(24);
+  attributes.setUint32(0, 24, true);
+  attributes.setBigUint64(8, descriptor, true);
+  const server = kernel.CreateNamedPipeW(ptr(name), pipeAccessOutbound | overlappedIo | firstPipeInstance, rejectRemoteClients, 1, pipeBuffer, 0, 0, ptr(attributes));
+  const created = server === invalidHandle ? kernel.GetLastError() : 0;
+  kernel.LocalFree(descriptor);
+  if (server === invalidHandle) throw new Error(`CreateNamedPipeW failed with error ${created}`);
+  const security = inheritable();
+  const client = kernel.CreateFileW(ptr(name), genericRead, 0, ptr(security), openExisting, 0, 0n);
+  if (client === invalidHandle) {
+    const error = kernel.GetLastError();
+    kernel.CloseHandle(server);
+    throw new Error(`CreateFileW failed with error ${error}`);
+  }
+  return [client, server] as const;
+};
+
+export type Writing = { readonly finished: () => boolean; readonly cancel: () => void };
 
 const managed = (result: number, operation: string) => {
   if (result !== 0) throw new Error(`${operation} failed with error ${result}`);
@@ -125,7 +178,7 @@ export type NativeChrome = {
   readonly pid: number;
   readonly alive: () => boolean;
   readonly active: () => number;
-  readonly write: (data: Uint8Array) => void;
+  readonly startWrite: (data: Uint8Array) => Writing;
   readonly read: () => Uint8Array | null | undefined;
   readonly closePipes: () => void;
   readonly terminate: () => void;
@@ -147,9 +200,8 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     const association = view(16);
     association.setBigUint64(8, port, true);
     check(kernel.SetInformationJobObject(job, 7, ptr(association), 16), "SetInformationJobObject completion port");
-    const [readRequest, writeRequest] = makePipe().map(own) as [bigint, bigint];
+    const [readRequest, writeRequest] = makeRequestPipe().map(own) as [bigint, bigint];
     const [readReply, writeReply] = makePipe().map(own) as [bigint, bigint];
-    check(kernel.SetHandleInformation(writeRequest, 1, 0), "SetHandleInformation request writer");
     check(kernel.SetHandleInformation(readReply, 1, 0), "SetHandleInformation reply reader");
     const handles = BigUint64Array.from([readRequest, writeReply]);
     const jobs = BigUint64Array.from([job]);
@@ -188,6 +240,10 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     }
     release(thread);
     let ended = false;
+    const writes = new Set<Writing>();
+    const cancelWrites = () => {
+      for (const writing of writes) writing.cancel();
+    };
     const members = new Map<number, bigint>();
     const join = (member: number) => {
       if (members.has(member)) return;
@@ -220,11 +276,51 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
         check(kernel.QueryInformationJobObject(job, 1, ptr(accounting), 48, null), "QueryInformationJobObject");
         return Math.max(accounting.getUint32(40, true), members.size);
       },
-      write: (data) => {
+      startWrite: (data) => {
         if (!owned.has(writeRequest)) throw new Error("the request pipe is closed");
-        const written = Uint32Array.of(0);
-        check(kernel.WriteFile(writeRequest, ptr(data), data.length, ptr(written), null), "WriteFile");
-        if (written[0] !== data.length) throw new Error(`short write of ${written[0]} of ${data.length} bytes`);
+        const event = kernel.CreateEventW(null, 1, 0, null);
+        if (event === 0n) throw new Error(`CreateEventW failed with error ${kernel.GetLastError()}`);
+        const overlapped = view(32);
+        overlapped.setBigUint64(24, event, true);
+        const transferred = Uint32Array.of(0);
+        if (!kernel.WriteFile(writeRequest, ptr(data), data.length, null, ptr(overlapped))) {
+          const error = kernel.GetLastError();
+          if (error !== ioPending) {
+            kernel.CloseHandle(event);
+            throw new Error(`WriteFile failed with error ${error}`);
+          }
+        }
+        let complete = false;
+        let cancelled = false;
+        const finish = () => {
+          complete = true;
+          kernel.CloseHandle(event);
+          writes.delete(writing);
+        };
+        const writing: Writing = {
+          finished: () => {
+            if (cancelled) throw new Error("the write was cancelled");
+            if (complete) return true;
+            if (!kernel.GetOverlappedResult(writeRequest, ptr(overlapped), ptr(transferred), 0)) {
+              const error = kernel.GetLastError();
+              if (error === ioIncomplete) return false;
+              finish();
+              throw new Error(`WriteFile failed with error ${error}`);
+            }
+            finish();
+            if (transferred[0] !== data.length) throw new Error(`short write of ${transferred[0]} of ${data.length} bytes`);
+            return true;
+          },
+          cancel: () => {
+            if (complete) return;
+            cancelled = true;
+            kernel.CancelIoEx(writeRequest, ptr(overlapped));
+            kernel.GetOverlappedResult(writeRequest, ptr(overlapped), ptr(transferred), 1);
+            finish();
+          },
+        };
+        writes.add(writing);
+        return writing;
       },
       read: () => {
         if (!owned.has(readReply) || ended) return null;
@@ -242,6 +338,7 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
         return data.subarray(0, received[0]);
       },
       closePipes: () => {
+        cancelWrites();
         release(writeRequest);
         release(readReply);
       },
@@ -249,6 +346,7 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
         kernel.TerminateJobObject(job, 1);
       },
       dispose: () => {
+        cancelWrites();
         for (const handle of members.values()) kernel.CloseHandle(handle);
         members.clear();
         for (const value of owned) release(value);

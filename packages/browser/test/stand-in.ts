@@ -6,6 +6,7 @@ type Transport = {
   readonly write: (text: string) => void;
   readonly listen: (onData: (text: string) => void, onEnd: () => void) => void;
   readonly closeRequests: () => void;
+  readonly holdRequests: () => void;
 };
 
 const fileDescriptors = (): Transport => {
@@ -18,6 +19,7 @@ const fileDescriptors = (): Transport => {
         .on("end", onEnd);
     },
     closeRequests: () => requests?.destroy(),
+    holdRequests: () => requests?.pause(),
   };
 };
 
@@ -31,6 +33,7 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
   }).symbols;
   const [input = 0n, output = 0n] = argument.slice(argument.indexOf("=") + 1).split(",").map(BigInt);
   let closed = false;
+  let held = false;
   return {
     write: (text) => {
       const data = Buffer.from(text);
@@ -39,7 +42,7 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
     },
     listen: (onData, onEnd) => {
       const poll = () => {
-        if (closed) return;
+        if (closed || held) return;
         const pending = Uint32Array.of(0);
         if (!kernel.PeekNamedPipe(input, null, 0, null, ptr(pending), null)) return onEnd();
         if (pending[0]) {
@@ -55,6 +58,9 @@ const pipeHandles = async (argument: string): Promise<Transport> => {
     closeRequests: () => {
       closed = true;
       kernel.CloseHandle(input);
+    },
+    holdRequests: () => {
+      held = true;
     },
   };
 };
@@ -98,6 +104,7 @@ if (process.argv.includes("--stand-in-helper")) {
             reply({ method: "Target.targetCreated", params: { targetInfo: { type: "browser" } } });
             reply({ id: request.id, result: { product: "Chrome/158.0.0.0", revision: "@0", protocolVersion: "1.3" } });
             if (mode === "closes-requests") transport.closeRequests();
+            if (mode === "holds-requests") transport.holdRequests();
           }
         } else if (request.method === "Browser.close") {
           if (obedient) {

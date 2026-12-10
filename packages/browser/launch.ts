@@ -17,6 +17,27 @@ export type Launched = {
 
 const detail = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
+const ended = (reason: string) => new PipeEnded({ detail: reason });
+
+const requestPipe = (drain: (frames: Stream.Stream<Uint8Array>) => Effect.Effect<void, unknown>) =>
+  Effect.gen(function* () {
+    const outgoing = yield* Queue.unbounded<Uint8Array, Cause.Done>();
+    const broken = yield* Deferred.make<PipeEnded>();
+    let writing = true;
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        const written = yield* Effect.exit(drain(Stream.fromQueue(outgoing)));
+        writing = false;
+        if (Exit.isFailure(written) && !Cause.hasInterruptsOnly(written.cause)) yield* Deferred.succeed(broken, ended(`the request could not be written: ${detail(Cause.squash(written.cause))}`));
+      }),
+    );
+    return {
+      send: (frame: Uint8Array) => Effect.suspend(() => (writing && Queue.offerUnsafe(outgoing, frame) ? Effect.void : Effect.fail(ended("the request pipe is closed")))),
+      broken: Deferred.await(broken),
+      end: Effect.asVoid(Queue.end(outgoing)),
+    };
+  });
+
 const signalGroup = (pid: number, signal: NodeJS.Signals) =>
   Effect.sync(() => {
     try {
@@ -46,24 +67,14 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
       additionalFds: { fd3: { type: "input" }, fd4: { type: "output" } },
     });
     const handle = yield* Effect.mapError(spawner.spawn(command), (cause) => new SetupFailed({ setup: "the Chrome process", detail: detail(cause) }));
-    const ended = (reason: string) => new PipeEnded({ detail: reason });
-    const outgoing = yield* Queue.unbounded<Uint8Array, Cause.Done>();
-    const broken = yield* Deferred.make<PipeEnded>();
-    let writing = true;
-    yield* Effect.forkScoped(
-      Effect.gen(function* () {
-        const written = yield* Effect.exit(Stream.run(Stream.fromQueue(outgoing), handle.getInputFd(3)));
-        writing = false;
-        if (Exit.isFailure(written) && !Cause.hasInterruptsOnly(written.cause)) yield* Deferred.succeed(broken, ended(`the request could not be written: ${detail(Cause.squash(written.cause))}`));
-      }),
-    );
+    const requests = yield* requestPipe((frames) => Stream.run(frames, handle.getInputFd(3)));
     const pid = Number(handle.pid);
     const launched: Launched = {
       pid,
-      send: (frame) => Effect.suspend(() => (writing && Queue.offerUnsafe(outgoing, frame) ? Effect.void : Effect.fail(ended("the request pipe is closed")))),
+      send: requests.send,
       incoming: Stream.mapError(handle.getOutputFd(4), (cause) => ended(detail(cause))),
-      broken: Deferred.await(broken),
-      closePipes: Effect.asVoid(Queue.end(outgoing)),
+      broken: requests.broken,
+      closePipes: requests.end,
       alive: Effect.orElseSucceed(handle.isRunning, () => false),
       members: groupMembers(pid),
       terminate: signalGroup(pid, "SIGTERM"),
@@ -80,7 +91,18 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
       Effect.try({ try: () => launchNative(executable, args, merged), catch: (cause) => new SetupFailed({ setup: "the Chrome process and its job", detail: detail(cause) }) }),
       (opened) => Effect.sync(opened.dispose),
     );
-    const ended = (reason: string) => new PipeEnded({ detail: reason });
+    const writeOne = (frame: Uint8Array) =>
+      Effect.gen(function* () {
+        const pending = yield* Effect.try({ try: () => chrome.startWrite(frame), catch: (cause) => ended(detail(cause)) });
+        const finished = Effect.try({ try: pending.finished, catch: (cause) => ended(detail(cause)) });
+        yield* Effect.onInterrupt(
+          Effect.gen(function* () {
+            while (!(yield* finished)) yield* Effect.sleep(Duration.millis(5));
+          }),
+          () => Effect.sync(pending.cancel),
+        );
+      });
+    const requests = yield* requestPipe((frames) => Stream.runForEach(frames, writeOne));
     const poll = Effect.gen(function* () {
       for (;;) {
         const data = yield* Effect.try({ try: chrome.read, catch: (cause) => ended(detail(cause)) });
@@ -91,10 +113,10 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
     });
     const launched: Launched = {
       pid: chrome.pid,
-      send: (frame) => Effect.try({ try: () => chrome.write(frame), catch: (cause) => ended(detail(cause)) }),
+      send: requests.send,
       incoming: Stream.unfold(undefined, () => Effect.map(poll, Option.match({ onNone: () => undefined, onSome: (data) => [data, undefined] as const }))),
-      broken: Effect.never,
-      closePipes: Effect.sync(chrome.closePipes),
+      broken: requests.broken,
+      closePipes: Effect.andThen(requests.end, Effect.sync(chrome.closePipes)),
       alive: Effect.sync(chrome.alive),
       members: Effect.sync(chrome.active),
       terminate: Effect.sync(chrome.terminate),
