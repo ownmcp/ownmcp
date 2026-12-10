@@ -39,8 +39,7 @@ jobs:
         with:
           bun-version: ${{ env.BUN_PIN }}
       - name: Install the pinned Rust toolchain
-        working-directory: apps/desktop
-        run: rustup toolchain install "$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)" --profile minimal --no-self-update
+        run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
       - name: Build the engine and place it as the shell's sidecar
         run: |
