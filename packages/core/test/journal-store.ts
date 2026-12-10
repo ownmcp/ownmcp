@@ -1,0 +1,74 @@
+import { Carrier, carrierAt } from "../../mirror/carrier.ts";
+import { open } from "../../mirror/store.ts";
+import { addonFile } from "../../sqlcipher/build.ts";
+import { Effect } from "effect";
+import { Reactivity } from "effect/reactivity";
+import { TestClock } from "effect/testing";
+import { type Admission, type Budget, type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
+
+export const carrier = Effect.runSync(carrierAt(addonFile()));
+
+export const journalKey = new Uint8Array(32).map((_, index) => (0xa5 + index * 13) & 0xff);
+
+export const start = Date.UTC(2026, 11, 10, 9, 0, 0);
+export const hour = 3_600_000;
+export const day = 86_400_000;
+
+const bucket = (span: number) => (at: number) => {
+  const begin = Math.floor(at / span) * span;
+  return { start: begin, end: begin + span };
+};
+
+export const budgetOf = (overrides: Partial<Budget> = {}): Budget => ({
+  classLimit: 10,
+  classWindow: bucket(hour),
+  routeLimit: 10,
+  dayLimit: 100,
+  dayWindow: bucket(day),
+  ...overrides,
+});
+
+export const writeOf = (overrides: Partial<Admission> = {}): Admission => ({
+  account: "account-a",
+  scope: "profile-1",
+  operation: "message.send",
+  effect: "write",
+  origin: "https://fixture.test",
+  class: "message",
+  route: "send",
+  weight: 1,
+  requests: 1,
+  identity: "identity-1",
+  ...overrides,
+});
+
+export const readOf = (overrides: Partial<Admission> = {}): Admission => ({
+  account: "account-a",
+  scope: "profile-1",
+  operation: "conversation.read",
+  effect: "read",
+  origin: "https://fixture.test",
+  class: "read",
+  route: "read",
+  weight: 1,
+  requests: 1,
+  ...overrides,
+});
+
+export interface Session {
+  readonly generation?: "fresh" | "retained";
+  readonly key?: Uint8Array;
+  readonly options?: JournalOptions;
+}
+
+export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Effect.Effect<A, E, R>, session: Session = {}) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: journalMigrations });
+      return yield* use(makeJournal(sql, session.options));
+    }),
+  ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
+
+export const runAt = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.andThen(TestClock.setTime(start), program).pipe(Effect.provide(TestClock.layer())));
+
+export const advance = (millis: number) => TestClock.adjust(millis);

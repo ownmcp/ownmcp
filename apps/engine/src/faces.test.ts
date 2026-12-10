@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { controlProperties } from "@ownmcp/contracts/controls";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
@@ -237,7 +238,7 @@ describe("one action on every face", () => {
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({
       viaMcp: viaCli,
-      listed: viaCli.map(({ input, output }) => ({ input: { ...input, type: "object" }, output })),
+      listed: viaCli.map(({ effect, input, output }) => ({ input: { ...input, type: "object", ...(effect === "write" ? { properties: { ...input.properties, ...controlProperties } } : {}) }, output })),
     });
   });
 });
