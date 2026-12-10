@@ -65,14 +65,15 @@ describe("the action schema snapshot", () => {
     });
   });
 
-  test("an optional input, a new action and a write that turns read pass", () => {
+  test("an optional input, a new output field, a new action and a write that turns read pass", () => {
     const statusShow = base["status show"];
     if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
     expect({
       optionalInput: judged(base, withInput("settings show", "verbose", { type: "boolean" })),
+      newOutputField: judged(base, withSchema("status show", "output", ["properties", "build"], () => ({ type: "string" }))),
       newAction: judged(base, { ...base, "status trace": statusShow }),
       reads: judged(base, changed("settings set", (action) => ({ ...action, effect: "read" }))),
-    }).toEqual({ optionalInput: [], newAction: [], reads: [] });
+    }).toEqual({ optionalInput: [], newOutputField: [], newAction: [], reads: [] });
   });
 
   test("breaking accepts a named change only against the base whose digest it records", () => {

@@ -69,6 +69,17 @@ const subschemas = (name: string, value: Json): ReadonlyArray<Json> =>
 const unreadIn = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) ? [...new Set(Object.entries(schema).flatMap(([name, value]) => [...(read.has(name) ? [] : [name]), ...subschemas(name, value).flatMap(unreadIn)]))] : [];
 
+const openedSchema = (schema: Json): Json => (isObject(schema) ? opened(schema) : schema);
+
+const opened = (schema: JsonObject): JsonObject =>
+  Object.fromEntries(
+    Object.entries(schema).flatMap(([name, value]) =>
+      name === "additionalProperties" && value === false
+        ? []
+        : [[name, schemaMaps.has(name) && isObject(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, openedSchema(item)])) : schemaLists.has(name) && Array.isArray(value) ? value.map(openedSchema) : schemaSlots.has(name) ? openedSchema(value) : value]],
+    ),
+  );
+
 const members = (base: Json | undefined, candidate: Json | undefined) => [...new Set([...Object.keys(isObject(base) ? base : {}), ...Object.keys(isObject(candidate) ? candidate : {})])];
 
 export const at = (value: Json | undefined, name: string) => (isObject(value) && Object.hasOwn(value, name) ? value[name] : undefined);
@@ -90,13 +101,13 @@ const unread = (side: "input" | "output", before: Action, after: Action) =>
   unreadChanges(before[side], after[side], []).map(({ path, keywords }) => `the comparison is inconclusive at /${side}${pointer(path)}: the comparator does not read ${keywords.join(", ")}`);
 
 const changesOf = (before: Action, after: Action): ReadonlyArray<string> => {
-  const [input, output] = [{ base: located(before.input), candidate: located(after.input) }, { base: located(before.output), candidate: located(after.output) }];
+  const [input, output] = [{ base: located(before.input), candidate: located(after.input) }, { base: located(before.output), open: located(opened(before.output)), candidate: located(after.output) }];
   return [
     ...(before.effect === "read" && after.effect === "write" ? ["the action now writes"] : []),
     ...unread("input", before, after),
     ...unread("output", before, after),
     ...within(input.base, input.candidate, true).map(described("input", "the candidate refuses an input the base accepts")),
-    ...within(output.candidate, output.base, false).map(described("output", "the candidate returns an output the base does not")),
+    ...within(output.candidate, output.open, false).map(described("output", "the candidate returns an output the base does not")),
     ...within(input.candidate, input.base, false).filter(inconclusive).map(described("input", "the comparison is inconclusive")),
     ...within(output.base, output.candidate, false).filter(inconclusive).map(described("output", "the comparison is inconclusive")),
   ];
