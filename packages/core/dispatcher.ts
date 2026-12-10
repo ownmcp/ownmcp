@@ -153,6 +153,7 @@ const screened = (request: SessionRequest, reply: SessionReply) =>
 const gated = (inner: Executor, allowance: Allowance) => {
   const spent = new Map<string, number>();
   let total = 0;
+  let sent = 0;
   const pass =
     <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
     (request: SessionRequest) =>
@@ -161,10 +162,13 @@ const gated = (inner: Executor, allowance: Allowance) => {
         if (total >= allowance.invocation || used >= (allowance.roles[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
         total += 1;
         spent.set(request.operation, used + 1);
-        return Effect.flatMap(send(request), (reply) => screened(request, reply));
+        return Effect.flatMap(Effect.result(send(request)), (result) => {
+          sent += 1;
+          return Result.isSuccess(result) ? screened(request, result.success) : Effect.fail(result.failure);
+        });
       });
   const executor: Executor = { read: pass(inner.read), write: pass(inner.write) };
-  return { executor, sent: () => total };
+  return { executor, sent: () => sent };
 };
 
 const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
@@ -216,6 +220,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
     const settled = (claim: string, binding: Binding, settlement: Settlement, result: HistoryResult, sent: number) =>
       Effect.orDie(Effect.andThen(journal.settle(claim, settlement, sent), recorded(binding, sent, result)));
 
+    const kept = (binding: WriteBinding, claim: string, sent: number) =>
+      Effect.orDie(
+        Effect.gen(function* () {
+          if (sent === 0 || (yield* journal.stateOf(claim)) !== "claimed") return;
+          yield* journal.charge(claim, sent);
+          yield* recorded(binding, sent, "outcomeUnknown");
+        }),
+      );
+
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
         const admitted = yield* sorted(journal.admit(budget, admissionOf(binding, "read")));
@@ -245,7 +258,9 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
               return sending;
             }),
           );
-        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate.executor)));
+        const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate.executor))).pipe(
+          Effect.onError(() => kept(binding, claim, gate.sent())),
+        );
         if (Result.isSuccess(ran)) {
           yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
           return yield* fitted(ran.success);

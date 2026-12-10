@@ -175,6 +175,42 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const debit = (account: string, kind: "class" | "day", name: string, starts: number, units: number) =>
     sql`INSERT INTO counter (account, kind, name, starts, spent) VALUES (${account}, ${kind}, ${name}, ${starts}, ${units}) ON CONFLICT (account, kind, name, starts) DO UPDATE SET spent = spent + excluded.spent`;
 
+  const routeRoom = (account: string, route: string, requests: number, budget: Budget, now: number) =>
+    Effect.gen(function* () {
+      const routeLimit = yield* effective(account, "route", route, budget.routeLimit, now);
+      const slots = yield* freePlaces(account, route, routeLimit.limit, now);
+      if (slots.free.length < requests) return yield* new LimitReached({ key: "route", resetAt: slots.resetAt, share: routeLimit.shared });
+      return slots.free.slice(0, requests);
+    });
+
+  const dayRoom = (account: string, dayWindow: Window, requests: number, budget: Budget, now: number) =>
+    Effect.gen(function* () {
+      const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);
+      if ((yield* spentIn(account, "day", "", dayWindow.start)) + requests > dayLimit.limit) return yield* new LimitReached({ key: "day", resetAt: dayWindow.end, share: dayLimit.shared });
+    });
+
+  const occupy = (account: string, route: string, free: ReadonlyArray<number>, claim: string) =>
+    Effect.forEach(free, (place) => sql`INSERT INTO slot (account, route, place, claim, last_use) VALUES (${account}, ${route}, ${place}, ${claim}, 0) ON CONFLICT (account, route, place) DO UPDATE SET claim = excluded.claim`, {
+      discard: true,
+    });
+
+  const replenished = (claim: string, budget: Budget, admission: Admission, now: number) =>
+    Effect.gen(function* () {
+      const [row] = yield* sql<{ readonly account: string; readonly route: string; readonly requests: number; readonly day_start: number }>`SELECT account, route, requests, day_start FROM claim WHERE id = ${claim}`;
+      if (row === undefined) return;
+      const dayWindow = budget.dayWindow(now);
+      const moved = dayWindow.start !== row.day_start;
+      const reserved = Math.max(row.requests, admission.requests);
+      const missing = reserved - row.requests;
+      if (!moved && missing === 0) return;
+      const free = yield* routeRoom(row.account, row.route, missing, budget, now);
+      yield* dayRoom(row.account, dayWindow, moved ? reserved : missing, budget, now);
+      yield* occupy(row.account, row.route, free, claim);
+      if (moved) yield* refund(row.account, row.day_start, row.requests);
+      yield* debit(row.account, "day", "", dayWindow.start, moved ? reserved : missing);
+      yield* sql`UPDATE claim SET requests = ${reserved}, day_start = ${dayWindow.start} WHERE id = ${claim}`;
+    });
+
   const matching = (admission: Admission, now: number) =>
     Effect.gen(function* () {
       const { account, scope, operation } = admission;
@@ -206,6 +242,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         const { account, origin, route } = admission;
         if (admission.effect === "write") {
           const found = yield* matching(admission, now);
+          if (found?.state === "claimed") yield* replenished(found.id, budget, admission, now);
           if (found !== undefined) return resolved(found);
         }
         const [cooling] = yield* sql<{ readonly until: number }>`SELECT until FROM cooldown WHERE account = ${account} AND origin = ${origin} AND until > ${now}`;
@@ -216,19 +253,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         if ((yield* spentIn(account, "class", admission.class, classWindow.start)) + admission.weight > classLimit.limit) {
           return yield* new LimitReached({ key: "class", resetAt: classWindow.end, share: classLimit.shared });
         }
-        const routeLimit = yield* effective(account, "route", route, budget.routeLimit, now);
-        const slots = yield* freePlaces(account, route, routeLimit.limit, now);
-        if (slots.free.length < admission.requests) return yield* new LimitReached({ key: "route", resetAt: slots.resetAt, share: routeLimit.shared });
-        const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);
-        if ((yield* spentIn(account, "day", "", dayWindow.start)) + admission.requests > dayLimit.limit) {
-          return yield* new LimitReached({ key: "day", resetAt: dayWindow.end, share: dayLimit.shared });
-        }
+        const free = yield* routeRoom(account, route, admission.requests, budget, now);
+        yield* dayRoom(account, dayWindow, admission.requests, budget, now);
         const id = crypto.randomUUID();
         yield* debit(account, "class", admission.class, classWindow.start, admission.weight);
         yield* at("class");
-        for (const place of slots.free.slice(0, admission.requests)) {
-          yield* sql`INSERT INTO slot (account, route, place, claim, last_use) VALUES (${account}, ${route}, ${place}, ${id}, 0) ON CONFLICT (account, route, place) DO UPDATE SET claim = excluded.claim`;
-        }
+        yield* occupy(account, route, free, id);
         yield* at("route");
         yield* debit(account, "day", "", dayWindow.start, admission.requests);
         yield* at("day");
@@ -310,6 +340,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
+  const charge = (claim: string, sent: number) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
+        const [row] = yield* sql<{ readonly id: string }>`UPDATE claim SET requests = requests - ${sent} WHERE id = ${claim} AND state = 'claimed' RETURNING id`;
+        if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
+        yield* used(claim, sent, now);
+      }),
+    );
+
   const recover = sql.withTransaction(
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
@@ -384,7 +424,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const claims = Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim ORDER BY created_at, id`, (rows) => rows.map(claimOf));
 
-  return { admit, handoff, settle, release, recover, find, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
+  return { admit, handoff, settle, release, charge, recover, find, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;
