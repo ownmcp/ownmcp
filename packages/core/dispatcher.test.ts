@@ -288,4 +288,28 @@ describe("the dispatcher over the journal and the session executor", () => {
       );
     expect(await Promise.all([run(ceilings.bodyBytes), run(ceilings.bodyBytes + 1)])).toEqual([ceilings.bodyBytes, tooLarge]);
   });
+
+  test("a result of 5,000 rows passes and 5,001 rows are too large", async () => {
+    const run = (rows: number) =>
+      staged(
+        site(() => ok(JSON.stringify(Array.from({ length: rows }, () => 0)))),
+        ({ call }) => Effect.map(call("conversation_read", {}), (outcome) => ("result" in outcome && Array.isArray(outcome.result) ? outcome.result.length : outcome)),
+      );
+    expect(await Promise.all([run(ceilings.rows), run(ceilings.rows + 1)])).toEqual([ceilings.rows, tooLarge]);
+  });
+
+  test("details that add up to the result byte ceiling pass and one byte more is too large", async () => {
+    const first = 600_000;
+    const run = (bytes: number) =>
+      staged(
+        site(({ request }) => {
+          if (request.operation === "conversation.list") return ok(keys(2));
+          if (request.operation !== "conversation.read") return undefined;
+          const length = request.url.endsWith(encodeURIComponent(JSON.stringify("c0"))) ? first : bytes - first - 7;
+          return ok(JSON.stringify("x".repeat(length)));
+        }),
+        ({ call }) => Effect.map(call("conversation_list", {}), (outcome) => ("result" in outcome ? new TextEncoder().encode(JSON.stringify(outcome.result)).length : outcome)),
+      );
+    expect(await Promise.all([run(ceilings.resultBytes), run(ceilings.resultBytes + 1)])).toEqual([ceilings.resultBytes, tooLarge]);
+  });
 });
