@@ -27,5 +27,17 @@
     ${If} ${FileExists} "$INSTDIR\ownmcp-engine.exe"
       Abort "OwnMCP could not remove $INSTDIR\ownmcp-engine.exe because a process still uses it."
     ${EndIf}
+    StrCpy $R7 0
+    ${Do}
+      Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+        ${Break}
+      ${EndIf}
+      IntOp $R7 $R7 + 1
+      ${If} $R7 >= 100
+        Abort "OwnMCP could not remove $INSTDIR\${MAINBINARYNAME}.exe because a process still uses it."
+      ${EndIf}
+      Sleep 100
+    ${Loop}
   ${EndIf}
 !macroend
