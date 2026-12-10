@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { linkSync, lstatSync, mkdirSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, lstatSync, mkdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -116,10 +116,11 @@ describe("storage inventory", () => {
       const mirror = path.join(installation, "mirror");
       await runLifetime(makeLog(), vaultOf(refs), installed(installation));
       const hidden = storeFile(mirror, "a", "g2");
+      const unreadable = realpathSync(hidden);
       const denied: Host = {
         ...nodeHost,
         lstat: (file) => {
-          if (file === hidden) throw Object.assign(new Error(`EACCES: permission denied, lstat '${file}'`), { code: "EACCES", errno: -13, syscall: "lstat", path: file });
+          if (file === unreadable) throw Object.assign(new Error(`EACCES: permission denied, lstat '${file}'`), { code: "EACCES", errno: -13, syscall: "lstat", path: file });
           return nodeHost.lstat(file);
         },
       };
