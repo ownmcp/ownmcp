@@ -5,6 +5,7 @@ import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { dataDirectory, type Endpoint, endpoint } from "./endpoint.ts";
+import { engineFence } from "./fence-file.ts";
 import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering, ResetPending } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
@@ -112,12 +113,13 @@ const storage = (asJson: boolean) =>
     yield* asJson ? Console.log(JSON.stringify(report)) : Effect.forEach(plainReport(report), (line) => Console.log(line), { discard: true });
   });
 
-const browserProfile = Effect.gen(function* () {
-  const layout = layoutIn(yield* dataDirectory);
+const browserProfile = Effect.scoped(Effect.gen(function* () {
+  const data = yield* dataDirectory;
+  const layout = layoutIn(data);
   yield* Console.log(`profile: ${layout.profile}`);
-  const observation = yield* observe(endpoint, statusOf);
-  if (observation.engine === "answering") {
-    yield* Console.log("pending: the engine is running. Quit OwnMCP, then run the reset again.");
+  const fence = yield* engineFence(data);
+  if (fence._tag !== "Taken") {
+    yield* Console.log("pending: the engine is running or stopping. Quit OwnMCP, then run the reset again.");
     return yield* new ResetPending();
   }
   const reset = yield* Effect.orDie(resetProfile(layout));
@@ -126,7 +128,7 @@ const browserProfile = Effect.gen(function* () {
     return yield* new ResetPending();
   }
   yield* Console.log("cleared: every sign-in held in this profile");
-});
+}));
 
 export const doctor = Command.make(
   "doctor",

@@ -15,6 +15,13 @@ export class EngineAlreadyRunning extends Schema.TaggedError<EngineAlreadyRunnin
   }
 }
 
+export class EngineFenced extends Schema.TaggedError<EngineFenced>()("EngineFenced", { fence: Schema.String, reason: Schema.String }) {
+  override readonly [Runtime.errorExitCode] = 4;
+  override get message() {
+    return `EngineFenced: ${this.fence}: ${this.reason}`;
+  }
+}
+
 export class EndpointUnsafe extends Schema.TaggedError<EndpointUnsafe>()("EndpointUnsafe", { path: Schema.String, reason: Schema.String }) {
   override readonly [Runtime.errorExitCode] = 5;
   override get message() {
