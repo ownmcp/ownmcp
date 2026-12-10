@@ -48,21 +48,82 @@ $address = (Get-NetIPAddress -InterfaceIndex $route.ifIndex -AddressFamily IPv4 
 "probe host $address"
 Read-Nlm 'baseline'
 $key = 'HKLM:\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters\Internet'
-Get-ItemProperty $key | Select-Object ActiveWebProbeHost, ActiveWebProbePath, ActiveWebProbeContent, EnableActiveProbing | ConvertTo-Json -Compress
+function Read-Probe([string]$Label) {
+  Get-ItemProperty $key | Select-Object @{ Name = 'registry'; Expression = { $Label } }, ActiveWebProbeHost, ActiveWebProbePath, ActiveWebProbeContent, EnableActiveProbing | ConvertTo-Json -Compress
+}
+
+function Show-Port80([string]$Label) {
+  "port 80 listeners ($Label):"
+  foreach ($listener in @(Get-NetTCPConnection -LocalPort 80 -State Listen -ErrorAction SilentlyContinue)) {
+    $services = @(Get-CimInstance Win32_Service -Filter "ProcessId = $($listener.OwningProcess)" | ForEach-Object Name) -join ','
+    [pscustomobject]@{
+      address = $listener.LocalAddress
+      pid = $listener.OwningProcess
+      process = (Get-Process -Id $listener.OwningProcess -ErrorAction SilentlyContinue).ProcessName
+      services = $services
+    } | ConvertTo-Json -Compress
+  }
+  'http.sys listen list:'
+  netsh http show iplisten
+  'running web services:'
+  Get-Service W3SVC, WAS, IISADMIN -ErrorAction SilentlyContinue | Select-Object Name, Status | ConvertTo-Json -Compress
+}
+
 $mode = Join-Path $Work 'ncsi-mode'
+$serverLog = Join-Path $Work 'ncsi-server.log'
+$serverErr = Join-Path $Work 'ncsi-server.err'
 Set-Content -Path $mode -Value 'text:Microsoft Connect Test' -NoNewline
-$server = Start-Process -FilePath $Bun -ArgumentList @("$PSScriptRoot\server.ts", $mode, '80', '0.0.0.0') -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Work 'ncsi-server.log')
-Start-Sleep -Seconds 2
-Set-ItemProperty $key -Name ActiveWebProbeHost -Value $address
+
+function Start-ProbeServer([string]$Port) {
+  Remove-Item $serverLog, $serverErr -ErrorAction SilentlyContinue
+  $process = Start-Process -FilePath $Bun -ArgumentList @("$PSScriptRoot\server.ts", $mode, $Port, $address) -PassThru -NoNewWindow -RedirectStandardOutput $serverLog -RedirectStandardError $serverErr
+  foreach ($attempt in 1..50) {
+    if ((Test-Path $serverLog) -and (Select-String -Path $serverLog -Pattern 'listening' -Quiet)) { return $process }
+    if ($process.HasExited) { break }
+    Start-Sleep -Milliseconds 200
+  }
+  Write-Host "server on ${address}:$Port did not start:"
+  Get-Content $serverLog, $serverErr -ErrorAction SilentlyContinue | Write-Host
+  Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
+  return $null
+}
+
+Read-Probe 'before'
+Show-Port80 'before'
+Stop-Service W3SVC, WAS -Force -ErrorAction SilentlyContinue
+$port = '80'
+$server = Start-ProbeServer $port
+if ($null -eq $server) {
+  'moving http.sys to 127.0.0.1 and restarting it'
+  netsh http add iplisten ipaddress=127.0.0.1
+  net stop http /y
+  net start http
+  Show-Port80 'after http.sys move'
+  $server = Start-ProbeServer $port
+}
+if ($null -eq $server) {
+  $port = '8080'
+  'port 80 stays held; probing on 8080 with host:port in ActiveWebProbeHost'
+  $server = Start-ProbeServer $port
+}
+if ($null -eq $server) { throw 'probe server did not start on port 80 or 8080' }
+$probeHost = if ($port -eq '80') { $address } else { "${address}:$port" }
+'server reached locally:'
+(Invoke-WebRequest -UseBasicParsing -Uri "http://${address}:$port/connecttest.txt").Content
+Set-ItemProperty $key -Name ActiveWebProbeHost -Value $probeHost
 Set-ItemProperty $key -Name ActiveWebProbePath -Value 'connecttest.txt'
 Set-ItemProperty $key -Name ActiveWebProbeContent -Value 'Microsoft Connect Test'
 Set-ItemProperty $key -Name EnableActiveProbing -Value 1 -Type DWord
+Read-Probe 'after'
+if ((Get-ItemProperty $key).ActiveWebProbeHost -ne $probeHost) { throw "ActiveWebProbeHost is not $probeHost" }
 foreach ($step in @('text:Microsoft Connect Test', 'redirect', '511', 'text:Welcome to the hotel network', 'text:Microsoft Connect Test')) {
   Set-Content -Path $mode -Value $step -NoNewline
+  $before = @(Get-Content $serverLog).Count
   Restart-Service NlaSvc -Force
   Start-Sleep -Seconds 25
   Read-Nlm $step
+  "probe requests during step: $(@(Get-Content $serverLog).Count - $before)"
 }
-Stop-Process -Id $server.Id
+Stop-Process -Id $server.Id -ErrorAction SilentlyContinue
 'server requests:'
-Get-Content (Join-Path $Work 'ncsi-server.log')
+Get-Content $serverLog
