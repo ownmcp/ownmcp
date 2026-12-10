@@ -537,11 +537,11 @@ export const cases: readonly Case[] = [
     staging: () => stage({ plistVersion: null }),
     expected: () => [dmg, app].map((file) => `${file}: CFBundleShortVersionString is absent.`),
   },
-  {
-    name: "a CFBundleExecutable that names another file fails",
-    staging: () => stage({ executable: "ownmcq" }),
-    expected: () => [dmg, app].map((file) => `${file}: Contents/MacOS/ownmcq is missing from the payload.`),
-  },
+  ...["ownmcq", "ownmcp"].map((executable) => ({
+    name: `a CFBundleExecutable of ${executable} fails in both macOS containers`,
+    staging: () => stage({ executable }),
+    expected: () => [dmg, app].map((file) => `${file}: CFBundleExecutable is "${executable}", and the app must start Contents/MacOS/ownmcp-desktop.`),
+  })),
   { name: "an absent NSIS ProductVersion fails", staging: () => stage({ setupVersion: null }), expected: () => [`${setup}: ProductVersion is absent.`] },
   {
     name: "a stale NSIS ProductVersion fails",

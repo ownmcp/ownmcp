@@ -116,14 +116,16 @@ const payloadProblems = (payload: Payload, layout: Layout, build: Build, release
   return problems;
 };
 
+const appShell = "ownmcp-desktop";
+
 const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifest: Manifest, release: readonly Requirement[]): string[] => {
   const plist = fileOf(payload, "Contents/Info.plist");
   if (plist === undefined) return ["Contents/Info.plist is missing from the payload."];
   const fields = plistDict(Buffer.from(plist.bytes).toString("utf8"));
   const executable = fields.get("CFBundleExecutable");
-  if (typeof executable !== "string" || !/^[A-Za-z0-9._-]+$/u.test(executable)) return [`CFBundleExecutable is ${JSON.stringify(executable ?? null)}, and it must name a file in Contents/MacOS.`];
-  const layout = layoutOf("Contents/MacOS/", executable, "", "macho/arm64");
+  const layout = layoutOf("Contents/MacOS/", appShell, "", "macho/arm64");
   const problems = [
+    ...(executable === appShell ? [] : [`CFBundleExecutable is ${JSON.stringify(executable ?? null)}, and the app must start Contents/MacOS/${appShell}.`]),
     ...compare("CFBundleShortVersionString", fields.get("CFBundleShortVersionString"), manifest.version),
     ...compare("CFBundleIdentifier", fields.get("CFBundleIdentifier"), build.identity),
     ...payloadProblems(payload, layout, build, release),
