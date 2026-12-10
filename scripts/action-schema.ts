@@ -177,7 +177,7 @@ const unreadChanges = (scope: Scope, before: Json | undefined, after: Json | und
       return index < holders.length ? pair(index, index) : [`no alternative holds /${scope.side}${pointer([...path, "anyOf", String(index)])} of the ${scope.side === "input" ? "base" : "candidate"}`];
     });
   }
-  const hidden = !scope.sameDefinitions && unread.some((name) => hasReference(at(base, name)) || hasReference(at(candidate, name)));
+  const hidden = !scope.sameDefinitions && unread.some((name) => [base, candidate].some((node) => subschemas(name, at(node, name) ?? null).some(hasReference)));
   if (hidden || unread.includes("anyOf") || !unread.every((name) => Bun.deepEquals(at(base, name), at(candidate, name), true))) return inconclusiveHere([...new Set([...unreadIn(base), ...unreadIn(candidate)])]);
   const shared = (map: string) => {
     const kept = at(candidate, map);

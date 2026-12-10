@@ -78,14 +78,18 @@ describe("the action schema snapshot", () => {
   test("a changed definition behind an unread keyword and a recursive schema break as inconclusive", () => {
     const tupled = (pattern: string) =>
       changed("schema", "input", ["$defs", "Filter"], set({ type: "string", pattern }), changed("schema", "input", ["properties", "filter"], set({ type: "array", prefixItems: [{ $ref: "#/$defs/Filter" }, { type: "boolean" }], minItems: 2, maxItems: 2 })));
+    const mapped = (pattern: string) =>
+      changed("schema", "input", ["$defs", "Filter"], set({ type: "string", pattern }), changed("schema", "input", ["properties", "filter"], set({ type: "object", patternProperties: { "^[a-z]+$": { $ref: "#/$defs/Filter" } }, additionalProperties: false })));
     const tree = (name: Json) =>
       changed("status show", "output", ["$defs", "Node"], set({ type: "object", properties: { name, children: { type: "array", items: { $ref: "#/$defs/Node" } } }, required: ["name", "children"], additionalProperties: false }), changed("status show", "output", ["properties", "tree"], set({ $ref: "#/$defs/Node" })));
     expect({
       tuple: judged(tupled("^[a-z0-9]+$"), tupled("^[a-z]+$")),
+      map: judged(mapped("^[a-z0-9]+$"), mapped("^[a-z]+$")),
       unchangedTree: judged(tree({ type: "string" }), tree({ type: "string" })),
       changedTree: judged(tree({ type: "string" }), tree({ type: "string", enum: ["root"] })),
     }).toEqual({
       tuple: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read prefixItems.'],
+      map: ['"schema" breaks: the comparison is inconclusive at /input/properties/filter: the comparator does not read patternProperties.'],
       unchangedTree: [],
       changedTree: ['"status show" breaks: the comparison is inconclusive at /output: the comparator does not finish on this recursive schema.'],
     });
