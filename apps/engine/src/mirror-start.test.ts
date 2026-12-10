@@ -105,7 +105,7 @@ const sealable = process.platform !== "win32" && process.getuid?.() !== 0;
 
 const sealed = (directory: string) => {
   chmodSync(directory, 0o000);
-  cleanups.push(async () => chmodSync(directory, 0o700));
+  cleanups.unshift(async () => chmodSync(directory, 0o700));
   return () => chmodSync(directory, 0o700);
 };
 
