@@ -48,6 +48,11 @@ export class EngineNotAnswering extends Schema.TaggedError<EngineNotAnswering>()
   override readonly [Runtime.errorReported] = false;
 }
 
+export class ResetPending extends Schema.TaggedError<ResetPending>()("ResetPending", {}) {
+  override readonly [Runtime.errorExitCode] = 1;
+  override readonly [Runtime.errorReported] = false;
+}
+
 export class ClientProfileUnknown extends Schema.TaggedError<ClientProfileUnknown>()("ClientProfileUnknown", { profile: Schema.String }) {
   override readonly [Runtime.errorExitCode] = 8;
   override get message() {
