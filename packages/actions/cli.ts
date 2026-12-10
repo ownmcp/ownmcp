@@ -3,7 +3,7 @@ import { catalog, CatalogError, type Detail, invalidInput, pointerOf } from "@ow
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, effectOf } from "./registry.ts";
+import { CommandPath, type Declared, isJournaledAction } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
 
@@ -117,7 +117,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
       }),
     );
   const command =
-    effectOf(rpc) === "write"
+    isJournaledAction(rpc)
       ? Command.make(word, { json: jsonFlag, input: inputFlag, intentId: intentFlag, fields: fieldFlags }, run)
       : Command.make(word, { json: jsonFlag, input: inputFlag, fields: fieldFlags }, (given) => run({ ...given, intentId: Option.none() }));
   return command.pipe(Command.withDescription(Option.getOrElse(Context.getOption(rpc.annotations, OpenRpc.Description), () => pathOf(rpc).join(" "))));

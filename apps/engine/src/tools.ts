@@ -1,9 +1,8 @@
-import { type InputRefused, splitControls } from "@ownmcp/contracts/controls";
 import { invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Schema } from "effect";
 
 export type EngineTool = {
   readonly definition: ToolDefinition;
@@ -17,20 +16,14 @@ export const engineTool = <const Definition extends ToolDefinition>(
 ): EngineTool => {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" });
   const encode = Schema.encodeEffect(Schema.toCodecJson(definition.output));
-  const contentOf = (input: Schema.Json): Result.Result<Schema.Json, InputRefused> =>
-    definition.annotations.readOnlyHint ? Result.succeed(input) : Result.map(splitControls(input), ({ content }) => content);
   return {
     definition,
     run: (input) =>
-      Result.match(contentOf(input), {
-        onFailure: (refusal) => Effect.fail(refusal),
-        onSuccess: (content) =>
-          decode(content).pipe(
-            Effect.mapError(invalidInput),
-            Effect.flatMap(handler),
-            Effect.flatMap((output) => Effect.orDie(encode(output))),
-          ),
-      }),
+      decode(input).pipe(
+        Effect.mapError(invalidInput),
+        Effect.flatMap(handler),
+        Effect.flatMap((output) => Effect.orDie(encode(output))),
+      ),
   };
 };
 

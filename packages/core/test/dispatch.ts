@@ -28,6 +28,7 @@ export const send = {
   input: Text,
   output: Text,
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+  journaled: true,
 } as const satisfies WriteTool;
 
 export const writeBinding: WriteBinding = {

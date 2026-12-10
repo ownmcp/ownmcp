@@ -28,6 +28,8 @@ type Described = {
 
 export type ReadTool = Described & { readonly annotations: ReadAnnotations };
 
-export type WriteTool = Described & { readonly annotations: WriteAnnotations };
+export type WriteTool = Described & { readonly annotations: WriteAnnotations; readonly journaled?: true };
 
 export type ToolDefinition = ReadTool | WriteTool;
+
+export const isJournaled = (tool: ToolDefinition): tool is WriteTool & { readonly journaled: true } => !tool.annotations.readOnlyHint && "journaled" in tool && tool.journaled === true;

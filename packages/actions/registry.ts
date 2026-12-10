@@ -13,6 +13,8 @@ export type Declared = Rpc.AnyWithProps & {
 
 export const ActionEffect = Context.Reference<EffectClass>("ownmcp/actions/ActionEffect", { defaultValue: () => "write" });
 
+export const ActionJournaled = Context.Reference<boolean>("ownmcp/actions/ActionJournaled", { defaultValue: () => false });
+
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
 
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
@@ -35,23 +37,27 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly payload: Payload;
   readonly success: Success;
   readonly error: Error;
+  readonly journaled?: true;
 };
 
 const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, payload, success, error }: ActionOptions<Payload, Success, Error>,
+  { description, effect, payload, success, error, journaled }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
     .annotate(ActionEffect, effect)
+    .annotate(ActionJournaled, effect === "write" && journaled === true)
     .annotate(CommandPath, name.split(" "))
     .annotate(Rpc.ParseOptions, strict);
 
 export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations, CommandPath).join("_").replaceAll("-", "_")}`;
 
 export const effectOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionEffect);
+
+export const isJournaledAction = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionJournaled);
 
 const prefixes = (path: readonly string[], other: readonly string[]) => path.length < other.length && path.every((word, index) => other[index] === word);
 

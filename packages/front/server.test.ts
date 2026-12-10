@@ -5,7 +5,7 @@ import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
-import type { JsonObject, Meta, ToolDefinition } from "@ownmcp/core/tool";
+import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { maxLineBytes } from "./lines.ts";
@@ -39,14 +39,16 @@ const readTool = (name: string, meta?: Meta): ToolDefinition => ({
   ...(meta === undefined ? {} : { meta }),
 });
 
-const writeTool: ToolDefinition = {
-  name: "write",
+const localTool: WriteTool = {
+  name: "local",
   title: "Write a value",
   description: "Writes a value.",
   input: Schema.Struct({ value: Schema.String.check(Schema.isMinLength(3)) }),
   output: ToolOutput,
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true },
 };
+
+const writeTool: WriteTool = { ...localTool, name: "write", journaled: true };
 
 const fixtureTools = [readTool("read"), writeTool, readTool("view", { ui: { resourceUri: viewUri } })];
 
@@ -118,7 +120,15 @@ const wirePair = (): { readonly server: ByteStreams; readonly client: Wire } => 
   return { server: { readable: toServer.readable, writable: toClient.writable }, client: wire };
 };
 
-type Listing = { readonly tools: readonly { readonly name: string; readonly description?: string | undefined; readonly outputSchema?: object | undefined; readonly _meta?: object | undefined }[] };
+type Listing = {
+  readonly tools: readonly {
+    readonly name: string;
+    readonly description?: string | undefined;
+    readonly inputSchema: { readonly properties?: object | undefined };
+    readonly outputSchema?: object | undefined;
+    readonly _meta?: object | undefined;
+  }[];
+};
 type CallResult = { readonly isError?: boolean | undefined; readonly content: readonly object[]; readonly structuredContent?: unknown; readonly _meta?: unknown };
 
 type Connected = {
@@ -237,6 +247,24 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" }, ...controlProperties } },
       outputSchema: { type: "object", required: ["tool"] },
+    });
+  });
+
+  test("lists the controls only on a journaled write, and refuses an intent id on a local write with zero dispatches", async () => {
+    const fixture = await host([writeTool, localTool]);
+    const connected = await fixture.open();
+    const { tools } = await connected.listTools();
+    const shown = (name: string) => {
+      const tool = tools.find((listed) => listed.name === name);
+      const properties = tool?.inputSchema.properties ?? {};
+      return { intentId: "intentId" in properties, repeatOf: "repeatOf" in properties, described: tool?.description?.includes(writeControls) ?? false };
+    };
+    const refused = await connected.callTool("local", { value: "hello", intentId: "intent-1" });
+    expect({ write: shown("write"), local: shown("local"), refused: refused.isError, calls: fixture.calls }).toEqual({
+      write: { intentId: true, repeatOf: true, described: true },
+      local: { intentId: false, repeatOf: false, described: false },
+      refused: true,
+      calls: [],
     });
   });
 

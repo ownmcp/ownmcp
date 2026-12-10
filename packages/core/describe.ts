@@ -1,4 +1,4 @@
-import type { ToolDefinition } from "./tool.ts";
+import { isJournaled, type ToolDefinition } from "./tool.ts";
 
 export const writeControls = [
   "Every write takes two optional controls.",
@@ -7,4 +7,4 @@ export const writeControls = [
   "A call with both intentId and repeatOf is refused.",
 ].join(" ");
 
-export const describe = ({ description, annotations }: ToolDefinition) => (annotations.readOnlyHint ? description : `${description}\n\n${writeControls}`);
+export const describe = (tool: ToolDefinition) => (isJournaled(tool) ? `${tool.description}\n\n${writeControls}` : tool.description);

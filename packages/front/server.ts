@@ -3,7 +3,7 @@ import { invalidInput, toToolResult, type ToolResultError } from "@ownmcp/contra
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
-import type { ToolDefinition } from "@ownmcp/core/tool";
+import { isJournaled, type ToolDefinition } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { lines } from "./lines.ts";
@@ -55,10 +55,10 @@ const documentOf = (schema: Schema.Top) => {
   return Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions };
 };
 
-const inputSchemaOf = (input: ToolDefinition["input"], write: boolean) => {
+const inputSchemaOf = (input: ToolDefinition["input"], journaled: boolean) => {
   const document = documentOf(input);
   const declared = document["properties"];
-  const controls = write ? { properties: { ...(typeof declared === "object" && declared !== null ? declared : {}), ...controlProperties } } : {};
+  const controls = journaled ? { properties: { ...(typeof declared === "object" && declared !== null ? declared : {}), ...controlProperties } } : {};
   return Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...document, ...controls }).pipe(Effect.orDie);
 };
 
@@ -74,6 +74,7 @@ type Report = (error: Error) => Effect.Effect<void>;
 const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
     const { name, title, input, output, annotations, meta } = definition;
+    const journaled = isJournaled(definition);
     const json = Schema.toCodecJson(input);
     const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
@@ -91,14 +92,14 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
         name,
         ...(title === undefined ? {} : { title }),
         description: describe(definition),
-        inputSchema: yield* inputSchemaOf(input, !annotations.readOnlyHint),
+        inputSchema: yield* inputSchemaOf(input, journaled),
         outputSchema: documentOf(output),
         annotations,
         ...(meta === undefined ? {} : { _meta: meta }),
       }),
       annotations: Context.empty(),
       handle: (args: unknown) => {
-        const call = annotations.readOnlyHint
+        const call = !journaled
           ? decode(args).pipe(
               Effect.flatMap(encode),
               Effect.mapError(invalidInput),

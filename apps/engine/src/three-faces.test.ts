@@ -3,8 +3,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import { controlProperties } from "@ownmcp/contracts/controls";
-import { writeControls } from "@ownmcp/core/describe";
 import { DateTime, Effect } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { notes } from "../test/notes.ts";
@@ -186,7 +184,7 @@ describe("one declared read and write on every face", () => {
       viaRpc: [{ tag: "notes count", payload: {} }],
       viaCli: [
         { exitCode: 0, flags: ["--json", "--input", "--archived"] },
-        { exitCode: 0, flags: ["--json", "--input", "--intent-id", "--text", "--at", "--pinned"] },
+        { exitCode: 0, flags: ["--json", "--input", "--text", "--at", "--pinned"] },
       ],
       viaMcp: [
         {
@@ -198,8 +196,8 @@ describe("one declared read and write on every face", () => {
         },
         {
           name: "ownmcp_notes_add",
-          description: `Adds a note for a time and returns it with its number.\n\n${writeControls}`,
-          inputSchema: { type: "object", properties: { ...note, ...controlProperties }, required: ["text", "at"], additionalProperties: false },
+          description: "Adds a note for a time and returns it with its number.",
+          inputSchema: { type: "object", properties: note, required: ["text", "at"], additionalProperties: false },
           outputSchema: { type: "object", properties: { number: { type: "string" }, ...note }, required: ["number", "text", "at"], additionalProperties: false },
           annotations: writes,
         },
@@ -226,19 +224,6 @@ describe("one declared read and write on every face", () => {
       ["cli, given", { exitCode: 0, output: { count: "3", archived: false } }, ['notes count {"archived":false}']],
       ["mcp, omitted", { structured: { count: "3" }, text: { count: "3" } }, ["notes count {}"]],
       ["mcp, given", { structured: { count: "1", archived: true }, text: { count: "1", archived: true } }, ['notes count {"archived":true}']],
-    ]);
-  });
-
-  test("the write takes an intent id on the command line and on the MCP tool and hands its handler the content alone", async () => {
-    const { env, handled } = await engine();
-    const client = await mcp(env);
-    const calls = [
-      ["cli", await cli(env, ["notes", "add", "--text", "i", "--at", at, "--intent-id", "intent-1", "--json"]), handled()],
-      ["mcp", succeeded(await within(client.callTool({ name: "ownmcp_notes_add", arguments: { text: "i", at, intentId: "intent-1" } }))), handled()],
-    ];
-    expect(calls).toEqual([
-      ["cli", { exitCode: 0, output: { number: "1", text: "i", at } }, [`notes add {"text":"i","at":"${at}"}`, "write i"]],
-      ["mcp", { structured: { number: "2", text: "i", at }, text: { number: "2", text: "i", at } }, [`notes add {"text":"i","at":"${at}"}`, "write i"]],
     ]);
   });
 

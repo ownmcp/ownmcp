@@ -19,6 +19,7 @@ const synthetic = group(
     payload: Schema.Struct({ text: Schema.String }),
     success: Schema.Struct({ text: Schema.String, intentId: Schema.optionalKey(Schema.String) }),
     error: CatalogError,
+    journaled: true,
   }),
   action("clock drift", { description: "Returns the drift of the clock.", effect: "read", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
   action("app records export", { description: "Returns the records it gets.", effect: "read", payload: Nested, success: Nested, error: CatalogError }),

@@ -1,5 +1,5 @@
 import { Effect, type Schema, Stream, SubscriptionRef } from "effect";
-import type { Meta, ReadTool, ToolDefinition, WriteTool } from "./tool.ts";
+import { isJournaled, type Meta, type ReadTool, type ToolDefinition, type WriteTool } from "./tool.ts";
 
 export type Resource = {
   readonly uri: `ui://${string}`;
@@ -28,7 +28,8 @@ const copied = (value: Schema.Json): Schema.Json => {
   return isList(value) ? value.map(copied) : copiedMeta(value);
 };
 
-const published = ({ name, title, description, input, output, annotations, meta }: ToolDefinition): readonly [string, PublishedTool] => {
+const published = (tool: ToolDefinition): readonly [string, PublishedTool] => {
+  const { name, title, description, input, output, annotations, meta } = tool;
   const { readOnlyHint, idempotentHint, openWorldHint } = annotations;
   const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }) };
   const idempotent = idempotentHint === undefined ? {} : { idempotentHint };
@@ -37,7 +38,7 @@ const published = ({ name, title, description, input, output, annotations, meta 
     return [name, { ...described, annotations: read }];
   }
   const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true, ...idempotent } as const;
-  return [name, { ...described, annotations: write }];
+  return [name, { ...described, annotations: write, ...(isJournaled(tool) ? { journaled: true as const } : {}) }];
 };
 
 export const makeCatalog = Effect.fnUntraced(function* (contents: { readonly tools: readonly ToolDefinition[]; readonly resources: readonly Resource[] }) {
