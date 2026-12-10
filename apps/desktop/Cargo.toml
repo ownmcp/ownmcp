@@ -13,6 +13,7 @@ publish = false
 ownmcp-control = { path = "crates/control" }
 ownmcp-supervisor = { path = "crates/supervisor" }
 base64 = "=0.23.1"
+block2 = { version = "=0.6.2", default-features = false, features = ["std"] }
 futures-util = { version = "=0.3.34", default-features = false }
 libc = "=0.2.191"
 log = "=0.4.35"
