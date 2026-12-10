@@ -265,7 +265,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
     untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
 }>, Schema.TaggedStruct<"RateLimited", {
-    readonly reason: Schema.Literals<readonly ["shareExpired", "shareTimeUnavailable"]>;
+    readonly reason: Schema.Literals<readonly ["shareExpired", "shareTimeUnavailable", "requestAllowance"]>;
 }>, Schema.TaggedStruct<"OutsideSchedule", {
     readonly opensAt: Schema.Struct<{
         until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;

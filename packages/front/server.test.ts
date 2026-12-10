@@ -1,11 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
+import { controlProperties } from "@ownmcp/contracts/controls";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
-import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
-import type { JsonObject, Meta, ToolDefinition } from "@ownmcp/core/tool";
+import { writeControls } from "@ownmcp/core/describe";
+import { type Dispatcher, makeDispatcher, type ToolCall } from "@ownmcp/core/dispatcher";
+import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
+import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
+import { SessionExecutor } from "../core/executor.ts";
+import { send, session, site, writeBinding } from "../core/test/dispatch.ts";
+import { budgetOf, withJournal } from "../core/test/journal-store.ts";
+import { makeOrigin } from "../core/test/origin.ts";
 import { maxLineBytes } from "./lines.ts";
 import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
 
@@ -37,14 +47,16 @@ const readTool = (name: string, meta?: Meta): ToolDefinition => ({
   ...(meta === undefined ? {} : { meta }),
 });
 
-const writeTool: ToolDefinition = {
-  name: "write",
+const localTool: WriteTool = {
+  name: "local",
   title: "Write a value",
   description: "Writes a value.",
   input: Schema.Struct({ value: Schema.String.check(Schema.isMinLength(3)) }),
   output: ToolOutput,
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true, idempotentHint: true },
 };
+
+const writeTool: WriteTool = { ...localTool, name: "write", journaled: true };
 
 const fixtureTools = [readTool("read"), writeTool, readTool("view", { ui: { resourceUri: viewUri } })];
 
@@ -116,7 +128,15 @@ const wirePair = (): { readonly server: ByteStreams; readonly client: Wire } => 
   return { server: { readable: toServer.readable, writable: toClient.writable }, client: wire };
 };
 
-type Listing = { readonly tools: readonly { readonly name: string; readonly description?: string | undefined; readonly outputSchema?: object | undefined; readonly _meta?: object | undefined }[] };
+type Listing = {
+  readonly tools: readonly {
+    readonly name: string;
+    readonly description?: string | undefined;
+    readonly inputSchema: { readonly properties?: object | undefined };
+    readonly outputSchema?: object | undefined;
+    readonly _meta?: object | undefined;
+  }[];
+};
 type CallResult = { readonly isError?: boolean | undefined; readonly content: readonly object[]; readonly structuredContent?: unknown; readonly _meta?: unknown };
 
 type Connected = {
@@ -231,11 +251,56 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     const write = (await connected.listTools()).tools.find((tool) => tool.name === "write");
     expect(write).toMatchObject({
       title: "Write a value",
-      description: "Writes a value.",
+      description: `Writes a value.\n\n${writeControls}`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
-      inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" } } },
-      outputSchema: { type: "object", required: ["tool"] },
+      inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" }, ...controlProperties } },
+      outputSchema: { type: "object", anyOf: [{ type: "object", required: ["tool"] }, { type: "object", required: ["duplicateOf", "outcome"] }] },
     });
+  });
+
+  test("lists the controls only on a journaled write, and refuses an intent id on a local write with zero dispatches", async () => {
+    const fixture = await host([writeTool, localTool]);
+    const connected = await fixture.open();
+    const { tools } = await connected.listTools();
+    const shown = (name: string) => {
+      const tool = tools.find((listed) => listed.name === name);
+      const properties = tool?.inputSchema.properties ?? {};
+      return { intentId: "intentId" in properties, repeatOf: "repeatOf" in properties, described: tool?.description?.includes(writeControls) ?? false };
+    };
+    const refused = await connected.callTool("local", { value: "hello", intentId: "intent-1" });
+    expect({ write: shown("write"), local: shown("local"), refused: refused.isError, calls: fixture.calls }).toEqual({
+      write: { intentId: true, repeatOf: true, described: true },
+      local: { intentId: false, repeatOf: false, described: false },
+      refused: true,
+      calls: [],
+    });
+  });
+
+  test("returns a journaled write's output on the first call and the receipt of that call on an equal retry", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-front-receipt-"));
+    closers.push(() => rm(directory, { recursive: true, force: true }));
+    const observed = await Effect.runPromise(
+      withJournal(
+        path.join(directory, "dispatch.sqlite"),
+        (journal) =>
+          Effect.gen(function* () {
+            const origin = makeOrigin(site());
+            const dispatcher = yield* makeDispatcher<typeof send>(journal, budgetOf(), { message_send: writeBinding }, session).pipe(
+              Effect.provideService(SessionExecutor, origin.executor),
+              Effect.provide(Digest.layerWebCrypto),
+            );
+            const catalog = yield* makeCatalog({ tools: [send], resources: [] });
+            return yield* Effect.promise(async () => {
+              const connected = await open(catalog, dispatcher);
+              const first = await connected.callTool("message_send", { text: "hello" });
+              const retry = await connected.callTool("message_send", { text: "hello" });
+              return { first: first.structuredContent, retry: retry.structuredContent, mutations: origin.mutations() };
+            });
+          }),
+        { generation: "fresh" },
+      ),
+    );
+    expect(observed).toEqual({ first: { text: "sent" }, retry: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 1 });
   });
 
   test("lists the _meta of a tool that points to its ui:// view", async () => {
@@ -250,6 +315,15 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
     expect(result.structuredContent).toEqual({ tool: "write" });
     expect(result.content).toEqual([{ type: "text", text: '{"tool":"write"}' }]);
     expect(fixture.calls).toEqual([{ tool: "write", input: { value: "hello" } }]);
+  });
+
+  test("hands the write controls to the dispatcher beside the checked content, and refuses joint controls with zero dispatches", async () => {
+    const fixture = await host();
+    const connected = await fixture.open();
+    await connected.callTool("write", { value: "hello", intentId: "intent-1" });
+    const joint = await connected.callTool("write", { value: "hello", intentId: "intent-1", repeatOf: "claim-1" });
+    expect(fixture.calls).toEqual([{ tool: "write", input: { value: "hello", intentId: "intent-1" } }]);
+    expect(joint).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [""] } } } });
   });
 
   test("reads the ui:// resource", async () => {

@@ -1,6 +1,7 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { actionCommands } from "@ownmcp/actions/cli";
 import { action, group } from "@ownmcp/actions/registry";
+import type { Controls } from "@ownmcp/contracts/controls";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Runtime, Schema } from "effect";
 import { Command } from "effect/cli";
@@ -12,6 +13,14 @@ const Nested = Schema.Struct({ filter: Schema.Struct({ kinds: Schema.Array(Schem
 const synthetic = group(
   action("clock shift", { description: "Moves the clock by one hour.", effect: "write", payload: Shift, success: Shift, error: CatalogError }),
   action("clock stop", { description: "Stops the clock.", effect: "write", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }),
+  action("note keep", {
+    description: "Returns the note and the intent id it gets.",
+    effect: "write",
+    payload: Schema.Struct({ text: Schema.String }),
+    success: Schema.Struct({ text: Schema.String, intentId: Schema.optionalKey(Schema.String) }),
+    error: CatalogError,
+    journaled: true,
+  }),
   action("clock drift", { description: "Returns the drift of the clock.", effect: "read", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
   action("app records export", { description: "Returns the records it gets.", effect: "read", payload: Nested, success: Nested, error: CatalogError }),
   action("app records count", {
@@ -25,8 +34,9 @@ const synthetic = group(
 
 const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
 
-const call = (name: string, input: unknown): Effect.Effect<unknown, CatalogError> => {
+const call = (name: string, input: unknown, controls: Controls): Effect.Effect<unknown, CatalogError> => {
   if (name === "clock stop") return Effect.fail(refused);
+  if (name === "note keep") return Effect.succeed(typeof input === "object" && input !== null ? { ...input, ...controls } : controls);
   if (name === "clock drift") return Effect.succeed({ at: "not a date" });
   if (name === "clock shift") {
     const shift = input as typeof Shift.Type;

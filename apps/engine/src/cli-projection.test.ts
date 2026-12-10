@@ -3,9 +3,14 @@ import path from "node:path";
 
 const script = path.join(import.meta.dir, "../test/synthetic-cli.ts");
 
-const run = async (args: readonly string[], stdin?: string) => {
+const spawned = async (args: readonly string[], stdin?: string) => {
   const child = Bun.spawn([process.execPath, script, ...args], { stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
   const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { exitCode, stdout };
+};
+
+const run = async (args: readonly string[], stdin?: string) => {
+  const { exitCode, stdout } = await spawned(args, stdin);
   return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
 };
 
@@ -27,6 +32,22 @@ describe("the command line projected from declarations", () => {
       { exitCode: 0, output: {} },
       { exitCode: 0, output: { limit: "7" } },
     ]);
+  });
+
+  test("hands an intent id to a journaled write unchanged beside field flags and beside --input, refuses an empty one, and a local write takes no intent id", async () => {
+    const intentId = " Ä-1\u00a0台北 ";
+    const outputs = await Promise.all([
+      run(["note", "keep", "--text", "hi", "--intent-id", intentId, "--json"]),
+      run(["note", "keep", "--input", "-", "--intent-id", intentId, "--json"], JSON.stringify({ text: "hi" })),
+      run(["note", "keep", "--text", "hi", "--intent-id", "", "--json"]),
+    ]);
+    const local = await spawned(["clock", "shift", "--at", "2026-12-05T10:00:00.000Z", "--intent-id", intentId, "--json"]);
+    expect(outputs.map(({ exitCode, output }) => ({ exitCode, output: output?.error?._tag ?? output }))).toEqual([
+      { exitCode: 0, output: { text: "hi", intentId } },
+      { exitCode: 0, output: { text: "hi", intentId } },
+      { exitCode: 1, output: "InputInvalid" },
+    ]);
+    expect({ refused: local.exitCode !== 0, offered: local.stdout.includes("--intent-id") }).toEqual({ refused: true, offered: false });
   });
 
   test("reaches a three-word command path and takes its nested, open input from standard input", async () => {

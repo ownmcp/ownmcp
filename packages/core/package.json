@@ -6,6 +6,7 @@
   "type": "module",
   "exports": {
     "./catalog": "./catalog.ts",
+    "./describe": "./describe.ts",
     "./dispatcher": "./dispatcher.ts",
     "./retry-after": "./retry-after.ts",
     "./time": "./time.ts",
@@ -13,6 +14,7 @@
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
+    "canonicalize": "5.1.0",
     "clockworktz": "1.0.2",
     "effect": "4.2.0"
   }
