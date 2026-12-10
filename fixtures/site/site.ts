@@ -1,7 +1,7 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
-import { Clock, Context, Effect, Exit, FiberSet, Layer, Option, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Exit, FiberSet, Layer, Option, Schema, Stream } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
@@ -17,16 +17,19 @@ import {
   type Reply,
   type Side,
   type State,
+  type StreamEnds,
   type WriteOperation,
 } from "./state.ts";
 
-export type { AccountId, Counts, Hold, Message, Operation, Reply, Side, WriteOperation } from "./state.ts";
+export type { AccountId, Counts, Hold, Message, Operation, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 
 export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
 export const pageSize = 2;
+export const streamChunk = 65_536;
+export const streamChunks = 128;
 
 export class FixtureSite extends Context.Service<
   FixtureSite,
@@ -36,6 +39,7 @@ export class FixtureSite extends Context.Service<
     readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly secondOriginRequests: Effect.Effect<number>;
+    readonly streamEnds: Effect.Effect<StreamEnds>;
     readonly hold: (operation: WriteOperation, side: Side) => Effect.Effect<Hold>;
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
@@ -146,6 +150,12 @@ const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => pa
 
 const pathId = pathParam("id");
 
+const streamed = (state: State) =>
+  Stream.range(1, streamChunks).pipe(
+    Stream.mapEffect(() => Effect.as(Effect.sleep(Duration.millis(10)), new Uint8Array(streamChunk).fill(120))),
+    Stream.onExit((exit) => state.streamEnded(Exit.isSuccess(exit) ? "completed" : "cancelled")),
+  );
+
 const routes = (state: State, secondOrigin: string) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/", counted(state, "page", () => Effect.succeed(document("Fixture site", "<h1>Fixture site</h1>")))),
@@ -242,6 +252,11 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route("*", "/redirect/307", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
     HttpRouter.route("*", "/redirect/chain", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/redirect/chain/next", { status: 302 })))),
     HttpRouter.route("*", "/redirect/chain/next", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
+    HttpRouter.route(
+      "GET",
+      "/api/stream",
+      counted(state, "stream", () => Effect.succeed(HttpServerResponse.stream(streamed(state), { contentType: "application/octet-stream", headers: { "cache-control": "no-store" } }))),
+    ),
     HttpRouter.route(
       "GET",
       "/worker",
@@ -357,6 +372,7 @@ export const make = Effect.gen(function* () {
     transportOrigin,
     count: state.count,
     secondOriginRequests: state.secondOriginRequests,
+    streamEnds: state.streamEnds,
     hold: state.hold,
     reply: state.reply,
     misdirect: state.misdirect,
