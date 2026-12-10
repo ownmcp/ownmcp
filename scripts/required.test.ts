@@ -2,7 +2,9 @@ import { describe, expect, test } from "bun:test";
 import type { Get } from "./github.ts";
 import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts";
 
-const passing: readonly Job[] = ci.expectedJobs.map((name) => ({ name, conclusion: "success" }));
+const [split, merged] = ci.shapes as readonly [readonly string[], readonly string[]];
+const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
+const passing = succeeded(split);
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
@@ -24,21 +26,27 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  const introducing: Check = { ...ci, introducedJobs: ["desktop linux-arm"] };
-  const arm = (conclusion: string): Job => ({ name: "desktop linux-arm", conclusion });
-
-  test("passes a run that holds an introduced job and one that predates it", () => {
-    expect(verdict(introducing, [...passing, arm("success")])).toEqual({ state: "success", summary: "The 9 jobs of .github/workflows/ci.yml succeeded." });
-    expect(verdict(introducing, passing).state).toBe("success");
+  test("passes a run that holds the merged platform jobs", () => {
+    expect(verdict(ci, succeeded(merged))).toEqual({ state: "success", summary: "The 6 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
-    ["skipped", [arm("skipped")], "desktop linux-arm ended with skipped."],
-    ["repeated", [arm("success"), arm("success")], "desktop linux-arm ran 2 times."],
-  ])("fails on a %s introduced job", (_, extra, message) => {
-    const result = verdict(introducing, [...passing, ...extra]);
+    ["the split shape without its desktop jobs", passing.filter((job) => !job.name.startsWith("desktop ubuntu") && !job.name.startsWith("desktop macos")), "desktop ubuntu-latest did not run. desktop macos-latest did not run."],
+    ["the merged shape with a split desktop job", [...succeeded(merged), { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
+    ["a mix of the two shapes", succeeded(merged.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "which the verdict does not expect."],
+    ...["platform ubuntu-latest", "platform macos-latest"].map((missing) => [`the merged shape without ${missing}`, succeeded(merged.filter((name) => name !== missing)), `${missing} did not run.`] as const),
+    ["a skipped merged job", succeeded(merged).map((job) => (job.name === "platform macos-latest" ? { ...job, conclusion: "skipped" } : job)), "platform macos-latest ended with skipped."],
+  ])("fails %s", (_, jobs, message) => {
+    const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
     expect(result.summary).toContain(message);
+  });
+
+  test("passes a run only on a complete shape", () => {
+    const only: Check = { ...ci, shapes: [["a", "b"], ["a", "c"]] };
+    expect(verdict(only, succeeded(["a"])).state).toBe("failure");
+    expect(verdict(only, succeeded(["a", "b", "c"])).state).toBe("failure");
+    expect(verdict(only, succeeded(["a", "c"])).state).toBe("success");
   });
 });
 
@@ -232,6 +240,13 @@ describe("the status required on the head commit", () => {
     const { posted, run } = github([{ id: 16, status: "completed", event: "push" }], { 16: passingBefore }, [], ciBefore, onMain);
     await run();
     expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 16)]);
+  });
+
+  test("judges an older main commit by its own ci.yml, not by the merged shape", async () => {
+    const { posted, run } = github([{ id: 17, status: "completed", event: "push" }], { 17: succeeded(merged) }, [], ciNow);
+    await run();
+    const [{ body }] = posted as [{ body: { state: string } }];
+    expect(body.state).toBe("failure");
   });
 
   test("refuses a main commit whose ci.yml names a job with an expression", async () => {
