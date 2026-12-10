@@ -102,6 +102,7 @@ const site =
 const throttled = (headers: Readonly<Record<string, string>>): SessionReply => ({ status: 429, headers, body: "" });
 
 interface Allowances {
+  readonly send?: Allowance;
   readonly list?: Allowance;
   readonly read?: Allowance;
 }
@@ -133,7 +134,7 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
               journal,
               budgetOf(),
               {
-                message_send: writeBinding,
+                message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
                 conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
                 conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
               },
@@ -254,6 +255,28 @@ describe("the dispatcher over the journal and the session executor", () => {
       { outcome: tooLarge, sent: 4 },
       { outcome: tooLarge, sent: 3 },
       { outcome: { result: [{ id: "c" }, { id: "c" }, { id: "c" }] }, sent: 4 },
+    ]);
+  });
+
+  test("a write whose roles cannot all send within their allowance asks the user, with no reset, claim or request", async () => {
+    const run = (allowance: Allowance) =>
+      staged(site(), ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello" });
+          return { outcome, sent: origin.sent().length, claims: (yield* Effect.orDie(journal.claims)).length };
+        }),
+        { send: allowance },
+      );
+    const limited = { error: { class: "RateLimited", code: "rate_limited", nextAction: { kind: "ask_the_user" } } };
+    const observed = await Promise.all([
+      run({ invocation: 3, roles: { "conversation.live": 1, "csrf.token": 1, "message.send": 0 } }),
+      run({ invocation: 2, roles: { "conversation.live": 1, "csrf.token": 1, "message.send": 1 } }),
+      run({ invocation: 3, roles: { "conversation.live": 1, "csrf.token": 1, "message.send": 1 } }),
+    ]);
+    expect(observed).toEqual([
+      { outcome: limited, sent: 0, claims: 0 },
+      { outcome: limited, sent: 0, claims: 0 },
+      { outcome: { result: { text: "sent" } }, sent: 3, claims: 1 },
     ]);
   });
 

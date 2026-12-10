@@ -36,7 +36,7 @@ export type NextAction = typeof NextAction.Type;
 
 export const CatalogError = Schema.Union([
   Schema.TaggedStruct("RateLimited", Deadline),
-  Schema.TaggedStruct("RateLimited", { reason: Schema.Literals(["shareExpired", "shareTimeUnavailable"]) }),
+  Schema.TaggedStruct("RateLimited", { reason: Schema.Literals(["shareExpired", "shareTimeUnavailable", "requestAllowance"]) }),
   Schema.TaggedStruct("OutsideSchedule", { opensAt: Schema.Struct(Deadline) }),
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
   Schema.TaggedUnion({
@@ -101,6 +101,7 @@ const engineText = (text: string): ReadonlyArray<Detail> => [{ origin: "core", t
 const reasons = {
   shareExpired: "Share expired.",
   shareTimeUnavailable: "Share time unavailable.",
+  requestAllowance: "The action needs more requests per call than its binding allows.",
   noRule: "No rule covers this class.",
   noJointOpening: "The required classes have no joint opening.",
 } as const;
