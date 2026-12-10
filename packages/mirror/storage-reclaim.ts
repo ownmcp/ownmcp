@@ -126,10 +126,11 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       catch: ioFailed("writeIntent"),
     });
 
-  const forgotten = (slot: string) =>
+  const forgotten = (intent: Intent) =>
     Effect.try({
       try: () => {
-        rmSync(intentFile(slot), { force: true });
+        if (process.platform !== "win32") for (const directory of new Set(intent.files.map(({ file }) => path.dirname(file)))) if (existsSync(directory)) synced(directory, "r");
+        rmSync(intentFile(intent.slot), { force: true });
         if (process.platform !== "win32") synced(options.ledger, "r");
       },
       catch: ioFailed("writeIntent"),
@@ -210,7 +211,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
         if (exit.value === "replaced" && !plan.recorded) replaced = true;
         yield* at(recorded.file);
       }
-      yield* Effect.ignore(forgotten(intent.slot));
+      if (Exit.isFailure(yield* Effect.exit(forgotten(intent)))) return { id, outcome: "remaining" } satisfies Outcome;
       return replaced ? ({ id, outcome: "skipped", reason: "Replaced" } satisfies Outcome) : ({ id, outcome: "completed" } satisfies Outcome);
     });
 

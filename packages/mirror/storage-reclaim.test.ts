@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -212,6 +212,40 @@ describe("storage reclaim", () => {
         others: [false, false],
         ledger: [],
       });
+    }));
+
+  test("a reclaim whose intent cannot be removed reports the selection remaining, and a retry completes it", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const ledger = path.join(installation, "storage", "reclaim");
+      const held = path.join(installation, "held-intent");
+      const copy = migrationCopyOf(path.join(installation, "mirror"), "a", "g1");
+      let blocked = "";
+      const block = () =>
+        Effect.sync(() => {
+          const intent = readdirSync(ledger).find((name) => name.endsWith(".json"));
+          if (blocked !== "" || intent === undefined) return;
+          blocked = path.join(ledger, intent);
+          renameSync(blocked, held);
+          mkdirSync(blocked);
+          writeFileSync(path.join(blocked, "entry"), "");
+        });
+      const result = await reclaiming(
+        installation,
+        (reclaimer) =>
+          Effect.gen(function* () {
+            const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
+            const first = yield* reclaimer.reclaim([id]);
+            yield* Effect.sync(() => {
+              rmSync(blocked, { recursive: true });
+              renameSync(held, blocked);
+            });
+            const second = yield* reclaimer.reclaim([id]);
+            return { first: [first.completed.length, first.remaining.length], second: [second.completed.length, second.remaining.length], copy: existsSync(copy), ledger: readdirSync(ledger) };
+          }),
+        { at: block },
+      );
+      expect(result).toEqual({ first: [0, 1], second: [1, 0], copy: false, ledger: [] });
     }));
 
   test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
