@@ -2,10 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect, Option, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
-import { SessionExecutor } from "./executor.ts";
+import { type Executor, SessionExecutor } from "./executor.ts";
 import { type Answer, MirrorAnswers, type Stored } from "./mirror-answers.ts";
 import { fixture, jsonRole, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, budgetOf, runAt, withJournal } from "./test/journal-store.ts";
@@ -48,7 +48,15 @@ const memory = () => {
 
 type Call = (tool: "conversation_show" | "message_send", input: Schema.Json) => Effect.Effect<Schema.Json | string>;
 
-const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>) =>
+type Gate = { readonly reached: Effect.Effect<void>; readonly open: Effect.Effect<boolean> };
+
+const gated = (inner: Executor, opened: Deferred.Deferred<void>) =>
+  Effect.map(Deferred.make<void>(), (reached) => ({
+    executor: { ...inner, write: (request) => Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), inner.write(request)) } satisfies Executor,
+    gate: { reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) } satisfies Gate,
+  }));
+
+const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.Effect<A>, held = false) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
     Effect.flatMap((directory) =>
       Effect.ensuring(
@@ -64,14 +72,17 @@ const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>) =
                   return ok(JSON.stringify({ reads }));
                 }),
               );
+              const opened = yield* Deferred.make<void>();
+              if (!held) yield* Deferred.succeed(opened, undefined);
+              const { executor, gate } = yield* gated(origin.executor, opened);
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
                 budgetOf(),
                 { conversation_show: showBinding, message_send: { ...writeBinding, invalidates: [{ entity: "conversation", key: () => "c1" }] } },
                 session,
-              ).pipe(Effect.provideService(SessionExecutor, origin.executor), Effect.provideService(MirrorAnswers, memory().service), Effect.provide(Digest.layerWebCrypto));
+              ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, memory().service), Effect.provide(Digest.layerWebCrypto));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
-              return yield* use(call, () => reads);
+              return yield* use(call, () => reads, gate);
             }),
           { generation: "fresh" },
         ),
@@ -123,5 +134,23 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ sent: { text: "sent" }, invalidated: { reads: 3 }, other: { reads: 2 }, requests: 3 });
+  });
+
+  test("a read while an invalidating write is in flight is not stored, and the next read before its settlement goes to the origin", async () => {
+    const observed = await runAt(
+      staged(
+        (call, shown, gate) =>
+          Effect.gen(function* () {
+            const write = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+            yield* gate.reached;
+            const during = yield* call("conversation_show", { conversation: "c1" });
+            const again = yield* call("conversation_show", { conversation: "c1" });
+            yield* gate.open;
+            return { during, again, sent: yield* Fiber.join(write), requests: shown() };
+          }),
+        true,
+      ),
+    );
+    expect(observed).toEqual({ during: { reads: 1 }, again: { reads: 2 }, sent: { text: "sent" }, requests: 2 });
   });
 });
