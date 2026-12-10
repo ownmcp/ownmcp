@@ -71,6 +71,9 @@
         "properties": {
           "version": {
             "type": "string"
+          },
+          "command": {
+            "type": "string"
           }
         },
         "required": [
