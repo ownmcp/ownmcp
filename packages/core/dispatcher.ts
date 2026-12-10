@@ -1,6 +1,6 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { Clock, Duration, Effect, Result, type Schema } from "effect";
+import { Clock, Duration, Effect, Option, Result, type Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import {
   CeilingReached,
@@ -21,6 +21,7 @@ import {
 } from "./executor.ts";
 import { identityOf } from "./identity.ts";
 import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
+import { type EntityRef, fenceOf, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import type { Receipt, ToolDefinition, WriteTool } from "./tool.ts";
@@ -53,9 +54,9 @@ export type WriteTask = {
 
 type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & { readonly allowance: Allowance; readonly task: Task };
 
-export type ReadBinding = Bound<ReadTask>;
+export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
-export type WriteBinding = Bound<WriteTask>;
+export type WriteBinding = Bound<WriteTask> & { readonly invalidates?: ReadonlyArray<EntityRef> };
 
 type Binding = ReadBinding | WriteBinding;
 
@@ -176,6 +177,7 @@ const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultE
 export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, budget: Budget, bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined }, session: Session) =>
   Effect.gen(function* () {
     const context = yield* Effect.context<SessionExecutor | Digest.Digest>();
+    const answers = yield* Effect.serviceOption(MirrorAnswers);
     const held = new Set<string>();
 
     const admissionOf = (binding: Binding, effect: Admission["effect"]): Admission => ({
@@ -197,8 +199,29 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         Effect.andThen(journal.settle(claim, settlement), sent > 0 ? journal.record({ account: session.account, operation: binding.operation, requests: sent, result }) : Effect.void),
       );
 
+    const mirrored = (rule: MirrorRule, input: Json) =>
+      Option.map(answers, (store) => {
+        const key = rule.key(input);
+        return { rule, store, key, fence: fenceOf(rule.entity, key) };
+      });
+
+    const answered = (cached: Option.Option<{ readonly rule: MirrorRule; readonly store: MirrorAnswers["Service"]; readonly key: string; readonly fence: string }>) =>
+      Effect.gen(function* () {
+        if (Option.isNone(cached)) return Option.none<Json>();
+        const { rule, store, key, fence } = cached.value;
+        const held = yield* store.get(session.account, rule.entity, key);
+        if (Option.isNone(held)) return Option.none<Json>();
+        const now = yield* Clock.currentTimeMillis;
+        const epoch = yield* Effect.orDie(journal.fenceOf(session.account, fence));
+        return now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch ? Option.some(held.value.body) : Option.none<Json>();
+      });
+
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
+        const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
+        const answer = yield* answered(cached);
+        if (Option.isSome(answer)) return yield* fitted(answer.value);
+        const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const admitted = yield* sorted(journal.admit(budget, admissionOf(binding, "read")));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
@@ -206,6 +229,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate.executor)));
         if (Result.isSuccess(ran)) {
           yield* settled(claim, binding, { outcome: "committed" }, "succeeded", gate.sent());
+          if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
+            const { rule, store, key } = cached.value;
+            yield* store.put(session.account, rule.entity, key, { body: ran.success, readAt: yield* Clock.currentTimeMillis, epoch, maxAgeMs: rule.maxAgeMs });
+          }
           return yield* fitted(ran.success);
         }
         if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
@@ -259,6 +286,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const admission: Admission = {
           ...admissionOf(binding, "write"),
           identity: yield* identityOf(content),
+          ...(binding.invalidates === undefined ? {} : { invalidates: binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))) }),
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
           ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
         };
