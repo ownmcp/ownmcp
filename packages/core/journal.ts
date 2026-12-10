@@ -270,15 +270,26 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
   const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence) =>
     Effect.flatMap(marked(claim, occurrence), (account) => Effect.provideService(send, Admitted, { claim, account }));
 
-  const settle = (claim: string, settlement: Settlement) =>
+  const refund = (account: string, dayStart: number, units: number) => sql`UPDATE counter SET spent = spent - ${units} WHERE account = ${account} AND kind = 'day' AND name = '' AND starts = ${dayStart}`;
+
+  const used = (claim: string, sent: number, now: number) =>
+    sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE claim = ${claim} AND place IN (SELECT place FROM slot WHERE claim = ${claim} ORDER BY place LIMIT ${sent})`;
+
+  const settle = (claim: string, settlement: Settlement, sent?: number) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
         const unknown = settlement.outcome === "maybe_committed";
-        const [row] = yield* sql<{ readonly account: string; readonly origin: string }>`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${unknown ? null : now}
-          WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed') RETURNING account, origin`;
+        const [row] = yield* sql<{ readonly account: string; readonly origin: string; readonly requests: number; readonly day_start: number; readonly outcome: Outcome | null }>`SELECT account, origin, requests, day_start, outcome FROM claim
+          WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
-        yield* sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE claim = ${claim}`;
+        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${unknown ? null : now} WHERE id = ${claim}`;
+        if (row.outcome === null) {
+          const charged = Math.min(sent ?? row.requests, row.requests);
+          yield* refund(row.account, row.day_start, row.requests - charged);
+          yield* used(claim, charged, now);
+        }
+        yield* sql`UPDATE slot SET claim = NULL WHERE claim = ${claim}`;
         yield* bumpFences(claim, row.account);
         if (settlement.outcome === "maybe_committed" && settlement.cooldownUntil !== undefined) yield* coolDownIn(row.account, row.origin, settlement.cooldownUntil);
         yield* sql`UPDATE occurrence SET consumed = ${now} WHERE claim = ${claim} AND consumed IS NULL`;
@@ -293,8 +304,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, class, weight, requests, class_start, day_start`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* sql`UPDATE counter SET spent = spent - ${row.weight} WHERE account = ${row.account} AND kind = 'class' AND name = ${row.class} AND starts = ${row.class_start}`;
-        yield* sql`UPDATE counter SET spent = spent - ${row.requests - sent} WHERE account = ${row.account} AND kind = 'day' AND name = '' AND starts = ${row.day_start}`;
-        yield* sql`UPDATE slot SET last_use = ${now} WHERE claim = ${claim} AND place IN (SELECT place FROM slot WHERE claim = ${claim} ORDER BY place LIMIT ${sent})`;
+        yield* refund(row.account, row.day_start, row.requests - sent);
+        yield* used(claim, sent, now);
         yield* sql`UPDATE slot SET claim = NULL WHERE claim = ${claim}`;
       }),
     );

@@ -192,10 +192,11 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
 
     const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
 
+    const recorded = (binding: Binding, sent: number, result: HistoryResult) =>
+      sent > 0 ? journal.record({ account: session.account, operation: binding.operation, requests: sent, result }) : Effect.void;
+
     const settled = (claim: string, binding: Binding, settlement: Settlement, result: HistoryResult, sent: number) =>
-      Effect.orDie(
-        Effect.andThen(journal.settle(claim, settlement), sent > 0 ? journal.record({ account: session.account, operation: binding.operation, requests: sent, result }) : Effect.void),
-      );
+      Effect.orDie(Effect.andThen(journal.settle(claim, settlement, sent), recorded(binding, sent, result)));
 
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
@@ -228,7 +229,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         if (failure._tag === "NotDispatchable") return yield* Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
         if ((yield* Effect.orDie(journal.stateOf(claim))) === "claimed") {
           yield* Effect.orDie(journal.release(claim, gate.sent()));
-          if (gate.sent() > 0) yield* Effect.orDie(journal.record({ account: session.account, operation: binding.operation, requests: gate.sent(), result: historyOf(failure) }));
+          yield* Effect.orDie(recorded(binding, gate.sent(), historyOf(failure)));
           if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
           return yield* Effect.fail(toolErrorOf(failure));
         }

@@ -123,6 +123,22 @@ const pausing = (inner: Executor) =>
     return { executor, reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
   });
 
+const ledger = (journal: Journal, names: { readonly class: string; readonly route: string }) =>
+  Effect.orDie(
+    Effect.gen(function* () {
+      const balances = yield* journal.balances(session.account, budgetOf(), names);
+      const history = yield* journal.extract(session.account);
+      const claims = yield* journal.claims;
+      return {
+        spent: { class: balances.class.spent, route: balances.route.spent, day: balances.day.spent },
+        history: history.map(({ requests }) => requests),
+        claims: claims.map(({ state, outcome }) => [state, outcome]),
+      };
+    }),
+  );
+
+const sends = { class: "message", route: "send" } as const;
+
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
 const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } } };
@@ -367,6 +383,26 @@ describe("the dispatcher over the journal and the session executor", () => {
       same: { first: { result: { text: "sent" } }, retry: unknownOutcome, sent: 3 },
       other: { lost: { result: { duplicateOf: observed.other.claim, outcome: "committed" } }, won: { result: { text: "sent" } }, claim: observed.other.claim },
       mutations: 2,
+    });
+  });
+  test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
+    const short = await staged(
+      site(({ request }) => (request.operation === "conversation.list" ? ok(keys(5)) : undefined)),
+      ({ call, origin, journal }) => Effect.gen(function* () {
+        const outcome = yield* call("conversation_list", {});
+        return { outcome, sent: origin.sent().length, ...(yield* ledger(journal, { class: "read", route: "read" })) };
+      }),
+      { list: { invocation: 10, roles: { "conversation.list": 1, "conversation.read": 2 } } },
+    );
+    const full = await staged(site(), ({ call, origin, journal }) =>
+      Effect.gen(function* () {
+        const outcome = yield* call("message_send", { text: "hello" });
+        return { outcome, sent: origin.sent().length, ...(yield* ledger(journal, sends)) };
+      }),
+    );
+    expect({ short, full }).toEqual({
+      short: { outcome: tooLarge, sent: 3, spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "rejected"]] },
+      full: { outcome: { result: { text: "sent" } }, sent: 3, spent: { class: 1, route: 3, day: 3 }, history: [3], claims: [["settled", "committed"]] },
     });
   });
 });
