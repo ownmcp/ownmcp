@@ -3,7 +3,7 @@ import { invalidInput, toToolResult, type ToolResultError } from "@ownmcp/contra
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
-import { isJournaled, type ToolDefinition } from "@ownmcp/core/tool";
+import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { lines } from "./lines.ts";
@@ -73,8 +73,9 @@ type Report = (error: Error) => Effect.Effect<void>;
 
 const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
-    const { name, title, input, output, annotations, meta } = definition;
+    const { name, title, input, annotations, meta } = definition;
     const journaled = isJournaled(definition);
+    const output = outputOf(definition);
     const json = Schema.toCodecJson(input);
     const decode = Schema.decodeUnknownEffect(json, { onExcessProperty: "error" });
     const encode = Schema.encodeEffect(json);
@@ -93,7 +94,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
         ...(title === undefined ? {} : { title }),
         description: describe(definition),
         inputSchema: yield* inputSchemaOf(input, journaled),
-        outputSchema: documentOf(output),
+        outputSchema: journaled ? { type: "object", ...documentOf(output) } : documentOf(output),
         annotations,
         ...(meta === undefined ? {} : { _meta: meta }),
       }),

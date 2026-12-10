@@ -23,7 +23,7 @@ import { identityOf } from "./identity.ts";
 import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
-import type { ToolDefinition, WriteTool } from "./tool.ts";
+import type { Receipt, ToolDefinition, WriteTool } from "./tool.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
 
@@ -170,7 +170,7 @@ const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "
 
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
-const receiptOf = (claim: Claim | undefined): Effect.Effect<Json, ToolResultError> =>
+const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultError> =>
   claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
 
 export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, budget: Budget, bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined }, session: Session) =>

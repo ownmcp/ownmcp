@@ -1,13 +1,21 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { controlProperties } from "@ownmcp/contracts/controls";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
-import type { Dispatcher, ToolCall } from "@ownmcp/core/dispatcher";
+import { type Dispatcher, makeDispatcher, type ToolCall } from "@ownmcp/core/dispatcher";
 import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
+import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
+import { SessionExecutor } from "../core/executor.ts";
+import { send, session, site, writeBinding } from "../core/test/dispatch.ts";
+import { budgetOf, withJournal } from "../core/test/journal-store.ts";
+import { makeOrigin } from "../core/test/origin.ts";
 import { maxLineBytes } from "./lines.ts";
 import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
 
@@ -246,7 +254,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
       description: `Writes a value.\n\n${writeControls}`,
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
       inputSchema: { type: "object", required: ["value"], properties: { value: { type: "string" }, ...controlProperties } },
-      outputSchema: { type: "object", required: ["tool"] },
+      outputSchema: { type: "object", anyOf: [{ type: "object", required: ["tool"] }, { type: "object", required: ["duplicateOf", "outcome"] }] },
     });
   });
 
@@ -266,6 +274,33 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
       refused: true,
       calls: [],
     });
+  });
+
+  test("returns a journaled write's output on the first call and the receipt of that call on an equal retry", async () => {
+    const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-front-receipt-"));
+    closers.push(() => rm(directory, { recursive: true, force: true }));
+    const observed = await Effect.runPromise(
+      withJournal(
+        path.join(directory, "dispatch.sqlite"),
+        (journal) =>
+          Effect.gen(function* () {
+            const origin = makeOrigin(site());
+            const dispatcher = yield* makeDispatcher<typeof send>(journal, budgetOf(), { message_send: writeBinding }, session).pipe(
+              Effect.provideService(SessionExecutor, origin.executor),
+              Effect.provide(Digest.layerWebCrypto),
+            );
+            const catalog = yield* makeCatalog({ tools: [send], resources: [] });
+            return yield* Effect.promise(async () => {
+              const connected = await open(catalog, dispatcher);
+              const first = await connected.callTool("message_send", { text: "hello" });
+              const retry = await connected.callTool("message_send", { text: "hello" });
+              return { first: first.structuredContent, retry: retry.structuredContent, mutations: origin.mutations() };
+            });
+          }),
+        { generation: "fresh" },
+      ),
+    );
+    expect(observed).toEqual({ first: { text: "sent" }, retry: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 1 });
   });
 
   test("lists the _meta of a tool that points to its ui:// view", async () => {
