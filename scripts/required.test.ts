@@ -17,7 +17,7 @@ describe("the verdict of ci", () => {
     ["a skipped sessions job", passing.map((job) => (job.name === "desktop sessions ubuntu-24.04" ? { ...job, conclusion: "skipped" } : job)), "desktop sessions ubuntu-24.04 ended with skipped."],
     ["a missing sessions job", passing.filter((job) => job.name !== "desktop sessions ubuntu-24.04"), "desktop sessions ubuntu-24.04 did not run."],
     ["a repeated job", [...passing, { name: "ubuntu-latest", conclusion: "success" }], "ubuntu-latest ran 2 times."],
-    ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which main does not expect."],
+    ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which the verdict does not expect."],
   ])("fails on %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
@@ -45,13 +45,42 @@ describe("the verdict of ci", () => {
 const head = "cf3d491018c5112192f5f4ba53c311c90213f064";
 const runsUrl = (file: string) => `repos/ownmcp/ownmcp/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`;
 
-type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string; readonly event?: string };
-const runOf = (path: string) => ({ id, status, path: listed = path, head_sha = head, event = "pull_request" }: Run) => ({ id, path: listed, head_sha, status, conclusion: status === "completed" ? "success" : null, event, run_attempt: 1, html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}` });
+type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string; readonly event?: string; readonly branch?: string; readonly repository?: string };
+const runOf =
+  (path: string) =>
+  ({ id, status, path: listed = path, head_sha = head, event = "pull_request", branch = event === "push" ? "main" : "feature", repository = "ownmcp/ownmcp" }: Run) => ({
+    id,
+    path: listed,
+    head_sha,
+    head_branch: branch,
+    head_repository: { full_name: repository },
+    status,
+    conclusion: status === "completed" ? "success" : null,
+    event,
+    run_attempt: 1,
+    html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
+  });
 const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: index + 1, run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
 
 const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "success" }];
 
-const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }]) => {
+const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
+const jobsBefore = [
+  ["check_linux", "ubuntu-latest"],
+  ["check_macos", "macos-latest"],
+  ["check_windows", "windows-latest"],
+  ["desktop_linux", "desktop ubuntu-latest"],
+  ["desktop_macos", "desktop macos-latest"],
+  ["desktop_windows", "desktop windows-latest"],
+  ["workflow_lint", "workflow lint"],
+] as const;
+const workflowWith = (jobs: readonly (readonly [string, string])[]) =>
+  `name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n${jobs.map(([key, name]) => `  ${key}:\n    name: ${name}\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n`).join("")}`;
+const ciBefore = workflowWith(jobsBefore);
+const ciNow = workflowWith([...jobsBefore, sessionsJob]);
+const passingBefore = passing.filter((job) => job.name !== sessionsJob[1]);
+
+const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }], committedCi?: string) => {
   const posted: unknown[] = [];
   const listed: Readonly<Record<string, readonly unknown[]>> = {
     [runsUrl("ci.yml")]: runs.map(runOf(".github/workflows/ci.yml")),
@@ -60,6 +89,9 @@ const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job
   const get: Get = async (url) => {
     const workflowRuns = listed[url];
     if (workflowRuns !== undefined) return { body: { total_count: workflowRuns.length, workflow_runs: workflowRuns }, next: undefined };
+    if (committedCi !== undefined && url === `repos/ownmcp/ownmcp/contents/.github/workflows/ci.yml?ref=${head}`) {
+      return { body: { type: "file", encoding: "base64", path: ".github/workflows/ci.yml", content: Buffer.from(committedCi).toString("base64").replace(/(.{60})/gu, "$1\n") }, next: undefined };
+    }
     const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
     const list = id === 9 && jobs[id] === undefined ? reviewed : jobs[id];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
@@ -69,7 +101,7 @@ const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job
     posted.push({ url, body });
     return { id: 1 };
   };
-  return { posted, run: () => report({ get, post, repo: "ownmcp/ownmcp", head }) };
+  return { posted, run: () => report({ get, post, repo: "ownmcp/ownmcp", head, defaultBranch: "main" }) };
 };
 
 const status = (state: string, description: string, id?: number) => ({
@@ -99,7 +131,7 @@ describe("the status required on the head commit", () => {
   });
 
   test("passes a push to main on ci alone", async () => {
-    const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, []);
+    const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
     expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
@@ -165,6 +197,33 @@ describe("the status required on the head commit", () => {
     const [{ body }] = posted as [{ body: { state: string; description: string } }];
     expect(body.state).toBe("failure");
     expect(body.description).toHaveLength(140);
+  });
+
+  test("judges an older main commit by the jobs of its own ci.yml after main adds a job", async () => {
+    const { posted, run } = github([{ id: 11, status: "completed", event: "push" }], { 11: passingBefore }, [], ciBefore);
+    await run();
+    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 11)]);
+  });
+
+  test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
+    const { posted, run } = github([{ id: 12, status: "completed", event: "push" }], { 12: passingBefore }, [], ciNow);
+    await run();
+    expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 12)]);
+  });
+
+  test.each([
+    ["a pull request", {}],
+    ["a push to another branch", { event: "push", branch: "feature" }],
+    ["a push from another repository", { event: "push", repository: "fork/ownmcp" }],
+  ])("judges %s by the jobs main expects", async (_, run13) => {
+    const { posted, run } = github([{ id: 13, status: "completed", ...run13 }], { 13: passingBefore });
+    await run();
+    expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 13)]);
+  });
+
+  test("refuses a main commit whose ci.yml names a job with an expression", async () => {
+    const { run } = github([{ id: 14, status: "completed", event: "push" }], { 14: passing }, [], workflowWith([["check", "${{ matrix.os }}"]]));
+    await expect(run()).rejects.toThrow("The job check has no static name.");
   });
 
   test("reads the head commit of the workflow run event", () => {
