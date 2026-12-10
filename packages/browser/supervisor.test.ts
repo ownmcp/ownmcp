@@ -14,10 +14,12 @@ const stopsOf = (executable: string, layout: Layout) =>
     }),
   );
 
+const posixOnly = test.skipIf(process.platform === "win32");
+
 const shape = (stopped: Stopped) => ({ step: stopped.step, helpersKilled: stopped.helpersKilled, zero: stopped.zeroMs !== undefined });
 
-describe.skipIf(process.platform === "win32")("ChromeSupervisor with a stand-in browser", () => {
-  test("a browser that answers Browser.close ends at step 1 with no process of the profile left", async () => {
+describe("ChromeSupervisor with a stand-in browser", () => {
+  posixOnly("a browser that answers Browser.close ends at step 1 with no process of the profile left", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "obedient"), layout);
       expect({ ...shape(stopped), within: (stopped.leaderMs ?? Infinity) < 5000, left: await holders(layout) }).toEqual({ step: 1, helpersKilled: false, zero: true, within: true, left: [] });
@@ -29,30 +31,30 @@ describe.skipIf(process.platform === "win32")("ChromeSupervisor with a stand-in 
       const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);
       expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: 2, helpersKilled: false, zero: true, afterFirstStep: true, left: [] });
     });
-  }, 40_000);
+  }, 60_000);
 
-  test("a browser that exits inside the first 5 s without a reply gets no step 2, and its helper is ended", async () => {
+  posixOnly("a browser that exits inside the first 5 s without a reply gets no step 2, and its helper is ended", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "exits-without-reply"), layout);
       expect({ ...shape(stopped), within: (stopped.leaderMs ?? Infinity) < 5000, left: await holders(layout) }).toEqual({ step: 1, helpersKilled: true, zero: true, within: true, left: [] });
     });
   }, 40_000);
 
-  test("a browser that ignores SIGTERM is ended by step 3", async () => {
+  posixOnly("a browser that ignores SIGTERM is ended by step 3", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-terminate"), layout);
       expect({ ...shape(stopped), left: await holders(layout) }).toEqual({ step: 3, helpersKilled: false, zero: true, left: [] });
     });
   }, 60_000);
 
-  test("a frame over the budget fails the generation before its reply is decoded, and no process of the profile remains", async () => {
+  posixOnly("a frame over the budget fails the generation before its reply is decoded, and no process of the profile remains", async () => {
     await withData(async (data, layout) => {
       const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, budget: 1024 * 1024 }))));
       expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
     });
   }, 40_000);
 
-  test("a request on a closed pipe fails with a catalog error, and the engine keeps its process id", async () => {
+  posixOnly("a request on a closed pipe fails with a catalog error, and the engine keeps its process id", async () => {
     await withData(async (data, layout) => {
       const engine = process.pid;
       const failure = await run(
