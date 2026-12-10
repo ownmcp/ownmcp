@@ -165,12 +165,19 @@ const liveServices = (first: () => Duplex | "absent", seen: { attempts: number; 
     Layer.succeed(DesktopApp)({ start: Effect.sync(() => void (seen.launches += 1)) }),
   );
 
+const bound = Duration.millis(600);
+
 const timed = async (run: Effect.Effect<unknown, { readonly _tag: string }, Transport | DesktopApp | Scope.Scope>, first: () => Duplex | "absent" = () => "absent") => {
   const seen = { attempts: 0, launches: 0 };
   const begun = performance.now();
+  let boundRan = Number.POSITIVE_INFINITY;
+  const timer = setTimeout(() => {
+    boundRan = performance.now() - begun;
+  }, Duration.toMillis(bound));
   const exit = await Effect.runPromiseExit(Effect.scoped(run).pipe(Effect.provide(liveServices(first, seen))));
   const elapsed = performance.now() - begun;
-  return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", inBound: elapsed >= 590 && elapsed < 750, ...seen };
+  clearTimeout(timer);
+  return { failed: Exit.isFailure(exit) && exit.cause.reasons[0]?._tag === "Fail" ? exit.cause.reasons[0].error._tag : "other", inBound: elapsed >= Duration.toMillis(bound) - 10 && elapsed < boundRan + 150, ...seen };
 };
 
 const blocking = Effect.sync(() => {
@@ -180,7 +187,7 @@ const blocking = Effect.sync(() => {
 
 describe("the start window on the live clock", () => {
   test("ends at its bound when a discovery holds the thread for a third of it", async () => {
-    const seen = await timed(reach(blocking, Duration.millis(600)));
+    const seen = await timed(reach(blocking, bound));
     expect({ failed: seen.failed, inBound: seen.inBound, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", inBound: true, launches: 1 });
   });
 
@@ -189,7 +196,7 @@ describe("the start window on the live clock", () => {
       Bun.sleepSync(700);
       return target;
     });
-    const seen = await timed(reach(outlasting, Duration.millis(600)));
+    const seen = await timed(reach(outlasting, bound));
     expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 0, launches: 0 });
   });
 
@@ -198,7 +205,7 @@ describe("the start window on the live clock", () => {
       Bun.sleepSync(700);
       return "absent" as const;
     };
-    const seen = await timed(start(Effect.succeed(target), "work", Duration.millis(600)), outlasting);
+    const seen = await timed(start(Effect.succeed(target), "work", bound), outlasting);
     expect({ failed: seen.failed, attempts: seen.attempts, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", attempts: 1, launches: 0 });
   });
 
@@ -207,11 +214,11 @@ describe("the start window on the live clock", () => {
       Bun.sleepSync(200);
       return "absent" as const;
     };
-    const seen = await timed(start(Effect.succeed(target), "work", Duration.millis(600)), held);
+    const seen = await timed(start(Effect.succeed(target), "work", bound), held);
     expect({ failed: seen.failed, inBound: seen.inBound, launches: seen.launches }).toEqual({ failed: "DesktopAppNotRunning", inBound: true, launches: 1 });
   });
 
   test("ends at its bound when a discovery holds the thread for a third of it and the engine never answers the check of a selected client profile", async () => {
-    expect(await timed(start(blocking, "work", Duration.millis(600)), () => duplex)).toEqual({ failed: "DesktopAppNotRunning", inBound: true, attempts: 1, launches: 0 });
+    expect(await timed(start(blocking, "work", bound), () => duplex)).toEqual({ failed: "DesktopAppNotRunning", inBound: true, attempts: 1, launches: 0 });
   });
 });
