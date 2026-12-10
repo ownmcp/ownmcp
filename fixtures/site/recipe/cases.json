@@ -1,0 +1,450 @@
+{
+  "format": "ownmcp.cases",
+  "version": 1,
+  "cases": [
+    {
+      "id": "signed-in",
+      "tool": "whoami",
+      "input": {},
+      "expect": {
+        "result": {
+          "id": "a",
+          "name": "Ada"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/session"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "account": {
+                "id": "a",
+                "name": "Ada"
+              }
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "signed-out",
+      "tool": "whoami",
+      "input": {},
+      "expect": {
+        "error": "SignedOut"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/session"
+          },
+          "reply": {
+            "status": 401,
+            "json": {
+              "error": "signed-out"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "first-page",
+      "tool": "read_conversation",
+      "input": {
+        "conversation": "a-1"
+      },
+      "expect": {
+        "result": [
+          {
+            "id": "a-1-m1",
+            "author": "peer",
+            "text": "Message 1"
+          },
+          {
+            "id": "a-1-m2",
+            "author": "a",
+            "text": "Message 2"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/messages"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1-m1",
+                  "author": "peer",
+                  "text": "Message 1"
+                },
+                {
+                  "id": "a-1-m2",
+                  "author": "a",
+                  "text": "Message 2"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations/a-1/messages?cursor=2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "latest",
+      "tool": "read_latest_conversation",
+      "input": {},
+      "expect": {
+        "result": [
+          {
+            "id": "a-1-m1",
+            "author": "peer",
+            "text": "Message 1"
+          },
+          {
+            "id": "a-1-m2",
+            "author": "a",
+            "text": "Message 2"
+          }
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1",
+                  "title": "Conversation 1 of Ada"
+                },
+                {
+                  "id": "a-2",
+                  "title": "Conversation 2 of Ada"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations?cursor=2"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/messages"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1-m1",
+                  "author": "peer",
+                  "text": "Message 1"
+                },
+                {
+                  "id": "a-1-m2",
+                  "author": "a",
+                  "text": "Message 2"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations/a-1/messages?cursor=2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "first-page",
+      "tool": "list_conversations",
+      "input": {},
+      "expect": {
+        "result": {
+          "items": [
+            {
+              "id": "a-1",
+              "title": "Conversation 1 of Ada"
+            },
+            {
+              "id": "a-2",
+              "title": "Conversation 2 of Ada"
+            }
+          ],
+          "continuation": "listConversations:http%3A%2F%2F127.0.0.1%3A8787%2Fapi%2Fconversations%3Fcursor%3D2"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1",
+                  "title": "Conversation 1 of Ada"
+                },
+                {
+                  "id": "a-2",
+                  "title": "Conversation 2 of Ada"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations?cursor=2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "last-page",
+      "tool": "list_conversations",
+      "input": {},
+      "continuation": "listConversations:http%3A%2F%2F127.0.0.1%3A8787%2Fapi%2Fconversations%3Fcursor%3D4",
+      "expect": {
+        "result": {
+          "items": [
+            {
+              "id": "a-5",
+              "title": "Conversation 5 of Ada"
+            }
+          ]
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations?cursor=4"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-5",
+                  "title": "Conversation 5 of Ada"
+                }
+              ],
+              "next": null
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "two",
+      "tool": "list_conversation_details",
+      "input": {},
+      "expect": {
+        "result": [
+          [
+            {
+              "id": "a-1-m1",
+              "author": "peer",
+              "text": "Message 1"
+            },
+            {
+              "id": "a-1-m2",
+              "author": "a",
+              "text": "Message 2"
+            }
+          ],
+          [
+            {
+              "id": "a-2-m1",
+              "author": "peer",
+              "text": "Message 1"
+            },
+            {
+              "id": "a-2-m2",
+              "author": "a",
+              "text": "Message 2"
+            }
+          ]
+        ]
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1",
+                  "title": "Conversation 1 of Ada"
+                },
+                {
+                  "id": "a-2",
+                  "title": "Conversation 2 of Ada"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations?cursor=2"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/messages"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-1-m1",
+                  "author": "peer",
+                  "text": "Message 1"
+                },
+                {
+                  "id": "a-1-m2",
+                  "author": "a",
+                  "text": "Message 2"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations/a-1/messages?cursor=2"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-2/messages"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "items": [
+                {
+                  "id": "a-2-m1",
+                  "author": "peer",
+                  "text": "Message 1"
+                },
+                {
+                  "id": "a-2-m2",
+                  "author": "a",
+                  "text": "Message 2"
+                }
+              ],
+              "next": "http://127.0.0.1:8787/api/conversations/a-2/messages?cursor=2"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "sent",
+      "tool": "send_message",
+      "input": {
+        "conversation": "a-1",
+        "text": "hello"
+      },
+      "cookies": {
+        "csrf": "csrf-a"
+      },
+      "expect": {
+        "result": {
+          "conversationId": "a-1",
+          "messageId": "a-1-m4"
+        }
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "conversation": {
+                "id": "a-1",
+                "title": "Conversation 1 of Ada"
+              }
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/compose"
+          },
+          "reply": {
+            "status": 200,
+            "json": {
+              "token": "token-1"
+            }
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1/messages",
+            "headers": {
+              "x-csrf-token": "csrf-a"
+            },
+            "body": {
+              "kind": "json",
+              "value": {
+                "text": "hello",
+                "token": "token-1"
+              }
+            }
+          },
+          "reply": {
+            "status": 201,
+            "json": {
+              "account": "a",
+              "conversationId": "a-1",
+              "messageId": "a-1-m4"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "signed-out",
+      "tool": "send_message",
+      "input": {
+        "conversation": "a-1",
+        "text": "hello"
+      },
+      "expect": {
+        "error": "SignedOut"
+      },
+      "exchanges": [
+        {
+          "request": {
+            "method": "GET",
+            "url": "http://127.0.0.1:8787/api/conversations/a-1"
+          },
+          "reply": {
+            "status": 401,
+            "json": {
+              "error": "signed-out"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

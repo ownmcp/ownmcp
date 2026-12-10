@@ -1,9 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
+import { Duration, Effect, Exit, Fiber, Option, Ref, Schema, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
 import { bound, data, get, opened, outcome, run, signedIn, signedInAt, signIn, started, tagOf, waitFor } from "./chrome.ts";
+
+const decodeToken = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Struct({ token: Schema.String })));
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -100,8 +102,9 @@ describe("the Chrome executor against the fixture site", () => {
         const sessions = (yield* site.count("session")).requests;
         const hidden = yield* outcome(executor.read(get("session", "/session", { cookieHeaders: { "x-session": "sid" } })));
         const after = (yield* site.count("session")).requests;
+        const { token } = yield* Effect.flatMap(executor.read(get("compose", "/api/conversations/a-1/compose")), (reply) => decodeToken(reply.body));
         const sent = yield* outcome(
-          executor.write(get("message.send", "/api/conversations/a-1/messages", { method: "POST", body: JSON.stringify({ text: "hello" }), cookieHeaders: { "x-csrf-token": "csrf" } })),
+          executor.write(get("message.send", "/api/conversations/a-1/messages", { method: "POST", body: JSON.stringify({ text: "hello", token }), cookieHeaders: { "x-csrf-token": "csrf" } })),
         );
         return { hidden, proofsOnly: after - sessions, sent, effects: (yield* site.count("send")).effects };
       }),

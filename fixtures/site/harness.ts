@@ -1,15 +1,20 @@
 import { connect } from "node:net";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { type AccountId, csrfHeader, FixtureSite, layer } from "./site.ts";
+import { type AccountId, csrfHeader, FixtureSite, layerAt } from "./site.ts";
 
-export const startSite = async () => {
+export const startSite = async (port = 0) => {
   const scope = await Effect.runPromise(Scope.make());
-  const context = await Effect.runPromise(Layer.buildWithScope(layer, scope));
+  const context = await Effect.runPromise(Layer.buildWithScope(layerAt(port), scope));
   return {
     site: Context.get(context, FixtureSite),
     run: <A>(effect: Effect.Effect<A>) => Effect.runPromise(effect),
     close: () => Effect.runPromise(Scope.close(scope, Exit.void)),
   };
+};
+
+export const composeToken = async (origin: string, conversation: string, headers: Readonly<Record<string, string>>) => {
+  const body: unknown = await (await fetch(`${origin}/api/conversations/${conversation}/compose`, { headers })).json();
+  return typeof body === "object" && body !== null && "token" in body && typeof body.token === "string" ? body.token : "";
 };
 
 export const signIn = async (origin: string, account: AccountId) => {

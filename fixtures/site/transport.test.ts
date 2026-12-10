@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { openConnection, signIn, startSite } from "./harness.ts";
+import { composeToken, openConnection, signIn, startSite } from "./harness.ts";
 
 let fixture: Awaited<ReturnType<typeof startSite>>;
 let connections: Awaited<ReturnType<typeof openConnection>>[] = [];
@@ -22,7 +22,8 @@ const connection = async (localPort?: number) => {
 
 const authored = async (text: string) => {
   const ada = await signIn(fixture.site.origin, "a");
-  return { headers: { ...ada.headers, "content-type": "application/json" }, body: JSON.stringify({ text }) };
+  const token = await composeToken(fixture.site.origin, "a-1", ada.headers);
+  return { headers: { ...ada.headers, "content-type": "application/json" }, body: JSON.stringify({ text, token }) };
 };
 
 const write = async (target: Awaited<ReturnType<typeof openConnection>>, text: string) => target.send("POST", "/transport/a-1", await authored(text));
@@ -73,7 +74,8 @@ describe("fixture site transport", () => {
     const ben = await signIn(fixture.site.origin, "b");
     await fixture.run(fixture.site.reply("transport", ["accepted"]));
 
-    const accepted = await (await connection()).send("POST", "/transport/a-1", { headers: { ...ada.headers, "content-type": "application/json" }, body: JSON.stringify({ text: "later" }) });
+    const token = await composeToken(fixture.site.origin, "a-1", ada.headers);
+    const accepted = await (await connection()).send("POST", "/transport/a-1", { headers: { ...ada.headers, "content-type": "application/json" }, body: JSON.stringify({ text: "later", token }) });
     const location = "headers" in accepted ? (accepted.headers.get("location") ?? "") : "";
 
     expect(accepted.status).toBe(202);

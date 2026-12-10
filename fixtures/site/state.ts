@@ -10,7 +10,7 @@ export type WriteOperation = "send" | "transport";
 
 export type HeldOperation = WriteOperation | "held";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker" | "stream" | "held" | "download";
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "compose" | "messages" | "receipt" | "limited" | "redirect" | "worker" | "stream" | "held" | "download";
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
