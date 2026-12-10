@@ -9,6 +9,7 @@ export type PageRequest = {
   readonly headers: Readonly<Record<string, string>>;
   readonly cookieHeaders: Readonly<Record<string, string>>;
   readonly ceiling: number;
+  readonly send: boolean;
 };
 
 export type PageOutcome =
@@ -17,9 +18,12 @@ export type PageOutcome =
   | { readonly kind: "redirected" }
   | { readonly kind: "ceiling" }
   | { readonly kind: "cookie"; readonly name: string }
+  | { readonly kind: "ready" }
+  | { readonly kind: "stale" }
   | { readonly kind: "failed"; readonly message: string };
 
 export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
+  if (Reflect.get(globalThis, "ownmcpBinding") !== true) return { kind: "stale" };
   const target = new URL(request.url, location.href);
   if (location.origin !== request.origin || target.origin !== request.origin) return { kind: "originDenied" };
   const headers = new Headers(request.headers);
@@ -29,6 +33,7 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
     if (pair === undefined) return { kind: "cookie", name: cookie };
     headers.set(header, decodeURIComponent(pair.slice(cookie.length + 1)));
   }
+  if (!request.send) return { kind: "ready" };
   let response: Response;
   try {
     response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store" });
@@ -57,5 +62,7 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   }
   return { kind: "reply", status: response.status, headers: Object.fromEntries(response.headers), body: new TextDecoder().decode(whole) };
 };
+
+export const bindingMarker = `globalThis.ownmcpBinding = true; addEventListener("pagehide", () => { globalThis.ownmcpBinding = false; }); true`;
 
 export const expressionOf = (request: PageRequest) => `(${inPage.toString()})(${JSON.stringify(request)})`;

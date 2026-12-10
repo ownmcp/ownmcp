@@ -2,7 +2,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
+import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
@@ -37,7 +37,10 @@ export type Options<E> = {
   readonly admission: Effect.Effect<void, E>;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
+  readonly inFlight?: number;
 };
+
+export const inFlightLimit = 1024;
 
 export const stopSteps = { close: Duration.seconds(5), terminate: Duration.seconds(5), settle: Duration.seconds(25) } as const;
 
@@ -189,6 +192,12 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.gen(function* () {
         const finished = yield* Deferred.poll(ended);
         if (Option.isSome(finished)) return yield* finished.value;
+        const limit = options.inFlight ?? inFlightLimit;
+        if (waiters.size >= limit) {
+          const overflow = new QueueOverflow({ limit });
+          yield* settle(overflow);
+          return yield* overflow;
+        }
         const id = ++next;
         const frame = nulFrame({ id, method, ...(params === undefined ? {} : { params }), ...(sessionId === undefined ? {} : { sessionId }) });
         if (frame.length > budget) return yield* new FrameTooLarge({ budget });
