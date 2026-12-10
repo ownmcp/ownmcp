@@ -50,6 +50,7 @@ pub enum Applied {
     Deferred,
     Busy,
     Conflict,
+    Untrusted,
     StopRefused,
     HandedOff,
     ApplyFailed,
@@ -176,6 +177,7 @@ pub struct Updates<S, A, T> {
 
 const RELEASE: &str = "candidate.json";
 const BYTES: &str = "candidate.bin";
+const KEY: &str = "candidate.key";
 const ATTEMPTS: &str = "attempts";
 
 impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
@@ -230,7 +232,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         if bytes.len() as u64 != staged.length || digest(&bytes) != staged.sha256 || update.verify(&bytes).is_err() {
             return Checked::Failed { phase: Phase::Integrity };
         }
-        match self.keep(&update, &bytes) {
+        match self.keep(&update, &bytes, &key.key_id) {
             Ok(()) => Checked::Candidate { version: update.version },
             Err(_) => Checked::Failed { phase: Phase::Store },
         }
@@ -302,6 +304,10 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         let Some(key) = self.trust.key().await else {
             return Applied::Deferred;
         };
+        if fs::read_to_string(self.dir.join(KEY)).ok().as_deref() != Some(key.key_id.as_str()) {
+            self.clear();
+            return Applied::Untrusted;
+        }
         let Ok(updater) = (self.updater)(&key.pubkey) else {
             return Applied::Deferred;
         };
@@ -366,8 +372,9 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
         }
     }
 
-    fn keep(&self, update: &Update, bytes: &[u8]) -> io::Result<()> {
+    fn keep(&self, update: &Update, bytes: &[u8], key_id: &str) -> io::Result<()> {
         durable(&self.dir.join(BYTES), bytes)?;
+        durable(&self.dir.join(KEY), key_id.as_bytes())?;
         durable(&self.dir.join(RELEASE), &serde_json::to_vec(&update.raw_json)?)
     }
 
@@ -379,6 +386,7 @@ impl<S: Stop, A: Apply, T: Trust> Updates<S, A, T> {
     fn clear(&self) {
         let _ = fs::remove_file(self.dir.join(RELEASE));
         let _ = fs::remove_file(self.dir.join(BYTES));
+        let _ = fs::remove_file(self.dir.join(KEY));
         let _ = synced(&self.dir);
     }
 
@@ -646,6 +654,7 @@ mod tests {
     struct Mirror {
         feed: Arc<Feed>,
         dir: PathBuf,
+        key_id: Mutex<&'static str>,
         signed: Mutex<Vec<u8>>,
         listed: AtomicBool,
     }
@@ -654,7 +663,7 @@ mod tests {
         async fn key(&self) -> Option<UpdaterKey> {
             let shipped: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
             Some(UpdaterKey {
-                key_id: "BA7B8A4804B796C5".into(),
+                key_id: (*self.key_id.lock().unwrap()).into(),
                 pubkey: shipped["plugins"]["updater"]["pubkey"].as_str()?.into(),
             })
         }
@@ -788,6 +797,7 @@ mod tests {
         let trust = Mirror {
             feed: feed.clone(),
             dir: scratch(),
+            key_id: Mutex::new("BA7B8A4804B796C5"),
             signed: Mutex::new(PACKAGE.to_vec()),
             listed: AtomicBool::new(true),
         };
@@ -891,6 +901,18 @@ mod tests {
             }
             let refused = (Checked::Failed { phase: Phase::Integrity }, false);
             assert_eq!(outcomes, [refused.clone(), refused, (Checked::Candidate { version: "0.1.1".into() }, true)]);
+        });
+    }
+
+    #[test]
+    fn a_candidate_whose_key_the_trust_store_no_longer_authorizes_is_discarded_before_any_stop() {
+        tauri::async_runtime::block_on(async {
+            let rig = ready(Host::Nsis, Engine::default(), Native::default()).await;
+            *rig.updates.trust.key_id.lock().unwrap() = "0807060504030201";
+            assert_eq!(
+                (rig.updates.apply(id("rotated"), "0.1.1").await, rig.kept(), rig.stops(), rig.applies()),
+                (Applied::Untrusted, false, 0, 0)
+            );
         });
     }
 
