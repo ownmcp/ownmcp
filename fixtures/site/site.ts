@@ -8,6 +8,7 @@ import {
   type AccountId,
   accounts,
   type Counts,
+  type HeldOperation,
   type Hold,
   type Message,
   makeState,
@@ -21,7 +22,7 @@ import {
   type WriteOperation,
 } from "./state.ts";
 
-export type { AccountId, Counts, Hold, Message, Operation, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export type { AccountId, Counts, HeldOperation, Hold, Message, Operation, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 
 export const sessionCookie = "sid";
@@ -39,8 +40,9 @@ export class FixtureSite extends Context.Service<
     readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly secondOriginRequests: Effect.Effect<number>;
+    readonly secondOriginPaths: Effect.Effect<readonly string[]>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
-    readonly hold: (operation: WriteOperation, side: Side) => Effect.Effect<Hold>;
+    readonly hold: (operation: HeldOperation, side: Side) => Effect.Effect<Hold>;
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
@@ -254,6 +256,24 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route("*", "/redirect/chain/next", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
     HttpRouter.route(
       "GET",
+      "/api/held",
+      counted(state, "held", (request) => Effect.andThen(state.pass("held", "before"), signedIn(state, request, identity))),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/download",
+      counted(state, "download", () => Effect.succeed(HttpServerResponse.text("file", { headers: { "content-disposition": 'attachment; filename="file.txt"' } }))),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/prerender",
+      counted(state, "page", () =>
+        Effect.succeed(document("Prerender", `<script type="speculationrules">{"prerender":[{"source":"list","urls":["/next"]}]}</script><a id="next" href="/next">Next</a>`)),
+      ),
+    ),
+    HttpRouter.route("GET", "/next", counted(state, "page", () => Effect.succeed(document("Next", "<h1>Next</h1>")))),
+    HttpRouter.route(
+      "GET",
       "/api/stream",
       counted(state, "stream", () => Effect.succeed(HttpServerResponse.stream(streamed(state), { contentType: "application/octet-stream", headers: { "cache-control": "no-store" } }))),
     ),
@@ -271,7 +291,16 @@ const routes = (state: State, secondOrigin: string) =>
     ),
   ]);
 
-const secondOriginRoutes = (state: State) => HttpRouter.add("*", "/*", Effect.as(state.secondOriginRequest, HttpServerResponse.text("second origin")));
+const framed = (request: HttpServerRequest.HttpServerRequest) => {
+  const source = located(request).searchParams.get("src") ?? "";
+  return /^http:\/\/127\.0\.0\.1:\d+\/$/.test(source) ? document("Frame", `<iframe src="${source}"></iframe>`) : failure(404, "not-found");
+};
+
+const secondOriginRoutes = (state: State) =>
+  HttpRouter.addAll([
+    HttpRouter.route("GET", "/frame", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), framed(request))),
+    HttpRouter.route("*", "/*", (request) => Effect.as(state.secondOriginRequest(located(request).pathname), HttpServerResponse.text("second origin"))),
+  ]);
 
 type TransportReply = { readonly response: Response; readonly drop: boolean };
 
@@ -372,6 +401,7 @@ export const make = Effect.gen(function* () {
     transportOrigin,
     count: state.count,
     secondOriginRequests: state.secondOriginRequests,
+    secondOriginPaths: state.secondOriginPaths,
     streamEnds: state.streamEnds,
     hold: state.hold,
     reply: state.reply,
