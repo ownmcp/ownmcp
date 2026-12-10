@@ -206,6 +206,15 @@ jobs:
           else
             bun run e2e:executor
           fi
+      - &test-the-fixture-recipe-end-to
+        name: Test the fixture recipe end to end through the engine and Chrome
+        timeout-minutes: 15
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bun run e2e:fixture
+          else
+            bun run e2e:fixture
+          fi
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -431,6 +440,7 @@ jobs:
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
       - *test-the-chrome-executor-against-the
+      - *test-the-fixture-recipe-end-to
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and

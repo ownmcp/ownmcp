@@ -193,7 +193,7 @@ export type Connected = {
   readonly close: () => Promise<void>;
 };
 
-export type Launch = { readonly command: string; readonly env: Environment; readonly cwd?: string; readonly stderr?: (text: string) => void };
+export type Launch = { readonly command: string; readonly env: Environment; readonly args?: readonly string[]; readonly cwd?: string; readonly stderr?: (text: string) => void };
 
 type Tappable = {
   send(message: unknown, options?: unknown): Promise<void>;
@@ -249,7 +249,7 @@ export type Era = { readonly name: string; readonly connect: (launch: Launch) =>
 
 const clientInfo = { name: "ownmcp-e2e", version: "1.0.0" };
 
-const parameters = (launch: Launch) => ({ command: launch.command, args: ["stdio"], env: launch.env, stderr: "pipe" as const, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) });
+const parameters = (launch: Launch) => ({ command: launch.command, args: ["stdio", ...(launch.args ?? [])], env: launch.env, stderr: "pipe" as const, ...(launch.cwd === undefined ? {} : { cwd: launch.cwd }) });
 
 export const july: Era = {
   name: "@modelcontextprotocol/client 2.4.0 pinned to 2026-07-28",
