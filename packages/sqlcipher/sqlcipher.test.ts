@@ -297,7 +297,7 @@ describe("SQLCipher 4.21.0 fixes", () => {
   test("a savepoint rollback of a schema change in a rollback journal leaves the connection readable", async () => {
     await scratch(async (directory) => {
       const connection = carrier.create(path.join(directory, "store.db"), keyOf(11));
-      for (const sql of ["PRAGMA journal_mode = DELETE", "PRAGMA synchronous = OFF", "CREATE TABLE t1 (a)", "INSERT INTO t1 VALUES (1)", "CREATE TRIGGER d1 BEFORE DELETE ON t1 BEGIN SELECT RAISE(ABORT, 'd1'); END"]) query(connection, sql);
+      for (const sql of ["PRAGMA locking_mode = EXCLUSIVE", "PRAGMA journal_mode = DELETE", "PRAGMA synchronous = OFF", "CREATE TABLE t1 (a)", "INSERT INTO t1 VALUES (1)", "CREATE TRIGGER d1 BEFORE DELETE ON t1 BEGIN SELECT RAISE(ABORT, 'd1'); END"]) query(connection, sql);
       const failure = (() => {
         for (let iteration = 0; iteration < rollbackIterations; iteration++) {
           try {
