@@ -131,10 +131,19 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
     ...payloadProblems(payload, layout, build, release),
   ];
   const native = artifact.signatures.native;
-  for (const member of layout.executables) {
+  const machO = (member: string, accepts: (machine: string) => boolean) => {
     const binary = fileOf(payload, member);
-    if (binary === undefined || machineOf(binary.bytes) !== layout.machine) continue;
-    const directory = codeDirectoryOf(binary.bytes);
+    return binary !== undefined && accepts(machineOf(binary.bytes)) ? [{ member, bytes: binary.bytes }] : [];
+  };
+  const signed = [
+    ...layout.executables.flatMap((member) => machO(member, (machine) => machine === layout.machine)),
+    ...[...payload.keys()]
+      .filter((member) => member.startsWith("Contents/Frameworks/"))
+      .toSorted()
+      .flatMap((member) => machO(member, (machine) => machine.startsWith("macho/"))),
+  ];
+  for (const { member, bytes } of signed) {
+    const directory = codeDirectoryOf(bytes);
     const developer = directory !== undefined && directory.cms && !directory.adhoc;
     if (native._tag === "Absent" && directory === undefined) problems.push(`${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`);
     if (native._tag === "Absent" && developer) problems.push(`${member} holds a CMS code signature blob that the manifest does not record.`);

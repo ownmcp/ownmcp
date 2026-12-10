@@ -238,6 +238,7 @@ export type Payloads = {
   readonly debLauncherMachine?: number;
   readonly launcherCpu?: number;
   readonly launcherSigning?: Signing;
+  readonly frameworkSigning?: Signing;
   readonly nsisLauncherMachine?: number;
   readonly nsisEngineMachine?: number;
   readonly nsisShellMachine?: number;
@@ -270,8 +271,8 @@ export const darwinTree = (options: Payloads = {}): Tree => {
     ["Contents/MacOS/ownmcp", file(macho(options.launcherCpu ?? cpu, "command", options.launcherSigning ?? signing), 0o755)],
     ["Contents/MacOS/ownmcp-stdio", file(macho(cpu, "stdio", signing), 0o755)],
     ["Contents/MacOS/ownmcp-engine", file(macho(cpu, engine(markerOf(options, "darwin-aarch64")), signing, options.machoCommandsSize), 0o755)],
-    ["Contents/Frameworks/ownmcp-sqlcipher.node", file(synthetic("darwin sqlcipher addon"))],
-    ["Contents/Frameworks/libownmcp-icu.dylib", file(synthetic("darwin icu library"))],
+    ["Contents/Frameworks/ownmcp-sqlcipher.node", file(macho(cpu, "darwin sqlcipher addon", signing))],
+    ["Contents/Frameworks/libownmcp-icu.dylib", file(macho(cpu, "darwin icu library", options.frameworkSigning ?? signing))],
     ["Contents/Resources/icudt79l.dat", file(synthetic("darwin icu data"))],
     ["Contents/Resources/repair.txt", file(synthetic("darwin repair text"))],
     ["Contents/Resources/bridge.lock.json", file(options.lock ?? lockFixture)],
