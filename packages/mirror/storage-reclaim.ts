@@ -234,6 +234,10 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       const { id, intent } = plan;
       const remaining = { id, outcome: "remaining" } satisfies Outcome;
       if (plan.recorded && settled.has(intent.id)) return { id, outcome: "completed" } satisfies Outcome;
+      if (!plan.recorded) {
+        const current = yield* Effect.exit(intentOf(intent.slot));
+        if (Exit.isFailure(current) || current.value?.id !== plan.retired?.id) return remaining;
+      }
       if (plan.retired !== undefined) {
         if (Exit.isFailure(yield* Effect.exit(ledgerPath)) || (yield* swept(plan.retired)) === undefined) return remaining;
         settled.add(plan.retired.id);

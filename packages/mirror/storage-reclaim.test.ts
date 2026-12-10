@@ -3,14 +3,14 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameS
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect } from "effect";
+import { Deferred, Effect, Fiber } from "effect";
 import { keyFor } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import type { Handles } from "./lifetime.ts";
 import { mirrorMigrations } from "./mirror.ts";
 import { exported } from "./snapshot.ts";
 import { type Host, nodeHost } from "./storage.ts";
-import { makeReclaimer, type ReclaimOptions } from "./storage-reclaim.ts";
+import { type Lease, makeReclaimer, type ReclaimOptions } from "./storage-reclaim.ts";
 import { open as openStore } from "./store.ts";
 import { handlesAt, makeLog, observation, openFence, type Provided, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn, treeHashes } from "./test/storage-support.ts";
@@ -376,6 +376,75 @@ describe("storage reclaim", () => {
         { at: block, host },
       );
       expect(result).toEqual({ batch: { remaining: [true], completed: [true] }, kept: [true], retried: [true], left: [], ledger: [] });
+    }));
+
+  test("a request that planned a copy before another request left a newer copy's intent open in the same slot keeps that intent, and a retry of the newer copy completes it", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const ledger = path.join(installation, "storage", "reclaim");
+      const mirror = path.join(installation, "mirror");
+      const copy = migrationCopyOf(mirror, "a", "g1");
+      writeFileSync(path.join(mirror, "b", "selector.json.staged"), JSON.stringify({ generation: "g1", file: path.join("g1", "mirror.db") }));
+      let failing = false;
+      const host: Host = {
+        ...nodeHost,
+        lstat: (file) => {
+          if (failing && file.includes(".reclaim-") && existsSync(file)) {
+            failing = false;
+            throw Object.assign(new Error("EIO: i/o error, lstat"), { code: "EIO" });
+          }
+          return nodeHost.lstat(file);
+        },
+      };
+      const leases = Deferred.makeUnsafe<Handles>();
+      const planned = Deferred.makeUnsafe<void>();
+      const lease: Lease = {
+        exclusive: (account, work) => Effect.andThen(account === "b" ? Deferred.succeed(planned, undefined) : Effect.void, Effect.flatMap(Deferred.await(leases), (handles) => handles.exclusive(account, work))),
+      };
+      const intentIds = () => readdirSync(ledger).filter((name) => name.endsWith(".json")).map((name) => (JSON.parse(readFileSync(path.join(ledger, name), "utf8")) as { readonly id: string }).id);
+      const result = await reclaiming(
+        installation,
+        (reclaimer, { handles }) =>
+          Effect.gen(function* () {
+            yield* Deferred.succeed(leases, handles);
+            const offered = yield* reclaimer.selections;
+            const other = offered.find((entry) => entry.account === "b")?.id ?? "";
+            const stale = offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "";
+            const holding = yield* Deferred.make<void>();
+            const release = yield* Deferred.make<void>();
+            const holder = yield* Effect.forkChild(handles.exclusive("b", () => Effect.andThen(Deferred.succeed(holding, undefined), Deferred.await(release))));
+            yield* Deferred.await(holding);
+            const waiting = yield* Effect.forkChild(reclaimer.reclaim([other, stale]));
+            yield* Deferred.await(planned);
+            yield* Effect.sync(() => {
+              for (const name of readdirSync(path.dirname(copy))) if (name.startsWith(path.basename(copy))) rmSync(path.join(path.dirname(copy), name));
+            });
+            yield* Effect.scoped(
+              Effect.gen(function* () {
+                const key = yield* keyFor({ purpose: "mirror", account: "a", generation: "g1" }, "retained");
+                yield* exported(yield* openStore({ path: storeFile(mirror, "a", "g1"), key, identity: "a", generation: "retained", migrations: mirrorMigrations }), copy, key);
+              }),
+            );
+            const newer = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
+            failing = true;
+            const interrupted = yield* reclaimer.reclaim([newer]);
+            yield* Deferred.succeed(release, undefined);
+            yield* Fiber.join(holder);
+            const settled = yield* Fiber.join(waiting);
+            const kept = intentIds();
+            const retried = yield* reclaimer.reclaim([newer]);
+            return {
+              interrupted: interrupted.remaining.map((id) => id === newer),
+              stale: settled.completed.includes(stale),
+              kept: kept.map((id) => id === newer),
+              retried: retried.completed.map((id) => id === newer),
+              left: readdirSync(path.dirname(copy)).filter((name) => name.startsWith(path.basename(copy))),
+              ledger: readdirSync(ledger),
+            };
+          }),
+        { host, lease },
+      );
+      expect(result).toEqual({ interrupted: [true], stale: false, kept: [true], retried: [true], left: [], ledger: [] });
     }));
 
   test.skipIf(process.platform === "win32")("a failed sync of the installation directory removes no file, and the retry syncs it again before its first removal", () =>
