@@ -243,6 +243,17 @@ describe("a daemon that starts over mirror stores", () => {
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
   });
 
+  test.skipIf(!sealable)("answers with the mirror unavailable when the fence directory is unreadable", async () => {
+    const root = await installation();
+    expect((await prepared(root, "seed")).code).toBe(0);
+    const unsealed = sealed(path.dirname(mirrorLayout(root).fence));
+    const daemonRun = await running(placeAt(root));
+    expect(await daemonRun.listening()).toBe(true);
+    expect((await daemonRun.mirror)._tag).toBe("Unavailable");
+    expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
+    unsealed();
+  });
+
   const home = "/home/someone/.local/lib/ownmcp";
   const loaderText = "the loader reported a digest the selected build does not have";
   test.each([

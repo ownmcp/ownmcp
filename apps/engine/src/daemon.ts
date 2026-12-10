@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { catalog } from "@ownmcp/contracts/errors";
@@ -94,7 +94,7 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, installation:
 
 const started = (place: MirrorPlace) =>
   Effect.gen(function* () {
-    if (!existsSync(mirrorLayout(place.installation).fence)) return { _tag: "Absent" } satisfies MirrorState;
+    if ((yield* Effect.sync(() => lstatSync(mirrorLayout(place.installation).fence, { throwIfNoEntry: false }))) === undefined) return { _tag: "Absent" } satisfies MirrorState;
     const services = yield* Layer.build(place.services);
     return yield* Effect.provideContext(
       Effect.gen(function* () {
