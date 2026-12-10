@@ -19,6 +19,8 @@ import {
   tokenThenWrite,
   type UpstreamChanged,
 } from "./executor.ts";
+import type { Authorities } from "./attempt.ts";
+import { checkGrant, grantDenied, isWrite as grantsWrite } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
@@ -63,7 +65,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
 };
 
-export type Session = { readonly account: string; readonly scope: string };
+export type Session = { readonly account: string; readonly scope: string; readonly authorities: Effect.Effect<Authorities> };
 
 export class SessionBound extends Schema.TaggedError<SessionBound>()("SessionBound", { account: Schema.String, scope: Schema.String }) {}
 
@@ -74,7 +76,7 @@ const bind = (journal: Journal, session: Session) => {
   return Effect.acquireRelease(
     Effect.suspend(() => {
       const bound = sessions.get(journal) ?? new Set<string>();
-      if (bound.has(key)) return Effect.fail(new SessionBound(session));
+      if (bound.has(key)) return Effect.fail(new SessionBound({ account: session.account, scope: session.scope }));
       sessions.set(journal, bound.add(key));
       return Effect.void;
     }),
@@ -287,7 +289,13 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         return yield* dispatched(binding, claim, content);
       });
 
-    const write = (binding: WriteBinding, input: Json) =>
+    const permitted = (tool: string, claim: Claim) =>
+      Effect.map(session.authorities, ({ grant, accounts, tools }) => {
+        const verdict = checkGrant(grant, accounts, tools, { tool, account: claim.account });
+        return Result.isSuccess(verdict) && grantsWrite(verdict.success);
+      });
+
+    const write = (tool: string, binding: WriteBinding, input: Json) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
@@ -304,6 +312,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
         const { _tag, claim } = admitted.success;
+        if (_tag === "Resumed" && !(yield* permitted(tool, claim))) return yield* Effect.fail(grantDenied);
         if (held.has(claim.id)) return yield* Effect.fail(outcomeUnknown);
         held.add(claim.id);
         return yield* Effect.ensuring(resumed(binding, claim.id, _tag === "Resumed", content), Effect.sync(() => held.delete(claim.id)));
@@ -315,7 +324,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
       dispatch: ({ tool, input }) => {
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
-        return Effect.provideContext(isWrite(binding) ? write(binding, input) : read(binding, input), context);
+        return Effect.provideContext(isWrite(binding) ? write(tool, binding, input) : read(binding, input), context);
       },
     };
     return dispatcher;

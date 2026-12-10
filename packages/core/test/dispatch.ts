@@ -1,5 +1,6 @@
 import { Effect, Schema } from "effect";
-import type { WriteBinding } from "../dispatcher.ts";
+import type { Authorities } from "../attempt.ts";
+import type { Session, WriteBinding } from "../dispatcher.ts";
 import type { Role, SessionReply, SessionRequest } from "../executor.ts";
 import { UpstreamChanged } from "../executor.ts";
 import type { WriteTool } from "../tool.ts";
@@ -9,6 +10,14 @@ type Json = Schema.Json;
 
 export const fixture = "https://fixture.test";
 export const session = { account: "account-a", scope: "profile-1" };
+
+export const granted: Authorities = {
+  grant: { principal: { entry: "stdio", profile: "profile-1" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
+  accounts: [{ account: "account-a", integration: "fixture" }],
+  tools: [{ name: "message_send", effect: "write", integration: "fixture" }],
+};
+
+export const caller: Session = { ...session, authorities: Effect.succeed(granted) };
 
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 

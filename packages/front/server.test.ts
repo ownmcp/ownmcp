@@ -13,7 +13,7 @@ import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { SessionExecutor } from "../core/executor.ts";
-import { send, session, site, writeBinding } from "../core/test/dispatch.ts";
+import { caller, send, site, writeBinding } from "../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../core/test/journal-store.ts";
 import { makeOrigin } from "../core/test/origin.ts";
 import { maxLineBytes } from "./lines.ts";
@@ -285,7 +285,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(site());
-            const dispatcher = yield* makeDispatcher<typeof send>(journal, budgetOf(), { message_send: writeBinding }, session).pipe(
+            const dispatcher = yield* makeDispatcher<typeof send>(journal, budgetOf(), { message_send: writeBinding }, caller).pipe(
               Effect.provideService(SessionExecutor, origin.executor),
               Effect.provide(Digest.layerWebCrypto),
             );

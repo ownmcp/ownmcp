@@ -9,11 +9,12 @@ import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
+import type { Authorities } from "./attempt.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
 import { type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
-import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { caller, fixture, granted, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, budgetOf, carrier, day, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
@@ -77,7 +78,7 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, budget: Budget = budgetOf()) =>
+const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = caller, budget: Budget = budgetOf()) =>
   makeDispatcher<Tools>(
     journal,
     budget,
@@ -94,7 +95,7 @@ const callOf =
   (tool: Tools["name"], input: Json): Effect.Effect<Called> =>
     Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
 
-const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}) =>
+const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}, bound: Session = caller) =>
   scratch((file) =>
     runAt(
       withJournal(
@@ -102,7 +103,7 @@ const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Eff
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(answer);
-            const dispatcher = yield* dispatcherOf(journal, origin.executor, allowances);
+            const dispatcher = yield* dispatcherOf(journal, origin.executor, allowances, bound);
             return yield* use({ call: callOf(dispatcher), origin, journal });
           }),
         { generation: "fresh" },
@@ -160,6 +161,29 @@ const storedHistory = (file: string) =>
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
 const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } } };
+const denied = { error: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } };
+
+const resumedUnder = (current: Authorities) => {
+  let live = granted;
+  return staged(
+    site(),
+    ({ call, origin, journal }) =>
+      Effect.gen(function* () {
+        const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
+        yield* Effect.orDie(
+          journal.admit(budgetOf(), { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: "intent-1" }),
+        );
+        yield* advance(day);
+        live = current;
+        const before = yield* ledger(journal, sends);
+        const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+        const after = yield* ledger(journal, sends);
+        return { outcome, sent: origin.sent().length, mutations: origin.mutations(), claims: after.claims, untouched: JSON.stringify(after) === JSON.stringify(before) };
+      }),
+    {},
+    { ...caller, authorities: Effect.sync(() => live) },
+  );
+};
 
 describe("the dispatcher over the journal and the session executor", () => {
   test("an intent id reused with other content is refused and sends no second write", async () => {
@@ -399,13 +423,31 @@ describe("the dispatcher over the journal and the session executor", () => {
         const living = yield* Effect.scoped(
           Effect.gen(function* () {
             yield* dispatcherOf(journal, origin.executor);
-            return { same: yield* built(session), account: yield* built({ ...session, account: "account-b" }), scope: yield* built({ ...session, scope: "profile-2" }) };
+            return { same: yield* built(caller), account: yield* built({ ...caller, account: "account-b" }), scope: yield* built({ ...caller, scope: "profile-2" }) };
           }),
         );
-        return { ...living, after: yield* built(session) };
+        return { ...living, after: yield* built(caller) };
       }),
     );
     expect(observed).toEqual({ same: "SessionBound", account: "built", scope: "built", after: "built" });
+  });
+
+  test("a resumed write dispatches once while the caller's grant and account are unchanged", async () => {
+    expect(await resumedUnder(granted)).toEqual({ outcome: { result: { text: "sent" } }, sent: 3, mutations: 1, claims: [["settled", "committed"]], untouched: false });
+  });
+
+  test("a resumed write after the grant was withdrawn is refused, sends nothing and leaves its claim and ledger as they were", async () => {
+    expect(await resumedUnder({ ...granted, grant: { ...granted.grant, tools: { kind: "allExcept", names: ["message_send"] } } })).toEqual({
+      outcome: denied,
+      sent: 0,
+      mutations: 0,
+      claims: [["claimed", null]],
+      untouched: true,
+    });
+  });
+
+  test("a resumed write whose account no longer belongs to the caller is refused, sends nothing and leaves its claim and ledger as they were", async () => {
+    expect(await resumedUnder({ ...granted, accounts: [{ account: "account-b", integration: "fixture" }] })).toEqual({ outcome: denied, sent: 0, mutations: 0, claims: [["claimed", null]], untouched: true });
   });
 
   test("a write whose claim the journal marked meanwhile returns that claim's receipt and neither settles nor releases it", async () => {
@@ -502,13 +544,13 @@ describe("the dispatcher over the journal and the session executor", () => {
           yield* Effect.scoped(
             Effect.gen(function* () {
               const paused = yield* pausing(origin.executor, "conversation.live", true);
-              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, budget));
+              const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, caller, budget));
               yield* Effect.forkDetach(call("message_send", { text: "hello", intentId: "a" }));
               yield* paused.reached;
             }),
           );
           const abandoned = origin.sent().length;
-          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, session, budget))("message_send", { text: "hello", intentId: "a" });
+          const retry = yield* callOf(yield* dispatcherOf(journal, origin.executor, {}, caller, budget))("message_send", { text: "hello", intentId: "a" });
           return { abandoned, retry, sentByRetry: origin.sent().length - abandoned, ...(yield* ledger(journal, sends)) };
         }),
       );
