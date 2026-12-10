@@ -42,6 +42,7 @@ await runLifetime(
           root: mirrorRootOf(installation),
           secret,
           ledger: path.join(installation, "storage", "reclaim"),
+          installation,
           lease: handles,
           owners: fence,
           selected: selectedIn(mirror),

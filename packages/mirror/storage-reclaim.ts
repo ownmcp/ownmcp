@@ -38,6 +38,7 @@ export interface ReclaimOptions {
   readonly root: MirrorRoot;
   readonly secret: Uint8Array;
   readonly ledger: string;
+  readonly installation: string;
   readonly lease: Lease;
   readonly owners: Pick<Fence, "rotations" | "pending">;
   readonly selected: (account: string) => Effect.Effect<string | undefined>;
@@ -106,14 +107,16 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     if (process.platform !== "win32") host.syncDirectory(directory);
   };
 
-  const created = (first: string | undefined) => {
-    if (first === undefined) return;
-    const top = path.resolve(first);
-    for (let directory = path.resolve(options.ledger); directory !== path.dirname(directory); directory = path.dirname(directory)) {
-      directorySynced(path.dirname(directory));
-      if (directory === top) return;
-    }
-  };
+  const ledgerPath = Effect.try({
+    try: () => {
+      const top = path.resolve(options.installation);
+      for (let directory = path.resolve(options.ledger); directory !== path.dirname(directory); directory = path.dirname(directory)) {
+        directorySynced(directory);
+        if (directory === top) return;
+      }
+    },
+    catch: ioFailed("writeIntent"),
+  });
 
   const intentFile = (slot: string) => path.join(options.ledger, `${slot}.json`);
 
@@ -129,7 +132,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
   const written = (intent: Intent) =>
     Effect.try({
       try: () => {
-        created(mkdirSync(options.ledger, { recursive: true }));
+        mkdirSync(options.ledger, { recursive: true });
         const file = intentFile(intent.slot);
         const staged = `${file}.staged`;
         synced(staged, "w", (handle) => writeSync(handle, encodeIntent(intent)));
@@ -232,10 +235,11 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       const remaining = { id, outcome: "remaining" } satisfies Outcome;
       if (plan.recorded && settled.has(intent.id)) return { id, outcome: "completed" } satisfies Outcome;
       if (plan.retired !== undefined) {
-        if ((yield* swept(plan.retired)) === undefined) return remaining;
+        if (Exit.isFailure(yield* Effect.exit(ledgerPath)) || (yield* swept(plan.retired)) === undefined) return remaining;
         settled.add(plan.retired.id);
       }
       if (!plan.recorded && Exit.isFailure(yield* Effect.exit(written(intent)))) return remaining;
+      if (Exit.isFailure(yield* Effect.exit(ledgerPath))) return remaining;
       const done = yield* swept(intent);
       if (done === undefined) return remaining;
       settled.add(intent.id);

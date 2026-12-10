@@ -44,6 +44,7 @@ const reclaiming = <A, E>(installation: string, body: (reclaimer: ReturnType<typ
             root: mirrorRootOf(installation),
             secret,
             ledger: path.join(installation, "storage", "reclaim"),
+            installation,
             lease: handles,
             owners: fence,
             selected: selectedIn(mirror),
@@ -375,6 +376,39 @@ describe("storage reclaim", () => {
         { at: block, host },
       );
       expect(result).toEqual({ batch: { remaining: [true], completed: [true] }, kept: [true], retried: [true], left: [], ledger: [] });
+    }));
+
+  test.skipIf(process.platform === "win32")("a failed sync of the installation directory removes no file, and the retry syncs it again before its first removal", () =>
+    scratch(async (installation) => {
+      await setup(installation);
+      const copy = migrationCopyOf(path.join(installation, "mirror"), "a", "g1");
+      const events: Array<string> = [];
+      let failed = false;
+      const host: Host = {
+        ...nodeHost,
+        syncDirectory: (directory) => {
+          if (directory === installation && !failed) {
+            failed = true;
+            throw Object.assign(new Error("EIO: i/o error, fsync"), { code: "EIO" });
+          }
+          events.push(`sync ${path.relative(installation, directory)}`);
+          nodeHost.syncDirectory(directory);
+        },
+      };
+      const result = await reclaiming(
+        installation,
+        (reclaimer) =>
+          Effect.gen(function* () {
+            const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
+            const first = yield* reclaimer.reclaim([id]);
+            const kept = existsSync(copy);
+            events.length = 0;
+            const second = yield* reclaimer.reclaim([id]);
+            return { first: first.remaining.length, kept, second: second.completed.length, removed: !existsSync(copy) };
+          }),
+        { host, at: () => Effect.sync(() => void events.push("unlink")) },
+      );
+      expect({ ...result, synced: events.slice(0, events.indexOf("unlink")).includes("sync ") }).toEqual({ first: 1, kept: true, second: 1, removed: true, synced: true });
     }));
 
   test("a finished intent is removed, so a new copy at the same path gets its own id and is reclaimed, and the finished id reports completed", () =>
