@@ -52,11 +52,11 @@ const apply = (journal: Journal, event: Event, sends: Map<string, number>) =>
     if (event.kind === "cutAfterSend") return yield* journal.handoff(entry.claim.id, send);
     if (event.kind === "call") {
       yield* journal.handoff(entry.claim.id, send);
-      return yield* journal.settle(entry.claim.id, { outcome: "committed" });
+      return yield* journal.settle(entry.claim.id, { outcome: "committed" }, "succeeded");
     }
     yield* journal
       .handoff(entry.claim.id, Effect.andThen(send, Effect.fail(new ReplyLost({ operation: "message.send" }))))
-      .pipe(Effect.catchTag("ReplyLost", () => journal.settle(entry.claim.id, { outcome: "maybe_committed" })));
+      .pipe(Effect.catchTag("ReplyLost", () => journal.settle(entry.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown")));
   });
 
 const violation = (events: ReadonlyArray<Event>) =>

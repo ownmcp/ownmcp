@@ -24,7 +24,10 @@ export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { op
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost;
+export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
+export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached;
 
 export interface Executor {
   readonly read: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure>;
