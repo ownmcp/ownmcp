@@ -60,6 +60,9 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
 
 const holdingNow = (system: NodeJS.Platform, layout: Layout) => Effect.map(processTable(system), (rows) => holdersOf(system, rows, layout.profile));
 
+export const profileReleased = (layout: Layout, system: NodeJS.Platform = process.platform) =>
+  Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
+
 export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform) =>
   Effect.gen(function* () {
     const recorded = yield* Effect.map(readRecord(layout), (found) => (found._tag === "Some" ? found.value : undefined));

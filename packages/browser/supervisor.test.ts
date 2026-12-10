@@ -40,6 +40,13 @@ describe("ChromeSupervisor with a stand-in browser", () => {
     });
   }, 40_000);
 
+  posixOnly("a helper outside the process group that holds the profile for 2 s after the browser exits keeps the stop open until it is gone", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "lingering"), layout);
+      expect({ step: stopped.step, zero: stopped.zeroMs !== undefined, left: await holders(layout) }).toEqual({ step: 1, zero: true, left: [] });
+    });
+  }, 40_000);
+
   posixOnly("a browser that ignores SIGTERM is ended by step 3", async () => {
     await withData(async (data, layout) => {
       const stopped = await stopsOf(standInExecutable(data, "ignores-terminate"), layout);
