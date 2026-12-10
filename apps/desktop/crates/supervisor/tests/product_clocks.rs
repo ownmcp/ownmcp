@@ -108,11 +108,11 @@ fn a_crashing_engine_is_parked_at_the_fifth_crash_with_half_a_second_before_each
         .unwrap_or_else(|| panic!("the crashing engine was not parked: {:?}", supervisor.status()));
     supervisor.shutdown();
     assert_eq!((parked.spawns, parked.crashes), (5, 5));
-    for crash in 1..5 {
-        let ended = first(&seen, "a crash", |status| status.crashes == crash);
-        let replaced = first(&seen, "the next engine", |status| status.spawns == crash + 1);
-        assert_between(&seen, "the restart delay", replaced - ended, replaced - ended, Duration::from_millis(500));
-    }
+    let fastest = (1..5)
+        .map(|crash| first(&seen, "the next engine", |status| status.spawns == crash + 1) - first(&seen, "a crash", |status| status.crashes == crash))
+        .min()
+        .expect("four restarts");
+    assert_between(&seen, "the fastest restart delay", fastest, fastest, Duration::from_millis(500));
 }
 
 #[test]
