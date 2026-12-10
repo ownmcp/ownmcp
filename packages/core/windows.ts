@@ -3,10 +3,13 @@ import type { Budget, Window } from "./journal.ts";
 import { type Segment, segmentsOf, type ZoneReader, Zones } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
 
-const hour = 3_600_000;
 const day = 86_400_000;
+const week = 7 * day;
+const firstMonday = 4 * day;
 
-export type Limits = Pick<Budget, "classLimit" | "routeLimit" | "dayLimit">;
+export type Period = "utcDay" | "utcWeek";
+
+export type Limits = Pick<Budget, "classLimit" | "routeLimit" | "dayLimit"> & { readonly classPeriod: Period };
 
 const around = (reader: ZoneReader, zone: TimeZone, at: number) => {
   const segments = Result.getOrThrow(segmentsOf(reader, zone, at - 2 * day, at + 2 * day));
@@ -29,17 +32,18 @@ export const dayWindowIn =
     return { start: firstAt(segments, date), end: firstAt(segments, date + day) };
   };
 
-export const classWindowIn =
-  (reader: ZoneReader, zone: TimeZone) =>
+export const periodWindow =
+  (period: Period) =>
   (at: number): Window => {
-    const { current } = around(reader, zone, at);
-    const local = Math.floor((at + current.offset) / hour) * hour;
-    return { start: Math.max(current.from, local - current.offset), end: Math.min(current.until, local + hour - current.offset) };
+    const span = period === "utcDay" ? day : week;
+    const origin = period === "utcDay" ? 0 : firstMonday;
+    const start = Math.floor((at - origin) / span) * span + origin;
+    return { start, end: start + span };
   };
 
-export const zonedBudget = (reader: ZoneReader, zone: TimeZone, limits: Limits): Budget => ({
+export const zonedBudget = (reader: ZoneReader, zone: TimeZone, { classPeriod, ...limits }: Limits): Budget => ({
   ...limits,
-  classWindow: classWindowIn(reader, zone),
+  classWindow: periodWindow(classPeriod),
   dayWindow: dayWindowIn(reader, zone),
 });
 

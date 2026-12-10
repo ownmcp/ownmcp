@@ -155,14 +155,14 @@ describe("limit show", () => {
     );
   });
 
-  test("after one write through the dispatcher shows the remaining allowance per key, the revision and the resets of the account's local hour and day", async () => {
+  test("after one write through the dispatcher shows the remaining allowance per key, the revision and the resets of the class's UTC day and the account's local day", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
           file,
           (journal) =>
             Effect.gen(function* () {
-              const budget = yield* budgetIn("Europe/Berlin", { classLimit: 10, routeLimit: 10, dayLimit: 100 });
+              const budget = yield* budgetIn("Europe/Berlin", { classLimit: 10, classPeriod: "utcDay", routeLimit: 10, dayLimit: 100 });
               const origin = makeOrigin(site());
               const dispatcher = yield* makeDispatcher<typeof sendTool>(journal, budget, { message_send: writeBinding }, session).pipe(
                 Effect.provideService(SessionExecutor, origin.executor),
@@ -179,7 +179,7 @@ describe("limit show", () => {
               sent: true,
               mutations: 1,
               rows: [
-                { key: "class", remaining: 9, revision: "class-rev-1", resetAt: "2026-12-10T10:00:00.000Z" },
+                { key: "class", remaining: 9, revision: "class-rev-1", resetAt: "2026-12-11T00:00:00.000Z" },
                 { key: "route", remaining: 7, revision: "route-rev-1", resetAt: null },
                 { key: "day", remaining: 97, revision: "day-rev-1", resetAt: "2026-12-10T23:00:00.000Z" },
               ],

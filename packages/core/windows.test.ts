@@ -55,7 +55,7 @@ describe("journal windows from the time-zone service", () => {
   test("the day window starts at local midnight and lasts 23 hours on the day Berlin moves its clocks forward", async () => {
     const read = readOf();
     expect(
-      await timeline({ classLimit: 10, routeLimit: 10, dayLimit: 1 }, [
+      await timeline({ classLimit: 10, classPeriod: "utcDay", routeLimit: 10, dayLimit: 1 }, [
         ["2027-03-27T22:59:00.000Z", read],
         ["2027-03-27T23:00:00.000Z", read],
         ["2027-03-28T21:59:00.000Z", read],
@@ -64,15 +64,21 @@ describe("journal windows from the time-zone service", () => {
     ).toEqual(["Claimed", "Claimed", "RateLimited until 2027-03-28T22:00:00.000Z", "Claimed"]);
   });
 
-  test("the class window keeps the two passes of the repeated hour apart when Berlin moves its clocks back", async () => {
+  test("the class window is the UTC day or the UTC week from Monday, so admissions at 10:59 and 11:00 Berlin time share one class counter", async () => {
     const read = readOf();
-    expect(
-      await timeline({ classLimit: 1, routeLimit: 10, dayLimit: 100 }, [
-        ["2027-10-31T00:30:00.000Z", read],
-        ["2027-10-31T00:45:00.000Z", read],
-        ["2027-10-31T01:30:00.000Z", read],
-        ["2027-10-31T01:45:00.000Z", read],
-      ]),
-    ).toEqual(["Claimed", "RateLimited until 2027-10-31T01:00:00.000Z", "Claimed", "RateLimited until 2027-10-31T02:00:00.000Z"]);
+    const daily = await timeline({ classLimit: 1, classPeriod: "utcDay", routeLimit: 10, dayLimit: 100 }, [
+      ["2026-12-10T09:59:00.000Z", read],
+      ["2026-12-10T10:00:00.000Z", read],
+      ["2026-12-11T00:00:00.000Z", read],
+    ]);
+    const weekly = await timeline({ classLimit: 1, classPeriod: "utcWeek", routeLimit: 10, dayLimit: 100 }, [
+      ["2026-12-13T23:59:00.000Z", read],
+      ["2026-12-14T00:00:00.000Z", read],
+      ["2026-12-17T12:00:00.000Z", read],
+    ]);
+    expect({ daily, weekly }).toEqual({
+      daily: ["Claimed", "RateLimited until 2026-12-11T00:00:00.000Z", "Claimed"],
+      weekly: ["Claimed", "Claimed", "RateLimited until 2026-12-21T00:00:00.000Z"],
+    });
   });
 });
