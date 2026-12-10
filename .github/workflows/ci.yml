@@ -24,7 +24,7 @@ jobs:
   check_windows:
     name: windows-latest
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,6 +179,16 @@ jobs:
         run: bun run e2e:local-boundary
       - &bun-run-e2e-development
         run: bun run e2e:development
+      - &test-the-browser-supervisor-against-google
+        name: Test the browser supervisor against Google Chrome Stable
+        timeout-minutes: 10
+        run: |
+          bash .github/chrome-stable.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:browser"
+          else
+            bun run e2e:browser
+          fi
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -401,6 +411,7 @@ jobs:
       - *bun-run-e2e-front
       - *bun-run-e2e-local-boundary
       - *bun-run-e2e-development
+      - *test-the-browser-supervisor-against-google
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
