@@ -1,6 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { Schema } from "effect";
+import { action, group } from "../packages/actions/registry.ts";
+import { CatalogError } from "../packages/contracts/errors.ts";
 import type { Json } from "../packages/format/source.ts";
-import { type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
+import { type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, lossesOf, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
 
 const committed = decodeSnapshot(await Bun.file(snapshotFile).text());
 
@@ -129,6 +132,77 @@ describe("the action schema snapshot", () => {
       otherBase: ['"client list" breaks: the action now writes.'],
       otherCandidate: ['"schema" breaks: the candidate refuses an input the base accepts at /input/required: the other side requires action.'],
       otherName: ['"client list" breaks: the action now writes.', '"breaking" names "settings set", and that action has no breaking change.'],
+    });
+  });
+
+  test("a check that JSON Schema loses refuses the snapshot and names the field and the exact form", () => {
+    const probe = group(
+      action("probe show", {
+        description: "Shows a probe.",
+        effect: "read",
+        payload: Schema.Struct({ ratio: Schema.Number.check(Schema.isGreaterThan(0)) }),
+        success: Schema.Struct({ name: Schema.String.check(Schema.isMinLength(3)) }),
+        error: CatalogError,
+      }),
+    );
+    expect(() => currentActions(probe.requests)).toThrow(
+      [
+        "The snapshot would lose these checks:",
+        "probe show input /ratio: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "probe show output /name: effect/schema/isMinLength reaches JSON Schema only approximately; use isMinCodePoints, isMaxCodePoints or isBetweenCodePoints",
+      ].join("\n"),
+    );
+    const even = Schema.makeFilter((value: number) => value % 2 === 0);
+    const Item = Schema.Struct({ size: Schema.Number.check(Schema.isLessThan(9)) }).annotate({ identifier: "Item" });
+    const positive = Schema.isGreaterThan(0);
+    const above = Schema.makeFilter((value: number) => value > 0, { toJsonSchema: () => ({ exclusiveMinimum: 0 }) });
+    expect({
+      lossy: lossesOf(
+        Schema.Struct({
+          ratio: Schema.Number.check(Schema.isGreaterThan(0)),
+          name: Schema.String.check(Schema.isMinLength(3)),
+          code: Schema.String.check(Schema.isPattern(/^a/)),
+          even: Schema.Finite.check(even),
+          items: Schema.Array(Item),
+          parsed: Schema.NumberFromString.check(Schema.isInt()),
+          stamp: Schema.DateTimeUtcFromString.check(Schema.makeFilter((at) => at.epochMilliseconds > 0)),
+          later: Schema.NumberFromString.check(Schema.isInt()).pipe(Schema.decodeTo(Schema.Number)),
+          text: Schema.FiniteFromString,
+          raw: Schema.Number.check(positive),
+          custom: Schema.Number.check(above),
+          safe: Schema.Finite.check(positive, above),
+          flipped: Schema.flip(Schema.Array(Schema.String).check(Schema.isMinLength(1))),
+        }),
+      ),
+      exact: lossesOf(
+        Schema.Struct({
+          ratio: Schema.Finite.check(Schema.isGreaterThan(0)),
+          count: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 3 })),
+          name: Schema.String.check(Schema.isBetweenCodePoints(3, 10)),
+          code: Schema.String.check(Schema.isPattern(/^a/u)),
+          plain: Schema.Number,
+          filled: Schema.NonEmptyString,
+          list: Schema.Array(Schema.String).check(Schema.isMinLength(1)),
+          usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString),
+          value: Schema.Finite,
+        }),
+      ),
+    }).toEqual({
+      lossy: [
+        "/ratio: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/name: effect/schema/isMinLength reaches JSON Schema only approximately; use isMinCodePoints, isMaxCodePoints or isBetweenCodePoints",
+        "/code: effect/schema/isPattern reaches JSON Schema only approximately; give the RegExp the u flag and no flags other than d, g or y",
+        "/even: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
+        "/items/size: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/parsed: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/stamp: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check",
+        "/later: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/text: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side",
+        "/raw: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/custom: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int",
+        "/flipped: a check under Schema.flip does not reach JSON Schema; check the schema without Schema.flip",
+      ],
+      exact: [],
     });
   });
 });

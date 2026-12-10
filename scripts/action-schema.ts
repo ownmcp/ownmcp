@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { $ } from "bun";
-import { JsonPointer, Schema } from "effect";
+import { type JsonSchema, JsonPointer, Schema, SchemaAST } from "effect";
+import type { Rpc } from "effect/rpc";
 import { actions, effectOf } from "../packages/actions/registry.ts";
 import { type Gap, within } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
@@ -38,8 +39,79 @@ const documentOf = (schema: Schema.Top): JsonObject => {
   return Schema.decodeUnknownSync(JsonSchemaDocument)(Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions });
 };
 
-export const currentActions = (): Actions =>
-  Object.fromEntries([...actions.requests].map(([name, rpc]) => [name, { effect: effectOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
+const jsonTypes: { readonly [tag: string]: JsonSchema.Type } = { String: "string", Number: "number", Arrays: "array", Objects: "object" };
+
+const lengthChecks = new Set(["effect/schema/isMinLength", "effect/schema/isMaxLength", "effect/schema/isLengthBetween"]);
+
+type Filter = SchemaAST.Check<unknown>;
+
+const filtersOf = (checks: ReadonlyArray<Filter> | undefined): ReadonlyArray<Filter> =>
+  (checks ?? []).flatMap((check) => (check._tag === "FilterGroup" && check.annotations?.toJsonSchema === undefined ? filtersOf(check.checks) : [check]));
+
+const idOf = (filter: Filter) => filter.annotations?.representation?.id ?? "a check";
+
+const advice = (id: string) =>
+  lengthChecks.has(id) ? "use isMinCodePoints, isMaxCodePoints or isBetweenCodePoints" : id === "effect/schema/isPattern" ? "give the RegExp the u flag and no flags other than d, g or y" : "use a check with an exact JSON Schema form";
+
+type Located = { readonly ast: SchemaAST.AST; readonly place: string };
+
+const located = (ast: SchemaAST.AST, path: ReadonlyArray<string>, seen: Set<SchemaAST.AST>): ReadonlyArray<Located> => {
+  if (seen.has(ast)) return [];
+  seen.add(ast);
+  const at = (child: SchemaAST.AST, name?: PropertyKey) => located(child, name === undefined ? path : [...path, String(name)], seen);
+  const children = (): ReadonlyArray<Located> => {
+    switch (ast._tag) {
+      case "Declaration":
+        return ast.typeParameters.flatMap((child) => at(child));
+      case "TemplateLiteral":
+        return ast.parts.flatMap((child) => at(child));
+      case "Arrays":
+        return [...ast.elements, ...ast.rest].flatMap((child) => at(child));
+      case "Objects":
+        return [...ast.propertySignatures.flatMap((signature) => at(signature.type, signature.name)), ...ast.indexSignatures.flatMap((signature) => [...at(signature.parameter), ...at(signature.type)])];
+      case "Union":
+        return ast.types.flatMap((child) => at(child));
+      case "Suspend":
+        return at(ast.thunk());
+      default:
+        return [];
+    }
+  };
+  return [{ ast, place: pointer(path) || "/" }, ...(ast.encoding ?? []).flatMap((link) => at(link.to)), ...children()];
+};
+
+const flipped = ({ ast, place }: Located) =>
+  filtersOf("encodingChecks" in ast ? ast.encodingChecks : undefined).map(() => `${place}: a check under Schema.flip does not reach JSON Schema; check the schema without Schema.flip`);
+
+const lossesAt = ({ ast, place }: Located): ReadonlyArray<string> => {
+  const encoded = ast.encoding?.at(-1)?.to;
+  return filtersOf(ast.checks).flatMap((filter) => {
+    const form = filter.annotations?.toJsonSchema;
+    if (form === undefined) return [`${place}: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check`];
+    if (encoded !== undefined) {
+      return [
+        ast._tag === "Number" && encoded._tag === "Union"
+          ? `${place}: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int`
+          : `${place}: a check on the decoded side of a transformation does not reach JSON Schema; check the encoded side`,
+      ];
+    }
+    const id = idOf(filter);
+    return Array.isArray(form({ type: jsonTypes[ast._tag], schemas: [] })) ? [`${place}: ${id} reaches JSON Schema only approximately; ${advice(id)}`] : [];
+  });
+};
+
+export const lossesOf = (schema: Schema.Top): ReadonlyArray<string> => [...new Set(located(Schema.toCodecJson(schema).ast, [], new Set()).flatMap((at) => [...lossesAt(at), ...flipped(at)]))];
+
+type Declared = Rpc.Any & { readonly payloadSchema: Schema.Top; readonly successSchema: Schema.Top };
+
+export const currentActions = (declared: ReadonlyMap<string, Declared> = actions.requests): Actions => {
+  const requests = [...declared];
+  const losses = requests.flatMap(([name, rpc]) =>
+    (["input", "output"] as const).flatMap((side) => lossesOf(side === "input" ? rpc.payloadSchema : rpc.successSchema).map((loss) => `${name} ${side} ${loss}`)),
+  );
+  if (losses.length > 0) throw new Error(`The snapshot would lose these checks:\n${losses.join("\n")}`);
+  return Object.fromEntries(requests.map(([name, rpc]) => [name, { effect: effectOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
+};
 
 export const render = (snapshot: Snapshot) => `${JSON.stringify(snapshot, null, 2)}\n`;
 
