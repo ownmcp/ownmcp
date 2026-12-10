@@ -33,7 +33,8 @@ function Wait-Ready($Child, $Path, $Label) {
         if ([DateTime]::UtcNow -gt $deadline) { throw "The $Label child wrote no SID to $Path within 60 s." }
         Start-Sleep -Milliseconds 100
     }
-    (Get-Content -LiteralPath $Path -Raw).Trim()
+    $reader = [System.IO.StreamReader]::new([System.IO.FileStream]::new($Path, 'Open', 'Read', 'ReadWrite, Delete'))
+    try { $reader.ReadToEnd().Trim() } finally { $reader.Dispose() }
 }
 
 function Confirm-Identity($Child, $Reported, $Expected, $Label) {
