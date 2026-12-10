@@ -1,6 +1,6 @@
 import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Clock, Deferred, Duration, Effect, Option, Schema, type Scope, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { type BrowserFailure, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
@@ -17,6 +17,8 @@ export type Stopped = {
 
 export type Version = { readonly product: string; readonly revision: string; readonly protocolVersion: string };
 
+export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string };
+
 export type Generation = {
   readonly pid: number;
   readonly directory: string;
@@ -25,6 +27,7 @@ export type Generation = {
   readonly call: (method: string, params?: object, sessionId?: string, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
   readonly ended: Effect.Effect<BrowserFailure>;
   readonly stopped: Effect.Effect<Stopped>;
+  readonly events: Effect.Effect<PubSub.Subscription<Event>, never, Scope.Scope>;
 };
 
 export type Options = {
@@ -42,9 +45,9 @@ const Reply = Schema.Struct({
   error: Schema.optionalKey(Schema.Struct({ message: Schema.String })),
 });
 
-const Event = Schema.Struct({ method: Schema.String });
+const EventMessage = Schema.Struct({ method: Schema.String, params: Schema.optionalKey(Schema.Unknown), sessionId: Schema.optionalKey(Schema.String) });
 
-const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Reply, Event])));
+const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Reply, EventMessage])));
 
 const VersionReply = Schema.Struct({ product: Schema.String, revision: Schema.String, protocolVersion: Schema.String });
 
@@ -136,6 +139,7 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
     );
     const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
     const ended = yield* Deferred.make<never, BrowserFailure>();
+    const published = yield* PubSub.unbounded<Event>();
     const stopped = yield* Deferred.make<Stopped>();
     const waiters = new Map<number, Deferred.Deferred<unknown, BrowserFailure>>();
     const settle = (failure: BrowserFailure) =>
@@ -148,7 +152,7 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
       Effect.gen(function* () {
         const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
         if (Option.isNone(message)) return yield* settle(new PipeEnded({ detail: "a frame that is neither a reply nor an event" }));
-        if (!("id" in message.value)) return;
+        if (!("id" in message.value)) return yield* Effect.asVoid(PubSub.publish(published, message.value));
         const reply = message.value;
         const waiter = waiters.get(reply.id);
         if (waiter === undefined) return;
@@ -202,5 +206,6 @@ export const generation = (options: Options): Effect.Effect<Generation, BrowserF
       call,
       ended: Effect.flip(Deferred.await(ended)),
       stopped: Deferred.await(stopped),
+      events: PubSub.subscribe(published),
     } satisfies Generation;
   });
