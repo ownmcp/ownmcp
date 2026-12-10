@@ -267,7 +267,7 @@ await script(async () => {
     ),
   );
 
-  const startRow = "the installed daemon starts over a rotation killed after the selector rename and an open reclaim intent, and before its first call serves the selected pair, removes the old key and settles the intent";
+  const startRow = "the installed daemon answers after it recovers a rotation killed after the selector rename and an open reclaim intent, and after the stop the selected pair opens, the old key is gone and the intent is settled";
   if (process.platform === "darwin") {
     await row(startRow, async () => open("BLOCKED-MAC-CARRIER: the macOS credential layer holds no key"));
     return;
