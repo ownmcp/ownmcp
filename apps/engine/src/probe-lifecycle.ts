@@ -3,7 +3,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Carrier, layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, unavailable } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, ready, unavailable } from "@ownmcp/mirror/credential";
 import { makeEraser, ownedParts } from "@ownmcp/mirror/erase";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type HandleKey, type Handles, type HolderOf, type Lifetime, type LifetimeEvent, makeHandles } from "@ownmcp/mirror/lifetime";
@@ -129,6 +129,7 @@ const vaultCredentials = (vault: Vault) =>
         vault.keys.set(refText(ref.account, ref.generation), key);
         return found(key);
       }),
+    keyring: Effect.succeed(ready),
   });
 
 const keyFile = (root: string, account: string, generation: string) => {

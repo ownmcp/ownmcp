@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Deferred, Effect, Fiber, Option, type Scope } from "effect";
+import { ready } from "./credential.ts";
 import { makeEraser, ownedParts } from "./erase.ts";
 import type { Fence } from "./fence.ts";
 import { type Handles, type HandlesOptions, StoreRetired } from "./lifetime.ts";
@@ -221,6 +222,19 @@ describe("mirror handle lifetimes under the admission gate", () => {
     const interrupt = first(log, "interrupt", "a");
     expect(first(log, "borrow-end", "a", interrupt)).toBeLessThan(first(log, "close", "a", interrupt));
     expect(first(log, "close", "a", interrupt)).toBeLessThan(first(log, "published", "a"));
+  });
+
+  test("a keyring that is not ready refuses the browser of A with its cause and locks A, and a ready keyring admits B and leaves it ready", async () => {
+    const { result } = await scenario(ab, (handles, { vault }) =>
+      Effect.gen(function* () {
+        vault.keyring = { _tag: "Unavailable", cause: "DefaultLocked" };
+        const refused = yield* Effect.flip(handles.admitBrowser("a"));
+        vault.keyring = ready;
+        yield* handles.admitBrowser("b");
+        return { refused, status: [handles.status("a"), handles.status("b")] };
+      }),
+    );
+    expect(result).toEqual({ refused: expect.objectContaining({ _tag: "StoreLocked", cause: "DefaultLocked" }), status: ["locked", "ready"] });
   });
 
   test("a lookup that fails while the vault is locked is not cached, so the borrow right after the unlock opens the store", async () => {

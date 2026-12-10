@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Formatter, Inspectable, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "./carrier.ts";
-import { type CredentialRef, credentialId, Credentials, found, keyFor, layerFor, type Lookup, missing, storeStateOf, unavailable } from "./credential.ts";
+import { type CredentialRef, credentialId, Credentials, found, keyFor, layerFor, type Lookup, missing, ready, storeStateOf, unavailable } from "./credential.ts";
 import { protectedOpen, StoreLocked } from "./gate.ts";
 import { StoreRefused } from "./store.ts";
 import { bodies, carrier, hashes, keyOf, optionsOf, scratch, withStore, write } from "./test/support.ts";
@@ -23,6 +23,7 @@ const scripted = (entries: ReadonlyArray<readonly [CredentialRef, Lookup]>, riva
         table.set(credentialId(ref), winner);
         return winner;
       }),
+    keyring: Effect.succeed(ready),
   });
   return { counts, layer, table };
 };

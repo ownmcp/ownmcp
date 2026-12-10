@@ -2,7 +2,7 @@ import { dlopen, FFIType, type Pointer } from "bun:ffi";
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { type Duration, Effect, Layer, Option } from "effect";
-import { credentialAttributes, type CredentialRef, Credentials, found, type Lookup, unavailable } from "./credential.ts";
+import { credentialAttributes, Credentials, found, type Keyring, type Lookup, unavailable } from "./credential.ts";
 
 export type Pause = "afterSearch" | "beforeCreate";
 
@@ -13,7 +13,7 @@ export interface Provider {
 }
 
 export interface Request {
-  readonly op: "lookup" | "create";
+  readonly op: "lookup" | "create" | "keyring";
   readonly attributes: Readonly<Record<string, string>>;
   readonly key: Uint8Array | undefined;
   readonly cancellable: number;
@@ -23,14 +23,18 @@ export interface Request {
   readonly dropCreateReply: boolean;
 }
 
-export type Answer = { readonly _tag: "Found"; readonly bytes: Uint8Array } | Exclude<Lookup, { readonly _tag: "Found" }>;
+export type Answer = { readonly _tag: "Found"; readonly bytes: Uint8Array } | { readonly _tag: "Ready" } | Exclude<Lookup, { readonly _tag: "Found" }>;
 
 export type Reply = { readonly paused: Pause; readonly turn: number } | { readonly lookup: Answer; readonly provider: Provider };
 
-const lookupOf = (answer: Answer): Lookup => (answer._tag === "Found" ? found(answer.bytes) : answer);
+const indeterminate = unavailable("Indeterminate");
+
+const lookupOf = (answer: Answer): Lookup => (answer._tag === "Found" ? found(answer.bytes) : answer._tag === "Ready" ? indeterminate : answer);
+
+const keyringOf = (answer: Answer): Keyring => (answer._tag === "Ready" || answer._tag === "Unavailable" ? answer : { _tag: "Unavailable", cause: "Indeterminate" });
 
 export interface Settled {
-  readonly lookup: Lookup;
+  readonly answer: Answer;
   readonly afterCancelMs: number | undefined;
 }
 
@@ -67,7 +71,7 @@ const lockFileOf = (runtime = process.env["XDG_RUNTIME_DIR"]) => {
 
 const workerUrl = new URL("./credential-linux-worker.ts", import.meta.url);
 
-const indeterminate = unavailable("Indeterminate");
+const failed: Answer = { _tag: "Unavailable", cause: "Indeterminate" };
 
 const pausesOf = (pause: LinuxOptions["pause"]) => (["afterSearch", "beforeCreate"] as const).filter((name) => pause?.[name] !== undefined);
 
@@ -75,12 +79,12 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
   const gate = new SharedArrayBuffer(4);
   const turn = new Int32Array(gate);
   let cancelledAt: number | undefined;
-  const finish = (lookup: Lookup) => {
+  const finish = (answer: Answer) => {
     worker.terminate();
     api.g_object_unref(cancellable);
-    options.settled?.({ lookup, afterCancelMs: cancelledAt === undefined ? undefined : Date.now() - cancelledAt });
+    options.settled?.({ answer, afterCancelMs: cancelledAt === undefined ? undefined : Date.now() - cancelledAt });
   };
-  return Effect.callback<Lookup>((resume) => {
+  return Effect.callback<Answer>((resume) => {
     worker.onmessage = ({ data }: MessageEvent<Reply>) => {
       if ("paused" in data) {
         void Effect.runPromise(options.pause?.[data.paused] ?? Effect.void).then(() => {
@@ -90,13 +94,12 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
         return;
       }
       options.provider?.(data.provider);
-      const lookup = lookupOf(data.lookup);
-      finish(lookup);
-      resume(Effect.succeed(lookup));
+      finish(data.lookup);
+      resume(Effect.succeed(data.lookup));
     };
     worker.onerror = () => {
-      finish(indeterminate);
-      resume(Effect.succeed(indeterminate));
+      finish(failed);
+      resume(Effect.succeed(failed));
     };
     worker.postMessage({ ...request, cancellable: Number(cancellable), gate } satisfies Request);
     return Effect.sync(() => {
@@ -106,16 +109,16 @@ const inWorker = (api: ReturnType<typeof openGio>, cancellable: Pointer | bigint
   });
 };
 
-const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined, options: LinuxOptions) =>
+const run = (op: Request["op"], attributes: Request["attributes"], key: Uint8Array | undefined, options: LinuxOptions) =>
   Effect.gen(function* () {
-    const api = yield* Effect.try({ try: gio, catch: () => indeterminate });
+    const api = yield* Effect.try({ try: gio, catch: () => failed });
     const cancellable = api.g_cancellable_new();
-    if (cancellable === null) return indeterminate;
+    if (cancellable === null) return failed;
     const started = yield* Effect.try({
       try: () => ({
         request: {
           op,
-          attributes: credentialAttributes(ref),
+          attributes,
           key,
           lockFile: op === "create" ? lockFileOf() : undefined,
           pauses: pausesOf(options.pause),
@@ -123,16 +126,17 @@ const run = (op: Request["op"], ref: CredentialRef, key: Uint8Array | undefined,
         },
         worker: new Worker(workerUrl),
       }),
-      catch: () => indeterminate,
+      catch: () => failed,
     }).pipe(Effect.tapError(() => Effect.sync(() => api.g_object_unref(cancellable))));
     return yield* inWorker(api, cancellable, started.worker, started.request, options).pipe(
       Effect.timeoutOption(options.bound ?? "5 seconds"),
-      Effect.map(Option.getOrElse(() => indeterminate)),
+      Effect.map(Option.getOrElse(() => failed)),
     );
-  }).pipe(Effect.orElseSucceed(() => indeterminate));
+  }).pipe(Effect.orElseSucceed(() => failed));
 
 export const layerLinux = (options: LinuxOptions = {}) =>
   Layer.succeed(Credentials)({
-    lookup: (ref) => run("lookup", ref, undefined, options),
-    create: (ref, key) => run("create", ref, key, options),
+    lookup: (ref) => Effect.map(run("lookup", credentialAttributes(ref), undefined, options), lookupOf),
+    create: (ref, key) => Effect.map(run("create", credentialAttributes(ref), key, options), lookupOf),
+    keyring: Effect.map(run("keyring", {}, undefined, options), keyringOf),
   });

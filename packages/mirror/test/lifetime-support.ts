@@ -4,7 +4,7 @@ import { Cause, Effect, Exit, Layer, Option, Predicate, type Scope } from "effec
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
 import { Carrier } from "../carrier.ts";
-import { type CredentialRef, Credentials, found, keyFor, type Lookup, missing, unavailable } from "../credential.ts";
+import { type CredentialRef, Credentials, found, type Keyring, keyFor, type Lookup, missing, ready, unavailable } from "../credential.ts";
 import { type Fence, fenceMigrations, makeFence } from "../fence.ts";
 import { type HandlesOptions, type LifetimeEvent, makeHandles, mirrorAcquire } from "../lifetime.ts";
 import { makeMirror, mirrorMigrations, type Observation } from "../mirror.ts";
@@ -82,6 +82,7 @@ export interface Vault {
   readonly locked: Set<string>;
   readonly removals: Array<string>;
   readonly holds: Map<string, Effect.Effect<void>>;
+  keyring: Keyring;
 }
 
 const refText = (account: string, generation: string) => `${account}/${generation}`;
@@ -91,6 +92,7 @@ export const vaultOf = (refs: ReadonlyArray<readonly [string, string]>): Vault =
   locked: new Set(),
   removals: [],
   holds: new Map(),
+  keyring: ready,
 });
 
 export const vaultCredentials = (vault: Vault) =>
@@ -108,6 +110,7 @@ export const vaultCredentials = (vault: Vault) =>
         vault.keys.set(refText(ref.account, ref.generation), key);
         return found(key);
       }),
+    keyring: Effect.sync(() => vault.keyring),
   });
 
 export const removeCredential = (vault: Vault) => (ref: CredentialRef) =>
