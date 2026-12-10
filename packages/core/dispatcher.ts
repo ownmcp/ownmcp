@@ -235,7 +235,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         }
         const failure = ran.failure;
         if ((yield* Effect.orDie(journal.stateOf(claim))) === "claimed") {
-          yield* Effect.orDie(journal.release(claim));
+          yield* Effect.orDie(journal.release(claim, gate.sent()));
+          if (gate.sent() > 0) yield* Effect.orDie(journal.record({ account: session.account, operation: binding.operation, requests: gate.sent(), result: historyOf(failure) }));
           if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
           return yield* Effect.fail(toolErrorOf(failure));
         }

@@ -283,14 +283,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const release = (claim: string) =>
+  const release = (claim: string, sent = 0) =>
     sql.withTransaction(
       Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
         const [row] = yield* sql<{ readonly account: string; readonly class: string; readonly weight: number; readonly requests: number; readonly class_start: number; readonly day_start: number }>`UPDATE claim SET state = 'released', outcome = 'not_sent'
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, class, weight, requests, class_start, day_start`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* sql`UPDATE counter SET spent = spent - ${row.weight} WHERE account = ${row.account} AND kind = 'class' AND name = ${row.class} AND starts = ${row.class_start}`;
-        yield* sql`UPDATE counter SET spent = spent - ${row.requests} WHERE account = ${row.account} AND kind = 'day' AND name = '' AND starts = ${row.day_start}`;
+        yield* sql`UPDATE counter SET spent = spent - ${row.requests - sent} WHERE account = ${row.account} AND kind = 'day' AND name = '' AND starts = ${row.day_start}`;
+        yield* sql`UPDATE slot SET last_use = ${now} WHERE claim = ${claim} AND place IN (SELECT place FROM slot WHERE claim = ${claim} ORDER BY place LIMIT ${sent})`;
         yield* sql`UPDATE slot SET claim = NULL WHERE claim = ${claim}`;
       }),
     );

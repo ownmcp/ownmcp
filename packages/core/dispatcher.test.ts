@@ -342,4 +342,19 @@ describe("the dispatcher over the journal and the session executor", () => {
       ],
     });
   });
+
+  test("a write proved unsent after a live read keeps that request charged and in the history, and releases the rest", async () => {
+    const observed = await staged(
+      site(({ request }) => (request.operation === "conversation.live" ? ok("c2") : undefined)),
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello" });
+          const balances = yield* Effect.orDie(journal.balances(session.account, budgetOf(), { class: "message", route: "send" }));
+          const history = yield* Effect.orDie(journal.extract(session.account));
+          const claims = yield* Effect.orDie(journal.claims);
+          return { outcome, sent: origin.sent().length, spent: { class: balances.class.spent, route: balances.route.spent, day: balances.day.spent }, history: history.map(({ requests }) => requests), claims: claims.map(({ state, outcome }) => [state, outcome]) };
+        }),
+    );
+    expect(observed).toMatchObject({ outcome: { error: { class: "UpstreamChanged" } }, sent: 1, spent: { class: 0, route: 1, day: 1 }, history: [1], claims: [["released", "not_sent"]] });
+  });
 });
