@@ -216,6 +216,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (units > taken) yield* debit(row.account, "day", "", row.day_start, units - taken);
       yield* sql`UPDATE claim SET held = held - ${taken}, charged = spent WHERE id = ${claim}`;
       yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${units}, ${now}, ${result})`;
+      yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
     });
 
   const freed = (claim: string) =>

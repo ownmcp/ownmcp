@@ -5,13 +5,16 @@ import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import { Deferred, Effect, Fiber, Result, type Scope, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
 import { identityOf } from "./identity.ts";
-import type { Budget, Journal } from "./journal.ts";
+import { Carrier } from "../mirror/carrier.ts";
+import { open } from "../mirror/store.ts";
+import { type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
 import { fixture, jsonRole, keys, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
-import { advance, budgetOf, day, runAt, start, withJournal } from "./test/journal-store.ts";
+import { advance, budgetOf, carrier, day, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
 
@@ -145,6 +148,14 @@ const sends = { class: "message", route: "send" } as const;
 const tagOf = (defect: unknown) => (typeof defect === "object" && defect !== null && "_tag" in defect ? String(defect._tag) : String(defect));
 
 const fresh = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
+
+const storedHistory = (file: string) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "retained", migrations: journalMigrations });
+      return (yield* sql<{ readonly at: number }>`SELECT at FROM history ORDER BY id`).map(({ at }) => at);
+    }),
+  ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
 const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldown", nextAction: { kind: "wait_until", until, untilOrigin: "provider" } } });
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
@@ -571,6 +582,28 @@ describe("the dispatcher over the journal and the session executor", () => {
       }),
     );
     expect(observed).toEqual({ retry: unknownOutcome, days: { before: 3, retried: 0, finished: 0, first: 3 }, first: { result: { text: "sent" } }, sent: 3 });
+  });
+
+  test("a call completed more than 30 days after another leaves only its own row in the stored history", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const call = callOf(yield* dispatcherOf(journal, makeOrigin(site()).executor));
+                yield* call("conversation_read", {});
+                yield* advance(historySpan + 1);
+                yield* call("conversation_read", {});
+              }),
+            { generation: "fresh" },
+          );
+          return yield* Effect.orDie(storedHistory(file));
+        }),
+      ),
+    );
+    expect(observed).toEqual([start + historySpan + 1]);
   });
 
   test("a settled call charges only the requests it sent and returns the rest of its reservation", async () => {
