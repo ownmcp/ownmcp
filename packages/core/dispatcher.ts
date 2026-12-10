@@ -142,7 +142,7 @@ const gated = (inner: Executor, allowance: Allowance) => {
         spent.set(request.operation, used + 1);
         return Effect.flatMap(send(request), (reply) => screened(request, reply));
       });
-  const executor: Executor = { read: pass(inner.read), write: pass(inner.write) };
+  const executor: Executor = { prepare: inner.prepare, read: pass(inner.read), write: pass(inner.write) };
   return { executor, sent: () => total };
 };
 

@@ -28,6 +28,7 @@ export const recording = <E>(inner: Executor, stateOf: (claim: string) => Effect
         Effect.tapError((failure) => append({ ...entry, observed: { _tag: "Failed", failure } })),
       );
     const executor: Executor = {
+      prepare: inner.prepare,
       read: (request) => observed(inner.read(request), { effect: "read", request }),
       write: (request) =>
         Effect.gen(function* () {
@@ -53,7 +54,7 @@ export const replaying = (entries: ReadonlyArray<Recorded>) =>
           return entry.observed._tag === "Reply" ? Effect.succeed(entry.observed.reply) : Effect.fail(entry.observed.failure);
         },
       );
-    const executor: Executor = { read: (request) => next("read", request), write: (request) => next("write", request) };
+    const executor: Executor = { prepare: () => Effect.void, read: (request) => next("read", request), write: (request) => next("write", request) };
     return executor;
   });
 
