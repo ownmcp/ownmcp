@@ -1,4 +1,4 @@
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, openSync, readFileSync, renameSync, rmSync, writeSync } from "node:fs";
 import path from "node:path";
 import { Effect, Exit, Redacted, Schema } from "effect";
 import { type CredentialRef, Credentials, keyFor } from "./credential.ts";
@@ -22,7 +22,7 @@ export const selectorName = "selector.json";
 export const selected = (directory: string) =>
   Effect.sync(() => {
     const file = path.join(directory, selectorName);
-    return existsSync(file) ? decodeSelector(readFileSync(file, "utf8")) : undefined;
+    return lstatSync(file, { throwIfNoEntry: false }) === undefined ? undefined : decodeSelector(readFileSync(file, "utf8"));
   });
 
 const synced = (file: string, flags: string, write: (handle: number) => void = () => undefined) => {
