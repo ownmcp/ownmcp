@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { $ } from "bun";
-import { JsonPointer, Schema } from "effect";
+import { type JsonSchema, JsonPointer, Schema, SchemaRepresentation } from "effect";
+import type { Rpc } from "effect/rpc";
 import { actions, effectOf } from "../packages/actions/registry.ts";
 import { type Gap, within } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
@@ -38,8 +39,76 @@ const documentOf = (schema: Schema.Top): JsonObject => {
   return Schema.decodeUnknownSync(JsonSchemaDocument)(Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions });
 };
 
-export const currentActions = (): Actions =>
-  Object.fromEntries([...actions.requests].map(([name, rpc]) => [name, { effect: effectOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
+type Node = { readonly [key: string]: unknown };
+
+const isNode = (value: unknown): value is Node => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const jsonTypes: { readonly [tag: string]: JsonSchema.Type } = { String: "string", Number: "number", Arrays: "array", Objects: "object" };
+
+const finiteChecks = new Set(["effect/schema/isFinite", "effect/schema/isInt"]);
+
+const lengthChecks = new Set(["effect/schema/isMinLength", "effect/schema/isMaxLength", "effect/schema/isLengthBetween"]);
+
+const formOf = (check: Node) =>
+  isNode(check.annotations) && typeof check.annotations.toJsonSchema === "function" ? (check.annotations.toJsonSchema as SchemaRepresentation.ToJsonSchema.Check) : undefined;
+
+const idOf = (check: Node) => (isNode(check.representation) && typeof check.representation.id === "string" ? check.representation.id : "");
+
+const filtersOf = (checks: unknown): ReadonlyArray<Node> =>
+  Array.isArray(checks) ? checks.filter(isNode).flatMap((check) => (check._tag === "FilterGroup" && formOf(check) === undefined ? filtersOf(check.checks) : [check])) : [];
+
+const advice = (id: string) =>
+  lengthChecks.has(id) ? "use isMinCodePoints, isMaxCodePoints or isBetweenCodePoints" : id === "effect/schema/isPattern" ? "give the RegExp the u flag" : "use a check with an exact JSON Schema form";
+
+const lossesAt = (node: Node, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  const filters = filtersOf(node.checks);
+  const type = typeof node._tag === "string" ? jsonTypes[node._tag] : undefined;
+  const place = pointer(path) || "/";
+  return [
+    ...(node._tag === "Number" && filters.length > 0 && !filters.some((filter) => finiteChecks.has(idOf(filter)))
+      ? [`${place}: a check on Schema.Number does not reach JSON Schema; declare the field as Schema.Finite or Schema.Int`]
+      : []),
+    ...filters.flatMap((filter) => {
+      const form = formOf(filter);
+      if (form === undefined) return [`${place}: a filter without a JSON Schema form does not reach JSON Schema; use a built-in check`];
+      const result = form({ type, schemas: [] });
+      return Array.isArray(result) ? [`${place}: ${idOf(filter) || "a check"} reaches JSON Schema only approximately; ${advice(idOf(filter))}`] : [];
+    }),
+  ];
+};
+
+const lossesIn = (value: unknown, path: ReadonlyArray<string>): ReadonlyArray<string> => {
+  if (Array.isArray(value)) return value.flatMap((item) => lossesIn(item, path));
+  if (!isNode(value)) return [];
+  const here = typeof value._tag === "string" && Array.isArray(value.checks) ? lossesAt(value, path) : [];
+  return [
+    ...here,
+    ...Object.entries(value).flatMap(([key, child]) =>
+      key === "checks" || key === "annotations"
+        ? []
+        : key === "propertySignatures" && Array.isArray(child)
+          ? child.flatMap((signature) => (isNode(signature) ? lossesIn(signature.type, [...path, String(signature.name)]) : []))
+          : key === "references" && isNode(child)
+            ? Object.entries(child).flatMap(([name, reference]) => lossesIn(reference, ["$defs", name]))
+            : lossesIn(child, path),
+    ),
+  ];
+};
+
+export const lossesOf = (schema: Schema.Top): ReadonlyArray<string> => [
+  ...new Set([schema.ast, Schema.toCodecJson(schema).ast].flatMap((ast) => lossesIn(SchemaRepresentation.toRepresentation(ast), []))),
+];
+
+type Declared = Rpc.Any & { readonly payloadSchema: Schema.Top; readonly successSchema: Schema.Top };
+
+export const currentActions = (declared: ReadonlyMap<string, Declared> = actions.requests): Actions => {
+  const requests = [...declared];
+  const losses = requests.flatMap(([name, rpc]) =>
+    (["input", "output"] as const).flatMap((side) => lossesOf(side === "input" ? rpc.payloadSchema : rpc.successSchema).map((loss) => `${name} ${side} ${loss}`)),
+  );
+  if (losses.length > 0) throw new Error(`The snapshot would lose these checks:\n${losses.join("\n")}`);
+  return Object.fromEntries(requests.map(([name, rpc]) => [name, { effect: effectOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
+};
 
 export const render = (snapshot: Snapshot) => `${JSON.stringify(snapshot, null, 2)}\n`;
 
