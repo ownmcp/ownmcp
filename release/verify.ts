@@ -136,6 +136,7 @@ const appProblems = (payload: Payload, build: Build, artifact: Artifact, manifes
     if (binary === undefined || machineOf(binary.bytes) !== layout.machine) continue;
     const directory = codeDirectoryOf(binary.bytes);
     const developer = directory !== undefined && directory.cms && !directory.adhoc;
+    if (native._tag === "Absent" && directory === undefined) problems.push(`${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`);
     if (native._tag === "Absent" && developer) problems.push(`${member} holds a CMS code signature blob that the manifest does not record.`);
     if (native._tag === "DeveloperIdRecord" && !developer) problems.push(`${member} holds no CMS code signature blob, and the manifest records the Developer ID team ${native.teamId}.`);
     if (native._tag === "DeveloperIdRecord" && developer && directory.teamId !== native.teamId) {

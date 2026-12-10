@@ -647,6 +647,16 @@ export const cases: readonly Case[] = [
     expected: () => bothMacContainers((member) => `${member} names the team ZZZZZ99999 in its code directory, and the manifest records ${teamId}.`, ["Contents/MacOS/ownmcp"]),
   },
   {
+    name: "an unsigned command entry beside ad hoc executables fails in both macOS containers",
+    staging: () => stage({ signed: false, launcherSigning: "unsigned" }),
+    expected: () => bothMacContainers((member) => `${member} holds no code signature, and an unsigned candidate requires an ad hoc signature.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
+    name: "a Developer ID command entry beside ad hoc executables fails in both macOS containers",
+    staging: () => stage({ signed: false, launcherSigning: { developer: true, team: teamId } }),
+    expected: () => bothMacContainers((member) => `${member} holds a CMS code signature blob that the manifest does not record.`, ["Contents/MacOS/ownmcp"]),
+  },
+  {
     name: "an x86_64 app for the arm64 target fails",
     staging: () => stage({ appCpu: machoCpu.x86_64 }),
     expected: () => bothMacContainers((member) => `${member} is macho/x86_64, and the target darwin-aarch64 requires macho/arm64.`),

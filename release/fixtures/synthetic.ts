@@ -163,9 +163,19 @@ const setupImage = (machine: number, strings: Readonly<Record<string, string>>) 
   return join(header, raw);
 };
 
-export type Signing = { readonly developer: boolean; readonly team: string };
+export type Signing = { readonly developer: boolean; readonly team: string } | "unsigned";
+
+const unsignedMacho = (cpu: number, contents: string) => {
+  const header = new Uint8Array(32);
+  const head = new DataView(header.buffer);
+  head.setUint32(0, 0xfeedfacf, true);
+  head.setUint32(4, cpu, true);
+  head.setUint32(12, 2, true);
+  return join(header, block(contents, 192));
+};
 
 const macho = (cpu: number, contents: string, signing: Signing, commandsSize = 16) => {
+  if (signing === "unsigned") return unsignedMacho(cpu, contents);
   const team = text(`${signing.team}\0`);
   const codeDirectory = new Uint8Array(88 + team.length);
   const cd = new DataView(codeDirectory.buffer);
