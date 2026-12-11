@@ -59,6 +59,10 @@ jobs:
             echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
             exit 1
           fi
+      - name: Keep temporary files on the workspace volume
+        run: |
+          echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
+          echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - &setup-bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
