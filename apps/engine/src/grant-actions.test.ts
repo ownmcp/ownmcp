@@ -12,6 +12,7 @@ import { actionTools, layerActions } from "./actions.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { layerProfiles, Principal, Profiles } from "./profiles.ts";
+import { makeToolbox } from "./tools.ts";
 
 const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
 
@@ -47,12 +48,58 @@ describe("client grant", () => {
       }),
     );
     const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant("work")).pipe(Effect.provide(layerProfiles(file))));
-    const listed = actionTools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant" || name === "ownmcp_attempt_show");
+    const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
+    const listed = tools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant");
     expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknown: ["/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
   });
 });
 
 describe("attempt show", () => {
+  test("is an MCP tool of every profile, desktop control off included, and answers over MCP only under the caller's write grant for that account, with no journal read before", async () => {
+    const file = store();
+    let lookups = 0;
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }, { account: "a2", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({
+        find: (_, intentId) =>
+          Effect.sync(() => {
+            lookups += 1;
+            return intentId === "k1" ? Option.some(committed) : Option.none();
+          }),
+      }),
+    );
+    const onlyA2: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ account: "a2", integration: "site", level: "readWrite", exceptions: [] }] };
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tools = yield* actionTools;
+        const toolbox = yield* makeToolbox({ tools, resources: [] });
+        const call = (account: string) =>
+          Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }).pipe(Effect.provideService(Principal, Option.some("default")))), outcome);
+        const profiles = yield* Profiles;
+        const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => !toolbox.desktopControl(name));
+        yield* profiles.setGrant(grantOf("default", "read"));
+        const readOnly = yield* call("a1");
+        const lookupsReadOnly = lookups;
+        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        const granted = yield* call("a1");
+        const lookupsGranted = lookups;
+        yield* profiles.setGrant(onlyA2);
+        const otherAccount = yield* call("a1");
+        return { withoutDesktopControl, readOnly, lookupsReadOnly, granted, lookupsGranted, otherAccount, lookupsOtherAccount: lookups - lookupsGranted };
+      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+    );
+    expect(observed).toEqual({
+      withoutDesktopControl: ["ownmcp_attempt_show"],
+      readOnly: "GrantDenied",
+      lookupsReadOnly: 0,
+      granted: committed,
+      lookupsGranted: 1,
+      otherAccount: "GrantDenied",
+      lookupsOtherAccount: 0,
+    });
+  });
+
   test("reads a committed write and a verified absence under the caller's write grant, denies without a lookup after a reduction, and denies a caller without a profile", async () => {
     const file = store();
     let lookups = 0;

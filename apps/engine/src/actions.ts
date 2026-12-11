@@ -1,7 +1,7 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import { grantDenied, isWrite } from "@ownmcp/core/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -92,7 +92,7 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema };
   const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
   const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
-  return { ...tool, desktopControl: true } as const;
+  return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
 };
 
 export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
@@ -113,16 +113,20 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
   return tool;
 });
 
-const tools: { readonly [A in Exclude<ActionName, "attempt show">]: EngineTool } = {
+export const statusTool = toolOf(statusShow, handlers["status show"]);
+
+const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in ActionName]: EngineTool } => ({
   schema: toolOf(schema, handlers.schema),
-  "status show": toolOf(statusShow, handlers["status show"]),
+  "status show": statusTool,
   "settings show": toolOf(settingsShow, handlers["settings show"]),
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client grant": toolOf(clientGrant, handlers["client grant"]),
-};
+  "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
+});
 
-export const actionTools = [...actions.requests.values()].flatMap((rpc) => (rpc._tag !== "attempt show" && mcpOf(rpc) === "desktopControl" ? [tools[rpc._tag]] : []));
-
-export const statusTool = tools["status show"];
+export const actionTools = Effect.map(Effect.context<AdmissionServices>(), (services) => {
+  const tools = toolsOf(services);
+  return [...actions.requests.values()].flatMap((rpc) => (mcpOf(rpc) === "none" ? [] : [tools[rpc._tag]]));
+});

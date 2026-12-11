@@ -3,7 +3,7 @@ import { Exit, Layer, Option, Schema } from "effect";
 import { McpSchema } from "effect/ai";
 import { DevToolsSchema } from "effect/devtools";
 import { Socket } from "effect/socket";
-import { productTools } from "./product.ts";
+import { productToolNames } from "./product.ts";
 
 type Check = (value: unknown) => boolean;
 
@@ -26,7 +26,7 @@ const statusCode = oneOf(
 
 const methods = new Set(protocols.flatMap((protocol) => [...protocol.clientRpcs.requests.keys()]));
 
-const tools = new Set(productTools.map((tool) => tool.definition.name));
+const tools = new Set(productToolNames);
 
 export const allowlist = {
   spanNames: methods,

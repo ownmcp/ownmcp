@@ -596,7 +596,7 @@
     },
     "attempt show": {
       "effect": "read",
-      "mcp": "none",
+      "mcp": "client",
       "input": {
         "type": "object",
         "properties": {

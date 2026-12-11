@@ -7,6 +7,7 @@ import type { CurrentTool } from "@ownmcp/core/grant";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import type { EngineTool } from "./tools.ts";
 import { Effect, Layer, Option, Ref, Result, Schema } from "effect";
+import { layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { actionTools, platformToolOf } from "./actions.ts";
 import { Accounts, admit, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
@@ -138,8 +139,9 @@ describe("platform admission", () => {
 
   test("local management actions keep running for a profile whose grant covers no account", async () => {
     const shell = { autostart: Effect.succeed(false), setAutostart: (enabled: boolean) => Effect.succeed(enabled) };
+    const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
     const local = (name: string) => {
-      const tool = actionTools.find((held) => held.definition.name === name);
+      const tool = tools.find((held) => held.definition.name === name);
       if (tool === undefined) throw new Error(`No local tool is named ${name}.`);
       return tool;
     };

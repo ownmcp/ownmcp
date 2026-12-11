@@ -7,7 +7,7 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
 
-export type McpExposure = "desktopControl" | "none";
+export type McpExposure = "desktopControl" | "client" | "none";
 
 export type Declared = Rpc.AnyWithProps & {
   readonly payloadSchema: Schema.Codec<unknown, unknown>;
@@ -185,7 +185,7 @@ export const clientGrant = action("client grant", {
 export const attemptShow = action("attempt show", {
   description: "Returns the state of an earlier write by its intent id. The caller needs its current write grant for that tool and account, and the read sends nothing to a platform.",
   effect: "read",
-  mcp: "none",
+  mcp: "client",
   payload: AttemptRequest,
   success: AttemptState,
   error: CatalogError,
