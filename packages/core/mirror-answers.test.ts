@@ -6,7 +6,7 @@ import { Deferred, Effect, Fiber, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
 import { type Executor, SessionExecutor } from "./executor.ts";
-import { type Answer, type EntityRef, MirrorAnswers, type Stored } from "./mirror-answers.ts";
+import { answerOf, type EntityRef, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { fixture, jsonRole, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, budgetOf, runAt, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
@@ -61,16 +61,16 @@ const counter = () => {
 };
 
 const memory = (pauses: Pauses) => {
-  const held = new Map<string, Stored>();
+  const held = new Map<string, Held>();
   const nextFill = counter();
   return MirrorAnswers.of({
-    get: (account, entity, key) => Effect.sync(() => Option.map(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), ({ body, readAt, epoch }): Answer => ({ body, readAt, epoch }))),
+    get: (account, entity, key) => Effect.sync(() => Option.flatMap(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), answerOf)),
     update: (account, entity, key, next) =>
       Effect.andThen(
         Effect.suspend(() => pauses.beforeFill?.[nextFill()]?.wait ?? Effect.void),
         Effect.sync(() => {
           const at = `${account}/${entity}/${key}`;
-          Option.match(next(Option.fromUndefinedOr(held.get(at))), { onNone: () => held.delete(at), onSome: (answer) => held.set(at, answer) });
+          held.set(at, next(Option.fromUndefinedOr(held.get(at))));
         }),
       ),
   });
@@ -271,6 +271,63 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ newer: { reads: 2 }, older: { reads: 1 }, next: { reads: 3 }, requests: 3 });
+  });
+
+  test("an older fill released after two overlapping reads stays out of the mirror, and the next read goes to the origin", async () => {
+    const fill = pause();
+    const reply = pause();
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            const first = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* fill.reached;
+            yield* advance(1_000);
+            const second = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* reply.reached;
+            yield* advance(1_000);
+            const third = yield* call("conversation_show", { conversation: "c1" });
+            yield* advance(1_000);
+            yield* reply.open;
+            const overlapping = yield* Fiber.join(second);
+            yield* fill.open;
+            const oldest = yield* Fiber.join(first);
+            const next = yield* call("conversation_show", { conversation: "c1" });
+            return { oldest, overlapping, third, next, requests: shown() };
+          }),
+        { beforeFill: [fill], afterShow: [undefined, reply] },
+      ),
+    );
+    expect(observed).toEqual({ oldest: { reads: 1 }, overlapping: { reads: 2 }, third: { reads: 3 }, next: { reads: 4 }, requests: 4 });
+  });
+
+  test("a withheld answer covers both overlapping reads, and only a read that starts after both fills the mirror again", async () => {
+    const reply = pause();
+    const fill = pause();
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            const long = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* reply.reached;
+            yield* advance(1_000);
+            const short = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* fill.reached;
+            yield* advance(1_000);
+            yield* reply.open;
+            yield* Fiber.join(long);
+            yield* fill.open;
+            yield* Fiber.join(short);
+            const inside = yield* call("conversation_show", { conversation: "c1" });
+            yield* advance(1);
+            const after = yield* call("conversation_show", { conversation: "c1" });
+            const hit = yield* call("conversation_show", { conversation: "c1" });
+            return { inside, after, hit, requests: shown() };
+          }),
+        { afterShow: [reply], beforeFill: [fill] },
+      ),
+    );
+    expect(observed).toEqual({ inside: { reads: 3 }, after: { reads: 4 }, hit: { reads: 4 }, requests: 4 });
   });
 
   test("an answer from before a write, released after the newer answer is stored, leaves the newer one in the mirror", async () => {
