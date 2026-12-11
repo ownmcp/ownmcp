@@ -251,3 +251,27 @@ export const invalidInput = (error: Schema.SchemaError): Member<"InputInvalid"> 
   details: [{ origin: "core", text: error.message }],
   paths: [...new Set(located(error.issue).issues.map(({ path = [] }) => pointerOf(path)))],
 });
+
+const missingAt = (issue: SchemaIssue.Issue, key: string, path: ReadonlyArray<PropertyKey> = []): boolean => {
+  switch (issue._tag) {
+    case "MissingKey":
+      return path.length === 1 && path[0] === key;
+    case "Pointer":
+      return missingAt(issue.issue, key, [...path, ...issue.path]);
+    case "Filter":
+    case "Encoding":
+      return missingAt(issue.issue, key, path);
+    case "Composite":
+    case "AnyOf":
+      return issue.issues.some((inner) => missingAt(inner, key, path));
+    default:
+      return false;
+  }
+};
+
+export const invalidInputFor =
+  (revisionRead: SettingsRead | undefined) =>
+  (error: Schema.SchemaError): Member<"InputInvalid"> => {
+    const refused = invalidInput(error);
+    return revisionRead !== undefined && missingAt(error.issue, "expectedRevision") ? { ...refused, read: revisionRead } : refused;
+  };

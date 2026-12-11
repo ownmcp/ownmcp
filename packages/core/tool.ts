@@ -1,3 +1,4 @@
+import type { SettingsRead } from "@ownmcp/contracts/errors";
 import { Schema } from "effect";
 
 export type Meta = { readonly [key: string]: Schema.Json };
@@ -24,6 +25,7 @@ type Described = {
   readonly input: Schema.Codec<unknown, JsonObject>;
   readonly output: Schema.Codec<unknown, JsonObject>;
   readonly meta?: Meta;
+  readonly revisionRead?: SettingsRead;
 };
 
 export type ReadTool = Described & { readonly annotations: ReadAnnotations };

@@ -2,20 +2,31 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
-import type { CatalogError } from "@ownmcp/contracts/errors";
+import { type CatalogError, errorMeta } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Rule } from "@ownmcp/contracts/schedule";
 import type { ScheduleChange } from "@ownmcp/contracts/settings";
-import { Effect, Layer, Option, Result, type Schema } from "effect";
+import { type Front, serveConnection } from "@ownmcp/front/server";
+import { Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { classMaximum, withStores } from "../test/settings-stores.ts";
 import { actionTools, layerActions } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { layerProfiles, Principal, Profiles } from "./profiles.ts";
+import { type Duplex, endMarker, openSession } from "./session.ts";
 import { SettingsStores, type Stores } from "./settings-actions.ts";
+import { makeToolbox } from "./tools.ts";
 
 const message = { key: "class", name: "message" } as const;
+
+const frame = (message: object) => new TextEncoder().encode(`${JSON.stringify(message)}\n`);
+
+const requestMeta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
+
+const ErrorMeta = Schema.Struct({ class: Schema.String, details: Schema.optionalKey(Schema.Struct({ paths: Schema.Array(Schema.String), read: Schema.optionalKey(Schema.String) })) });
+
+const Reply = Schema.Struct({ id: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])), result: Schema.optionalKey(Schema.Struct({ _meta: Schema.optionalKey(Schema.Struct({ [errorMeta]: Schema.optionalKey(ErrorMeta) })) })) });
 
 const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
 
@@ -127,25 +138,60 @@ describe("settings setters", () => {
     expect(seen.after).toEqual(seen.before);
   });
 
-  test("a setter call without expectedRevision returns InputInvalid at that path with the show read over MCP, and another invalid field returns no read", async () => {
-    const rule = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
-    const seen = await served(Option.none(), () =>
-      Effect.forEach(
-        [
-          mcp("ownmcp_schedule_off", { account: "a1" }),
-          mcp("ownmcp_schedule_set", { account: "a1", ruleId: "r1", rule }),
-          mcp("ownmcp_limit_set", { account: "a1", ...message, limit: 8 }),
-          mcp("ownmcp_limit_set", { account: "a1", ...message, limit: "8", expectedRevision: "x" }),
-        ],
-        (answer) => Effect.map(answer, (result) => (Result.isFailure(result) && result.failure._tag === "InputInvalid" ? [result.failure.paths?.includes("/expectedRevision") ?? false, result.failure.read ?? null] : ["accepted", null])),
-      ),
-    );
-    expect(seen).toEqual([
-      [true, "schedule show"],
-      [true, "schedule show"],
-      [true, "limit show"],
-      [false, null],
-    ]);
+  test("an MCP call of a setter without expectedRevision returns InputInvalid at that path with the show read through the front and dispatches nothing, and a wrong type returns no read", async () => {
+    const toolbox = await Effect.runPromise(Effect.provide(Effect.flatMap(actionTools, (tools) => makeToolbox({ tools, resources: [] })), seams));
+    let dispatched = 0;
+    const front: Front = {
+      identity: { name: "test", version: "1.0.0" },
+      catalog: toolbox.catalog,
+      dispatcher: {
+        dispatch: (call) => {
+          dispatched += 1;
+          return toolbox.dispatcher.dispatch(call);
+        },
+      },
+    };
+    const calls = [
+      { name: "ownmcp_schedule_off", arguments: { account: "a1" } },
+      { name: "ownmcp_schedule_set", arguments: { account: "a1", ruleId: "r1", rule: { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" } } },
+      { name: "ownmcp_limit_set", arguments: { account: "a1", ...message, limit: 8 } },
+      { name: "ownmcp_limit_set", arguments: { account: "a1", ...message, limit: "8", expectedRevision: "x" } },
+    ];
+    const received: Array<Uint8Array> = [];
+    const destroyed = Promise.withResolvers<void>();
+    const frames = [frame({ jsonrpc: "2.0", id: 1, method: "server/discover", params: { _meta: requestMeta } }), ...calls.map((params, index) => frame({ jsonrpc: "2.0", id: index + 2, method: "tools/call", params: { ...params, _meta: requestMeta } }))];
+    let closeInput = () => {};
+    const duplex: Duplex = {
+      readable: new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          for (const chunk of [...frames, Uint8Array.of(endMarker)]) controller.enqueue(chunk);
+          closeInput = () => controller.close();
+        },
+      }),
+      write: async (chunk) => {
+        if (chunk.includes(endMarker)) closeInput();
+        received.push(chunk.slice());
+      },
+      destroy: () => destroyed.resolve(),
+    };
+    const fiber = Effect.runFork(serveConnection(front, openSession(duplex, 600).streams));
+    await destroyed.promise;
+    await Effect.runPromise(Fiber.interrupt(fiber));
+    const replies = new TextDecoder()
+      .decode(Uint8Array.from(received.flatMap((chunk) => [...chunk])))
+      .split("\n")
+      .filter((line) => line.startsWith("{"))
+      .map((line) => Schema.decodeUnknownSync(Reply)(JSON.parse(line)));
+    const errors = [2, 3, 4, 5].map((id) => replies.find((reply) => reply.id === id)?.result?._meta?.[errorMeta]);
+    expect({ errors: errors.map((error) => (error === undefined ? null : [error.class, error.details?.paths.includes("/expectedRevision") ?? false, error.details?.read ?? null])), dispatched }).toEqual({
+      errors: [
+        ["InputInvalid", true, "schedule show"],
+        ["InputInvalid", true, "schedule show"],
+        ["InputInvalid", true, "limit show"],
+        ["InputInvalid", false, null],
+      ],
+      dispatched: 0,
+    });
   });
 
   test("an applied limit set and a restore without a value return the committed limit, and an applied replacement, rule edit, rule restore and off return what schedule show then reads", async () => {

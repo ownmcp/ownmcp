@@ -1,9 +1,9 @@
 import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
-import { CatalogError, invalidInput, type SettingsRead } from "@ownmcp/contracts/errors";
+import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
-import { Context, Effect, Layer, Schema, type SchemaIssue, Stream, SubscriptionRef } from "effect";
+import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
@@ -66,30 +66,7 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(RevisionRead, revisionRead)
     .annotate(Rpc.ParseOptions, strict);
 
-const missingAt = (issue: SchemaIssue.Issue, key: string, path: ReadonlyArray<PropertyKey> = []): boolean => {
-  switch (issue._tag) {
-    case "MissingKey":
-      return path.length === 1 && path[0] === key;
-    case "Pointer":
-      return missingAt(issue.issue, key, [...path, ...issue.path]);
-    case "Filter":
-    case "Encoding":
-      return missingAt(issue.issue, key, path);
-    case "Composite":
-    case "AnyOf":
-      return issue.issues.some((inner) => missingAt(inner, key, path));
-    default:
-      return false;
-  }
-};
-
-export const invalidInputOf =
-  (rpc: Rpc.Any) =>
-  (error: Schema.SchemaError): ReturnType<typeof invalidInput> => {
-    const refused = invalidInput(error);
-    const read = Context.get(rpc.annotations, RevisionRead);
-    return read !== undefined && missingAt(error.issue, "expectedRevision") ? { ...refused, read } : refused;
-  };
+export const revisionReadOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, RevisionRead);
 
 export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations, CommandPath).join("_").replaceAll("-", "_")}`;
 

@@ -1,4 +1,4 @@
-import { invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
+import { invalidInputFor, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
@@ -13,7 +13,6 @@ export type EngineTool = {
 export const engineTool = <const Definition extends ToolDefinition>(
   definition: Definition,
   handler: (input: Definition["input"]["Type"]) => Effect.Effect<Definition["output"]["Type"], ToolResultError>,
-  invalid: (error: Schema.SchemaError) => ToolResultError = invalidInput,
 ): EngineTool => {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" });
   const encode = Schema.encodeEffect(Schema.toCodecJson(definition.output));
@@ -21,7 +20,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
     definition,
     run: (input) =>
       decode(input).pipe(
-        Effect.mapError(invalid),
+        Effect.mapError(invalidInputFor(definition.revisionRead)),
         Effect.flatMap(handler),
         Effect.flatMap((output) => Effect.orDie(encode(output))),
       ),

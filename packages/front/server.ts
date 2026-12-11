@@ -1,5 +1,5 @@
 import { controlProperties, splitControls } from "@ownmcp/contracts/controls";
-import { invalidInput, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
+import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
 import type { Dispatcher } from "@ownmcp/core/dispatcher";
@@ -73,7 +73,8 @@ type Report = (error: Error) => Effect.Effect<void>;
 
 const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
-    const { name, title, input, annotations, meta } = definition;
+    const { name, title, input, annotations, meta, revisionRead } = definition;
+    const invalid = invalidInputFor(revisionRead);
     const journaled = isJournaled(definition);
     const output = outputOf(definition);
     const json = Schema.toCodecJson(input);
@@ -103,14 +104,14 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
         const call = !journaled
           ? decode(args).pipe(
               Effect.flatMap(encode),
-              Effect.mapError(invalidInput),
+              Effect.mapError(invalid),
               Effect.flatMap((json) => dispatcher.dispatch({ tool: name, input: json })),
             )
           : Result.match(splitControls(args), {
               onFailure: (refusal) => Effect.fail(refusal),
               onSuccess: ({ content, controls }) =>
                 decode(content).pipe(
-                  Effect.mapError(invalidInput),
+                  Effect.mapError(invalid),
                   Effect.flatMap(() => dispatcher.dispatch({ tool: name, input: { ...content, ...controls } })),
                 ),
             });

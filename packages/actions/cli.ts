@@ -1,9 +1,9 @@
 import { type Controls, splitControls } from "@ownmcp/contracts/controls";
-import { catalog, CatalogError, type Detail, pointerOf } from "@ownmcp/contracts/errors";
+import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf } from "@ownmcp/contracts/errors";
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, invalidInputOf, isJournaledAction } from "./registry.ts";
+import { CommandPath, type Declared, isJournaledAction, revisionReadOf } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
 
@@ -106,7 +106,7 @@ const commandOf = <E, R>(rpc: Declared, word: string, call: Call<E, R>) => {
         ? yield* inputFrom(input.value)
         : Object.fromEntries(yield* Effect.forEach(flagged, ([field, scalar, text]) => Effect.map(valueOf(field, scalar, text), (decoded) => [field, decoded] as const)));
       const controls = yield* controlsOf(intentId);
-      const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInputOf(rpc)(issue) })));
+      const decoded = yield* decodeInput(value).pipe(Effect.mapError((issue) => new ActionFailed({ error: invalidInputFor(revisionReadOf(rpc))(issue) })));
       const result = yield* call(rpc._tag, decoded, controls).pipe(Effect.mapError((error) => (isCatalogError(error) ? new ActionFailed({ error }) : error)));
       const encoded = yield* encodeOutput(result).pipe(Effect.mapError(() => new ActionFailed({ error: { _tag: "OutcomeUnknown" } })));
       yield* Console.log(shown(encoded, json));
