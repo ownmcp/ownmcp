@@ -6,7 +6,7 @@ export type MirrorRule = EntityRef & { readonly maxAgeMs: number };
 
 export type Answer = { readonly body: Schema.Json; readonly readAt: number; readonly epoch: number };
 
-export type Stored = Answer & { readonly maxAgeMs: number };
+export type Stored = Answer & { readonly end: number; readonly maxAgeMs: number };
 
 export class MirrorAnswers extends Context.Service<
   MirrorAnswers,
@@ -18,9 +18,14 @@ export class MirrorAnswers extends Context.Service<
 
 export const fenceOf = (entity: string, key: string) => `${entity}:${key}`;
 
-const newer = (held: Stored, fill: Stored) => held.epoch > fill.epoch || (held.epoch === fill.epoch && held.readAt > fill.readAt);
+const ordered = (held: Stored, fill: Stored): Option.Option<Stored> => {
+  if (held.epoch !== fill.epoch) return Option.some(held.epoch > fill.epoch ? held : fill);
+  if (fill.readAt > held.end) return Option.some(fill);
+  if (fill.end < held.readAt) return Option.some(held);
+  return Option.none();
+};
 
 export const filled =
   (fill: Stored) =>
   (held: Option.Option<Stored>): Option.Option<Stored> =>
-    Option.isSome(held) && newer(held.value, fill) ? held : Option.some(fill);
+    Option.match(held, { onNone: () => Option.some(fill), onSome: (answer) => ordered(answer, fill) });

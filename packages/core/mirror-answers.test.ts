@@ -37,49 +37,64 @@ const showBinding: ReadBinding = {
   mirror: { entity: "conversation", key: conversationOf, maxAgeMs },
 };
 
-const memory = () => {
+type Pause = { readonly wait: Effect.Effect<void>; readonly reached: Effect.Effect<void>; readonly open: Effect.Effect<void> };
+
+const pause = (): Pause => {
+  const reached = Deferred.makeUnsafe<void>();
+  const opened = Deferred.makeUnsafe<void>();
+  return { wait: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), reached: Deferred.await(reached), open: Effect.asVoid(Deferred.succeed(opened, undefined)) };
+};
+
+type Pauses = {
+  readonly beforeShow?: ReadonlyArray<Pause | undefined>;
+  readonly afterShow?: ReadonlyArray<Pause | undefined>;
+  readonly beforeWrite?: Pause;
+  readonly beforeFill?: ReadonlyArray<Pause | undefined>;
+};
+
+const counter = () => {
+  let seen = 0;
+  return () => {
+    seen += 1;
+    return seen - 1;
+  };
+};
+
+const memory = (pauses: Pauses) => {
   const held = new Map<string, Stored>();
-  const service = MirrorAnswers.of({
+  const nextFill = counter();
+  return MirrorAnswers.of({
     get: (account, entity, key) => Effect.sync(() => Option.map(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), ({ body, readAt, epoch }): Answer => ({ body, readAt, epoch }))),
     update: (account, entity, key, next) =>
-      Effect.sync(() => {
-        const at = `${account}/${entity}/${key}`;
-        Option.match(next(Option.fromUndefinedOr(held.get(at))), { onNone: () => held.delete(at), onSome: (answer) => held.set(at, answer) });
-      }),
+      Effect.andThen(
+        Effect.suspend(() => pauses.beforeFill?.[nextFill()]?.wait ?? Effect.void),
+        Effect.sync(() => {
+          const at = `${account}/${entity}/${key}`;
+          Option.match(next(Option.fromUndefinedOr(held.get(at))), { onNone: () => held.delete(at), onSome: (answer) => held.set(at, answer) });
+        }),
+      ),
   });
-  return { service, size: () => held.size };
 };
 
 type Call = (tool: "conversation_show" | "message_send", input: Schema.Json) => Effect.Effect<Schema.Json | string>;
 
-type Gate = { readonly reached: Effect.Effect<void>; readonly open: Effect.Effect<boolean> };
-
-type Hold = "nothing" | "write" | "firstShow";
-
-const holding = (inner: Executor, hold: Hold) =>
-  Effect.gen(function* () {
-    const reached = yield* Deferred.make<void>();
-    const opened = yield* Deferred.make<void>();
-    if (hold === "nothing") yield* Deferred.succeed(opened, undefined);
-    const waits = Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened));
-    let shows = 0;
-    const executor: Executor = {
-      ...inner,
-      read: (request) =>
-        Effect.suspend(() => {
-          if (hold !== "firstShow" || request.operation !== "conversation.show") return inner.read(request);
-          shows += 1;
-          return shows === 1 ? Effect.tap(inner.read(request), () => waits) : inner.read(request);
-        }),
-      write: (request) => (hold === "write" ? Effect.andThen(waits, inner.write(request)) : inner.write(request)),
-    };
-    const gate: Gate = { reached: Deferred.await(reached), open: Deferred.succeed(opened, undefined) };
-    return { executor, gate };
-  });
+const paused = (inner: Executor, pauses: Pauses): Executor => {
+  const nextShow = counter();
+  return {
+    ...inner,
+    read: (request) =>
+      Effect.suspend(() => {
+        if (request.operation !== "conversation.show") return inner.read(request);
+        const index = nextShow();
+        return Effect.andThen(pauses.beforeShow?.[index]?.wait ?? Effect.void, Effect.tap(inner.read(request), () => pauses.afterShow?.[index]?.wait ?? Effect.void));
+      }),
+    write: (request) => Effect.andThen(pauses.beforeWrite?.wait ?? Effect.void, inner.write(request)),
+  };
+};
 
 const conversationOne: ReadonlyArray<EntityRef> = [{ entity: "conversation", key: () => "c1" }];
 
-const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.Effect<A>, hold: Hold = "nothing", invalidates = conversationOne) =>
+const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>, pauses: Pauses = {}, invalidates = conversationOne) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
     Effect.flatMap((directory) =>
       Effect.ensuring(
@@ -95,15 +110,14 @@ const staged = <A>(use: (call: Call, shown: () => number, gate: Gate) => Effect.
                   return ok(JSON.stringify({ reads }));
                 }),
               );
-              const { executor, gate } = yield* holding(origin.executor, hold);
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
                 budgetOf(),
                 { conversation_show: showBinding, message_send: { ...writeBinding, invalidates } },
                 session,
-              ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, memory().service), Effect.provide(Digest.layerWebCrypto));
+              ).pipe(Effect.provideService(SessionExecutor, paused(origin.executor, pauses)), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Digest.layerWebCrypto));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
-              return yield* use(call, () => reads, gate);
+              return yield* use(call, () => reads);
             }),
           { generation: "fresh" },
         ),
@@ -158,18 +172,19 @@ describe("mirror answers in the dispatcher's read path", () => {
   });
 
   test("a read while an invalidating write is in flight is not stored, and the next read before its settlement goes to the origin", async () => {
+    const write = pause();
     const observed = await runAt(
       staged(
-        (call, shown, gate) =>
+        (call, shown) =>
           Effect.gen(function* () {
-            const write = yield* Effect.forkChild(call("message_send", { text: "hello" }));
-            yield* gate.reached;
+            const sending = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+            yield* write.reached;
             const during = yield* call("conversation_show", { conversation: "c1" });
             const again = yield* call("conversation_show", { conversation: "c1" });
-            yield* gate.open;
-            return { during, again, sent: yield* Fiber.join(write), requests: shown() };
+            yield* write.open;
+            return { during, again, sent: yield* Fiber.join(sending), requests: shown() };
           }),
-        "write",
+        { beforeWrite: write },
       ),
     );
     expect(observed).toEqual({ during: { reads: 1 }, again: { reads: 2 }, sent: { text: "sent" }, requests: 2 });
@@ -185,30 +200,97 @@ describe("mirror answers in the dispatcher's read path", () => {
             const next = yield* call("conversation_show", { conversation: "c1" });
             return { sent, next, requests: shown() };
           }),
-        "nothing",
+        {},
         [...conversationOne, { entity: "conversation", key: () => "c1" }],
       ),
     );
     expect(observed).toEqual({ sent: { text: "sent" }, next: { reads: 2 }, requests: 2 });
   });
 
-  test("an older answer released after a newer one leaves the newer one in the mirror", async () => {
+  test("an older answer whose fill is released after a newer one leaves the newer one in the mirror", async () => {
+    const fill = pause();
     const observed = await runAt(
       staged(
-        (call, shown, gate) =>
+        (call, shown) =>
           Effect.gen(function* () {
             const held = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
-            yield* gate.reached;
+            yield* fill.reached;
             yield* advance(1_000);
             const newer = yield* call("conversation_show", { conversation: "c1" });
-            yield* gate.open;
+            yield* fill.open;
             const older = yield* Fiber.join(held);
             const next = yield* call("conversation_show", { conversation: "c1" });
             return { older, newer, next, requests: shown() };
           }),
-        "firstShow",
+        { beforeFill: [fill] },
       ),
     );
     expect(observed).toEqual({ older: { reads: 1 }, newer: { reads: 2 }, next: { reads: 2 }, requests: 2 });
+  });
+
+  test("two reads that overlap within one instant leave no answer, and the next read gets the newest value from the origin", async () => {
+    const reply = pause();
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            const held = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* reply.reached;
+            const second = yield* call("conversation_show", { conversation: "c1" });
+            yield* reply.open;
+            const first = yield* Fiber.join(held);
+            const next = yield* call("conversation_show", { conversation: "c1" });
+            return { first, second, next, requests: shown() };
+          }),
+        { afterShow: [reply] },
+      ),
+    );
+    expect(observed).toEqual({ first: { reads: 1 }, second: { reads: 2 }, next: { reads: 3 }, requests: 3 });
+  });
+
+  test("a read that starts later and observes an older value leaves no answer, and the next read goes to the origin", async () => {
+    const request = pause();
+    const reply = pause();
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            const early = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* request.reached;
+            yield* advance(1_000);
+            const late = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* reply.reached;
+            yield* request.open;
+            const newer = yield* Fiber.join(early);
+            yield* reply.open;
+            const older = yield* Fiber.join(late);
+            const next = yield* call("conversation_show", { conversation: "c1" });
+            return { newer, older, next, requests: shown() };
+          }),
+        { beforeShow: [request], afterShow: [undefined, reply] },
+      ),
+    );
+    expect(observed).toEqual({ newer: { reads: 2 }, older: { reads: 1 }, next: { reads: 3 }, requests: 3 });
+  });
+
+  test("an answer from before a write, released after the newer answer is stored, leaves the newer one in the mirror", async () => {
+    const fill = pause();
+    const observed = await runAt(
+      staged(
+        (call, shown) =>
+          Effect.gen(function* () {
+            const held = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* fill.reached;
+            const sent = yield* call("message_send", { text: "hello" });
+            const newer = yield* call("conversation_show", { conversation: "c1" });
+            yield* fill.open;
+            const older = yield* Fiber.join(held);
+            const next = yield* call("conversation_show", { conversation: "c1" });
+            return { older, sent, newer, next, requests: shown() };
+          }),
+        { beforeFill: [fill] },
+      ),
+    );
+    expect(observed).toEqual({ older: { reads: 1 }, sent: { text: "sent" }, newer: { reads: 2 }, next: { reads: 2 }, requests: 2 });
   });
 });

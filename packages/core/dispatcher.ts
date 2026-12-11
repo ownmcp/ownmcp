@@ -249,11 +249,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(journal: Journal, b
         const claim = admitted.success.claim.id;
         const gate = yield* gateOf(claim, binding.allowance);
         const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
+        const end = yield* Clock.currentTimeMillis;
         if (Result.isSuccess(ran)) {
           yield* settled(claim, { outcome: "committed" }, "succeeded");
           if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
             const { rule, store, key } = cached.value;
-            yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, epoch, maxAgeMs: rule.maxAgeMs }));
+            yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
           }
           return yield* fitted(ran.success);
         }
