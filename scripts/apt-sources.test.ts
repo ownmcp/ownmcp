@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { missingSources } from "./apt-sources.ts";
+import { foreignSources, missingSources } from "./apt-sources.ts";
 
 const osRelease = 'PRETTY_NAME="Ubuntu 26.04.1 LTS"\nVERSION_ID="26.04"\nVERSION_CODENAME=resolute\nID=ubuntu\n';
 
@@ -34,5 +34,11 @@ describe("the Ubuntu sources", () => {
 
   test("need a codename", () => {
     expect(() => missingSources(undefined, "ID=ubuntu\n")).toThrow("/etc/os-release names no VERSION_CODENAME.");
+  });
+});
+
+describe("the foreign sources", () => {
+  test("are every source list beside the Ubuntu sources", () => {
+    expect(foreignSources(["microsoft-prod.list", "ubuntu.sources", "git-core-ppa.sources", "README", "old.list.save"])).toEqual(["microsoft-prod.list", "git-core-ppa.sources"]);
   });
 });
