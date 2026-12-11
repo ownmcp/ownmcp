@@ -2991,6 +2991,7 @@ checksum = "1a80800c0488c3a21695ea981a54918fbb37abf04f4d0720c453632255e2ff0e"
 name = "ownmcp"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "libc",
  "log",
  "objc2",

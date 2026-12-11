@@ -35,12 +35,16 @@ export const exported = (sql: SqlClient.SqlClient, file: string, key: Uint8Array
     });
     const literal = keyLiteral(key);
     yield* sql.unsafe("ATTACH DATABASE ? AS staged KEY ?", [file, literal]).unprepared.pipe(Effect.ensuring(Effect.sync(() => literal.fill(0))));
-    yield* Effect.gen(function* () {
-      yield* sql.unsafe("SELECT sqlcipher_export('staged')").unprepared;
-      const [version] = yield* sql.unsafe<{ readonly user_version: number }>("PRAGMA main.user_version").unprepared;
-      yield* sql.unsafe(`PRAGMA staged.application_id = ${applicationId}`).unprepared;
-      yield* sql.unsafe(`PRAGMA staged.user_version = ${version?.user_version ?? 0}`).unprepared;
-    }).pipe(Effect.ensuring(Effect.orDie(sql.unsafe("DETACH DATABASE staged").unprepared)));
+    yield* sql
+      .withTransaction(
+        Effect.gen(function* () {
+          yield* sql.unsafe("SELECT sqlcipher_export('staged')").unprepared;
+          const [version] = yield* sql.unsafe<{ readonly user_version: number }>("PRAGMA main.user_version").unprepared;
+          yield* sql.unsafe(`PRAGMA staged.application_id = ${applicationId}`).unprepared;
+          yield* sql.unsafe(`PRAGMA staged.user_version = ${version?.user_version ?? 0}`).unprepared;
+        }),
+      )
+      .pipe(Effect.ensuring(Effect.orDie(sql.unsafe("DETACH DATABASE staged").unprepared)));
   });
 
 const valueText = (value: unknown) => (value instanceof Uint8Array ? Buffer.from(value).toString("hex") : JSON.stringify(value));
