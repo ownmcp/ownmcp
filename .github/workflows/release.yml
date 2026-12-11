@@ -383,9 +383,10 @@ jobs:
         with:
           name: negative-${{ runner.os }}
           path: ${{ runner.temp }}/negative
-      - name: Refresh the package index for the dependencies of the DEB
+      - name: Download the dependencies of the DEB
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update
+        timeout-minutes: 15
+        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends --download-only "$RUNNER_TEMP"/negative/deb/*.deb
       - name: Install the negative package on a fresh runner and check that the store refuses typed
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"
