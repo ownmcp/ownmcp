@@ -1,11 +1,13 @@
+import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
 import { CatalogError } from "@ownmcp/contracts/errors";
+import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
 
-export type McpExposure = "desktopControl" | "none";
+export type McpExposure = "desktopControl" | "client" | "none";
 
 export type Declared = Rpc.AnyWithProps & {
   readonly payloadSchema: Schema.Codec<unknown, unknown>;
@@ -171,7 +173,25 @@ export const clientGroup = action("client group", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup);
+export const clientGrant = action("client grant", {
+  description: "Replaces the grant of one client profile, which says which accounts and tools its MCP clients may read or write, and returns it.",
+  effect: "write",
+  mcp: "none",
+  payload: Grant,
+  success: Grant,
+  error: CatalogError,
+});
+
+export const attemptShow = action("attempt show", {
+  description: "Returns the state of an earlier write by its intent id. The caller needs its current write grant for that tool and account, and the read sends nothing to a platform.",
+  effect: "read",
+  mcp: "client",
+  payload: AttemptRequest,
+  success: AttemptState,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

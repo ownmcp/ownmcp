@@ -141,7 +141,9 @@ const eventually = async <A>(read: () => Promise<A>, wanted: A) => {
   return seen;
 };
 
-const desktopControl = ["ownmcp_client_list", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show"];
+const everyProfile = ["ownmcp_attempt_show"];
+
+const listedWithDesktopControl = [...everyProfile, "ownmcp_client_list", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show"];
 
 describe("client profiles", () => {
   test("a profile with desktop control off lists no desktop-control tool, refuses a call of one, keeps the command line working and keeps the switch across a restart", async () => {
@@ -150,19 +152,19 @@ describe("client profiles", () => {
     const client = await mcp(env, "first-assistant", ["--client-profile", "default"]);
     const before = await listed(client);
     const off = await cli(env, ["client", "group", "--id", "default", "--desktopControl", "false"]);
-    const after = await eventually(() => listed(client), []);
+    const after = await eventually(() => listed(client), everyProfile);
     const call = await within(client.callTool({ name: "ownmcp_status_show", arguments: {} }).then(() => "answered", (error: unknown) => String(error)));
     const status = await cli(env, ["status", "show"]);
     await stop();
     await daemon(env);
     const restarted = await listed(await mcp(env, "second-assistant"));
     expect({ before, off, after, call, status: status.exitCode, restarted }).toEqual({
-      before: desktopControl,
+      before: listedWithDesktopControl,
       off: { exitCode: 0, output: expect.objectContaining({ id: "default", desktopControl: false }) },
-      after: [],
+      after: everyProfile,
       call: expect.stringContaining("ownmcp_status_show"),
       status: 0,
-      restarted: [],
+      restarted: everyProfile,
     });
   });
 
@@ -273,11 +275,11 @@ describe("client profiles", () => {
     await listed(client);
     const listing = await cli(env, ["client", "list"]);
     await cli(env, ["client", "group", "--id", "default", "--desktopControl", "false"]);
-    await eventually(() => listed(client), []);
+    await eventually(() => listed(client), everyProfile);
     await cli(env, ["client", "group", "--id", "default", "--desktopControl", "true"]);
-    const again = await eventually(() => listed(client), desktopControl);
+    const again = await eventually(() => listed(client), listedWithDesktopControl);
     const [profile] = listing.output.profiles;
-    expect({ label: profile.label, used: typeof profile.usedAt, again }).toEqual({ label: "labelled-assistant", used: "string", again: desktopControl });
+    expect({ label: profile.label, used: typeof profile.usedAt, again }).toEqual({ label: "labelled-assistant", used: "string", again: listedWithDesktopControl });
   });
 
   test("a request without a client name updates the time of use and keeps the label a client reported before", async () => {

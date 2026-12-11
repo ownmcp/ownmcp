@@ -12,7 +12,7 @@ const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 
 const ActionSchema = Schema.Struct({
   effect: Schema.Literals(["read", "write"]),
-  mcp: Schema.optionalKey(Schema.Literals(["desktopControl", "none"])),
+  mcp: Schema.optionalKey(Schema.Literals(["desktopControl", "client", "none"])),
   input: JsonSchemaDocument,
   output: JsonSchemaDocument,
 });
