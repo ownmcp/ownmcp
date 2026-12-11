@@ -1,6 +1,6 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -82,14 +82,15 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   return { ...tool, desktopControl: true } as const;
 };
 
-const tools: { readonly [A in Exclude<ActionName, "client group">]: EngineTool } = {
+const tools: { readonly [A in ActionName]: EngineTool } = {
   schema: toolOf(schema, handlers.schema),
   "status show": toolOf(statusShow, handlers["status show"]),
   "settings show": toolOf(settingsShow, handlers["settings show"]),
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
+  "client group": toolOf(clientGroup, handlers["client group"]),
 };
 
-export const actionTools = Object.values(tools);
+export const actionTools = [...actions.requests.values()].filter((rpc) => mcpOf(rpc) === "desktopControl").map((rpc) => tools[rpc._tag]);
 
 export const statusTool = tools["status show"];

@@ -5,6 +5,8 @@ import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
 
+export type McpExposure = "desktopControl" | "none";
+
 export type Declared = Rpc.AnyWithProps & {
   readonly payloadSchema: Schema.Codec<unknown, unknown>;
   readonly successSchema: Schema.Codec<unknown, unknown>;
@@ -14,6 +16,8 @@ export type Declared = Rpc.AnyWithProps & {
 export const ActionEffect = Context.Reference<EffectClass>("ownmcp/actions/ActionEffect", { defaultValue: () => "write" });
 
 export const ActionJournaled = Context.Reference<boolean>("ownmcp/actions/ActionJournaled", { defaultValue: () => false });
+
+export const ActionMcp = Context.Reference<McpExposure>("ownmcp/actions/ActionMcp", { defaultValue: () => "none" });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
 
@@ -34,6 +38,7 @@ export type ActionNameForm<Name extends string> = Name extends "schema"
 export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top> = {
   readonly description: string;
   readonly effect: EffectClass;
+  readonly mcp: McpExposure;
   readonly payload: Payload;
   readonly success: Success;
   readonly error: Error;
@@ -44,12 +49,13 @@ const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, payload, success, error, journaled }: ActionOptions<Payload, Success, Error>,
+  { description, effect, mcp, payload, success, error, journaled }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
     .annotate(ActionEffect, effect)
     .annotate(ActionJournaled, effect === "write" && journaled === true)
+    .annotate(ActionMcp, mcp)
     .annotate(CommandPath, name.split(" "))
     .annotate(Rpc.ParseOptions, strict);
 
@@ -58,6 +64,8 @@ export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations
 export const effectOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionEffect);
 
 export const isJournaledAction = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionJournaled);
+
+export const mcpOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionMcp);
 
 const prefixes = (path: readonly string[], other: readonly string[]) => path.length < other.length && path.every((word, index) => other[index] === word);
 
@@ -108,6 +116,7 @@ const Settings = Schema.Struct({ autostart: Schema.Boolean });
 export const schema = action("schema", {
   description: "Lists the names of the actions, or describes one action with its effect class and its input and output schemas.",
   effect: "read",
+  mcp: "desktopControl",
   payload: Schema.Struct({ action: Schema.optionalKey(Schema.String) }),
   success: Schema.Union([
     Schema.Struct({ names: Schema.Array(Schema.String) }),
@@ -119,6 +128,7 @@ export const schema = action("schema", {
 export const statusShow = action("status show", {
   description: "Returns the version of the engine and, in an installed copy, the absolute path of its ownmcp command.",
   effect: "read",
+  mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String) }),
   error: CatalogError,
@@ -131,12 +141,13 @@ const Effective = Schema.Union([Schema.Struct({ state: Schema.Literal("available
 export const settingsShow = action("settings show", {
   description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",
   effect: "read",
+  mcp: "desktopControl",
   payload: Schema.Struct({ effectiveFor: Schema.optionalKey(EffectiveFor) }),
   success: Schema.Struct({ autostart: Schema.Boolean, effective: Schema.optionalKey(Effective) }),
   error: CatalogError,
 });
 
-export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", payload: Settings, success: Settings, error: CatalogError });
+export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", mcp: "desktopControl", payload: Settings, success: Settings, error: CatalogError });
 
 export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean });
 
@@ -145,6 +156,7 @@ export type ClientProfile = typeof ClientProfile.Type;
 export const clientList = action("client list", {
   description: "Lists the client profiles of this device, each with its label, its last use and its desktop-control switch.",
   effect: "read",
+  mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: Schema.Struct({ profiles: Schema.Array(ClientProfile) }),
   error: CatalogError,
@@ -153,6 +165,7 @@ export const clientList = action("client list", {
 export const clientGroup = action("client group", {
   description: "Turns the desktop-control tools on or off for one client profile and returns the profile.",
   effect: "write",
+  mcp: "none",
   payload: Schema.Struct({ id: ProfileId, desktopControl: Schema.Boolean }),
   success: ClientProfile,
   error: CatalogError,

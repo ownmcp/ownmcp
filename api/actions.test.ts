@@ -3,7 +3,7 @@ import { Schema } from "effect";
 import { action, group } from "../packages/actions/registry.ts";
 import { CatalogError } from "../packages/contracts/errors.ts";
 import type { Json } from "../packages/format/source.ts";
-import { type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, lossesOf, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
+import { type Action, type Actions, at, currentActions, decodeSnapshot, digestOf, isObject, lossesOf, render, type Snapshot, snapshotFile, verdict } from "../scripts/action-schema.ts";
 
 const committed = decodeSnapshot(await Bun.file(snapshotFile).text());
 
@@ -22,6 +22,13 @@ const changed = (name: string, side: "input" | "output" | "effect", path: Readon
   const replaced = replacedAt(action[side], path, replace);
   if (!isObject(replaced)) throw new Error(`The ${side} of "${name}" is no object.`);
   return { ...from, [name]: { ...action, [side]: replaced } };
+};
+
+const exposed = (name: string, mcp: Action["mcp"], from: Actions = base): Actions => {
+  const action = from[name];
+  if (action === undefined) throw new Error(`The snapshot has no action "${name}".`);
+  const { mcp: _, ...rest } = action;
+  return { ...from, [name]: mcp === undefined ? rest : { ...rest, mcp } };
 };
 
 const set = (value: Json) => () => value;
@@ -44,7 +51,7 @@ describe("the action schema snapshot", () => {
     });
   });
 
-  test("a removed or renamed output field, a new required input, a narrowed enum, a new write effect and a removed action each break", () => {
+  test("a removed or renamed output field, a new required input, a narrowed enum, a new write effect, a changed MCP exposure and a removed action each break", () => {
     const required = changed("settings set", "input", ["required"], appended("verbose"), changed("settings set", "input", ["properties", "verbose"], set({ type: "boolean" })));
     const modes = (values: ReadonlyArray<string>) => changed("settings set", "input", ["properties", "mode"], set({ type: "string", enum: values }));
     const unlabelled = changed("client list", "output", labels, omitted("label"));
@@ -55,6 +62,8 @@ describe("the action schema snapshot", () => {
       requiredInput: judged(base, required),
       narrowedEnum: judged(modes(["light", "dark"]), modes(["light"])),
       writes: judged(base, changed("client list", "effect", [], set(null))),
+      opened: judged(base, exposed("client group", "desktopControl")),
+      closed: judged(base, exposed("client list", "none")),
       removed: judged(base, Object.fromEntries(Object.entries(base).filter(([name]) => name !== "client list"))),
     }).toEqual({
       removedRequired: ['"status show" breaks: the candidate returns an output the base does not at /output/required: the other side requires version.'],
@@ -63,6 +72,8 @@ describe("the action schema snapshot", () => {
       requiredInput: ['"settings set" breaks: the candidate refuses an input the base accepts at /input/required: the other side requires verbose.'],
       narrowedEnum: ['"settings set" breaks: the candidate refuses an input the base accepts at /input/properties/mode: the other side refuses the value "dark".'],
       writes: ['"client list" breaks: the action now writes.'],
+      opened: ['"client group" breaks: its MCP exposure changes from none to desktopControl.'],
+      closed: ['"client list" breaks: its MCP exposure changes from desktopControl to none.'],
       removed: ['"client list" breaks: the action is gone.'],
     });
   });
@@ -98,7 +109,7 @@ describe("the action schema snapshot", () => {
     });
   });
 
-  test("optional inputs, output fields, union members, a removed output alternative, a new action and a write that turns read pass", () => {
+  test("optional inputs, output fields, union members, a removed output alternative, a new action, a write that turns read and a base without an MCP exposure pass", () => {
     const statusShow = base["status show"];
     if (statusShow === undefined) throw new Error('The snapshot has no action "status show".');
     const alternatives = ["properties", "effective", "anyOf"];
@@ -114,7 +125,8 @@ describe("the action schema snapshot", () => {
       widenedEnum: judged(mode({ anyOf: [{ type: "string", enum: ["light"] }] }), mode({ type: "string", enum: ["light", "dark"] })),
       newAction: judged(base, { ...base, "status trace": statusShow }),
       reads: judged(base, changed("settings set", "effect", [], set(null))),
-    }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], annotatedUnion: [], widenedEnum: [], newAction: [], reads: [] });
+      unrecorded: judged(exposed("client group", undefined), base),
+    }).toEqual({ optionalInput: [], patternedInput: [], outputField: [], unionField: [], removedAlternative: [], annotatedUnion: [], widenedEnum: [], newAction: [], reads: [], unrecorded: [] });
   });
 
   test("breaking accepts a named change only between the two digests it records", () => {
@@ -140,6 +152,7 @@ describe("the action schema snapshot", () => {
       action("probe show", {
         description: "Shows a probe.",
         effect: "read",
+        mcp: "none",
         payload: Schema.Struct({ ratio: Schema.Number.check(Schema.isGreaterThan(0)) }),
         success: Schema.Struct({ name: Schema.String.check(Schema.isMinLength(3)) }),
         error: CatalogError,

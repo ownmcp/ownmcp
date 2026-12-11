@@ -15,8 +15,8 @@ const inProcess = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
   });
 
 const pairs = group(
-  action("pair set", { description: "Writes both numbers of the pair, one after the other.", effect: "write", payload: Pair, success: Pair, error: CatalogError }),
-  action("pair show", { description: "Returns the pair.", effect: "read", payload: Schema.Struct({}), success: Pair, error: CatalogError }),
+  action("pair set", { description: "Writes both numbers of the pair, one after the other.", effect: "write", mcp: "none", payload: Pair, success: Pair, error: CatalogError }),
+  action("pair show", { description: "Returns the pair.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Pair, error: CatalogError }),
 );
 
 describe("a write whose caller stopped", () => {
@@ -50,7 +50,7 @@ describe("a write whose caller stopped", () => {
 });
 
 describe("an action name", () => {
-  const options = { description: "Returns the records.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError } as const;
+  const options = { description: "Returns the records.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError } as const;
 
   test("of three words under app records keeps all three words as its command path and in its MCP name", () => {
     const exported = action("app records export", options);

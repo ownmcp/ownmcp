@@ -2,6 +2,7 @@
   "actions": {
     "schema": {
       "effect": "read",
+      "mcp": "desktopControl",
       "input": {
         "type": "object",
         "properties": {
@@ -61,6 +62,7 @@
     },
     "status show": {
       "effect": "read",
+      "mcp": "desktopControl",
       "input": {
         "not": {
           "type": "null"
@@ -84,6 +86,7 @@
     },
     "settings show": {
       "effect": "read",
+      "mcp": "desktopControl",
       "input": {
         "type": "object",
         "properties": {
@@ -169,6 +172,7 @@
     },
     "settings set": {
       "effect": "write",
+      "mcp": "desktopControl",
       "input": {
         "type": "object",
         "properties": {
@@ -196,6 +200,7 @@
     },
     "client list": {
       "effect": "read",
+      "mcp": "desktopControl",
       "input": {
         "not": {
           "type": "null"
@@ -239,6 +244,7 @@
     },
     "client group": {
       "effect": "write",
+      "mcp": "none",
       "input": {
         "type": "object",
         "properties": {

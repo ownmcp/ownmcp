@@ -19,8 +19,9 @@ export type NamesOfThreeWordsOutsideAppRecordsAreRefused = Holds<
 export type NamesUnderAppRecordsAreAccepted = Holds<[Refused<"app records export">, Refused<"app records restore">] extends [false, false] ? true : false>;
 
 type Fields = { readonly payload: typeof Schema.Void; readonly success: typeof Schema.Void; readonly error: typeof CatalogError };
-export type ADeclarationWithoutAnEffectClassIsRefused = Holds<[Fields & { readonly description: string }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
-export type ADeclarationWithoutADescriptionIsRefused = Holds<[Fields & { readonly effect: "read" }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
+export type ADeclarationWithoutAnEffectClassIsRefused = Holds<[Fields & { readonly description: string; readonly mcp: "none" }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
+export type ADeclarationWithoutADescriptionIsRefused = Holds<[Fields & { readonly effect: "read"; readonly mcp: "none" }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
+export type ADeclarationWithoutAnMcpExposureIsRefused = Holds<[Fields & { readonly description: string; readonly effect: "read" }] extends [ActionOptions<typeof Schema.Void, typeof Schema.Void, typeof CatalogError>] ? false : true>;
 
 type SettingsSet = RpcGroup.HandlerFrom<RpcGroup.Rpcs<typeof actions>, "settings set">;
 export type AHandlerWithAWrongReturnTypeIsRefused = Holds<[() => Effect.Effect<{ readonly autostart: "yes" }>] extends [SettingsSet] ? false : true>;
@@ -167,7 +168,7 @@ describe("a client with two calls in flight", () => {
 
 describe("the declarations", () => {
   const declared = (name: "schema" | "settings set" | "settings show") =>
-    action(name, { description: "A declaration of the test.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError });
+    action(name, { description: "A declaration of the test.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError });
 
   test("pass the declarations of the registry", () => {
     expect(collisionsOf([...actions.requests.values()])).toEqual([]);
@@ -175,8 +176,8 @@ describe("the declarations", () => {
 
   test.each([
     ["two actions with one name", "two actions are named settings set", [declared("settings set"), declared("settings set")]],
-    ["an action whose command is a prefix of another", "the command schema is a prefix of schema show", [declared("schema"), action("schema show", { description: "A test.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError })]],
-    ["two actions whose MCP names are equal", "two actions share the MCP name ownmcp_app_delete_data", [action("app delete-data", { description: "A test.", effect: "write", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }), action("app-delete data", { description: "A test.", effect: "write", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError })]],
+    ["an action whose command is a prefix of another", "the command schema is a prefix of schema show", [declared("schema"), action("schema show", { description: "A test.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError })]],
+    ["two actions whose MCP names are equal", "two actions share the MCP name ownmcp_app_delete_data", [action("app delete-data", { description: "A test.", effect: "write", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }), action("app-delete data", { description: "A test.", effect: "write", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError })]],
   ])("refuse %s", (_, reason, rpcs) => {
     expect(collisionsOf(rpcs).map((collision) => collision.reason)).toContain(reason);
   });
@@ -220,7 +221,7 @@ describe("the record of a call's method", () => {
   });
 });
 
-const probes = group(action("probe run", { description: "Runs a probe.", effect: "write", payload: Schema.Struct({ n: Schema.Number }), success: Schema.Struct({ n: Schema.Number }), error: CatalogError }));
+const probes = group(action("probe run", { description: "Runs a probe.", effect: "write", mcp: "none", payload: Schema.Struct({ n: Schema.Number }), success: Schema.Struct({ n: Schema.Number }), error: CatalogError }));
 
 describe("a caller of a declaration group other than the product", () => {
   test("ends both calls in flight in OutcomeUnknown when one reply is outside the schema of its own group, closes that connection and sends no later call on it, one made at once by a failed caller included", async () => {

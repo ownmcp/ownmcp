@@ -11,21 +11,23 @@ const Shift = Schema.Struct({ at: Schema.DateTimeUtcFromString, note: Schema.opt
 const Nested = Schema.Struct({ filter: Schema.Struct({ kinds: Schema.Array(Schema.String) }), labels: Schema.Record(Schema.String, Schema.String) });
 
 const synthetic = group(
-  action("clock shift", { description: "Moves the clock by one hour.", effect: "write", payload: Shift, success: Shift, error: CatalogError }),
-  action("clock stop", { description: "Stops the clock.", effect: "write", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }),
+  action("clock shift", { description: "Moves the clock by one hour.", effect: "write", mcp: "none", payload: Shift, success: Shift, error: CatalogError }),
+  action("clock stop", { description: "Stops the clock.", effect: "write", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError }),
   action("note keep", {
     description: "Returns the note and the intent id it gets.",
     effect: "write",
+    mcp: "none",
     payload: Schema.Struct({ text: Schema.String }),
     success: Schema.Struct({ text: Schema.String, intentId: Schema.optionalKey(Schema.String) }),
     error: CatalogError,
     journaled: true,
   }),
-  action("clock drift", { description: "Returns the drift of the clock.", effect: "read", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
-  action("app records export", { description: "Returns the records it gets.", effect: "read", payload: Nested, success: Nested, error: CatalogError }),
+  action("clock drift", { description: "Returns the drift of the clock.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
+  action("app records export", { description: "Returns the records it gets.", effect: "read", mcp: "none", payload: Nested, success: Nested, error: CatalogError }),
   action("app records count", {
     description: "Returns the limit it gets.",
     effect: "read",
+    mcp: "none",
     payload: Schema.Struct({ limit: Schema.optionalKey(Schema.Int) }),
     success: Schema.Struct({ limit: Schema.optionalKey(Schema.NumberFromString) }),
     error: CatalogError,
