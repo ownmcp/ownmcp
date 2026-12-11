@@ -30,11 +30,19 @@ export const grantDenied: GrantDenied = { _tag: "GrantDenied" };
 
 const selected = (tools: Grant["tools"], name: string) => (tools.kind === "all" ? true : tools.kind === "named" ? tools.names.includes(name) : !tools.names.includes(name));
 
+const entryOf = (grant: Grant, held: Account) => grant.entries.find((entry) => entry.account === held.account && entry.integration === held.integration);
+
+const accountLevel = (grant: Grant, held: Account): Level => entryOf(grant, held)?.level ?? (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
+
 const levelFor = (grant: Grant, accounts: ReadonlyArray<Account>, account: string, tool: CurrentTool): Level => {
-  if (!accounts.some((held) => held.account === account && held.integration === tool.integration)) return "none";
-  const entry = grant.entries.find((held) => held.account === account && held.integration === tool.integration);
-  if (entry !== undefined) return entry.exceptions.includes(tool.name) ? "none" : entry.level;
-  return grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none";
+  const held = accounts.find((candidate) => candidate.account === account && candidate.integration === tool.integration);
+  if (held === undefined || entryOf(grant, held)?.exceptions.includes(tool.name) === true) return "none";
+  return accountLevel(grant, held);
+};
+
+export const managesAccount = (grant: Grant, accounts: ReadonlyArray<Account>, account: string) => {
+  const held = accounts.filter((candidate) => candidate.account === account);
+  return held.length > 0 && held.every((candidate) => accountLevel(grant, candidate) === "readWrite");
 };
 
 const permits = (level: Level, effect: Effect) => level === "readWrite" || (level === "read" && effect === "read");

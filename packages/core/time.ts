@@ -1,13 +1,9 @@
 import { createEmbeddedTzdbEngine } from "clockworktz";
 import { tzdb } from "clockworktz/tzdb";
 import { Result, Schema } from "effect";
-import { timeZoneNames } from "./time-zones.ts";
+import type { TimeZone } from "@ownmcp/contracts/schedule";
 
-export { timeZoneNames } from "./time-zones.ts";
-
-export const TimeZone = Schema.Literals(timeZoneNames).annotate({ identifier: "TimeZone" });
-
-export type TimeZone = typeof TimeZone.Type;
+export { TimeZone, timeZoneNames } from "@ownmcp/contracts/schedule";
 
 export const supportedRange = { from: Date.UTC(1800, 0, 1), until: Date.UTC(2901, 0, 1) } as const;
 

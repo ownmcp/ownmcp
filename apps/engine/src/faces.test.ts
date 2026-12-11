@@ -200,7 +200,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client grant", "attempt show"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client grant", "attempt show", "schedule set", "schedule off", "limit set"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -209,6 +209,9 @@ describe("one action on every face", () => {
         ["ownmcp_settings_set", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_client_list", reads],
         ["ownmcp_attempt_show", reads],
+        ["ownmcp_schedule_set", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
+        ["ownmcp_schedule_off", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
+        ["ownmcp_limit_set", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
       ],
     });
   });
@@ -233,7 +236,7 @@ describe("one action on every face", () => {
     const shell = await desktop();
     const client = await mcp(shell.env);
     const { tools } = await within(client.listTools());
-    const names = ["schema", "status show", "settings show", "settings set", "client list", "attempt show"];
+    const names = ["schema", "status show", "settings show", "settings set", "client list", "attempt show", "schedule set", "schedule off", "limit set"];
     const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({

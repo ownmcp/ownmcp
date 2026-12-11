@@ -65,6 +65,9 @@ const engine = Effect.gen(function* () {
     "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
     "client grant": (grant) => Effect.succeed(grant),
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
+    "schedule set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
+    "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
+    "limit set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

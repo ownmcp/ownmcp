@@ -2,6 +2,7 @@ import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
+import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
@@ -191,7 +192,36 @@ export const attemptShow = action("attempt show", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow);
+export const scheduleSet = action("schedule set", {
+  description:
+    "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
+  effect: "write",
+  mcp: "desktopControl",
+  payload: ScheduleSet,
+  success: ScheduleChange,
+  error: CatalogError,
+});
+
+export const scheduleOff = action("schedule off", {
+  description: "Turns the working times of one account off with the aggregate revision and keeps its rules and closed dates.",
+  effect: "write",
+  mcp: "desktopControl",
+  payload: ScheduleOff,
+  success: ScheduleChange,
+  error: CatalogError,
+});
+
+export const limitSet = action("limit set", {
+  description:
+    "Sets the configured limit of an action class, a route or the day total of one account with its revision, up to the integration's maximum for that key, or restores an earlier value by the id of the change that replaced it.",
+  effect: "write",
+  mcp: "desktopControl",
+  payload: LimitSet,
+  success: LimitChange,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
