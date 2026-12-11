@@ -72,8 +72,8 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
   };
 
   for (const [step, history] of [
-    ["kill-inside", [1, 2]],
-    ["kill-after", [1, 2, 3, 4]],
+    ["kill-inside", [1, 2, 3]],
+    ["kill-after", [1, 2, 3, 4, 5]],
   ] as const) {
     test(`a migration killed ${step === "kill-inside" ? "before" : "after"} its commit leaves one complete schema, and the next migration completes and removes the copy`, async () => {
       await scratch(async (root) => {
@@ -82,7 +82,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
         expect(killed.code).not.toBe(0);
         expect(killed.stdout).toContain(step === "kill-inside" ? "killed-inside" : "killed-after");
         expect((await run(root, "inspect")).last).toEqual({ history, copy: true });
-        expect((await run(root, "migrate")).last).toEqual({ marker: true, history: [1, 2, 3, 4], folded: 1, copy: false });
+        expect((await run(root, "migrate")).last).toEqual({ marker: true, history: [1, 2, 3, 4, 5], folded: 1, copy: false });
       });
     });
   }
@@ -100,7 +100,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
         const set = sets[name] ?? baseSet;
         results[name] = { marker: await migrating(copy, set, (handles, migrator) => Effect.andThen(migrator.migrate("a", "g1"), read(handles))), history: await inspected(copy, set, history) };
       }
-      expect(results).toEqual({ next: { marker: true, history: [1, 2, 3] }, chain: { marker: true, history: [1, 2, 3, 4] }, direct: { marker: true, history: [1, 2, 4] } });
+      expect(results).toEqual({ next: { marker: true, history: [1, 2, 3, 4] }, chain: { marker: true, history: [1, 2, 3, 4, 5] }, direct: { marker: true, history: [1, 2, 3, 5] } });
       expect(await digested(copies["chain"] ?? "", chainSet())).toBe(await digested(copies["direct"] ?? "", directSet));
     });
   });
@@ -118,7 +118,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
           return { history: yield* history, folded: yield* foldedHits, sensitive: sensitive.length };
         }),
       );
-      expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2], folded: 0, sensitive: 1, copy: true });
+      expect({ failed, ...after, copy: existsSync(copyOf(storeFile(root, "a", "g1"))) }).toEqual({ failed: "defect", history: [1, 2, 3], folded: 0, sensitive: 1, copy: true });
     });
   });
 
@@ -130,7 +130,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       expect(killed.stdout).toContain("killed-partial");
       const copy = copyOf(storeFile(root, "a", "g1"));
       expect({ copy: existsSync(copy), partial: existsSync(partialOf(storeFile(root, "a", "g1"))) }).toEqual({ copy: true, partial: true });
-      expect(await inspected(root, baseSet, history, copy)).toEqual([1, 2]);
+      expect(await inspected(root, baseSet, history, copy)).toEqual([1, 2, 3]);
     });
   });
 
@@ -139,7 +139,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       await seed(root);
       const failed = await migrating(root, chainSet(), (_, migrator) => Effect.map(Effect.exit(migrator.migrate("a", "g1")), outcome), { at: (step) => (step === "committed" ? Effect.die(new Error("planted failure after the commit")) : Effect.void) });
       const copied = await inspected(root, baseSet, history, copyOf(storeFile(root, "a", "g1")));
-      expect({ failed, history: await inspected(root, chainSet(), history), copied }).toEqual({ failed: "defect", history: [1, 2, 3, 4], copied: [1, 2] });
+      expect({ failed, history: await inspected(root, chainSet(), history), copied }).toEqual({ failed: "defect", history: [1, 2, 3, 4, 5], copied: [1, 2, 3] });
     });
   });
 
@@ -159,7 +159,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
       await seed(root);
       const refused = await migrating(root, chainSet(), (_, migrator) => Effect.match(migrator.migrate("a", "g1"), { onFailure: (error) => error._tag, onSuccess: () => "migrated" }), {}, 4096);
       const file = storeFile(root, "a", "g1");
-      expect({ refused, history: await inspected(root, chainSet(), history), copy: existsSync(copyOf(file)), partial: existsSync(partialOf(file)) }).toEqual({ refused: "StorageFull", history: [1, 2], copy: false, partial: false });
+      expect({ refused, history: await inspected(root, chainSet(), history), copy: existsSync(copyOf(file)), partial: existsSync(partialOf(file)) }).toEqual({ refused: "StorageFull", history: [1, 2, 3], copy: false, partial: false });
     });
   });
 
@@ -207,7 +207,7 @@ describe("store migration N to N+1 and N+2 under the gate", () => {
           }),
         { at: (step) => (step === "copied" ? Effect.andThen(Deferred.succeed(copied, undefined), Deferred.await(proceed)) : Effect.void) },
       );
-      expect(result).toEqual({ written: "stored", held: true, b: "written while A migrates", a: [1, 2, 3, 4] });
+      expect(result).toEqual({ written: "stored", held: true, b: "written while A migrates", a: [1, 2, 3, 4, 5] });
     });
   });
 });

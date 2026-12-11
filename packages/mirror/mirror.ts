@@ -96,7 +96,10 @@ export const mirrorMigrations = {
     "CREATE UNIQUE INDEX search_generation_validated ON search_generation (state) WHERE state = 'validated'",
     ...slots.flatMap(slotSchema),
   ),
+  "0003_entity_expiry": run("CREATE INDEX entity_expiry ON entity (read_at + max_age_ms) WHERE class = 'cache' AND removed_at IS NULL"),
 } satisfies Migrations;
+
+export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
 
 const live = "e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?)";
 
@@ -130,7 +133,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const now = Clock.currentTimeMillis;
 
     const purged = Effect.gen(function* () {
-      const expired = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ${yield* now}`;
+      const expired = yield* sql.unsafe<{ readonly entry: number }>(expiredEntries, [yield* now]);
       for (const { entry } of expired) {
         yield* unindexed(sql, entry);
         yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
