@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { dlopen, FFIType } from "bun:ffi";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { mkdtemp, rm } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Exit } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
+import type { Layout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { alive, holders, run, withData } from "./support.ts";
@@ -50,9 +52,9 @@ const uploadRecord = (database: string) => {
 const exitState = (profile: string) => {
   try {
     const preferences = JSON.parse(readFileSync(path.join(profile, "Default", "Preferences"), "utf8")) as { readonly profile?: { readonly exit_type?: unknown; readonly exited_cleanly?: unknown } };
-    return { exitType: preferences.profile?.exit_type, exitedCleanly: preferences.profile?.exited_cleanly };
+    return { exitType: preferences.profile?.exit_type, exitedCleanly: preferences.profile?.exited_cleanly, unreadable: undefined };
   } catch (error) {
-    return { unreadable: error instanceof Error ? error.message : String(error) };
+    return { exitType: undefined, exitedCleanly: undefined, unreadable: error instanceof Error ? error.message : String(error) };
   }
 };
 
@@ -106,8 +108,31 @@ const suspend = (pid: number) => {
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
 
+type StopRecord = {
+  readonly step: number;
+  readonly leaderMs: number | undefined;
+  readonly zeroMs: number | undefined;
+  readonly resolved: boolean;
+  readonly scanZeroMs: number | undefined;
+  readonly exit: ReturnType<typeof exitState>;
+  readonly pages: number;
+  readonly left: ReadonlyArray<number>;
+};
+
+const adapter = process.platform === "win32" ? "native job" : "posix process group";
+
+const scanUntilEmpty = async (layout: Layout, since: number) => {
+  for (;;) {
+    const left = await holders(layout);
+    const at = Date.now() - since;
+    if (left.length === 0) return { left, scanZeroMs: at };
+    if (at >= fullStopBudgetMs) return { left, scanZeroMs: undefined };
+    await Bun.sleep(200);
+  }
+};
+
 const tenStops = async () => {
-  const stops: Array<{ readonly step: number; readonly leaderMs: number | undefined; readonly zeroMs: number | undefined; readonly resolved: boolean; readonly pages: number; readonly version: string; readonly left: ReadonlyArray<number> }> = [];
+  const stops: Array<StopRecord> = [];
   for (let stop = 0; stop < stopRounds; stop++) {
     await withData(async (_data, layout) => {
       const observed = await run(
@@ -117,20 +142,77 @@ const tenStops = async () => {
               const started = yield* generation({ executable, layout, admission: Effect.void });
               yield* started.call("Target.createTarget", { url: "about:blank", background: true });
               const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
-              return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length };
+              return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length, closing: Date.now() };
             }),
           );
           const stopped = yield* opened.started.stopped;
-          return { step: stopped.step, leaderMs: stopped.leaderMs, zeroMs: stopped.zeroMs, resolved: stopped.resolved, pages: opened.pages, version: opened.started.version.product };
+          return { opened, stopped };
         }),
       );
-      const recorded = { ...observed, left: await holders(layout) };
+      const scanned = await scanUntilEmpty(layout, observed.opened.closing);
+      const recorded: StopRecord = {
+        step: observed.stopped.step,
+        leaderMs: observed.stopped.leaderMs,
+        zeroMs: observed.stopped.zeroMs,
+        resolved: observed.stopped.resolved,
+        scanZeroMs: scanned.scanZeroMs,
+        exit: exitState(layout.profile),
+        pages: observed.opened.pages,
+        left: scanned.left,
+      };
+      const { product, revision } = observed.opened.started.version;
       const leftovers = recorded.left.length > 0 && process.platform === "win32" ? await describeLeftovers(recorded.left) : undefined;
-      console.log(`stop ${stop + 1}: ${JSON.stringify({ ...recorded, leftovers })}`);
+      console.log(`stop ${stop + 1}: ${JSON.stringify({ ...recorded, product, build: revision, channel: "stable", adapter, leftovers })}`);
       stops.push(recorded);
     });
   }
   return stops;
+};
+
+const unrelatedChrome = async (directory: string) => {
+  const profile = path.join(directory, "unrelated");
+  const chrome = Bun.spawn([executable, `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--no-startup-window"], {
+    stdin: "ignore",
+    stdout: "ignore",
+    stderr: "ignore",
+    detached: process.platform !== "win32",
+  });
+  const portFile = path.join(profile, "DevToolsActivePort");
+  const deadline = Date.now() + 30_000;
+  while (!existsSync(portFile) && Date.now() < deadline) await Bun.sleep(200);
+  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const answers = async () => {
+    try {
+      const reply = (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })).json()) as { readonly Browser?: string };
+      return reply.Browser;
+    } catch {
+      return undefined;
+    }
+  };
+  return {
+    pid: chrome.pid,
+    answers,
+    running: () => chrome.exitCode === null && chrome.signalCode === null,
+    close: async () => {
+      if (process.platform === "win32") Bun.spawnSync(["taskkill.exe", "/T", "/F", "/PID", String(chrome.pid)], { stdout: "ignore", stderr: "ignore" });
+      else process.kill(-chrome.pid, "SIGKILL");
+      await chrome.exited;
+    },
+  };
+};
+
+const withUnrelatedChrome = async <A>(use: () => Promise<A>) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-unrelated-"));
+  const other = await unrelatedChrome(directory);
+  try {
+    const before = await other.answers();
+    const result = await use();
+    return { result, unrelated: { before, running: other.running(), after: await other.answers() } };
+  } finally {
+    await other.close();
+    await Bun.sleep(1000);
+    await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 500 });
+  }
 };
 
 beforeAll(async () => {
@@ -173,27 +255,37 @@ describe("the installed Google Chrome Stable", () => {
     expect(changes).toEqual([]);
   }, 300_000);
 
-  test.skipIf(underFullLoad)("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it", async () => {
-    const stops = await tenStops();
-    expect(
-      stops.map((stopped) => ({
+  test.skipIf(underFullLoad)("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it, and an unrelated Chrome keeps answering", async () => {
+    const { result: stops, unrelated } = await withUnrelatedChrome(tenStops);
+    console.log(`unrelated Chrome: ${JSON.stringify(unrelated)}`);
+    expect({
+      stops: stops.map((stopped) => ({
         step: stopped.step,
         leaderWithin: (stopped.leaderMs ?? Infinity) < 5000,
         zeroWithin: stopped.resolved && (stopped.zeroMs ?? Infinity) - (stopped.leaderMs ?? 0) <= 25_000,
         pages: stopped.pages,
         left: stopped.left,
       })),
-    ).toEqual(Array.from({ length: stopRounds }, () => ({ step: 1, leaderWithin: true, zeroWithin: true, pages: 1, left: [] })));
+      unrelated: { answeredBefore: unrelated.before !== undefined, running: unrelated.running, answersAfter: unrelated.after !== undefined },
+    }).toEqual({
+      stops: Array.from({ length: stopRounds }, () => ({ step: 1, leaderWithin: true, zeroWithin: true, pages: 1, left: [] })),
+      unrelated: { answeredBefore: true, running: true, answersAfter: true },
+    });
   }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
 
-  test.if(underFullLoad)("under full CPU load ten stops with one open page each end within the full budget of 35 s with no process left on the profile", async () => {
+  test.if(underFullLoad)("under full CPU load ten stops with one open page each end within the full budget of 35 s, and an independent process scan finds the profile free within 35 s", async () => {
     const stops = await tenStops();
-    expect(stops.map((stopped) => ({ ended: stopped.resolved && (stopped.zeroMs ?? Infinity) <= fullStopBudgetMs, pages: stopped.pages, left: stopped.left }))).toEqual(
-      Array.from({ length: stopRounds }, () => ({ ended: true, pages: 1, left: [] })),
-    );
+    expect(
+      stops.map((stopped) => ({
+        ended: stopped.resolved && (stopped.zeroMs ?? Infinity) <= fullStopBudgetMs,
+        scanned: (stopped.scanZeroMs ?? Infinity) <= fullStopBudgetMs,
+        pages: stopped.pages,
+        left: stopped.left,
+      })),
+    ).toEqual(Array.from({ length: stopRounds }, () => ({ ended: true, scanned: true, pages: 1, left: [] })));
   }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
 
-  test.skipIf(process.platform !== "win32")("a restart after a stop that ends Chrome by force records the exit state Chrome finds in the profile", async () => {
+  test.skipIf(process.platform !== "win32")("a restart after a stop that ends Chrome by force reads the exit state before, during and after it and restores no page", async () => {
     await withData(async (_data, layout) => {
       const forced = await run(
         Effect.gen(function* () {
@@ -218,12 +310,22 @@ describe("the installed Google Chrome Stable", () => {
             const started = yield* generation({ executable, layout, admission: Effect.void });
             yield* Effect.sleep(Duration.millis(2000));
             const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string; readonly url: string }> };
-            return { targets: targets.targetInfos.map((target) => `${target.type} ${target.url}`), during: exitState(layout.profile) };
+            return {
+              targets: targets.targetInfos.map((target) => `${target.type} ${target.url}`),
+              restoredPages: targets.targetInfos.filter((target) => target.type === "page").map((target) => target.url),
+              during: exitState(layout.profile),
+            };
           }),
         ),
       );
-      console.log(`restart after a forced stop: ${JSON.stringify({ step: forced.step, leaderMs: forced.leaderMs, zeroMs: forced.zeroMs, before, ...restarted, after: exitState(layout.profile) })}`);
-      expect({ forced: forced.step >= 2, left: await holders(layout) }).toEqual({ forced: true, left: [] });
+      const after = exitState(layout.profile);
+      console.log(`restart after a forced stop: ${JSON.stringify({ step: forced.step, leaderMs: forced.leaderMs, zeroMs: forced.zeroMs, before, ...restarted, after })}`);
+      expect({
+        forced: forced.step >= 2,
+        exitTypes: [before, restarted.during, after].map((state) => typeof state.exitType),
+        restoredPages: restarted.restoredPages,
+        left: await holders(layout),
+      }).toEqual({ forced: true, exitTypes: ["string", "string", "string"], restoredPages: [], left: [] });
     });
   }, 120_000);
 
