@@ -6,7 +6,7 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError } from "effect/sql";
 import { Carrier } from "./carrier.ts";
 import { availableAt, isKnown } from "./storage.ts";
-import { diagnosed, limitOf } from "./storage-limit.ts";
+import { diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
 import { open } from "./store.ts";
 import { mirrorAcquire } from "./lifetime.ts";
 import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
@@ -71,6 +71,16 @@ describe("storage limit diagnosis", () => {
       windowsQuota: limitOf(asSqlError(nativeFull(1295)), ample, "win32"),
       cannotGrow: limitOf(asSqlError(nativeFull(0)), unidentified, "linux"),
     }).toEqual({ volume: "volume", quota: "quota", quotaWrite: "quota", windowsVolume: "volume", windowsQuota: "quota", cannotGrow: "cannotGrow" });
+  });
+
+  test("an export that filled the volume names the volume after its rollback", () => {
+    const exportFull = asSqlError(Object.assign(new Error("database or disk is full"), { code: 1, extendedCode: 1, errno: 1, osErrno: 0, operation: "step" }));
+    const source = { pageSize: 4096, pageCount: 1024, maxPageCount: 1_073_741_823 };
+    expect({
+      short: exportLimitOf(exportFull, { ceiling: source, available: 4096 * 1000 }, "linux"),
+      roomy: exportLimitOf(exportFull, { ceiling: source, available: 4096 * 2048 }, "linux"),
+      otherError: exportLimitOf(asSqlError(Object.assign(new Error("no such table: t"), { code: 1, extendedCode: 1, errno: 1, osErrno: 0, operation: "step" })), { ceiling: source, available: 4096 * 1000 }, "linux"),
+    }).toEqual({ short: "volume", roomy: undefined, otherError: undefined });
   });
 
   test("I/O and integrity errors keep their own path and name no storage limit", () => {
