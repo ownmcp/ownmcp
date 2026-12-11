@@ -79,8 +79,11 @@ describe("storage limit diagnosis", () => {
     expect({
       short: exportLimitOf(exportFull, { ceiling: source, available: 4096 * 1000 }, "linux"),
       roomy: exportLimitOf(exportFull, { ceiling: source, available: 4096 * 2048 }, "linux"),
+      commitShort: exportLimitOf(asSqlError(nativeFull(0)), { ceiling: source, available: 4096 * 1000 }, "linux"),
+      commitRoomy: exportLimitOf(asSqlError(nativeFull(0)), { ceiling: source, available: 4096 * 2048 }, "linux"),
+      commitQuota: exportLimitOf(asSqlError(nativeFull(linuxEdquot)), { ceiling: source, available: 4096 * 1000 }, "linux"),
       otherError: exportLimitOf(asSqlError(Object.assign(new Error("no such table: t"), { code: 1, extendedCode: 1, errno: 1, osErrno: 0, operation: "step" })), { ceiling: source, available: 4096 * 1000 }, "linux"),
-    }).toEqual({ short: "volume", roomy: undefined, otherError: undefined });
+    }).toEqual({ short: "volume", roomy: undefined, commitShort: "volume", commitRoomy: "cannotGrow", commitQuota: "quota", otherError: undefined });
   });
 
   test("I/O and integrity errors keep their own path and name no storage limit", () => {
