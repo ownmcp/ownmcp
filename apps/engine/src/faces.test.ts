@@ -264,6 +264,25 @@ describe("the command line before it reaches the engine", () => {
     ]);
   });
 
+  test("a setter without expectedRevision returns InputInvalid at that path with the show read while no engine runs, and another invalid field returns no read", async () => {
+    const env = isolatedEnvironment();
+    const outputs = [
+      await cli(env, ["schedule", "off", "--account", "a1", "--json"]),
+      await cli(env, ["limit", "set", "--input", "-", "--json"], JSON.stringify({ account: "a1", key: "class", name: "message", limit: 8 })),
+      await cli(env, ["limit", "set", "--input", "-", "--json"], JSON.stringify({ account: "a1", key: "class", name: "message", limit: "8", expectedRevision: "x" })),
+    ];
+    expect(
+      outputs.map(({ exitCode, stdout }) => {
+        const { error } = JSON.parse(stdout);
+        return [exitCode, error._tag, error.paths.includes("/expectedRevision"), error.read ?? null];
+      }),
+    ).toEqual([
+      [1, "InputInvalid", true, "schedule show"],
+      [1, "InputInvalid", true, "limit show"],
+      [1, "InputInvalid", false, null],
+    ]);
+  });
+
   test.skipIf(process.platform === "win32")("prints an unsafe endpoint before the call as JSON under its own exit code", async () => {
     const env = isolatedEnvironment();
     const endpoint = process.platform === "darwin" ? socketIn(path.join(env.HOME ?? "", "Library", "Application Support", "dev.ownmcp.desktop")) : await Effect.runPromise(endpointOn.linux);

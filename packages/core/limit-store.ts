@@ -57,7 +57,7 @@ export interface LimitReceipt extends LimitTarget {
   readonly reverses: string | null;
 }
 
-export type LimitChange = { readonly status: "unchanged"; readonly revision: string } | { readonly status: "applied"; readonly revision: string; readonly receipt: LimitReceipt };
+export type LimitChange = { readonly status: "unchanged"; readonly revision: string } | { readonly status: "applied"; readonly revision: string; readonly limit: number; readonly receipt: LimitReceipt };
 
 export interface Configured {
   readonly limit: number;
@@ -134,7 +134,7 @@ export const makeLimitStore = (sql: SqlClient.SqlClient, options: LimitStoreOpti
       yield* sql`INSERT INTO limit_change (id, account, key, name, action, before, after, principal, entry, at, history, reverses)
         VALUES (${row.id}, ${row.account}, ${row.key}, ${row.name}, ${row.action}, ${row.before}, ${row.after}, ${row.principal}, ${row.entry}, ${row.at}, ${row.history}, ${row.reverses})`;
       if (history === "retained") yield* sql`INSERT INTO limit_pair (change, account, key, name, prior, next) VALUES (${row.id}, ${row.account}, ${row.key}, ${row.name}, ${before.value}, ${value})`;
-      const change: LimitChange = { status: "applied", revision: tokenOf(stamp, target, revision), receipt: receiptOf(stamp, row) };
+      const change: LimitChange = { status: "applied", revision: tokenOf(stamp, target, revision), limit: value, receipt: receiptOf(stamp, row) };
       return change;
     });
 

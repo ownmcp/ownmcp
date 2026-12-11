@@ -1,9 +1,9 @@
 import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError, invalidInput, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
-import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
+import { Context, Effect, Layer, Schema, type SchemaIssue, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
 export type EffectClass = "read" | "write";
@@ -23,6 +23,8 @@ export const ActionJournaled = Context.Reference<boolean>("ownmcp/actions/Action
 export const ActionMcp = Context.Reference<McpExposure>("ownmcp/actions/ActionMcp", { defaultValue: () => "none" });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
+
+export const RevisionRead = Context.Reference<SettingsRead | undefined>("ownmcp/actions/RevisionRead", { defaultValue: () => undefined });
 
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
 
@@ -46,13 +48,14 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly success: Success;
   readonly error: Error;
   readonly journaled?: true;
+  readonly revisionRead?: SettingsRead;
 };
 
 const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, mcp, payload, success, error, journaled }: ActionOptions<Payload, Success, Error>,
+  { description, effect, mcp, payload, success, error, journaled, revisionRead }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -60,7 +63,33 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(ActionJournaled, effect === "write" && journaled === true)
     .annotate(ActionMcp, mcp)
     .annotate(CommandPath, name.split(" "))
+    .annotate(RevisionRead, revisionRead)
     .annotate(Rpc.ParseOptions, strict);
+
+const missingAt = (issue: SchemaIssue.Issue, key: string, path: ReadonlyArray<PropertyKey> = []): boolean => {
+  switch (issue._tag) {
+    case "MissingKey":
+      return path.length === 1 && path[0] === key;
+    case "Pointer":
+      return missingAt(issue.issue, key, [...path, ...issue.path]);
+    case "Filter":
+    case "Encoding":
+      return missingAt(issue.issue, key, path);
+    case "Composite":
+    case "AnyOf":
+      return issue.issues.some((inner) => missingAt(inner, key, path));
+    default:
+      return false;
+  }
+};
+
+export const invalidInputOf =
+  (rpc: Rpc.Any) =>
+  (error: Schema.SchemaError): ReturnType<typeof invalidInput> => {
+    const refused = invalidInput(error);
+    const read = Context.get(rpc.annotations, RevisionRead);
+    return read !== undefined && missingAt(error.issue, "expectedRevision") ? { ...refused, read } : refused;
+  };
 
 export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations, CommandPath).join("_").replaceAll("-", "_")}`;
 
@@ -197,6 +226,7 @@ export const scheduleSet = action("schedule set", {
     "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
   effect: "write",
   mcp: "desktopControl",
+  revisionRead: "schedule show",
   payload: ScheduleSet,
   success: ScheduleChange,
   error: CatalogError,
@@ -206,6 +236,7 @@ export const scheduleOff = action("schedule off", {
   description: "Turns the working times of one account off with the aggregate revision and keeps its rules and closed dates.",
   effect: "write",
   mcp: "desktopControl",
+  revisionRead: "schedule show",
   payload: ScheduleOff,
   success: ScheduleChange,
   error: CatalogError,
@@ -216,6 +247,7 @@ export const limitSet = action("limit set", {
     "Sets the configured limit of an action class, a route or the day total of one account with its revision, up to the integration's maximum for that key, or restores an earlier value by the id of the change that replaced it.",
   effect: "write",
   mcp: "desktopControl",
+  revisionRead: "limit show",
   payload: LimitSet,
   success: LimitChange,
   error: CatalogError,

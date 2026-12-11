@@ -13,6 +13,7 @@ export type EngineTool = {
 export const engineTool = <const Definition extends ToolDefinition>(
   definition: Definition,
   handler: (input: Definition["input"]["Type"]) => Effect.Effect<Definition["output"]["Type"], ToolResultError>,
+  invalid: (error: Schema.SchemaError) => ToolResultError = invalidInput,
 ): EngineTool => {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" });
   const encode = Schema.encodeEffect(Schema.toCodecJson(definition.output));
@@ -20,7 +21,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
     definition,
     run: (input) =>
       decode(input).pipe(
-        Effect.mapError(invalidInput),
+        Effect.mapError(invalid),
         Effect.flatMap(handler),
         Effect.flatMap((output) => Effect.orDie(encode(output))),
       ),

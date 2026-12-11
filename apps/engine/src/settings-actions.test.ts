@@ -5,6 +5,7 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Rule } from "@ownmcp/contracts/schedule";
+import type { ScheduleChange } from "@ownmcp/contracts/settings";
 import { Effect, Layer, Option, Result, type Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
@@ -124,5 +125,56 @@ describe("settings setters", () => {
     );
     expect({ replaced: seen.replaced, off: seen.off, on: seen.before.on, rules: seen.before.rules.length, answers: seen.answers }).toEqual({ replaced: "applied", off: "applied", on: false, rules: 2, answers: Array(8).fill("InputInvalid") });
     expect(seen.after).toEqual(seen.before);
+  });
+
+  test("a setter call without expectedRevision returns InputInvalid at that path with the show read over MCP, and another invalid field returns no read", async () => {
+    const rule = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
+    const seen = await served(Option.none(), () =>
+      Effect.forEach(
+        [
+          mcp("ownmcp_schedule_off", { account: "a1" }),
+          mcp("ownmcp_schedule_set", { account: "a1", ruleId: "r1", rule }),
+          mcp("ownmcp_limit_set", { account: "a1", ...message, limit: 8 }),
+          mcp("ownmcp_limit_set", { account: "a1", ...message, limit: "8", expectedRevision: "x" }),
+        ],
+        (answer) => Effect.map(answer, (result) => (Result.isFailure(result) && result.failure._tag === "InputInvalid" ? [result.failure.paths?.includes("/expectedRevision") ?? false, result.failure.read ?? null] : ["accepted", null])),
+      ),
+    );
+    expect(seen).toEqual([
+      [true, "schedule show"],
+      [true, "schedule show"],
+      [true, "limit show"],
+      [false, null],
+    ]);
+  });
+
+  test("an applied limit set and a restore without a value return the committed limit, and an applied replacement, rule edit, rule restore and off return what schedule show then reads", async () => {
+    const rule: typeof Rule.Encoded = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
+    const seen = await served(Option.none(), (client, stores) =>
+      Effect.gen(function* () {
+        const set = yield* client["limit set"]({ account: "a1", ...message, limit: 9, expectedRevision: yield* revisionOf(stores) });
+        const restored = yield* client["limit set"]({ account: "a1", ...message, reverses: set.status === "applied" ? set.receipt.change : "", expectedRevision: yield* revisionOf(stores) });
+        const shownLimit = (yield* stores.limits.show({ account: "a1", ...message })).limit;
+        const replaced = yield* client["schedule set"]({ account: "a1", rules: [{ rule }], expectedRevision: (yield* stores.schedule.show("a1")).revision });
+        const afterReplace = yield* stores.schedule.show("a1");
+        const first = afterReplace.rules[0];
+        const edited = yield* client["schedule set"]({ account: "a1", ruleId: first?.id ?? "", rule: { ...rule, end: "17:00" }, expectedRevision: first?.revision ?? "" });
+        const afterEdit = yield* stores.schedule.show("a1");
+        const ruleRestored = yield* client["schedule set"]({ account: "a1", ruleId: first?.id ?? "", reverses: edited.status === "applied" ? edited.receipt.change : "", expectedRevision: afterEdit.rules[0]?.revision ?? "" });
+        const afterRestore = yield* stores.schedule.show("a1");
+        const off = yield* client["schedule off"]({ account: "a1", expectedRevision: afterRestore.revision });
+        const afterOff = yield* stores.schedule.show("a1");
+        const committed = (change: ScheduleChange) => (change.status !== "applied" ? null : "rule" in change ? change.rule : change.schedule);
+        return {
+          limits: [set, restored].map((change) => (change.status === "applied" ? change.limit : null)),
+          shownLimit,
+          schedules: [committed(replaced), committed(edited), committed(ruleRestored), committed(off)],
+          shown: [afterReplace, afterEdit.rules[0] ?? null, afterRestore.rules[0] ?? null, afterOff],
+          ends: [afterEdit.rules[0]?.rule.end, afterRestore.rules[0]?.rule.end],
+        };
+      }),
+    );
+    expect({ limits: seen.limits, shownLimit: seen.shownLimit, ends: seen.ends }).toEqual({ limits: [9, 6], shownLimit: 6, ends: ["17:00", "16:00"] });
+    expect(seen.schedules).toEqual(seen.shown);
   });
 });

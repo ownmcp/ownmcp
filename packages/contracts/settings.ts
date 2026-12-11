@@ -11,8 +11,9 @@ const Revision = Schema.String;
 
 const Limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER }));
 
-const changeOf = <Receipt extends Schema.Top>(receipt: Receipt) =>
-  Schema.Union([Schema.Struct({ status: Schema.Literal("unchanged"), revision: Revision }), Schema.Struct({ status: Schema.Literal("applied"), revision: Revision, receipt })]);
+const Unchanged = Schema.Struct({ status: Schema.Literal("unchanged"), revision: Revision });
+
+const Applied = Schema.Literal("applied");
 
 const receiptFields = {
   change: Schema.String,
@@ -40,11 +41,19 @@ export const LimitReceipt = Schema.Struct({
   history: Schema.Literals(["retained", "capacity"]),
 });
 
-export const ScheduleChange = changeOf(ScheduleReceipt);
+export const RuleEntry = Schema.Struct({ id: Schema.String, revision: Revision, rule: Rule });
+
+export const ScheduleView = Schema.Struct({ account: Account, on: Schema.Boolean, closedDates: Schema.Array(CalendarDate), rules: Schema.Array(RuleEntry), revision: Revision });
+
+export const ScheduleChange = Schema.Union([
+  Unchanged,
+  Schema.Struct({ status: Applied, revision: Revision, rule: RuleEntry, receipt: ScheduleReceipt }),
+  Schema.Struct({ status: Applied, revision: Revision, schedule: ScheduleView, receipt: ScheduleReceipt }),
+]);
 
 export type ScheduleChange = typeof ScheduleChange.Type;
 
-export const LimitChange = changeOf(LimitReceipt);
+export const LimitChange = Schema.Union([Unchanged, Schema.Struct({ status: Applied, revision: Revision, limit: Limit, receipt: LimitReceipt })]);
 
 export type LimitChange = typeof LimitChange.Type;
 
