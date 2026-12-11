@@ -1,4 +1,4 @@
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { Clock, Deferred, Duration, Effect, Option, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
@@ -116,6 +116,12 @@ const creationOf = (pid: number) =>
     return yield* new SetupFailed({ setup: "the process record", detail: `no creation time for process ${pid}` });
   });
 
+const removeDumps = (crashDumps: string) =>
+  Effect.gen(function* () {
+    const names = yield* Effect.orElseSucceed(Effect.try(() => readdirSync(crashDumps, { recursive: true, encoding: "utf8" })), () => []);
+    for (const name of names.filter((entry) => /\.dmp$/i.test(entry))) yield* Effect.ignore(Effect.try(() => rmSync(path.join(crashDumps, name))));
+  });
+
 export const chromeArguments = (layout: Layout) => [
   `--user-data-dir=${layout.profile}`,
   "--remote-debugging-pipe",
@@ -136,6 +142,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
+          rmSync(layout.generations, { recursive: true, force: true });
           mkdirSync(crashDumps, { recursive: true });
           mkdirSync(layout.profile, { recursive: true });
         },
@@ -144,6 +151,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
     );
     const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
+    if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();
     const stopped = yield* Deferred.make<Stopped>();
     const waiters = new Map<number, Deferred.Deferred<unknown, BrowserFailure>>();

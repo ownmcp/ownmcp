@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Stream } from "effect";
 import { catalogErrorOf } from "./errors.ts";
@@ -159,6 +159,42 @@ describe("ChromeSupervisor with a stand-in browser", () => {
         ),
       );
       expect(observed).toEqual({ failure: "FrameTooLarge", after: "Chrome/158.0.0.0" });
+    });
+  }, 40_000);
+
+  test("a generation left by an earlier start is removed before the browser starts", async () => {
+    await withData(async (data, layout) => {
+      const leftover = path.join(layout.generations, "earlier", "crash-dumps");
+      mkdirSync(leftover, { recursive: true });
+      writeFileSync(path.join(leftover, "earlier.dmp"), "earlier");
+      const observed = await run(
+        Effect.scoped(
+          Effect.map(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }), (opened) => ({
+            leftover: existsSync(path.join(layout.generations, "earlier")),
+            current: existsSync(opened.crashDumps),
+          })),
+        ),
+      );
+      expect(observed).toEqual({ leftover: false, current: true });
+    });
+  }, 40_000);
+
+  test.skipIf(process.platform !== "win32")("a dump written into the generation's crash directory is removed while the generation runs, and the crash settings stay", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
+            const reports = path.join(opened.crashDumps, "reports");
+            mkdirSync(reports, { recursive: true });
+            writeFileSync(path.join(reports, "written.dmp"), "payload");
+            writeFileSync(path.join(opened.crashDumps, "settings.dat"), "settings");
+            yield* Effect.sleep(Duration.seconds(2));
+            return { dump: existsSync(path.join(reports, "written.dmp")), settings: existsSync(path.join(opened.crashDumps, "settings.dat")) };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ dump: false, settings: true });
     });
   }, 40_000);
 

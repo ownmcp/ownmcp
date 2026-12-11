@@ -25,7 +25,9 @@ const underFullLoad = process.env["OWNMCP_TEST_LOAD"] === "full";
 const stopRoundP95UnderLoadMs = 36_000;
 const stopMarginMs = 60_000;
 
-const dumpWait = process.platform === "win32" ? undefined : Duration.seconds(10);
+const sweptDumps = process.platform === "win32";
+
+const dumpWait = Duration.seconds(sweptDumps ? 5 : 10);
 
 const filesIn = (directory: string) => (existsSync(directory) ? readdirSync(directory, { recursive: true, encoding: "utf8" }).map((name) => path.join(directory, name)) : []);
 
@@ -341,7 +343,7 @@ describe("the installed Google Chrome Stable", () => {
     });
   }, 120_000);
 
-  test("a renderer crash with a marked page leaves no file with the marker outside the generation, and Crashpad records no upload", async () => {
+  test("a renderer crash with a marked page leaves no file with the marker in or outside the generation, no dump in it on Windows, and Crashpad records no upload", async () => {
     await withData(async (data, layout) => {
       const marker = `ownmcp-crash-marker-${crypto.randomUUID()}`;
       const page = `data:text/html,<p>${marker}</p><script>globalThis.held = ${JSON.stringify(marker)}.repeat(4096)</script>`;
@@ -354,8 +356,8 @@ describe("the installed Google Chrome Stable", () => {
             yield* Effect.sleep(Duration.millis(1000));
             const attached = (yield* opened.call("Target.attachToTarget", { targetId: created.targetId, flatten: true })) as { readonly sessionId: string };
             yield* Effect.ignore(opened.call("Page.crash", undefined, attached.sessionId, Duration.seconds(2)));
-            const deadline = Date.now() + Duration.toMillis(dumpWait ?? Duration.seconds(5));
-            while (dumpsIn(opened.crashDumps).length === 0 && Date.now() < deadline) yield* Effect.sleep(Duration.millis(100));
+            const deadline = Date.now() + Duration.toMillis(dumpWait);
+            while ((sweptDumps || dumpsIn(opened.crashDumps).length === 0) && Date.now() < deadline) yield* Effect.sleep(Duration.millis(100));
             yield* Effect.sleep(Duration.millis(1000));
             return {
               directory: opened.directory,
@@ -375,10 +377,11 @@ describe("the installed Google Chrome Stable", () => {
         markedInUser,
         markedOutside,
         newDumps: observed.newDumps,
-        uploadAttempted: observed.uploads.lastAttempt !== 0,
-        generation: dumpWait === undefined ? "optional" : observed.generation > 0,
+        uploads: observed.uploads,
+        generation: sweptDumps ? observed.generation === 0 : observed.generation > 0,
+        markedInGeneration: observed.markedInGeneration,
         removed: !existsSync(observed.directory),
-      }).toEqual({ markedInUser: [], markedOutside: [], newDumps: [], uploadAttempted: false, generation: dumpWait === undefined ? "optional" : true, removed: true });
+      }).toEqual({ markedInUser: [], markedOutside: [], newDumps: [], uploads: { enabled: false, lastAttempt: 0 }, generation: true, markedInGeneration: 0, removed: true });
     });
   }, 120_000);
 
