@@ -2,13 +2,14 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Deferred, Effect, Fiber, Option, Result, Schema } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
 import { type Executor, SessionExecutor } from "./executor.ts";
 import { answerOf, type EntityRef, type Held, MirrorAnswers } from "./mirror-answers.ts";
-import { fixture, jsonRole, send, session, site, writeBinding } from "./test/dispatch.ts";
-import { advance, budgetOf, runAt, withJournal } from "./test/journal-store.ts";
+import { layerZones } from "./schedule.ts";
+import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { advance, runAt, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
 import type { ReadTool } from "./tool.ts";
 
@@ -112,10 +113,11 @@ const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>, p
               );
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
-                budgetOf(),
+                limitsOf(),
+                always,
                 { conversation_show: showBinding, message_send: { ...writeBinding, invalidates } },
                 session,
-              ).pipe(Effect.provideService(SessionExecutor, paused(origin.executor, pauses)), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Digest.layerWebCrypto));
+              ).pipe(Effect.provideService(SessionExecutor, paused(origin.executor, pauses)), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               return yield* use(call, () => reads);
             }),
