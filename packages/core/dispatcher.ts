@@ -228,12 +228,12 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       return budget;
     };
 
-    const opened = (binding: Binding) =>
+    const opened = (binding: Binding) => (now: number) =>
       Effect.gen(function* () {
         const budget = budgetOf(binding);
-        const at = yield* DateTime.now;
         const current = yield* schedule;
-        const balances = yield* journal.balances(session.account, budget, binding);
+        const at = DateTime.makeUnsafe(now);
+        const balances = yield* journal.balances(session.account, budget, binding, now);
         const decision = admitTask(
           { account: session.account, roles: [{ class: binding.class, route: binding.route, weight: binding.weight, requests: binding.allowance.invocation }], answer: "origin", fresh: false },
           { at, budget, schedule: (classes) => admit(zones, current, classes, at), balances: () => balances },
@@ -329,7 +329,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const resumed = (binding: WriteBinding, claim: string, resuming: boolean, content: Schema.JsonObject) =>
       Effect.gen(function* () {
         if (resuming) {
-          const replenished = yield* sorted(Effect.andThen(opened(binding), journal.resume(claim, budgetOf(binding), binding.allowance.invocation)));
+          const replenished = yield* sorted(journal.resume(claim, budgetOf(binding), binding.allowance.invocation, opened(binding)));
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
         return yield* dispatched(binding, claim, content);

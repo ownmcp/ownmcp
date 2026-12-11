@@ -275,7 +275,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) return yield* new CoolingDown({ until: row.until });
     });
 
-  const admit = <G = never>(budget: Budget, admission: Admission, opened: Effect.Effect<void, G> = Effect.void) =>
+  const admit = <G = never>(budget: Budget, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
@@ -284,7 +284,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           const found = yield* matching(admission, now);
           if (found !== undefined) return resolved(found);
         }
-        yield* opened;
+        yield* opened(now);
         yield* cooling(account, origin, now);
         const classWindow = budget.classWindow(now);
         const dayWindow = budget.dayWindow(now);
@@ -370,18 +370,20 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const waited = (claim: string) =>
+  const waited = (claim: string, now: number) =>
     Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
       const [row] = yield* sql<{ readonly account: string; readonly origin: string }>`SELECT account, origin FROM claim WHERE id = ${claim}`;
       if (row !== undefined) yield* cooling(row.account, row.origin, now);
     });
 
-  const resume = (claim: string, budget: Budget, requests: number) =>
-    Effect.andThen(
-      Effect.andThen(waited(claim), account(claim, "outcomeUnknown")),
-      sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => replenished(claim, budget, requests, now))),
-    );
+  const resume = <G = never>(claim: string, budget: Budget, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis;
+      yield* opened(now);
+      yield* waited(claim, now);
+      yield* sql.withTransaction(accounted(claim, "outcomeUnknown", now));
+      yield* sql.withTransaction(replenished(claim, budget, requests, now));
+    });
 
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
 
@@ -425,9 +427,9 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       return open.length === 0;
     });
 
-  const balances = (account: string, budget: Budget, names: { readonly class: string; readonly route: string }) =>
+  const balances = (account: string, budget: Budget, names: { readonly class: string; readonly route: string }, at?: number) =>
     Effect.gen(function* () {
-      const now = yield* Clock.currentTimeMillis;
+      const now = at ?? (yield* Clock.currentTimeMillis);
       const classLimit = yield* effective(account, "class", names.class, budget.classLimit, now);
       const routeLimit = yield* effective(account, "route", names.route, budget.routeLimit, now);
       const dayLimit = yield* effective(account, "day", "", budget.dayLimit, now);

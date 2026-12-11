@@ -150,6 +150,19 @@ const ledger = (journal: Journal, names: { readonly class: string; readonly rout
 
 const sends = { class: "message", route: "send" } as const;
 
+const crossing = (hours: Schedule) => {
+  let armed = false;
+  const arm = Effect.sync(() => {
+    armed = true;
+  });
+  const schedule = Effect.suspend(() => {
+    const passes = armed;
+    armed = false;
+    return Effect.as(passes ? advance(1) : Effect.void, hours);
+  });
+  return { arm, schedule };
+};
+
 const tagOf = (defect: unknown) => (typeof defect === "object" && defect !== null && "_tag" in defect ? String(defect._tag) : String(defect));
 
 const fresh = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
@@ -456,6 +469,60 @@ describe("the dispatcher over the journal and the session executor", () => {
       }),
     );
     expect(observed).toMatchObject({ resumed: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-17T09:00:00.000Z" } } }, after: observed.before });
+  });
+
+  test("a call one millisecond before an opening is decided at its admission instant while the clock passes the opening during the schedule read", async () => {
+    const hours: Schedule = {
+      on: true,
+      closedDates: [],
+      rules: [
+        { weekdays: ["thursday"], start: "20:00", end: "21:00", zone: "Europe/Berlin", interval: 1, anchor: "2026-12-07" },
+        { weekdays: ["friday"], start: "00:00", end: "01:00", zone: "Europe/Berlin", interval: 1, anchor: "2026-12-07" },
+      ],
+    };
+    const clock = crossing(hours);
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, { ...session, zone: "Europe/Berlin" }, limitsOf({ dayLimit: 3 }), clock.schedule));
+        yield* advance(10 * hour + hour / 2);
+        const evening = yield* call("message_send", { text: "evening" });
+        yield* advance(3 * hour + hour / 2 - 1);
+        yield* clock.arm;
+        const late = yield* call("message_send", { text: "late" });
+        return { evening, late, sent: origin.sent().length, claims: (yield* journal.claims).length };
+      }),
+    );
+    expect(observed).toMatchObject({
+      evening: { result: { text: "sent" } },
+      late: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-10T23:00:00.000Z" } } },
+      sent: 3,
+      claims: 1,
+    });
+  });
+
+  test("a resumed write one millisecond before the closing time is admitted and keeps its reservation in that day while the clock passes the closing time during the schedule read", async () => {
+    const hours: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "23:00", end: "24:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
+    const clock = crossing(hours);
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "csrf.token");
+        const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, limitsOf(), clock.schedule));
+        yield* advance(14 * hour + hour / 2);
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "n" }));
+        yield* paused.reached;
+        yield* Fiber.interrupt(first);
+        yield* advance(hour / 2 - 1);
+        yield* clock.arm;
+        const resumed = yield* call("message_send", { text: "hello", intentId: "n" });
+        const friday = (yield* ledger(journal, sends)).spent.day;
+        yield* TestClock.setTime(start);
+        const thursday = (yield* ledger(journal, sends)).spent.day;
+        return { resumed, friday, thursday };
+      }),
+    );
+    expect({ resumed: observed.resumed, friday: observed.friday, thursdayBooked: observed.thursday > 0 }).toEqual({ resumed: { result: { text: "sent" } }, friday: 0, thursdayBooked: true });
   });
 
   test("a debit counts in the account's local day, so a write after local midnight passes on the same UTC day", async () => {
