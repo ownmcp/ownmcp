@@ -13,7 +13,7 @@ import { scratch } from "../test/harness.ts";
 import { classMaximum, withStores } from "../test/settings-stores.ts";
 import { actionTools, layerActions } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { layerProfiles, Principal, Profiles } from "./profiles.ts";
+import { actingAs, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { SettingsStores, type Stores } from "./settings-actions.ts";
 import { makeToolbox } from "./tools.ts";
@@ -47,14 +47,14 @@ const connected = Effect.gen(function* () {
 
 type Client = Effect.Success<typeof connected>;
 
-const served = <A, E>(principal: Option.Option<string>, program: (client: Client, stores: Stores) => Effect.Effect<A, E, AdmissionServices>) => {
+const served = <A, E>(program: (client: Client, stores: Stores) => Effect.Effect<A, E, AdmissionServices>) => {
   const directory = scratch("settings-actions");
   const profiles = path.join(directory, "profiles.json");
   fs.writeFileSync(profiles, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
   return Effect.runPromise(
     withStores(path.join(directory, "settings.sqlite"), (stores) =>
       Effect.scoped(Effect.flatMap(connected, (client) => program(client, stores))).pipe(
-        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), Layer.succeed(Principal)(principal), layerProfiles(profiles), Layer.succeed(SettingsStores)(Option.some(stores)), seams)),
+        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles), Layer.succeed(SettingsStores)(Option.some(stores)), seams)),
       ),
     ),
   );
@@ -64,17 +64,20 @@ const mcp = (name: string, input: Schema.Json) =>
   Effect.flatMap(actionTools, (tools) => {
     const tool = tools.find((held) => held.definition.name === name);
     if (tool === undefined) return Effect.die(new Error(`No MCP tool is named ${name}.`));
-    return Effect.result(tool.run(input));
+    return Effect.result(tool.run(input).pipe(Effect.provideService(Principal, actingAs("default"))));
   });
+
+const Applied = Schema.Struct({ status: Schema.String });
 
 const revisionOf = (stores: Stores) => Effect.map(stores.limits.show({ account: "a1", ...message }), ({ revision }) => revision);
 
 describe("settings setters", () => {
   test("a stdio client sets a limit with desktop control and readWrite on the held account, gets GrantDenied for read, an unheld account or the group off, and the owner sets it from the command line", async () => {
-    const seen = await served(Option.some("default"), (client, stores) =>
+    const seen = await served((_client, stores) =>
       Effect.gen(function* () {
         const profiles = yield* Profiles;
-        const set = (account: string, limit: number) => Effect.flatMap(revisionOf(stores), (expectedRevision) => Effect.map(Effect.result(client["limit set"]({ account, ...message, limit, expectedRevision })), outcome));
+        const set = (account: string, limit: number) =>
+          Effect.flatMap(revisionOf(stores), (expectedRevision) => Effect.map(mcp("ownmcp_limit_set", { account, ...message, limit, expectedRevision }), (result) => (Result.isFailure(result) ? result.failure._tag : Schema.decodeUnknownSync(Applied)(result.success).status)));
         yield* profiles.setGrant(grantOf("default", "readWrite"));
         const granted = yield* set("a1", 8);
         const foreign = yield* set("a2", 9);
@@ -85,14 +88,14 @@ describe("settings setters", () => {
         const groupOff = yield* set("a1", 9);
         const receipts = yield* stores.limits.receipts("a1");
         return {
-          granted: typeof granted === "string" ? granted : granted.status,
+          granted,
           refused: [foreign, reading, groupOff],
           stored: (yield* stores.limits.show({ account: "a1", ...message })).limit,
           receipts: receipts.map(({ principal, entry }) => `${principal} ${entry}`),
         };
       }),
     );
-    const owner = await served(Option.none(), (client, stores) =>
+    const owner = await served((client, stores) =>
       Effect.gen(function* () {
         const set = (account: string) => Effect.flatMap(revisionOf(stores), (expectedRevision) => Effect.map(Effect.result(client["limit set"]({ account, ...message, limit: 10, expectedRevision })), outcome));
         const held = yield* set("a1");
@@ -106,8 +109,9 @@ describe("settings setters", () => {
   });
 
   test("a limit above the class maximum returns InputInvalid with the maximum on the command line and over MCP, and the stored limit stays", async () => {
-    const seen = await served(Option.none(), (client, stores) =>
+    const seen = await served((client, stores) =>
       Effect.gen(function* () {
+        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
         const expectedRevision = yield* revisionOf(stores);
         const above = { account: "a1", ...message, limit: classMaximum + 1, expectedRevision };
         const command = yield* Effect.result(client["limit set"](above));
@@ -122,7 +126,7 @@ describe("settings setters", () => {
   test("schedule off keeps the rules, and an end before its start, an unknown zone, a numeric offset, an annotated zone, a changed separator and Factory in any case return InputInvalid and leave the schedule", async () => {
     const rule: typeof Rule.Encoded = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
     const json = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
-    const seen = await served(Option.some("default"), (client, stores) =>
+    const seen = await served((client, stores) =>
       Effect.gen(function* () {
         yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
         const empty = yield* stores.schedule.show("a1");
@@ -147,7 +151,7 @@ describe("settings setters", () => {
       dispatcher: {
         dispatch: (call) => {
           dispatched += 1;
-          return toolbox.dispatcher.dispatch(call);
+          return Effect.provideService(toolbox.dispatcher.dispatch(call), Principal, actingAs("default"));
         },
       },
     };
@@ -196,7 +200,7 @@ describe("settings setters", () => {
 
   test("an applied limit set and a restore without a value return the committed limit, and an applied replacement, rule edit, rule restore and off return what schedule show then reads", async () => {
     const rule: typeof Rule.Encoded = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
-    const seen = await served(Option.none(), (client, stores) =>
+    const seen = await served((client, stores) =>
       Effect.gen(function* () {
         const set = yield* client["limit set"]({ account: "a1", ...message, limit: 9, expectedRevision: yield* revisionOf(stores) });
         const restored = yield* client["limit set"]({ account: "a1", ...message, reverses: set.status === "applied" ? set.receipt.change : "", expectedRevision: yield* revisionOf(stores) });

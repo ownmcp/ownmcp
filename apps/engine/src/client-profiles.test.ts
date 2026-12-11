@@ -206,6 +206,24 @@ describe("client profiles", () => {
     });
   });
 
+  test("a command-line call acts as the owner and reads any profile, and an MCP call acts as its own profile", async () => {
+    const env = environment();
+    const first = await daemon(env);
+    await cli(env, ["client", "list"]);
+    await first.stop();
+    fs.mkdirSync(path.dirname(first.store), { recursive: true });
+    fs.writeFileSync(first.store, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: false }] }));
+    await daemon(env);
+    const client = await mcp(env, "acting-assistant");
+    const work = { effectiveFor: { _tag: "group", profile: "work" } };
+    const viaCli = (await cli(env, ["settings", "show", "--input", "-"], JSON.stringify(work))).output;
+    const viaMcp = await within(client.callTool({ name: "ownmcp_settings_show", arguments: work }));
+    expect({ viaCli, viaMcp: { isError: viaMcp.isError, ownProfileOnly: JSON.stringify(viaMcp.content).includes("An MCP client reads the group of its own profile only.") } }).toEqual({
+      viaCli: { autostart: false, effective: { state: "blocked", source: "group_off" } },
+      viaMcp: { isError: true, ownProfileOnly: true },
+    });
+  });
+
   test("a refused profile, action or flag names the field of the input it came from", async () => {
     const env = environment();
     await daemon(env);

@@ -8,10 +8,10 @@ import type { CurrentTool } from "@ownmcp/core/grant";
 import { Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
-import { actionTools, layerActions } from "./actions.ts";
+import { actionTools, layerActionsFor } from "./actions.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { layerProfiles, Principal, Profiles } from "./profiles.ts";
+import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
 
 const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
@@ -35,13 +35,13 @@ const connected = Effect.gen(function* () {
   return client;
 });
 
-const served = <A, E>(file: string, principal: Option.Option<string>, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), Layer.succeed(Principal)(principal), layerProfiles(file)))));
+const served = <A, E>(file: string, principal: Caller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file)))));
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
     const file = store();
-    const answers = await served(file, Option.none(), layerNoPlatform, (client) =>
+    const answers = await served(file, owner, layerNoPlatform, (client) =>
       Effect.all({
         written: Effect.map(Effect.result(client["client grant"](grantOf("work", "readWrite"))), outcome),
         unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
@@ -75,7 +75,7 @@ describe("attempt show", () => {
         const tools = yield* actionTools;
         const toolbox = yield* makeToolbox({ tools, resources: [] });
         const call = (account: string) =>
-          Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }).pipe(Effect.provideService(Principal, Option.some("default")))), outcome);
+          Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
         const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => !toolbox.desktopControl(name));
         yield* profiles.setGrant(grantOf("default", "read"));
@@ -115,7 +115,7 @@ describe("attempt show", () => {
       }),
     );
     const read = (intentId: string) => ({ tool: send.name, account: "a1", intentId });
-    const asCaller = await served(file, Option.some("default"), seams, (client) =>
+    const asCaller = await served(file, actingAs("default"), seams, (client) =>
       Effect.gen(function* () {
         const profiles = yield* Profiles;
         yield* profiles.setGrant(grantOf("default", "readWrite"));
@@ -128,7 +128,7 @@ describe("attempt show", () => {
         return { settled, unused, reduced, lookupsAfterReduction: lookups - before };
       }),
     );
-    const withoutProfile = await served(file, Option.none(), seams, (client) => Effect.map(Effect.result(client["attempt show"](read("k1"))), outcome));
+    const withoutProfile = await served(file, owner, seams, (client) => Effect.map(Effect.result(client["attempt show"](read("k1"))), outcome));
     expect({ ...asCaller, withoutProfile }).toEqual({ settled: committed, unused: { state: "absent" }, reduced: "GrantDenied", lookupsAfterReduction: 0, withoutProfile: "GrantDenied" });
   });
 });

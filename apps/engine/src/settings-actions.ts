@@ -26,16 +26,16 @@ const authorized = (account: string) =>
   Effect.gen(function* () {
     const accounts = yield* (yield* Accounts).current;
     const principal = yield* Principal;
-    if (Option.isNone(principal)) {
+    if (principal._tag === "Owner") {
       if (!accounts.some((held) => held.account === account)) return yield* Effect.fail(unknownAccount(account));
       const owner: Actor = { principal: "local-user", entry: "local" };
       return owner;
     }
     const profiles = yield* Profiles;
-    const profile = yield* profiles.find(principal.value);
-    const grant = yield* profiles.grant(principal.value);
+    const profile = yield* profiles.find(principal.profile);
+    const grant = yield* profiles.grant(principal.profile);
     if (Option.isNone(profile) || !profile.value.desktopControl || !managesAccount(grant, accounts, account)) return yield* Effect.fail(grantDenied);
-    const client: Actor = { principal: principal.value, entry: "stdio" };
+    const client: Actor = { principal: principal.profile, entry: "stdio" };
     return client;
   });
 

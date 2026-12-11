@@ -27,13 +27,13 @@ type Refusal = Unlisted | GrantDenied | Extract<CatalogError, { readonly _tag: "
 
 const decodeControls = Schema.decodeUnknownEffect(Schema.Struct({ account: Schema.String, intentId: Schema.optionalKey(IntentId) }));
 
-export const callerAuthorities: Effect.Effect<Authorities, GrantDenied, Accounts | PlatformTools> = Effect.gen(function* () {
+export const callerAuthorities: Effect.Effect<Authorities, GrantDenied, Accounts | PlatformTools | Principal> = Effect.gen(function* () {
   const principal = yield* Principal;
-  if (Option.isNone(principal)) return yield* Effect.fail(grantDenied);
-  return { grant: yield* (yield* Profiles).grant(principal.value), accounts: yield* (yield* Accounts).current, tools: yield* (yield* PlatformTools).current };
+  if (principal._tag === "Owner") return yield* Effect.fail(grantDenied);
+  return { grant: yield* (yield* Profiles).grant(principal.profile), accounts: yield* (yield* Accounts).current, tools: yield* (yield* PlatformTools).current };
 });
 
-export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission, Refusal, AdmissionServices> =>
+export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission, Refusal, AdmissionServices | Principal> =>
   Effect.gen(function* () {
     const controls = yield* Effect.mapError(decodeControls(input), invalidInput);
     const current = yield* callerAuthorities;
