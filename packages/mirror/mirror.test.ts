@@ -4,10 +4,11 @@ import { Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { versionsOf } from "./generation.ts";
-import { type Mirror, mirrorMigrations } from "./mirror.ts";
+import { expiredEntries, type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
+import { migrationsTable, opened } from "./store.ts";
 import { cache, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
-import { fixedGrowth, scratch } from "./test/support.ts";
+import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 
 const found = (mirror: Mirror, query: string) =>
   Effect.map(search({ query, accounts: [{ account: "a", scopes: ["granted"], mirror }] }), (page) => page.hits.map(({ id }) => id));
@@ -70,7 +71,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0003_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, "0004_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -118,6 +119,57 @@ describe("the mirror store", () => {
         }),
       );
       expect(outcome).toEqual({ written: { entities: 2, texts: 2 }, opened: { entities: 1, texts: 1 } });
+    });
+  });
+
+  test("a store migrated to the expiry index after a kill on each side of its commit deletes exactly the expired cache rows and postings at the reopen and the put through that index", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "a.db");
+      const child = path.join(import.meta.dir, "test", "expiry-child.ts");
+      const run = async (step: string) => {
+        const spawned = Bun.spawn([process.execPath, child, file, step], { stdout: "pipe", stderr: "pipe" });
+        const [stdout, code] = await Promise.all([new Response(spawned.stdout).text(), spawned.exited]);
+        return { code, stdout: stdout.trim() };
+      };
+      const tokens = ["alphatoken", "bravotoken", "charlietoken", "deltatoken", "echotoken"];
+      const stored = (sql: SqlClient.SqlClient) =>
+        Effect.gen(function* () {
+          const history = yield* sql<{ readonly id: number }>`SELECT migration_id AS id FROM ${sql(migrationsTable)} ORDER BY migration_id`;
+          const indexes = yield* sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'entity_expiry'`;
+          const entities = yield* sql<{ readonly id: string }>`SELECT id FROM entity ORDER BY id`;
+          const texts = yield* sql<{ readonly text: string }>`SELECT text FROM search_text_a ORDER BY text`;
+          const posted = yield* Effect.forEach(tokens, (token) => Effect.map(sql<{ readonly entry: number }>`SELECT rowid AS entry FROM search_a WHERE search_a MATCH ${`"${token}"`}`, (rows) => (rows.length > 0 ? [token] : [])));
+          return { history: history.map(({ id }) => id), index: indexes.length, entities: entities.map(({ id }) => id), texts: texts.map(({ text }) => text), posted: posted.flat() };
+        });
+      const inspect = () => runMirror(Effect.flatMap(opened({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: mirrorMigrations }), stored));
+
+      expect((await run("seed")).code).toBe(0);
+      const inside = await run("kill-inside");
+      const beforeCommit = await inspect();
+      const after = await run("kill-after");
+      const afterCommit = await inspect();
+      const resumed = await runMirror(
+        Effect.gen(function* () {
+          yield* TestClock.setTime(2_000);
+          const { mirror, sql } = yield* mirrorAt(file, "retained");
+          const reopened = yield* stored(sql);
+          yield* TestClock.setTime(4_000);
+          yield* mirror.put(observation("l2", "echotoken entry"));
+          const put = yield* stored(sql);
+          const plan = yield* sql.unsafe<{ readonly detail: string }>(`EXPLAIN QUERY PLAN ${expiredEntries}`, [4_000]);
+          return { reopened, put, plan: plan.map(({ detail }) => detail).join("; ") };
+        }),
+      );
+
+      expect({ inside: [inside.code === 0, inside.stdout], after: [after.code === 0, after.stdout] }).toEqual({ inside: [false, "killed-inside"], after: [false, "killed-after"] });
+      const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
+      expect({ beforeCommit, afterCommit }).toEqual({
+        beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: [1, 2, 3], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+      });
+      expect(resumed.reopened).toEqual({ history: [1, 2, 3], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: [1, 2, 3], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });
 
