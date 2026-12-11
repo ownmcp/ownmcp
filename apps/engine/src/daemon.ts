@@ -146,7 +146,7 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
-export const daemon = <E>(toolbox: Effect.Effect<Toolbox>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) =>
+export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);

@@ -1,14 +1,38 @@
 import { Effect, Schema } from "effect";
-import type { WriteBinding } from "../dispatcher.ts";
+import type { Authorities } from "../attempt.ts";
+import type { Limits, Session, WriteBinding } from "../dispatcher.ts";
 import type { Role, SessionReply, SessionRequest } from "../executor.ts";
 import { UpstreamChanged } from "../executor.ts";
+import type { Schedule } from "../schedule.ts";
 import type { WriteTool } from "../tool.ts";
+import type { Period } from "../windows.ts";
 import { type Answer, ok, type Sent } from "./origin.ts";
 
 type Json = Schema.Json;
 
 export const fixture = "https://fixture.test";
-export const session = { account: "account-a", scope: "profile-1" };
+export const granted: Authorities = {
+  grant: { principal: { entry: "stdio", profile: "profile-1" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
+  accounts: [{ account: "account-a", integration: "fixture" }],
+  tools: [{ name: "message_send", effect: "write", integration: "fixture" }],
+};
+
+export const session: Session = { account: "account-a", scope: "profile-1", zone: "Etc/UTC", authorities: Effect.succeed(granted) };
+
+export interface LimitValues {
+  readonly classLimit?: number;
+  readonly routeLimit?: number;
+  readonly dayLimit?: number;
+  readonly window?: Period;
+}
+
+export const limitsOf = ({ classLimit = 10, routeLimit = 10, dayLimit = 100, window = "utcDay" }: LimitValues = {}): Limits => ({
+  classes: { message: { window, limit: classLimit }, read: { window, limit: classLimit } },
+  routes: { send: { perMinute: routeLimit }, read: { perMinute: routeLimit } },
+  accountPerDay: dayLimit,
+});
+
+export const always: Effect.Effect<Schedule> = Effect.succeed({ on: false, closedDates: [], rules: [] });
 
 const parse = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 

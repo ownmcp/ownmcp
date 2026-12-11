@@ -222,9 +222,28 @@ impl activity::Surface for WebviewWindow {
     }
 }
 
+#[cfg(target_os = "macos")]
+fn menu_tracking() -> bool {
+    objc2_foundation::NSRunLoop::currentRunLoop()
+        .currentMode()
+        .is_some_and(|mode| &*mode == unsafe { objc2_app_kit::NSEventTrackingRunLoopMode })
+}
+
+#[cfg(target_os = "macos")]
+fn after_menu_tracking(run: impl Fn() + Send + 'static) {
+    let modes = objc2_foundation::NSArray::from_slice(&[unsafe { objc2_foundation::NSDefaultRunLoopMode }]);
+    let block = block2::RcBlock::new(run);
+    unsafe { objc2_foundation::NSRunLoop::mainRunLoop().performInModes_block(&modes, &block) };
+}
+
 fn present(app: &AppHandle, visible: bool) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        if visible && menu_tracking() {
+            after_menu_tracking(move || present(&handle, true));
+            return;
+        }
         if let Some(window) = handle.get_webview_window(WINDOW) {
             let generation = handle.state::<Presence>().generation.fetch_add(1, Ordering::SeqCst) + 1;
             if visible && window.is_minimized().unwrap_or(false) {
@@ -279,6 +298,8 @@ fn attempt_focus(app: &AppHandle, started: u64) -> Check {
         window.is_visible().unwrap_or(false),
         minimized,
     );
+    #[cfg(target_os = "macos")]
+    let decision = if decision == Check::Focus && menu_tracking() { Check::Wait } else { decision };
     if decision == Check::Wait && minimized {
         let _ = window.unminimize();
     }

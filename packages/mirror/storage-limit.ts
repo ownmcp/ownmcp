@@ -89,12 +89,24 @@ const evidenceAt = (sql: SqlClient.SqlClient, file: string, host: Host) =>
 
 export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) => Effect.map(evidenceAt(sql, file, host), (evidence) => limitOf(cause, evidence));
 
-const exportLimitOf = (cause: unknown, evidence: Evidence, platform: string): Limit | undefined => {
+const fullMessage = "database or disk is full";
+
+const belowSource = ({ ceiling, available }: Evidence) => ceiling !== undefined && isKnown(available) && available < ceiling.pageSize * ceiling.pageCount;
+
+const exportOnlyLimitOf = (cause: unknown, evidence: Evidence, platform: string): Limit | undefined => {
   const native = nativeOf(cause);
-  if (native?.code !== sqliteError) return undefined;
+  if (native === undefined) return undefined;
+  const full = native.code === sqliteFull || (native.code === sqliteError && native.message === fullMessage);
+  if (full && belowSource(evidence)) return "volume";
+  if (native.code !== sqliteError) return undefined;
   if (native.message === ioMessage && (platformErrnos[platform] ?? hostErrnos).quota.includes(native.osErrno)) return "quota";
   return belowOnePage(evidence) ? "volume" : undefined;
 };
 
+export const exportLimitOf = (cause: unknown, evidence: Evidence, platform: string = process.platform) => {
+  const limit = limitOf(cause, evidence, platform);
+  return limit === undefined || limit === "cannotGrow" ? (exportOnlyLimitOf(cause, evidence, platform) ?? limit) : limit;
+};
+
 export const exportDiagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost, platform: string = process.platform) =>
-  Effect.map(evidenceAt(sql, file, host), (evidence): Limit | undefined => limitOf(cause, evidence, platform) ?? exportLimitOf(cause, evidence, platform));
+  Effect.map(evidenceAt(sql, file, host), (evidence) => exportLimitOf(cause, evidence, platform));

@@ -69,6 +69,21 @@ fn assert_between(seen: &Seen, what: &str, longest: Duration, shortest: Duration
     );
 }
 
+fn assert_restart_delays(seen: &Seen, restarts: u32) {
+    let delay = Duration::from_millis(500);
+    let gaps: Vec<Duration> = (1..=restarts)
+        .map(|crash| first(seen, "the next engine", |status| status.spawns == crash + 1) - first(seen, "a crash", |status| status.crashes == crash))
+        .collect();
+    let fastest = *gaps.iter().min().expect("a restart");
+    let slowest = *gaps.iter().max().expect("a restart");
+    assert_between(seen, "the fastest restart delay", fastest, fastest, delay);
+    assert!(
+        slowest <= delay + STALLED_SPAWN,
+        "the slowest restart delay took {slowest:?}, over {:?}: {gaps:?}",
+        delay + STALLED_SPAWN
+    );
+}
+
 #[test]
 fn the_product_timing_carries_the_plan_values() {
     let timing = Timing::PRODUCT;
@@ -91,14 +106,13 @@ fn the_product_timing_carries_the_plan_values() {
 fn an_engine_without_ready_is_ended_after_five_seconds_and_the_next_starts_half_a_second_later() {
     let (supervisor, seen, _state, started) = supervise("unready", "startup");
     supervisor
-        .wait_until(WITHIN, |status| status.spawns == 2 && status.engine.is_some())
-        .unwrap_or_else(|| panic!("the unready engine was not replaced: {:?}", supervisor.status()));
+        .wait_until(WITHIN, |status| status.spawns == 3 && status.engine.is_some())
+        .unwrap_or_else(|| panic!("the unready engine was not replaced twice: {:?}", supervisor.status()));
     supervisor.shutdown();
     let spawned = first(&seen, "the first engine", |status| status.spawns == 1 && status.engine.is_some());
     let ended = first(&seen, "the first crash", |status| status.crashes == 1);
-    let replaced = first(&seen, "the second engine", |status| status.spawns == 2 && status.engine.is_some());
     assert_between(&seen, "the startup deadline", ended - started, ended - spawned, Duration::from_secs(5));
-    assert_between(&seen, "the restart delay", replaced - ended, replaced - ended, Duration::from_millis(500));
+    assert_restart_delays(&seen, 2);
 }
 
 #[test]
@@ -109,18 +123,7 @@ fn a_crashing_engine_is_parked_at_the_fifth_crash_with_half_a_second_before_each
         .unwrap_or_else(|| panic!("the crashing engine was not parked: {:?}", supervisor.status()));
     supervisor.shutdown();
     assert_eq!((parked.spawns, parked.crashes), (5, 5));
-    let delay = Duration::from_millis(500);
-    let gaps: Vec<Duration> = (1..5)
-        .map(|crash| first(&seen, "the next engine", |status| status.spawns == crash + 1) - first(&seen, "a crash", |status| status.crashes == crash))
-        .collect();
-    let fastest = *gaps.iter().min().expect("four restarts");
-    let slowest = *gaps.iter().max().expect("four restarts");
-    assert_between(&seen, "the fastest restart delay", fastest, fastest, delay);
-    assert!(
-        slowest <= delay + STALLED_SPAWN,
-        "the slowest restart delay took {slowest:?}, over {:?}: {gaps:?}",
-        delay + STALLED_SPAWN
-    );
+    assert_restart_delays(&seen, 4);
 }
 
 #[test]

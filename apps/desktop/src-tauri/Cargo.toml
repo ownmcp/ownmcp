@@ -32,11 +32,12 @@ url.workspace = true
 libc.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
+block2.workspace = true
 objc2.workspace = true
-objc2-app-kit = { workspace = true, features = ["std", "NSButton", "NSControl", "NSImage", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-app-kit = { workspace = true, features = ["std", "NSApplication", "NSButton", "NSControl", "NSImage", "NSResponder", "NSScreen", "NSStatusBarButton", "NSStatusItem", "NSView", "NSWindow", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = { workspace = true, features = ["std", "CFCGTypes"] }
 objc2-core-graphics = { workspace = true, features = ["std", "CGColor"] }
-objc2-foundation = { workspace = true, features = ["std", "NSArray", "NSGeometry", "NSProcessInfo", "NSString"] }
+objc2-foundation = { workspace = true, features = ["std", "block2", "NSArray", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSRunLoop", "NSString"] }
 objc2-quartz-core = { workspace = true, features = ["std", "CALayer", "objc2-core-foundation", "objc2-core-graphics"] }
 
 [target.'cfg(not(target_os = "linux"))'.dependencies]
@@ -94,4 +95,8 @@ required-features = ["custom-protocol", "webview-probe"]
 
 [[test]]
 name = "frames"
+required-features = ["custom-protocol", "webview-probe"]
+
+[[test]]
+name = "sidebar"
 required-features = ["custom-protocol", "webview-probe"]

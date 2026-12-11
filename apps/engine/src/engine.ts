@@ -9,6 +9,7 @@ import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
+import { type AdmissionServices, layerNoAccounts } from "./admission.ts";
 import { callEngine } from "./cli.ts";
 import { daemon, layerMirror, type MirrorPlace } from "./daemon.ts";
 import { dataDirectory, profilesFile } from "./endpoint.ts";
@@ -60,6 +61,8 @@ const versionFlag = GlobalFlag.Action({
 
 const builtIns = CliConfig.layer({ builtIns: [GlobalFlag.Help, versionFlag] });
 
+type ProductToolbox = Effect.Effect<Toolbox, never, AdmissionServices>;
+
 export const productCommands = actionCommands(actions, callEngine(actions));
 
 type Commands = typeof productCommands;
@@ -77,7 +80,7 @@ const daemonServices = (daemonLayer: Layer.Layer<never>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const mirror = layerMirror(installedMirror(yield* dataDirectory));
-      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions).pipe(Layer.provideMerge(mirror));
+      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions.pipe(Layer.provideMerge(layerNoAccounts))).pipe(Layer.provideMerge(mirror));
     }),
   );
 
@@ -90,7 +93,7 @@ const fenced = Effect.gen(function* () {
   if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
 });
 
-const modes = (toolbox: Effect.Effect<Toolbox>, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
@@ -130,21 +133,21 @@ const engineLayer = (grace: number) =>
     DesktopApp.layer.pipe(Layer.provide(BunServices.layer)),
   ).pipe(Layer.provideMerge(stderrLogger));
 
-const program = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+const program = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Effect.gen(function* () {
     const [mode, ...rest] = args;
     if (mode === "cli") return yield* Command.runWith(publicCommand(commands), { version })(rest);
     return yield* Command.runWith(modes(toolbox, grace, daemonLayer, commands), { version })(args);
   });
 
-const engine = (toolbox: Effect.Effect<Toolbox>, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
+const engine = (toolbox: ProductToolbox, args: readonly string[], grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   program(toolbox, args, grace, daemonLayer, commands).pipe(
     Effect.catchIf(CliError.isCliError, () => Effect.fail(new UsageError())),
     Effect.tapCause(reported),
     Effect.provide(engineLayer(grace)),
   );
 
-export const runEngine = async (toolbox: Effect.Effect<Toolbox>, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {
+export const runEngine = async (toolbox: ProductToolbox, grace = writeGrace, daemonLayer: Layer.Layer<never> = Layer.empty, commands: Commands = productCommands) => {
   const exit = await Effect.runPromiseExit(engine(toolbox, process.argv.slice(2), grace, daemonLayer, commands));
   Runtime.defaultTeardown(exit, (code) => process.exit(code));
 };

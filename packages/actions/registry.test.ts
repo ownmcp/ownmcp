@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
 import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
-import { action, CommandPath, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
+import { action, actions, attemptShow, clientGrant, CommandPath, collisionsOf, effectOf, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
 
 const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
 
@@ -15,8 +15,8 @@ const inProcess = <Rpcs extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<Rpcs>) =>
   });
 
 const pairs = group(
-  action("pair set", { description: "Writes both numbers of the pair, one after the other.", effect: "write", payload: Pair, success: Pair, error: CatalogError }),
-  action("pair show", { description: "Returns the pair.", effect: "read", payload: Schema.Struct({}), success: Pair, error: CatalogError }),
+  action("pair set", { description: "Writes both numbers of the pair, one after the other.", effect: "write", mcp: "none", payload: Pair, success: Pair, error: CatalogError }),
+  action("pair show", { description: "Returns the pair.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Pair, error: CatalogError }),
 );
 
 describe("a write whose caller stopped", () => {
@@ -50,10 +50,24 @@ describe("a write whose caller stopped", () => {
 });
 
 describe("an action name", () => {
-  const options = { description: "Returns the records.", effect: "read", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError } as const;
+  const options = { description: "Returns the records.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Schema.Struct({}), error: CatalogError } as const;
 
   test("of three words under app records keeps all three words as its command path and in its MCP name", () => {
     const exported = action("app records export", options);
     expect([Context.get(exported.annotations, CommandPath), mcpNameOf(exported)]).toEqual([["app", "records", "export"], "ownmcp_app_records_export"]);
+  });
+});
+
+describe("the grant and attempt actions", () => {
+  test("answer as ownmcp_client_grant, a write, and ownmcp_attempt_show, a read, beside every other action without a collision", () => {
+    expect({
+      grant: [Context.get(clientGrant.annotations, CommandPath), mcpNameOf(clientGrant), effectOf(clientGrant)],
+      attempt: [Context.get(attemptShow.annotations, CommandPath), mcpNameOf(attemptShow), effectOf(attemptShow)],
+      collisions: collisionsOf([...actions.requests.values()]).map(({ reason }) => reason),
+    }).toEqual({
+      grant: [["client", "grant"], "ownmcp_client_grant", "write"],
+      attempt: [["attempt", "show"], "ownmcp_attempt_show", "read"],
+      collisions: [],
+    });
   });
 });

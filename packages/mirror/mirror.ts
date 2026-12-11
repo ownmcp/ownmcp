@@ -96,7 +96,10 @@ export const mirrorMigrations = {
     "CREATE UNIQUE INDEX search_generation_validated ON search_generation (state) WHERE state = 'validated'",
     ...slots.flatMap(slotSchema),
   ),
+  "0003_entity_expiry": run("CREATE INDEX entity_expiry ON entity (read_at + max_age_ms) WHERE class = 'cache' AND removed_at IS NULL"),
 } satisfies Migrations;
+
+export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
 
 const live = "e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?)";
 
@@ -130,7 +133,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const now = Clock.currentTimeMillis;
 
     const purged = Effect.gen(function* () {
-      const expired = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ${yield* now}`;
+      const expired = yield* sql.unsafe<{ readonly entry: number }>(expiredEntries, [yield* now]);
       for (const { entry } of expired) {
         yield* unindexed(sql, entry);
         yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
@@ -233,17 +236,18 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
       Effect.gen(function* () {
         const at = yield* now;
-        const filter = `e.entry > ? AND ${live} AND e.scope IN (SELECT value FROM json_each(?))`;
+        const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))`;
         const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision";
+        const table = index(generation.slot);
         const rows = yield* ([...options.needle].length >= 3
-          ? sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${index(generation.slot)} JOIN entity e ON e.entry = ${index(generation.slot)}.rowid WHERE ${index(generation.slot)} MATCH ? AND ${filter} ORDER BY e.entry LIMIT ?`, [
+          ? sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${table} JOIN entity e ON e.entry = ${table}.rowid WHERE ${table} MATCH ? AND ${table}.rowid > ? AND ${visible} ORDER BY ${table}.rowid LIMIT ?`, [
               `"${options.needle.replaceAll('"', '""')}"`,
               options.after,
               at,
               JSON.stringify(options.scopes),
               options.limit,
             ])
-          : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE ${filter} ORDER BY e.entry LIMIT ?`, [options.after, at, JSON.stringify(options.scopes), options.limit]));
+          : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND ${visible} ORDER BY e.entry LIMIT ?`, [options.after, at, JSON.stringify(options.scopes), options.limit]));
         return rows.map((row): Candidate => ({ ...row, attribution: decodeAttribution(row.attribution) }));
       });
 

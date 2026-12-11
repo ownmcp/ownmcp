@@ -9,12 +9,13 @@ import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import { type Dispatcher, makeDispatcher, type ToolCall } from "@ownmcp/core/dispatcher";
 import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
-import { Clock, Effect, Fiber, Schema, SchemaGetter, Stream } from "effect";
+import { Clock, Effect, Fiber, Layer, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { SessionExecutor } from "../core/executor.ts";
-import { send, session, site, writeBinding } from "../core/test/dispatch.ts";
-import { budgetOf, withJournal } from "../core/test/journal-store.ts";
+import { layerZones } from "../core/schedule.ts";
+import { always, limitsOf, send, session, site, writeBinding } from "../core/test/dispatch.ts";
+import { withJournal } from "../core/test/journal-store.ts";
 import { makeOrigin } from "../core/test/origin.ts";
 import { maxLineBytes } from "./lines.ts";
 import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
@@ -285,9 +286,9 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(site());
-            const dispatcher = yield* makeDispatcher<typeof send>(journal, budgetOf(), { message_send: writeBinding }, session).pipe(
+            const dispatcher = yield* makeDispatcher<typeof send>(journal, limitsOf(), always, { message_send: writeBinding }, session).pipe(
               Effect.provideService(SessionExecutor, origin.executor),
-              Effect.provide(Digest.layerWebCrypto),
+              Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
             );
             const catalog = yield* makeCatalog({ tools: [send], resources: [] });
             return yield* Effect.promise(async () => {

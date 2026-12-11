@@ -11,6 +11,7 @@ import { Schema } from 'effect';
 
 // @public (undocumented)
 export const decodeVoluntaryCount: (input: unknown, options?: ParseOptions) => Exit<    {
+readonly tool: string;
 readonly duration: {
 readonly day: string;
 readonly total_ms: number;
@@ -23,7 +24,6 @@ readonly status: {
 readonly outcome: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable" | "ok";
 readonly calls: number;
 };
-readonly tool: string;
 readonly client: string;
 readonly integration?: string;
 }, Schema.SchemaError>;

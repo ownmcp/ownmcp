@@ -49,6 +49,16 @@ export const ticking = (step: number): Clock.Clock => {
   };
 };
 
+export const wall: Clock.Clock = {
+  currentTimeMillisUnsafe: () => Date.now(),
+  currentTimeMillis: Effect.sync(() => Date.now()),
+  currentTimeNanosUnsafe: () => process.hrtime.bigint(),
+  currentTimeNanos: Effect.sync(() => process.hrtime.bigint()),
+  monotonicTimeNanosUnsafe: () => process.hrtime.bigint(),
+  monotonicTimeNanos: Effect.sync(() => process.hrtime.bigint()),
+  sleep: () => Effect.void,
+};
+
 export const beforeFirstBody = (mirror: Mirror, write: Effect.Effect<unknown, SqlError.SqlError>): Mirror => {
   let pending = true;
   return {
