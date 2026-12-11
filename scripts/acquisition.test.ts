@@ -23,9 +23,10 @@ const passing: readonly Job[] = [
   [147519095419, "desktop windows-latest", "success", 32],
 ];
 
-const github = (id: number, jobs: readonly Job[]) => {
+const github = (id: number, jobs: readonly Job[], attempt = 1) => {
   const posted: string[] = [];
   const get: Get = async (url) => {
+    if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, name: "ci", status: attempt === 1 ? "completed" : "in_progress", run_attempt: attempt }, next: undefined };
     if (url === `repos/ownmcp/ownmcp/actions/runs/${id}/attempts/1/jobs?per_page=100`) {
       return { body: { total_count: jobs.length, jobs: jobs.map(([job, name, conclusion, steps]) => ({ id: job, run_id: id, run_attempt: 1, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, number) => ({ name: `step ${number + 1}`, number: number + 1 })) })) }, next: undefined };
     }
@@ -46,8 +47,14 @@ const rerun = (id: number) => [`repos/ownmcp/ownmcp/actions/runs/${id}/rerun-fai
 describe("the retry of a run that lost jobs before a runner took them", () => {
   test("reruns the failed jobs when no hosted runner acquired either macOS job", async () => {
     const { posted, run } = github(48078296798, [...passing, [147519094405, "desktop macos-latest", "cancelled", 0], [147519094673, "macos-latest", "cancelled", 0]]);
-    expect(await run()).toBe(true);
+    expect(await run()).toBe("rerun");
     expect(posted).toEqual(rerun(48078296798));
+  });
+
+  test("leaves the run alone when a person reran it while the retry waited for a runner", async () => {
+    const { posted, run } = github(48584460171, [...passing, [147519094673, "platform macos-latest", "cancelled", 0]], 2);
+    expect(await run()).toBe("rerun already");
+    expect(posted).toEqual([]);
   });
 
   test.each<[string, Job]>([
@@ -55,19 +62,19 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
     ["a person cancelled", [147589131491, "macos-latest", "cancelled", 0]],
   ])("leaves the run alone when %s a job", async (_, cancelled) => {
     const { posted, run } = github(48084186220, [...passing, cancelled]);
-    expect(await run()).toBe(false);
+    expect(await run()).toBe("kept");
     expect(posted).toEqual([]);
   });
 
   test("leaves the run alone when another job failed beside the unacquired one", async () => {
     const { posted, run } = github(48078296798, [...passing.map((job): Job => (job[1] === "windows-latest" ? [job[0], job[1], "failure", job[3]] : job)), [147519094673, "macos-latest", "cancelled", 0]]);
-    expect(await run()).toBe(false);
+    expect(await run()).toBe("kept");
     expect(posted).toEqual([]);
   });
 
   test("leaves a cancelled job with steps alone, since a runner took it", async () => {
     const { posted, run } = github(48078296798, [...passing, [147519094673, "macos-latest", "cancelled", 3]]);
-    expect(await run()).toBe(false);
+    expect(await run()).toBe("kept");
     expect(posted).toEqual([]);
   });
 

@@ -2,7 +2,7 @@ name: retry
 
 on:
   workflow_run:
-    workflows: [ci, release]
+    workflows: [ci, release, update drill]
     types: [completed]
 
 permissions: {}
