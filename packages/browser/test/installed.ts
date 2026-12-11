@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { dlopen, FFIType } from "bun:ffi";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Exit } from "effect";
 import { locate } from "../locator.ts";
+import { processTable } from "../processes.ts";
 import { generation } from "../supervisor.ts";
 import { foreground } from "./foreground.ts";
 import { alive, holders, run, withData } from "./support.ts";
@@ -16,6 +18,8 @@ const userDumps =
       : path.join(homedir(), ".config", "google-chrome", "Crash Reports");
 
 const stopRounds = 10;
+const fullStopBudgetMs = 35_000;
+const underFullLoad = process.env["OWNMCP_TEST_LOAD"] === "full";
 const stopRoundP95UnderLoadMs = 36_000;
 const stopMarginMs = 60_000;
 
@@ -43,8 +47,91 @@ const uploadRecord = (database: string) => {
   return { enabled: (bytes.readUInt32LE(8) & 1) === 1, lastAttempt: Number(bytes.readBigInt64LE(16)) };
 };
 
+const exitState = (profile: string) => {
+  try {
+    const preferences = JSON.parse(readFileSync(path.join(profile, "Default", "Preferences"), "utf8")) as { readonly profile?: { readonly exit_type?: unknown; readonly exited_cleanly?: unknown } };
+    return { exitType: preferences.profile?.exit_type, exitedCleanly: preferences.profile?.exited_cleanly };
+  } catch (error) {
+    return { unreadable: error instanceof Error ? error.message : String(error) };
+  }
+};
+
+const windowsProcess = () =>
+  dlopen("kernel32.dll", {
+    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    IsProcessInJob: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+  }).symbols;
+
+const describeLeftovers = async (pids: ReadonlyArray<number>) => {
+  const kernel = windowsProcess();
+  const rows = await Effect.runPromise(processTable());
+  const described = pids.map((pid) => {
+    const row = rows.find((entry) => entry.pid === pid);
+    const handle = kernel.OpenProcess(0x1000, 0, pid);
+    if (!handle) return { pid, name: row?.name, parent: row?.parent, opened: false };
+    try {
+      const exit = Uint32Array.of(0);
+      const inJob = Int32Array.of(0);
+      return {
+        pid,
+        name: row?.name,
+        parent: row?.parent,
+        parentName: rows.find((entry) => entry.pid === row?.parent)?.name,
+        exitCode: kernel.GetExitCodeProcess(handle, exit) ? exit[0] : undefined,
+        inAnyJob: kernel.IsProcessInJob(handle, null, inJob) ? inJob[0] === 1 : undefined,
+      };
+    } finally {
+      kernel.CloseHandle(handle);
+    }
+  });
+  await Bun.sleep(10_000);
+  const later = new Set((await Effect.runPromise(processTable())).map((entry) => entry.pid));
+  return described.map((entry) => ({ ...entry, listedAfter10s: later.has(entry.pid) }));
+};
+
+const suspend = (pid: number) => {
+  const kernel = dlopen("kernel32.dll", { OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr }, CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
+  const { NtSuspendProcess } = dlopen("ntdll.dll", { NtSuspendProcess: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
+  const handle = kernel.OpenProcess(0x0800, 0, pid);
+  if (!handle) throw new Error(`OpenProcess failed for ${pid}`);
+  try {
+    if (NtSuspendProcess(handle) !== 0) throw new Error(`NtSuspendProcess failed for ${pid}`);
+  } finally {
+    kernel.CloseHandle(handle);
+  }
+};
+
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
+
+const tenStops = async () => {
+  const stops: Array<{ readonly step: number; readonly leaderMs: number | undefined; readonly zeroMs: number | undefined; readonly resolved: boolean; readonly pages: number; readonly version: string; readonly left: ReadonlyArray<number> }> = [];
+  for (let stop = 0; stop < stopRounds; stop++) {
+    await withData(async (_data, layout) => {
+      const observed = await run(
+        Effect.gen(function* () {
+          const opened = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const started = yield* generation({ executable, layout, admission: Effect.void });
+              yield* started.call("Target.createTarget", { url: "about:blank", background: true });
+              const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
+              return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length };
+            }),
+          );
+          const stopped = yield* opened.started.stopped;
+          return { step: stopped.step, leaderMs: stopped.leaderMs, zeroMs: stopped.zeroMs, resolved: stopped.resolved, pages: opened.pages, version: opened.started.version.product };
+        }),
+      );
+      const recorded = { ...observed, left: await holders(layout) };
+      const leftovers = recorded.left.length > 0 && process.platform === "win32" ? await describeLeftovers(recorded.left) : undefined;
+      console.log(`stop ${stop + 1}: ${JSON.stringify({ ...recorded, leftovers })}`);
+      stops.push(recorded);
+    });
+  }
+  return stops;
+};
 
 beforeAll(async () => {
   executable = (await Effect.runPromise(locate)).executable;
@@ -86,29 +173,8 @@ describe("the installed Google Chrome Stable", () => {
     expect(changes).toEqual([]);
   }, 300_000);
 
-  test("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it", async () => {
-    const stops: Array<{ readonly step: number; readonly leaderMs: number | undefined; readonly zeroMs: number | undefined; readonly resolved: boolean; readonly pages: number; readonly version: string; readonly left: ReadonlyArray<number> }> = [];
-    for (let stop = 0; stop < stopRounds; stop++) {
-      await withData(async (_data, layout) => {
-        const observed = await run(
-          Effect.gen(function* () {
-            const opened = yield* Effect.scoped(
-              Effect.gen(function* () {
-                const started = yield* generation({ executable, layout, admission: Effect.void });
-                yield* started.call("Target.createTarget", { url: "about:blank", background: true });
-                const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
-                return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length };
-              }),
-            );
-            const stopped = yield* opened.started.stopped;
-            return { step: stopped.step, leaderMs: stopped.leaderMs, zeroMs: stopped.zeroMs, resolved: stopped.resolved, pages: opened.pages, version: opened.started.version.product };
-          }),
-        );
-        const recorded = { ...observed, left: await holders(layout) };
-        console.log(`stop ${stop + 1}: ${JSON.stringify(recorded)}`);
-        stops.push(recorded);
-      });
-    }
+  test.skipIf(underFullLoad)("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it", async () => {
+    const stops = await tenStops();
     expect(
       stops.map((stopped) => ({
         step: stopped.step,
@@ -119,6 +185,47 @@ describe("the installed Google Chrome Stable", () => {
       })),
     ).toEqual(Array.from({ length: stopRounds }, () => ({ step: 1, leaderWithin: true, zeroWithin: true, pages: 1, left: [] })));
   }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
+
+  test.if(underFullLoad)("under full CPU load ten stops with one open page each end within the full budget of 35 s with no process left on the profile", async () => {
+    const stops = await tenStops();
+    expect(stops.map((stopped) => ({ ended: stopped.resolved && (stopped.zeroMs ?? Infinity) <= fullStopBudgetMs, pages: stopped.pages, left: stopped.left }))).toEqual(
+      Array.from({ length: stopRounds }, () => ({ ended: true, pages: 1, left: [] })),
+    );
+  }, stopRounds * stopRoundP95UnderLoadMs + stopMarginMs);
+
+  test.skipIf(process.platform !== "win32")("a restart after a stop that ends Chrome by force records the exit state Chrome finds in the profile", async () => {
+    await withData(async (_data, layout) => {
+      const forced = await run(
+        Effect.gen(function* () {
+          const opened = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const started = yield* generation({ executable, layout, admission: Effect.void });
+              yield* started.call("Target.createTarget", { url: "about:blank", background: true });
+              const preferences = path.join(layout.profile, "Default", "Preferences");
+              const deadline = Date.now() + 20_000;
+              while (!existsSync(preferences) && Date.now() < deadline) yield* Effect.sleep(Duration.millis(200));
+              suspend(started.pid);
+              return started;
+            }),
+          );
+          return yield* opened.stopped;
+        }),
+      );
+      const before = exitState(layout.profile);
+      const restarted = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* generation({ executable, layout, admission: Effect.void });
+            yield* Effect.sleep(Duration.millis(2000));
+            const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string; readonly url: string }> };
+            return { targets: targets.targetInfos.map((target) => `${target.type} ${target.url}`), during: exitState(layout.profile) };
+          }),
+        ),
+      );
+      console.log(`restart after a forced stop: ${JSON.stringify({ step: forced.step, leaderMs: forced.leaderMs, zeroMs: forced.zeroMs, before, ...restarted, after: exitState(layout.profile) })}`);
+      expect({ forced: forced.step >= 2, left: await holders(layout) }).toEqual({ forced: true, left: [] });
+    });
+  }, 120_000);
 
   test("a renderer crash with a marked page leaves no file with the marker outside the generation, and Crashpad records no upload", async () => {
     await withData(async (data, layout) => {
