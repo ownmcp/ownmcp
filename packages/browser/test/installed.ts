@@ -131,7 +131,14 @@ const scanUntilEmpty = async (layout: Layout, since: number) => {
   }
 };
 
-const tenStops = async () => {
+const preferencesWritten = (layout: Layout) =>
+  Effect.gen(function* () {
+    const preferences = path.join(layout.profile, "Default", "Preferences");
+    const deadline = Date.now() + 20_000;
+    while (!existsSync(preferences) && Date.now() < deadline) yield* Effect.sleep(Duration.millis(200));
+  });
+
+const tenStops = async (beforeStop: (layout: Layout) => Effect.Effect<void> = () => Effect.void) => {
   const stops: Array<StopRecord> = [];
   for (let stop = 0; stop < stopRounds; stop++) {
     await withData(async (_data, layout) => {
@@ -141,6 +148,7 @@ const tenStops = async () => {
             Effect.gen(function* () {
               const started = yield* generation({ executable, layout, admission: Effect.void });
               yield* started.call("Target.createTarget", { url: "about:blank", background: true });
+              yield* beforeStop(layout);
               const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
               return { started, pages: targets.targetInfos.filter((target) => target.type === "page").length, closing: Date.now() };
             }),
@@ -195,7 +203,13 @@ const unrelatedChrome = async (directory: string) => {
     running: () => chrome.exitCode === null && chrome.signalCode === null,
     close: async () => {
       if (process.platform === "win32") Bun.spawnSync(["taskkill.exe", "/T", "/F", "/PID", String(chrome.pid)], { stdout: "ignore", stderr: "ignore" });
-      else process.kill(-chrome.pid, "SIGKILL");
+      else {
+        try {
+          process.kill(-chrome.pid, "SIGKILL");
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+        }
+      }
       await chrome.exited;
     },
   };
@@ -256,7 +270,7 @@ describe("the installed Google Chrome Stable", () => {
   }, 300_000);
 
   test.skipIf(underFullLoad)("ten stops with one open page each end at step 1, the leader within 5 s and no process of the profile within 25 s after it, and an unrelated Chrome keeps answering", async () => {
-    const { result: stops, unrelated } = await withUnrelatedChrome(tenStops);
+    const { result: stops, unrelated } = await withUnrelatedChrome(() => tenStops(preferencesWritten));
     console.log(`unrelated Chrome: ${JSON.stringify(unrelated)}`);
     expect({
       stops: stops.map((stopped) => ({
@@ -293,9 +307,7 @@ describe("the installed Google Chrome Stable", () => {
             Effect.gen(function* () {
               const started = yield* generation({ executable, layout, admission: Effect.void });
               yield* started.call("Target.createTarget", { url: "about:blank", background: true });
-              const preferences = path.join(layout.profile, "Default", "Preferences");
-              const deadline = Date.now() + 20_000;
-              while (!existsSync(preferences) && Date.now() < deadline) yield* Effect.sleep(Duration.millis(200));
+              yield* preferencesWritten(layout);
               suspend(started.pid);
               return started;
             }),
