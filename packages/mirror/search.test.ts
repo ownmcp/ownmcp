@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
-import { Clock, Effect } from "effect";
+import { Clock, Effect, Schema } from "effect";
+import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import type { Mirror } from "./mirror.ts";
-import { type AccountSearch, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
+import { Attribution, type Candidate, type Mirror } from "./mirror.ts";
+import { type AccountSearch, type Hit, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
-import { beforeFirstBody, cache, mirrorAt, observation, runMirror, ticking, unicode } from "./test/mirror-support.ts";
+import { beforeFirstBody, cache, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
 import { scratch } from "./test/support.ts";
 
@@ -40,7 +41,95 @@ const withBodies = (directory: string, bodies: ReadonlyArray<string>) =>
     return mirror;
   });
 
+const popular = "update";
+const bodyOf = (entry: number) => (entry % 2 === 0 ? `entry ${entry} update and update again` : `entry ${entry} update`);
+const inScope = (entry: number) => entry % 5 !== 0;
+
+const popularStore = (file: string, entries: number) =>
+  Effect.gen(function* () {
+    const { mirror, sql } = yield* mirrorAt(file, "fresh");
+    yield* sql.withTransaction(
+      Effect.gen(function* () {
+        yield* sql.unsafe(
+          `WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?), b(i, body) AS (SELECT i, CASE i % 2 WHEN 0 THEN 'entry ' || i || ' update and update again' ELSE 'entry ' || i || ' update' END FROM n)
+          INSERT INTO entity (entry, kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision)
+          SELECT i, 'message', 'm' || i, CASE WHEN i % 5 = 0 THEN 'other' ELSE 'granted' END, 'log', NULL, i, '{"author":null}', body, length(body), 1 FROM b`,
+          [entries],
+        );
+        yield* sql.unsafe("INSERT INTO search_text_a (entry, text) SELECT entry, body FROM entity");
+      }),
+    );
+    return { mirror, sql };
+  });
+
+const expectedHits = (entries: ReadonlyArray<number>): Hit[] =>
+  entries.filter(inScope).flatMap((entry) => {
+    const body = bodyOf(entry);
+    const starts: number[] = [];
+    for (let at = body.indexOf(popular); at !== -1; at = body.indexOf(popular, at + popular.length)) starts.push(at);
+    return starts.map((start): Hit => ({ account: "a", kind: "message", id: `m${entry}`, match: [start, start + popular.length], snippet: { start: 0, end: body.length, text: body }, source: "mirror", readAt: entry, attribution: { author: null } }));
+  });
+
+const decodeAttribution = Schema.decodeUnknownSync(Schema.fromJsonString(Attribution));
+
+const orderedByContent = (mirror: Mirror, sql: SqlClient.SqlClient): Mirror => ({
+  ...mirror,
+  candidates: (_, { needle, scopes, after, limit }) =>
+    Effect.gen(function* () {
+      const rows = yield* sql.unsafe<Omit<Candidate, "attribution"> & { readonly attribution: string }>(
+        `SELECT e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision FROM search_a JOIN entity e ON e.entry = search_a.rowid
+        WHERE search_a MATCH ? AND e.entry > ? AND e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?) AND e.scope IN (SELECT value FROM json_each(?)) ORDER BY e.entry LIMIT ?`,
+        [`"${needle}"`, after, yield* Clock.currentTimeMillis, JSON.stringify(scopes), limit],
+      );
+      return rows.map((row): Candidate => ({ ...row, attribution: decodeAttribution(row.attribution) }));
+    }),
+});
+
+const traversal = (request: SearchRequest) =>
+  Effect.gen(function* () {
+    const all: SearchPage[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: SearchPage = yield* search({ ...request, ...(cursor === null ? {} : { cursor }) });
+      all.push(page);
+      cursor = page.cursor;
+    } while (cursor !== null);
+    return all;
+  });
+
 describe("stored search", () => {
+  test("a popular term over 500,000 entries fills the 20-row budget of its first page within 250 ms, where the content-table order spends the budget on one entity", async () => {
+    await scratch(async (directory) => {
+      const page = await runMirror(
+        Effect.gen(function* () {
+          const { mirror } = yield* popularStore(path.join(directory, "a.db"), 500_000);
+          return yield* search({ query: popular, rows: 20, timeMs: 250, accounts: [account(mirror)] }).pipe(Effect.provideService(Clock.Clock, wall));
+        }),
+      );
+      expect({ hits: page.hits, progress: page.progress, more: page.cursor !== null }).toEqual({
+        hits: expectedHits(Array.from({ length: 25 }, (_, index) => index + 1)),
+        progress: [{ account: "a", state: "partial" }],
+        more: true,
+      });
+      expect(page.hits).toHaveLength(30);
+    });
+  });
+
+  test("a traversal without a time limit returns the same pages, hits, offsets, scope decisions and cursors in the rowid order as in the content-table order", async () => {
+    await scratch(async (directory) => {
+      const [byRowid, byContent] = await runMirror(
+        Effect.gen(function* () {
+          const { mirror, sql } = yield* popularStore(path.join(directory, "a.db"), 2_000);
+          const request = { query: popular, rows: 20 };
+          return [yield* traversal({ ...request, accounts: [account(mirror)] }), yield* traversal({ ...request, accounts: [account(orderedByContent(mirror, sql))] })];
+        }),
+      );
+      expect(byRowid).toEqual(byContent);
+      expect(byRowid.flatMap(({ hits }) => hits)).toEqual(expectedHits(Array.from({ length: 2_000 }, (_, index) => index + 1)));
+      expect(byRowid.length).toBe(81);
+    });
+  });
+
   test("the 15-body, 27-query corpus matches its expected list on the keyed store and again after a restart", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
