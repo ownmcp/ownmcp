@@ -12,7 +12,7 @@ import { type Executor, type ExecutorFailure, SessionExecutor, type SessionReply
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { historySpan, type Journal, journalMigrations } from "./journal.ts";
+import { type Admission, type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
 import { always, fixture, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import { periodWindow } from "./windows.ts";
@@ -161,6 +161,25 @@ const crossing = (hours: Schedule) => {
     return Effect.as(passes ? advance(1) : Effect.void, hours);
   });
   return { arm, schedule };
+};
+
+const crossingAdmission = (real: Journal) => {
+  let armed = false;
+  const arm = Effect.sync(() => {
+    armed = true;
+  });
+  const journal: Journal = {
+    ...real,
+    admit: <G = never>(budget: Budget, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+      real.admit(budget, admission, (now) =>
+        Effect.suspend(() => {
+          const passes = armed;
+          armed = false;
+          return Effect.andThen(passes ? advance(1) : Effect.void, opened(now));
+        }),
+      ),
+  };
+  return { arm, journal };
 };
 
 const tagOf = (defect: unknown) => (typeof defect === "object" && defect !== null && "_tag" in defect ? String(defect._tag) : String(defect));
@@ -471,7 +490,7 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toMatchObject({ resumed: { error: { class: "OutsideSchedule", nextAction: { kind: "wait_until", until: "2026-12-17T09:00:00.000Z" } } }, after: observed.before });
   });
 
-  test("a call one millisecond before an opening is decided at its admission instant while the clock passes the opening during the schedule read", async () => {
+  test("a call one millisecond before an opening is decided at its admission instant while the clock passes the opening before the schedule check", async () => {
     const hours: Schedule = {
       on: true,
       closedDates: [],
@@ -480,11 +499,12 @@ describe("the dispatcher over the journal and the session executor", () => {
         { weekdays: ["friday"], start: "00:00", end: "01:00", zone: "Europe/Berlin", interval: 1, anchor: "2026-12-07" },
       ],
     };
-    const clock = crossing(hours);
-    const observed = await fresh((journal) =>
+    const observed = await fresh((real) =>
       Effect.gen(function* () {
+        const clock = crossingAdmission(real);
+        const journal = clock.journal;
         const origin = makeOrigin(site());
-        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, { ...session, zone: "Europe/Berlin" }, limitsOf({ dayLimit: 3 }), clock.schedule));
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, { ...session, zone: "Europe/Berlin" }, limitsOf({ dayLimit: 3 }), Effect.succeed(hours)));
         yield* advance(10 * hour + hour / 2);
         const evening = yield* call("message_send", { text: "evening" });
         yield* advance(3 * hour + hour / 2 - 1);
