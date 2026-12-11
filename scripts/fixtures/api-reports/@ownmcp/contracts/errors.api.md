@@ -395,6 +395,9 @@ export const errorMeta = "ownmcp/error";
 export const invalidInput: (error: Schema.SchemaError) => Member<"InputInvalid">;
 
 // @public (undocumented)
+export const invalidInputFor: (revisionRead: SettingsRead | undefined) => (error: Schema.SchemaError) => Member<"InputInvalid">;
+
+// @public (undocumented)
 export const JsonPointer: Schema.String;
 
 // @public (undocumented)
