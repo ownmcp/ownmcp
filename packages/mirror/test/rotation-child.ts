@@ -1,4 +1,9 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, writeFileSync, writeSync } from "node:fs";
+const started = performance.now();
+const trace = (label: string) => { try { writeSync(2, `[probe ${process.pid} ${Bun.argv[3]} +${Math.round(performance.now() - started)}ms] ${label}\n`); } catch {} };
+trace("start");
+setInterval(() => trace("beat"), 2000).unref();
+process.on("exit", (code) => trace(`exit ${code}`));
 import path from "node:path";
 import { Cause, Effect, Exit, Option } from "effect";
 import type { CredentialRef } from "../credential.ts";
@@ -31,11 +36,13 @@ if (existsSync(vaultFile)) {
 }
 const saved = Effect.sync(() => writeFileSync(vaultFile, JSON.stringify(Object.fromEntries([...vault.keys].map(([ref, key]) => [ref, Buffer.from(key).toString("hex")])))));
 const log = makeLog();
+trace("loaded");
 
-const removeCredential = (ref: CredentialRef) => Effect.andThen(Effect.sync(() => vault.keys.delete(`${ref.account}/${ref.generation}`)), (removed) => Effect.as(saved, removed));
+const removeCredential = (ref: CredentialRef) => Effect.andThen(Effect.sync(() => trace(`removeCredential ${ref.generation}`)), () => Effect.andThen(Effect.sync(() => vault.keys.delete(`${ref.account}/${ref.generation}`)), (removed) => Effect.as(saved, removed)));
 
 const killed = (at: RotationStep) =>
   Effect.gen(function* () {
+    trace(`at ${at}`);
     if (at !== kill) return;
     yield* saved;
     process.stdout.write(`killed-after-${at}\n`);
@@ -52,18 +59,23 @@ await runLifetime(
       yield* saved;
       return;
     }
-    const fence = yield* openFence(root, "retained");
+    const opened = yield* openFence(root, "retained");
+    const fence = Object.fromEntries(Object.entries(opened).map(([name, value]) => [name, Effect.isEffect(value) ? Effect.ensuring(Effect.andThen(Effect.sync(() => trace(`fence ${name} begin`)), value), Effect.sync(() => trace(`fence ${name} end`))) : (...args: Array<unknown>) => Effect.ensuring(Effect.andThen(Effect.sync(() => trace(`fence ${name} begin`)), (value as (...a: Array<unknown>) => Effect.Effect<unknown>)(...args)), Effect.sync(() => trace(`fence ${name} end`)))])) as unknown as typeof opened;
+    trace("fence opened");
     const generation = (yield* selected(path.join(root, "a")))?.generation ?? "g1";
     yield* Effect.scoped(
       Effect.gen(function* () {
         const handles = yield* handlesAt(root, fence, [["a", generation], ["b", "g1"]], log);
         const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: (account) => path.join(root, account), fileOf: (account, target) => storeFile(step === "exhausted" && target === "g2" && away !== undefined ? away : root, account, target), growth: step === "exhausted" ? fillingGrowth(yield* fixedGrowth([root], 2 ** 40), away ?? root) : yield* (step === "refused" ? fixedGrowth([root], 4096) : volumeGrowth([root])), removeCredential, at: killed });
         if (step === "rotate" || step === "rotate-b" || step === "refused" || step === "exhausted") {
+          trace("rotate begin");
           const exit = yield* Effect.exit(rotator.rotate(step === "rotate-b" ? "b" : "a", "g1", "g2"));
+          trace("rotate end");
           const rotated = outcome(exit);
           yield* saved;
           const failure = Exit.isFailure(exit) ? Option.getOrUndefined(Cause.findErrorOption(exit.cause)) : undefined;
           process.stdout.write(`${JSON.stringify(step === "exhausted" ? { rotated, failure } : { rotated })}\n`);
+          trace("written result");
           return;
         }
         if (step === "sealed" || step === "sealed-migrate" || step === "sealed-erase") {
@@ -115,3 +127,4 @@ await runLifetime(
     );
   }),
 );
+trace("lifetime done");

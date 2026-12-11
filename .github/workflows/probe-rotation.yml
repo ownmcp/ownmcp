@@ -1,0 +1,81 @@
+name: probe rotation
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  BUN_PIN: 1.4.5
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: probe ${{ matrix.mode }} ${{ matrix.slot }}
+    runs-on: windows-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [suite, loop]
+        slot: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - id: sqlcipher
+        run: |
+          export CC=clang
+          echo "key=sqlcipher-$(bun packages/sqlcipher/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: sqlcipher-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/sqlcipher/build
+          key: ${{ steps.sqlcipher.outputs.key }}
+      - env:
+          HIT: ${{ steps.sqlcipher-cache.outputs.cache-hit }}
+        run: |
+          export CC=clang
+          if [ "$HIT" = true ]; then bun packages/sqlcipher/build.ts verify; else bun packages/sqlcipher/build.ts build --repeat; fi
+      - id: icu-assets
+        run: echo "key=icu-assets-$(bun packages/icu/build.ts assets-key)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/assets
+          key: ${{ steps.icu-assets.outputs.key }}
+      - run: bun packages/icu/build.ts fetch
+      - id: icu
+        run: echo "key=icu-$(bun packages/icu/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: icu-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: packages/icu/build/win32-*
+          key: ${{ steps.icu.outputs.key }}
+      - env:
+          HIT: ${{ steps.icu-cache.outputs.cache-hit }}
+        run: |
+          if [ "$HIT" = true ]; then bun packages/icu/build.ts verify; else bun packages/icu/build.ts build --repeat; fi
+      - name: Run the full suite
+        if: matrix.mode == 'suite'
+        run: bun run test
+      - name: Run the rotation file in a loop
+        if: matrix.mode == 'loop'
+        run: |
+          for round in $(seq 1 25); do
+            echo "::group::round $round"
+            bun test --timeout 90000 packages/mirror/rotation.test.ts || true
+            echo "::endgroup::"
+          done

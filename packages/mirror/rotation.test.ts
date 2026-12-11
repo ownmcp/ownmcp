@@ -9,8 +9,10 @@ import { limitedVolumes, onVolume, scratch } from "./test/support.ts";
 const child = path.join(import.meta.dir, "test", "rotation-child.ts");
 
 const run = async (root: string, step: string, kill = "none", away?: string) => {
-  const spawned = Bun.spawn([process.execPath, child, root, step, kill, ...(away === undefined ? [] : [away])], { stdout: "pipe", stderr: "pipe" });
-  const [stdout, stderr, code] = await Promise.all([new Response(spawned.stdout).text(), new Response(spawned.stderr).text(), spawned.exited]);
+  const spawned = Bun.spawn([process.execPath, child, root, step, kill, ...(away === undefined ? [] : [away])], { stdout: "pipe", stderr: "inherit" });
+  const watchdog = setInterval(() => process.stderr.write(`[probe parent] ${step} child ${spawned.pid} still running, exitCode ${spawned.exitCode}, killed ${spawned.killed}\n`), 15000);
+  const [stdout, code] = await Promise.all([new Response(spawned.stdout).text(), spawned.exited]).finally(() => clearInterval(watchdog));
+  const stderr = "";
   return { code, stdout, stderr, last: stdout.trim().split("\n").at(-1) ?? "" };
 };
 
