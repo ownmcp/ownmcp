@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
 import { type CompiledRecipe, validateRecipe } from "./document.ts";
-import { boundLength, type CaseVerdict, continuationOf, runCase, runCases } from "./replay.ts";
+import { boundLength, type CaseVerdict, continuationOf, type Outcome, runCase, runCases } from "./replay.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -699,7 +699,7 @@ describe("a denial and a checkpoint by the site", () => {
     ]);
   });
 
-  const guarded = compiled((document) => void (at(document, "auth").checkpoint = [{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }]));
+  const guarded = compiled((document) => void (at(document, "auth").checkpoint = [{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }, { location: "/checkpoint/" }]));
   const page = '<form action="/checkpoint/challenge">';
 
   test("settles a probe reply that matches a checkpoint marker as AccountCheckpoint, never SignedOut, with no retry", async () => {
@@ -719,16 +719,37 @@ describe("a denial and a checkpoint by the site", () => {
     ]);
   });
 
-  test("settles a read reply that matches a checkpoint marker as AccountCheckpoint before projection, never UpstreamChanged, with no retry", async () => {
+  test("settles a probe redirect to a declared location as AccountCheckpoint, with no retry and no trace of the target", async () => {
     const verdicts = await Promise.all([
-      run(replying("first-page", { status: 200, text: page }, { error: "AccountCheckpoint" }), guarded),
-      run(replying("first-page", { status: 200, json: { challenge: { id: "c" } } }, { error: "AccountCheckpoint" }), guarded),
-      run(replying("first-page", { status: 200, text: page }, { error: "UpstreamChanged" })),
+      run(replying("signed-in", { status: 302, redirect: "/checkpoint/challenge/token-7" }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 303, redirect: "http://127.0.0.1:8787/checkpoint/lg/token-7" }, { error: "AccountCheckpoint" }), guarded),
     ]);
-    expect(verdictsOf(verdicts)).toEqual([
-      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
-      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
-      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
+    expect({ verdicts: verdictsOf(verdicts), traced: JSON.stringify(verdicts).includes("token-7") }).toEqual({
+      verdicts: [
+        { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+        { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      ],
+      traced: false,
+    });
+  });
+
+  test("keeps a probe redirect elsewhere, below another path or to another origin as Redirected", async () => {
+    const redirected = (redirect: string | undefined) => run(replying("signed-in", { status: 302, ...(redirect === undefined ? {} : { redirect }) }, { error: "Redirected" }), guarded);
+    const verdicts = await Promise.all(["/login", "/feed/checkpoint/challenge", "/checkpoints", "http://elsewhere.invalid/checkpoint/challenge", undefined].map(redirected));
+    expect(verdictsOf(verdicts)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } })));
+  });
+
+  test("never settles a read as AccountCheckpoint, whatever its body quotes or its redirect names", async () => {
+    const quoting = caseOf("first-page", (replayCase) => {
+      const json = at(replayCase, "exchanges", 0, "reply", "json");
+      json.note = "Open https://www.linkedin.com/checkpoint/challenge/x to continue";
+      json.challenge = { id: "c" };
+    });
+    const named = (outcome: Outcome | undefined) => (outcome === undefined ? "none" : outcome._tag === "error" ? outcome.error : "result");
+    const verdicts = await Promise.all([run(quoting, guarded), run(replying("first-page", { status: 302, redirect: "/checkpoint/challenge/x" }, { error: "Redirected" }), guarded)]);
+    expect(verdicts.map((verdict) => ({ passed: verdict.passed, failures: summary(verdict).failures, outcome: named(verdict.outcome) }))).toEqual([
+      { passed: true, failures: [], outcome: "result" },
+      { passed: true, failures: [], outcome: "Redirected" },
     ]);
   });
 });

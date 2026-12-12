@@ -27,6 +27,7 @@ export type RecordedRequest = typeof RecordedRequest.Type;
 const replyHead = {
   status: HttpStatus,
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  redirect: Schema.optionalKey(Schema.String),
 };
 
 export const RecordedReply = Schema.Union([Schema.Struct({ ...replyHead, json: Schema.Json }), Schema.Struct({ ...replyHead, text: Schema.String }), Schema.Struct(replyHead)]);

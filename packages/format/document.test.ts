@@ -359,6 +359,14 @@ describe("the format mechanisms", () => {
       ["/auth/checkpoint/0"],
     ]);
     expect(marked({ selector: "challenge" })).toEqual(["/auth/checkpoint/0/selector"]);
+    expect([{ location: "/checkpoint/" }, { location: "" }, { location: "checkpoint/" }, { location: "/" }, { location: "/checkpoint/?next=1" }, { location: "/checkpoint/#a" }].map(marked)).toEqual([
+      [],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+    ]);
     expect(withMechanisms([["auth", "checkpoint"], []])).toEqual(["/auth/checkpoint/0"]);
   });
 

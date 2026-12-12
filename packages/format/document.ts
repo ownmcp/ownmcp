@@ -131,7 +131,7 @@ export type Entity = typeof Entity.Type;
 const Derived = Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }));
 export type Derived = typeof Derived.Type;
 
-const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String })]);
+const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String }), Schema.Struct({ location: Schema.String })]);
 export type CheckpointMarker = typeof CheckpointMarker.Type;
 
 const Auth = Schema.Struct({
@@ -566,6 +566,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
 
   (document.auth.checkpoint ?? []).forEach((marker, index) => {
     if ("selector" in marker) selectorAt(["auth", "checkpoint", index, "selector"], marker.selector);
+    if ("location" in marker && !/^\/[^?#]+$/u.test(marker.location)) refuse(["auth", "checkpoint", index, "location"], "a location marker is a path below / with no query or fragment");
   });
 
   const probe = own(document.operations, document.auth.probe);
