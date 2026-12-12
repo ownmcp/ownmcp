@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
 import { makeDispatcher, type ReadBinding, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { SessionExecutor, type SessionRequest } from "@ownmcp/core/executor";
+import { SessionExecutor, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import type { FixtureSite } from "@ownmcp/fixture-site";
@@ -55,7 +55,7 @@ const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, stri
     token: { request: () => get("session", "/session"), decode: () => Effect.succeed("token") },
     write: {
       request: ({ input }) => post("message.send", "/api/conversations/a-1/messages", input, { cookieHeaders }),
-      decode: (reply) => Effect.succeed({ status: reply.status }),
+      decode: (reply) => (reply.status >= 200 && reply.status < 300 ? Effect.succeed({ status: reply.status }) : Effect.fail(new UpstreamChanged({ operation: "message.send" }))),
     },
     target: () => "a-1",
   },
@@ -227,6 +227,53 @@ describe("the dispatcher over the Chrome executor", () => {
 
   test("a same-document switch to another account and back during a read checked by the site returns nothing to the first account and fills no mirror", async () => {
     expect(await run(switchedAndBack("account_checked"))).toEqual(switchedAway);
+  }, 60_000);
+
+  test("a write whose account switches behind its last proof is refused by the site and settles as rejected, and a write for the first account then applies once", async () => {
+    const observed = await run(
+      dispatching({ "x-csrf-token": "csrf" }, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, claims }) =>
+        Effect.gen(function* () {
+          let proof = yield* site.hold("held", "before");
+          const writing = yield* Effect.forkChild(call("message_send", { text: "switched" }));
+          for (let passed = 0; passed < 3; passed++) {
+            yield* proof.reached;
+            const next = yield* site.hold("held", "before");
+            yield* proof.release;
+            proof = next;
+          }
+          yield* proof.reached;
+          yield* signIn(page, "b");
+          yield* proof.release;
+          const switched = yield* Fiber.join(writing);
+          const afterSwitch = yield* site.count("send");
+          yield* signIn(page, "a");
+          const control = yield* call("message_send", { text: "control" });
+          return { switched, afterSwitch: { requests: afterSwitch.requests, effects: afterSwitch.effects }, control, claims: yield* claims, effects: (yield* site.count("send")).effects };
+        }),
+      ),
+    );
+    expect(observed).toEqual({
+      switched: { error: { _tag: "SessionChanged" } },
+      afterSwitch: { requests: 1, effects: 0 },
+      control: { reply: { status: 201 } },
+      claims: [
+        { state: "settled", outcome: "rejected" },
+        { state: "settled", outcome: "committed" },
+      ],
+      effects: 1,
+    });
+  }, 60_000);
+
+  test("a write whose reply is a bare server error is not settled as committed", async () => {
+    const observed = await run(
+      dispatching({ "x-csrf-token": "csrf" }, {}, ({ site, call, claims }) =>
+        Effect.gen(function* () {
+          yield* site.reply("send", ["bare-error"]);
+          return { result: yield* call("message_send", { text: "hello" }), claims: yield* claims };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ result: { error: { _tag: "OutcomeUnknown" } }, claims: [{ state: "dispatched", outcome: "maybe_committed" }] });
   }, 60_000);
 
   test("a read past the time ceiling is aborted in the page, returns no partial reply and fills no mirror", async () => {

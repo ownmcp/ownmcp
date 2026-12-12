@@ -83,17 +83,15 @@ export const tagOf = <A, E extends { readonly _tag: string }>(exit: Exit.Exit<A,
 
 export const subjectInReply = { reply: ["account", "id"] } as const;
 
-export const providerChecked = { provider: "the csrf token binds the write to the signed-in account", mismatch: 403 } as const;
-
-export const askedForA: Partial<SessionRequest> = {
+export const askedForA = {
   headers: { [accountHeader]: "a" },
   subject: { provider: "the site answers only for the account the request names", mismatch: 409 },
-};
+} as const satisfies Partial<SessionRequest>;
 
 export const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, subject: subjectInReply, ...extra });
 
 export const post = (operation: string, url: string, body: unknown, extra: Partial<SessionRequest> = {}): SessionRequest =>
-  get(operation, url, { method: "POST", body: JSON.stringify(body), subject: providerChecked, ...extra });
+  get(operation, url, { method: "POST", body: JSON.stringify(body), ...askedForA, ...extra });
 
 type Outcome = { readonly status: number } | { readonly failure: string; readonly derived?: string };
 
