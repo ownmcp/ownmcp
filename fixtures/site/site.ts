@@ -118,6 +118,7 @@ type WriteInput = {
   readonly origin: string;
   readonly cookies: Readonly<Record<string, string>>;
   readonly csrf: string | undefined;
+  readonly account: string | undefined;
   readonly conversationId: string;
   readonly body: string;
 };
@@ -126,6 +127,7 @@ const write = (state: State, operation: WriteOperation, input: WriteInput) =>
   Effect.gen(function* () {
     const session = yield* state.session(input.cookies[sessionCookie]);
     if (Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
+    if (input.account !== undefined && input.account !== session.value.account) return { response: failure(409, "account-mismatch"), applied: false };
     if (input.csrf !== session.value.csrf) return { response: failure(403, "csrf"), applied: false };
     const conversation = yield* state.conversation(session.value.account, input.conversationId);
     if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
@@ -228,6 +230,7 @@ const routes = (state: State, secondOrigin: string) =>
             origin: located(request).origin,
             cookies: request.cookies,
             csrf: request.headers[csrfHeader],
+            account: request.headers[accountHeader],
             conversationId: yield* pathId,
             body: yield* Effect.orElseSucceed(request.text, () => ""),
           });
@@ -328,6 +331,7 @@ const transportWrite = (state: State, origin: string, request: IncomingMessage, 
       origin,
       cookies: cookiesOf(request),
       csrf: single(request.headers[csrfHeader]),
+      account: single(request.headers[accountHeader]),
       conversationId,
       body: yield* Effect.promise(() => text(request)),
     });
