@@ -347,6 +347,21 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "status"], 999])).toEqual(["/operations/sendMessage/outcomes/0/status"]);
   });
 
+  test("accept a checkpoint marker as a fixed substring or a selector, and refuse an empty, unanchored or mixed marker", () => {
+    const marked = (marker: unknown) => withMechanisms([["auth", "checkpoint"], [marker]]);
+    const refusedMarkers = (marker: unknown) => [...new Set(marked(marker).map((pointer) => pointer.split("/").slice(0, 4).join("/")))];
+    expect([{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }, { text: "" }, { selector: "challenge" }, { text: "a", selector: "#/a" }, { pattern: "check.*" }].map(refusedMarkers)).toEqual([
+      [],
+      [],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+    ]);
+    expect(marked({ selector: "challenge" })).toEqual(["/auth/checkpoint/0/selector"]);
+    expect(withMechanisms([["auth", "checkpoint"], []])).toEqual(["/auth/checkpoint/0"]);
+  });
+
   test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {
     const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);

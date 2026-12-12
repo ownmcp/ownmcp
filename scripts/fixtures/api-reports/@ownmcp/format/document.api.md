@@ -30,6 +30,9 @@ export interface Authorship {
 export const authorshipOf: (entity: Entity, row: Json, subject: string) => Authorship;
 
 // @public (undocumented)
+export type CheckpointMarker = typeof CheckpointMarker_2.Type;
+
+// @public (undocumented)
 export interface CompiledOperation {
     // (undocumented)
     readonly declaration: Operation;
@@ -402,6 +405,11 @@ export const RecipeDocument: Schema.Struct<{
             readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
             readonly error: Schema.Literals<readonly ["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]>;
         }>>>;
+        readonly checkpoint: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly text: Schema.NonEmptyString;
+        }>, Schema.Struct<{
+            readonly selector: Schema.String;
+        }>]>>>;
     }>;
     readonly limits: Schema.Struct<{
         readonly classes: Schema.$Record<Schema.String, Schema.Struct<{
