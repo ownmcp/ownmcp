@@ -241,7 +241,7 @@ const aliasChanges = (at: string, before: ReadonlyMap<string, string>, after: Re
   ...[...after].filter(([alias, field]) => before.get(alias) !== field).map(([alias, field]): Change => ({ level: "minor", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate reads the argument ${alias} as ${field}` })),
 ];
 
-const checked = ["subject", "outcomes", "evidence", "rows", "paging"] as const;
+const checked = ["subject", "outcomes", "condition", "evidence", "rows", "paging"] as const;
 
 const checkChanges = (at: string, left: CompiledOperation, right: CompiledOperation): ReadonlyArray<Change> =>
   checked.flatMap((key): ReadonlyArray<Change> => {

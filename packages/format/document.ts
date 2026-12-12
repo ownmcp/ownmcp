@@ -92,6 +92,7 @@ export const Operation = Schema.Struct({
   invalidates: Schema.optionalKey(Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }))),
   subject: Schema.optionalKey(Schema.String),
   outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
+  condition: Schema.optionalKey(Schema.Struct({ provider: Schema.NonEmptyString, mismatch: HttpStatus })),
   evidence: Schema.optionalKey(Evidence),
   rows: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -518,6 +519,12 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     });
     if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
     const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
+    const { condition } = operation;
+    if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
+    else if (condition !== undefined && operation.effect === "read") refuse(at("condition"), "a read declares no condition");
+    if (condition !== undefined && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
+      refuse(at("condition", "mismatch"), `the mismatch status ${condition.mismatch} is a committed status of the operation`);
+    }
     (operation.outcomes ?? []).forEach((predicate, index, predicates) => {
       const statuses = statusesOf(predicate.status);
       const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}));

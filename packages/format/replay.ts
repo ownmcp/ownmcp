@@ -268,6 +268,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const text = "text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null);
           const body = readBody(text);
           if (writing) {
+            if (reply.status === declaration.condition?.mismatch) {
+              write = "rejected";
+              return yield* refused("SessionChanged");
+            }
             const settled = settleWrite(operation, reply, body, roles);
             if (settled === "unknown") return yield* refused("OutcomeUnknown");
             if (settled === "zeroEffect") {

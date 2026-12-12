@@ -340,6 +340,28 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], status: 200, outcome: "zeroEffect" }])).toEqual([]);
   });
 
+  test("bind a provider condition to a write alone, with a mismatch status apart from its committed statuses", () => {
+    const condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+    const conditioned = (operation: string, value: unknown) => withMechanisms([["operations", operation, "condition"], value]);
+    expect([
+      conditioned("sendMessage", condition),
+      conditioned("sendMessage", { ...condition, mismatch: 999 }),
+      conditioned("readConversation", condition),
+      conditioned("session", condition),
+      conditioned("transportSession", condition),
+      conditioned("sendMessage", { ...condition, mismatch: 201 }),
+      conditioned("sendMessage", { ...condition, provider: "" }),
+    ]).toEqual([
+      [],
+      [],
+      ["/operations/readConversation/condition"],
+      ["/operations/session/condition"],
+      ["/operations/transportSession/condition"],
+      ["/operations/sendMessage/condition/mismatch"],
+      ["/operations/sendMessage/condition/provider"],
+    ]);
+  });
+
   test("admit status 999 beside 100 to 599 in auth errors and write outcomes, and no other status", () => {
     const statuses = [99, 100, 599, 600, 998, 999, 1000];
     expect(statuses.map((status) => withMechanisms([["auth", "errors"], [{ status, error: "RequestDenied" }]]).length === 0)).toEqual([false, true, true, false, false, true, false]);

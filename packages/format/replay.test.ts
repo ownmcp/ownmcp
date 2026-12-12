@@ -431,6 +431,23 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
+  test("rejects a write answered with the mismatch status of its condition as SessionChanged, and settles every other status by its predicates", async () => {
+    const conditioned = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+    });
+    const verdicts = await Promise.all([
+      run(message({ status: 403 }, { expect: { error: "SessionChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
+      run(message({ status: 201, json: receipt("me", "t1") }, { expect: { result: { id: "m1" }, write: "committed" } }) as unknown as ReplayCase, conditioned),
+      run(message({ status: 409, json: { applied: false, token: "t1" } }, { expect: { error: "UpstreamChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
+    ]);
+    expect(verdicts.map((verdict) => ({ ...summary(verdict), calls: calls(verdict) }))).toEqual([
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "SessionChanged", write: "rejected" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ result: { id: "m1" }, write: "committed" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "UpstreamChanged", write: "rejected" }] },
+    ]);
+  });
+
   test("keeps a write not sent when the call is refused before the mutation", async () => {
     const unsent = await Promise.all([
       replayed(message(undefined, { cookies: {} })),
