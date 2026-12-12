@@ -112,6 +112,35 @@
       "features": {}
     },
     {
+      "client": "claude-code",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "2.1.332",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "personal ~/.claude.json in a fresh home, P3.5 at ownmcp-spikes 4169ec3",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "both homes reported Scope: User config (available in all your projects)"
+        },
+        "attach": {
+          "outcome": "passed",
+          "detail": "both homes reported Connected"
+        },
+        "firstMethod": {
+          "revision": "2025-11-25",
+          "detail": "initialize"
+        },
+        "list": {
+          "outcome": "passed",
+          "detail": "tools/list reached the fixture of each home"
+        }
+      },
+      "features": {}
+    },
+    {
       "client": "claude-desktop",
       "class": "synthetic",
       "observedOn": "2026-12-12",
