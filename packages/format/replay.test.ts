@@ -323,7 +323,7 @@ describe("runCase", () => {
 });
 
 const origin = "http://127.0.0.1:8787";
-const mechanisms = compiled((document) => {
+const declareMechanisms = (document: Node) => {
   const operations = at(document, "operations");
   at(document, "auth").errors = [{ status: 401, error: "SignedOut" }, { status: 429, error: "RateLimited" }];
   at(operations, "readConversation").subject = "#/account";
@@ -351,7 +351,9 @@ const mechanisms = compiled((document) => {
     route: "api",
   };
   at(document, "tools").list_messages = { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } };
-});
+};
+const mechanisms = compiled(declareMechanisms);
+const denyAt999 = (document: Node) => void (at(document, "auth")["errors"] as Array<Node>).push({ status: 999, error: "RequestDenied" });
 const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
 const replayed = (replayCase: Node) => run(replayCase as unknown as ReplayCase, mechanisms);
 const calls = (verdict: CaseVerdict): ReadonlyArray<Node> => verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error }), ...(write === undefined ? {} : { write }) }));
@@ -409,6 +411,24 @@ describe("runCase with the format mechanisms", () => {
     expect(summary(await replayed(refusal))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
     expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged", write: "committed" } }))).toEqual({ passed: false, attempts: 3, claims: 3, failures: ["outcome"] });
     expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged" } }))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
+  });
+
+  test("rejects a write answered with 999 as RequestDenied only through a declared zero-effect predicate, and leaves it unknown otherwise, with no retry", async () => {
+    const recipeOf = (declared: boolean) =>
+      compiled((document) => {
+        declareMechanisms(document);
+        denyAt999(document);
+        if (declared) at(document, "operations", "sendMessage", "outcomes", 2).status = [409, 429, 999];
+      });
+    const reply = { status: 999, json: { applied: false, token: "t1" } };
+    const verdicts = await Promise.all([
+      run(message(reply, { expect: { error: "RequestDenied", write: "rejected" } }) as unknown as ReplayCase, recipeOf(true)),
+      run(message(reply, { expect: { error: "OutcomeUnknown", write: "maybe_committed" } }) as unknown as ReplayCase, recipeOf(false)),
+    ]);
+    expect(verdicts.map((verdict) => ({ ...summary(verdict), calls: calls(verdict) }))).toEqual([
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "RequestDenied", write: "rejected" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+    ]);
   });
 
   test("keeps a write not sent when the call is refused before the mutation", async () => {
@@ -653,6 +673,29 @@ describe("runCase with the format mechanisms", () => {
     expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
       ...[0, 1, 2, 3].map(() => ({ attempts: 0, calls: [{ error: "InputInvalid" }] })),
       { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
+    ]);
+  });
+});
+
+describe("a denial by the site", () => {
+  const replying = (id: string, reply: Node, outcome: Node) =>
+    caseOf(id, (replayCase) => {
+      at(replayCase, "exchanges", 0).reply = reply;
+      replayCase.expect = outcome;
+    });
+  const verdictsOf = (verdicts: ReadonlyArray<CaseVerdict>) => verdicts.map((verdict) => ({ ...summary(verdict), outcome: verdict.outcome }));
+
+  test("settles a read answered with 999 as RequestDenied through auth.errors, with no retry", async () => {
+    const denying = compiled(denyAt999);
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 999 }, { error: "RequestDenied" }), denying),
+      run(replying("first-page", { status: 999, text: "" }, { error: "RequestDenied" }), denying),
+      run(replying("signed-in", { status: 999 }, { error: "UpstreamChanged" })),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
     ]);
   });
 });
