@@ -5,7 +5,7 @@ import { BunServices } from "@effect/platform-bun";
 import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
 import { FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Layer, Option, Schema, type Scope } from "effect";
-import { bindAppChrome } from "../executor.ts";
+import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { layoutIn } from "../profile.ts";
 import { type Generation, generation } from "../supervisor.ts";
@@ -55,10 +55,15 @@ export const opened = (browser: Generation, origin: string) =>
 export const signIn = (page: Effect.Success<ReturnType<typeof opened>>, who: "a" | "b") =>
   page.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "${who}" }) }).then((response) => response.status)`);
 
-export const bound = (browser: Generation, target: string, origin: string, current: Effect.Effect<Option.Option<Generation>> = Effect.succeed(Option.some(browser))) =>
-  bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: { url: "/session", subject: ["account", "id"] } });
+export const bound = (
+  browser: Generation,
+  target: string,
+  origin: string,
+  current: Effect.Effect<Option.Option<Generation>> = Effect.succeed(Option.some(browser)),
+  extra: Partial<Binding> = {},
+) => bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: { url: "/session", subject: ["account", "id"] }, ...extra });
 
-export const signedInAt = (start: string, inFlight?: number) =>
+export const signedInAt = (start: string, inFlight?: number, extra: Partial<Binding> = {}) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data, inFlight);
@@ -68,7 +73,7 @@ export const signedInAt = (start: string, inFlight?: number) =>
       yield* page.evaluate(`location.href = ${JSON.stringify(start)}`);
       yield* page.until(`location.pathname === ${JSON.stringify(start)} && document.readyState === "complete"`);
     }
-    const executor = yield* bound(browser, page.targetId, site.origin);
+    const executor = yield* bound(browser, page.targetId, site.origin, undefined, extra);
     return { site, browser, page, executor };
   });
 
@@ -76,10 +81,24 @@ export const signedIn = signedInAt("/");
 
 export const tagOf = <A, E extends { readonly _tag: string }>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? "bound" : Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag), Option.getOrUndefined));
 
-export const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, ...extra });
+export const subjectInReply = { reply: ["account", "id"] } as const;
 
-export const outcome = (effect: Effect.Effect<SessionReply, { readonly _tag: string }>) =>
-  Effect.map(Effect.exit(effect), (exit) => (Exit.isSuccess(exit) ? { status: exit.value.status } : { failure: Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag), Option.getOrUndefined) }));
+export const providerChecked = { provider: "the csrf token binds the write to the signed-in account" } as const;
+
+export const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, subject: subjectInReply, ...extra });
+
+export const post = (operation: string, url: string, body: unknown, extra: Partial<SessionRequest> = {}): SessionRequest =>
+  get(operation, url, { method: "POST", body: JSON.stringify(body), subject: providerChecked, ...extra });
+
+type Outcome = { readonly status: number } | { readonly failure: string; readonly derived?: string };
+
+const failureOf = (error: { readonly _tag: string; readonly derived?: string }): Outcome =>
+  error.derived === undefined ? { failure: error._tag } : { failure: error._tag, derived: error.derived };
+
+export const outcome = (effect: Effect.Effect<SessionReply, { readonly _tag: string; readonly derived?: string }>) =>
+  Effect.map(Effect.exit(effect), (exit): Outcome =>
+    Exit.isSuccess(exit) ? { status: exit.value.status } : Option.getOrElse(Option.map(Exit.findErrorOption(exit), failureOf), () => ({ failure: "defect" })),
+  );
 
 export const waitFor = <A>(read: Effect.Effect<A>, holds: (value: A) => boolean) =>
   Effect.gen(function* () {

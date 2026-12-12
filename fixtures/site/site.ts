@@ -82,12 +82,12 @@ const withCursor = (url: URL, cursor: number) => {
   return next.href;
 };
 
-const paged = <A>(url: URL, items: readonly A[]) => {
+const paged = <A>(url: URL, items: readonly A[], about: Readonly<Record<string, unknown>> = {}) => {
   const cursor = Number(url.searchParams.get("cursor") ?? "0");
   const start = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
   const end = start + pageSize;
   const next = end < items.length ? withCursor(url, end) : null;
-  return HttpServerResponse.jsonUnsafe({ items: items.slice(start, end), next }, { headers: next === null ? cacheable : { ...cacheable, link: `<${next}>; rel="next"` } });
+  return HttpServerResponse.jsonUnsafe({ ...about, items: items.slice(start, end), next }, { headers: next === null ? cacheable : { ...cacheable, link: `<${next}>; rel="next"` } });
 };
 
 const applies = (reply: Reply) => reply !== "refusal" && reply !== "duplicate";
@@ -200,6 +200,7 @@ const routes = (state: State, secondOrigin: string) =>
             paged(
               located(request),
               found.map(({ id, title }) => ({ id, title })),
+              { account: { id: account } },
             ),
           ),
         ),

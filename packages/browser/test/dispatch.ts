@@ -1,16 +1,18 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import path from "node:path";
-import { makeDispatcher, type WriteBinding } from "@ownmcp/core/dispatcher";
+import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { makeDispatcher, type ReadBinding, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { SessionExecutor } from "@ownmcp/core/executor";
-import type { WriteTool } from "@ownmcp/core/tool";
-import { Effect, Layer, Result, Schema } from "effect";
+import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
+import type { FixtureSite } from "@ownmcp/fixture-site";
+import { Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
-import { always, limitsOf, session } from "../../core/test/dispatch.ts";
+import { always, decoded, limitsOf, session } from "../../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../../core/test/journal-store.ts";
-import { account, get, run, signedIn } from "./chrome.ts";
+import type { Binding } from "../executor.ts";
+import { account, data, get, type opened, post, run, signedInAt, signIn, waitFor } from "./chrome.ts";
 
 const send = {
   name: "message_send",
@@ -19,6 +21,24 @@ const send = {
   output: Schema.Struct({ status: Schema.Number }),
   annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
 } as const satisfies WriteTool;
+
+const accountShow = {
+  name: "account_show",
+  description: "Shows the signed-in account.",
+  input: Schema.Struct({}),
+  output: Schema.Struct({ account: Schema.Struct({ id: Schema.String, name: Schema.String }) }),
+  annotations: { readOnlyHint: true },
+} as const satisfies ReadTool;
+
+const streamShow = {
+  name: "stream_show",
+  description: "Shows the stream.",
+  input: Schema.Struct({}),
+  output: Schema.Struct({}),
+  annotations: { readOnlyHint: true },
+} as const satisfies ReadTool;
+
+type Tools = typeof send | typeof accountShow | typeof streamShow;
 
 const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, string>>): WriteBinding => ({
   operation: "message.send",
@@ -32,45 +52,156 @@ const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, stri
     live: { request: () => get("conversation.list", "/api/conversations"), decode: () => Effect.succeed("a-1") },
     token: { request: () => get("session", "/session"), decode: () => Effect.succeed("token") },
     write: {
-      request: ({ input }) => get("message.send", "/api/conversations/a-1/messages", { method: "POST", body: JSON.stringify(input), cookieHeaders }),
+      request: ({ input }) => post("message.send", "/api/conversations/a-1/messages", input, { cookieHeaders }),
       decode: (reply) => Effect.succeed({ status: reply.status }),
     },
     target: () => "a-1",
   },
 });
 
-describe("the dispatcher over the Chrome executor", () => {
-  test("a write whose header needs an HttpOnly cookie is released as not sent, its two reads stay charged, and the site sees no send", async () => {
-    const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-executor-journal-"));
-    try {
-      const observed = await run(
+const mirroredRead = (origin: string, operation: string, url: string): ReadBinding => ({
+  operation,
+  origin,
+  class: "read",
+  route: "read",
+  weight: 1,
+  allowance: { invocation: 1, roles: { [operation]: 1 } },
+  task: { kind: "single", read: { request: () => get(operation, url), decode: decoded(operation) } },
+  mirror: { entity: operation, key: () => "self", maxAgeMs: 60_000 },
+});
+
+const fillsInto = (fills: Array<string>) =>
+  MirrorAnswers.of({
+    get: () => Effect.succeed(Option.none()),
+    update: (account, _entity, _key, next) =>
+      Effect.sync(() => {
+        next(Option.none());
+        fills.push(account);
+      }),
+  });
+
+type Parts = {
+  readonly site: FixtureSite["Service"];
+  readonly page: Effect.Success<ReturnType<typeof opened>>;
+  readonly call: (tool: Tools["name"], input: Schema.Json) => Effect.Effect<{ readonly reply: Schema.Json } | { readonly error: ToolResultError }>;
+  readonly fills: ReadonlyArray<string>;
+  readonly spent: (kind: { readonly class: string; readonly route: string }) => Effect.Effect<number>;
+  readonly claims: Effect.Effect<ReadonlyArray<{ readonly state: string; readonly outcome: string | null }>>;
+};
+
+const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, string>>, extra: Partial<Binding>, use: (parts: Parts) => Effect.Effect<A, E>) =>
+  Effect.gen(function* () {
+    const directory = yield* data;
+    const { site, page, executor } = yield* signedInAt("/", undefined, extra);
+    const fills: Array<string> = [];
+    return yield* withJournal(
+      path.join(directory, "dispatch.sqlite"),
+      (journal) =>
         Effect.gen(function* () {
-          const { site, executor } = yield* signedIn;
-          return yield* withJournal(
-            path.join(directory, "dispatch.sqlite"),
-            (journal) =>
-              Effect.gen(function* () {
-                const dispatcher = yield* makeDispatcher<typeof send>(journal, limitsOf(), always, { message_send: sendBinding(site.origin, { "x-session": "sid" }) }, session).pipe(
-                  Effect.provideService(SessionExecutor, executor),
-                  Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
-                );
-                const result = yield* Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }));
-                const claims = yield* Effect.orDie(journal.claims);
-                const balances = yield* Effect.orDie(journal.balances(account, budgetOf(), { class: "message", route: "send" }));
-                return {
-                  result: Result.isSuccess(result) ? "sent" : result.failure._tag,
-                  claims: claims.map(({ state, outcome }) => ({ state, outcome })),
-                  spent: { class: balances.class.spent, route: balances.route.spent, day: balances.day.spent },
-                  sends: (yield* site.count("send")).requests,
-                };
-              }),
-            { generation: "fresh" },
-          );
+          const dispatcher = yield* makeDispatcher<Tools>(
+            journal,
+            limitsOf(),
+            always,
+            {
+              message_send: sendBinding(site.origin, cookieHeaders),
+              account_show: mirroredRead(site.origin, "account.show", "/api/held"),
+              stream_show: mirroredRead(site.origin, "stream.show", "/api/stream"),
+            },
+            session,
+          ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+          return yield* use({
+            site,
+            page,
+            fills,
+            call: (tool, input) =>
+              Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure })),
+            spent: (kind) => Effect.map(Effect.orDie(journal.balances(account, budgetOf(), kind)), (balances) => balances.route.spent),
+            claims: Effect.map(Effect.orDie(journal.claims), (all) => all.map(({ state, outcome }) => ({ state, outcome }))),
+          });
         }),
-      );
-      expect(observed).toEqual({ result: "UpstreamChanged", claims: [{ state: "released", outcome: "not_sent" }], spent: { class: 0, route: 2, day: 2 }, sends: 0 });
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+      { generation: "fresh" },
+    );
+  });
+
+const read = { class: "read", route: "read" } as const;
+const message = { class: "message", route: "send" } as const;
+
+describe("the dispatcher over the Chrome executor", () => {
+  test("a write whose header needs an HttpOnly cookie is released as not sent, names the header, its two reads stay charged, and the site sees no send", async () => {
+    const observed = await run(
+      dispatching({ "x-session": "sid" }, {}, ({ site, call, spent, claims }) =>
+        Effect.gen(function* () {
+          return {
+            result: yield* call("message_send", { text: "hello" }),
+            claims: yield* claims,
+            spent: yield* spent(message),
+            sends: (yield* site.count("send")).requests,
+          };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ result: { error: { _tag: "UpstreamChanged", derived: "x-session" } }, claims: [{ state: "released", outcome: "not_sent" }], spent: 2, sends: 0 });
+  }, 60_000);
+
+  test("a write whose reply is lost after the site applied it settles as maybe committed and is not sent again", async () => {
+    const observed = await run(
+      dispatching({ "x-csrf-token": "csrf" }, { timeLimit: 2_000 }, ({ site, call, claims }) =>
+        Effect.gen(function* () {
+          const applied = yield* site.hold("send", "after");
+          const writing = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+          yield* applied.reached;
+          const result = yield* Fiber.join(writing);
+          yield* applied.release;
+          const sends = yield* waitFor(site.count("send"), (counts) => counts.requests > 1);
+          return { result, claims: yield* claims, effects: sends.effects, sends: sends.requests };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ result: { error: { _tag: "OutcomeUnknown" } }, claims: [{ state: "dispatched", outcome: "maybe_committed" }], effects: 1, sends: 1 });
+  }, 60_000);
+
+  test("a same-document switch to another account and back during a read returns nothing to the first account and fills no mirror", async () => {
+    const observed = await run(
+      dispatching({}, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, fills, spent }) =>
+        Effect.gen(function* () {
+          const proofHeld = yield* site.hold("held", "before");
+          const reading = yield* Effect.forkChild(call("account_show", {}));
+          yield* proofHeld.reached;
+          yield* signIn(page, "b");
+          const operationHeld = yield* site.hold("held", "before");
+          yield* proofHeld.release;
+          yield* operationHeld.reached;
+          yield* signIn(page, "a");
+          yield* operationHeld.release;
+          const switched = yield* Fiber.join(reading);
+          const fillsAfterSwitch = [...fills];
+          const control = yield* call("account_show", {});
+          const requests = (yield* site.count("held")).requests;
+          const charged = yield* spent(read);
+          return { switched, fillsAfterSwitch, control, fills, requests, charged, proofs: requests - charged };
+        }),
+      ),
+    );
+    expect(observed).toEqual({
+      switched: { error: { _tag: "SessionChanged" } },
+      fillsAfterSwitch: [],
+      control: { reply: { account: { id: "a", name: expect.any(String) } } },
+      fills: [account],
+      requests: 4,
+      charged: 2,
+      proofs: 2,
+    });
+  }, 60_000);
+
+  test("a read past the time ceiling is aborted in the page, returns no partial reply and fills no mirror", async () => {
+    const observed = await run(
+      dispatching({}, { timeLimit: 500, bodyCeiling: 16 * 1024 * 1024 }, ({ site, call, fills }) =>
+        Effect.gen(function* () {
+          const result = yield* call("stream_show", {});
+          return { result, fills, ends: yield* waitFor(site.streamEnds, (ends) => ends.cancelled + ends.completed > 0) };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ result: { error: { _tag: "OutcomeUnknown" } }, fills: [], ends: { cancelled: 1, completed: 0 } });
   }, 60_000);
 });

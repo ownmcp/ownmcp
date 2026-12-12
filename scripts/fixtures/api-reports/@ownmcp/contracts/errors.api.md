@@ -284,7 +284,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
     }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
-    readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {}>;
+    readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {
+        readonly derived: Schema.optionalKey<Schema.String>;
+    }>;
     readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
     readonly DeviceOffline: Schema.TaggedStruct<"DeviceOffline", {}>;
     readonly RecordingOff: Schema.TaggedStruct<"RecordingOff", {}>;
