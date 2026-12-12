@@ -21,7 +21,11 @@ import { periodWindow } from "./windows.ts";
 
 type Json = Schema.Json;
 
-const recipe: CompiledRecipe = Result.getOrThrow(validateRecipe(readFileSync(new URL("../format/fixture-recipe.json", import.meta.url))));
+const fixture = readFileSync(new URL("../format/fixture-recipe.json", import.meta.url));
+const condition = { provider: "the csrf token binds the write to the signed-in account", mismatch: 403 } as const;
+const withCondition = (source: { readonly operations: { readonly sendMessage: object } }) => ({ ...source, operations: { ...source.operations, sendMessage: { ...source.operations.sendMessage, condition } } });
+const recipe: CompiledRecipe = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(withCondition(JSON.parse(new TextDecoder().decode(fixture)))))));
+const unconditioned: CompiledRecipe = Result.getOrThrow(validateRecipe(fixture));
 const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("../format/fixture-cases.json", import.meta.url)), recipe)).cases;
 const caseOf = (id: string) => {
   const found = cases.find((replayCase) => replayCase.id === id);
@@ -81,22 +85,22 @@ const recorded = (replayCase: ReplayCase) => {
   return { executor, sent: () => [...sent] };
 };
 
-const dispatcherOf = (journal: Journal, executor: Executor) =>
-  makeDispatcher<never>(journal, compiled.limits, always, compiled.bindings, session).pipe(
+const dispatcherOf = (journal: Journal, executor: Executor, tools = compiled) =>
+  makeDispatcher<never>(journal, tools.limits, always, tools.bindings, session).pipe(
     Effect.provideService(ExecutorLease, fixedLease(executor)),
     Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
   );
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const called = (journal: Journal, executor: Executor, tool: string, input: Json) =>
+const called = (journal: Journal, executor: Executor, tool: string, input: Json, tools = compiled) =>
   Effect.gen(function* () {
-    const dispatcher = yield* dispatcherOf(journal, executor);
+    const dispatcher = yield* dispatcherOf(journal, executor, tools);
     const result = yield* Effect.result(dispatcher.dispatch({ tool, input }));
     return Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class };
   });
 
-const replayed = (replayCase: ReplayCase, input: Json = replayCase.input ?? {}) =>
+const sentWith = (replayCase: ReplayCase, input: Json = replayCase.input ?? {}, tools = compiled) =>
   scratch((file) =>
     runAt(
       withJournal(
@@ -104,14 +108,19 @@ const replayed = (replayCase: ReplayCase, input: Json = replayCase.input ?? {}) 
         (journal) =>
           Effect.gen(function* () {
             const origin = recorded(replayCase);
-            const outcome: Called = yield* called(journal, origin.executor, replayCase.tool, input);
+            const outcome: Called = yield* called(journal, origin.executor, replayCase.tool, input, tools);
             const claims = (yield* journal.claims).map(({ state, outcome: settled }) => `${state} ${settled ?? "open"}`);
-            return { outcome, sent: origin.sent().length, claims };
+            return { outcome, sent: origin.sent().length, claims, subjects: origin.sent().flatMap(({ subject }) => (subject === undefined ? [] : [subject])) };
           }),
         { generation: "fresh" },
       ),
     ),
   );
+
+const replayed = async (replayCase: ReplayCase, input: Json = replayCase.input ?? {}, tools = compiled) => {
+  const { outcome, sent, claims } = await sentWith(replayCase, input, tools);
+  return { outcome, sent, claims };
+};
 
 const withoutLastReply = (replayCase: ReplayCase): ReplayCase => ({
   ...replayCase,
@@ -170,6 +179,23 @@ describe("the core replay of the fixture recipe", () => {
       exchanges: hello.exchanges.map((exchange, index) => (index === 2 && exchange.reply !== undefined ? { ...exchange, reply: { status: 200, json: { id: "m1", token: "other" } } } : exchange)),
     };
     expect(await replayed(changed)).toEqual({ outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] });
+  });
+});
+
+describe("the write condition", () => {
+  test("a write with a condition carries its provider and mismatch status, and the mismatch status rejects it as SessionChanged", async () => {
+    const hello = caseOf("hello");
+    const mismatched: ReplayCase = { ...hello, exchanges: hello.exchanges.map((exchange, index) => (index === 2 ? { ...exchange, reply: { status: 403, json: { token: "t1" } } } : exchange)) };
+    const observed = { sent: await sentWith(hello), mismatched: await sentWith(mismatched) };
+    expect(observed).toEqual({
+      sent: { outcome: { result: { id: "m1" } }, sent: 3, claims: ["settled committed"], subjects: [condition] },
+      mismatched: { outcome: { error: "SessionChanged" }, sent: 3, claims: ["settled rejected"], subjects: [condition] },
+    });
+  });
+
+  test("a write without a condition is refused before its claim and sends nothing", async () => {
+    const tools = Result.getOrThrow(compileRecipe(unconditioned, context));
+    expect(await sentWith(caseOf("hello"), caseOf("hello").input ?? {}, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
   });
 });
 

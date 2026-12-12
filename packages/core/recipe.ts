@@ -110,6 +110,7 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
       ...(sent === undefined ? {} : { body: sent }),
       ...(Object.keys(built.success.headers).length === 0 ? {} : { headers: built.success.headers }),
       ...(Object.keys(cookieHeaders).length === 0 ? {} : { cookieHeaders }),
+      ...(declaration.condition === undefined ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
       ...(subject === undefined ? {} : { subject: { reply: subject.path } }),
     });
   };
@@ -125,6 +126,7 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
     const mapped = (document.auth.errors ?? []).find((entry) => entry.status === status)?.error;
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
+    if (mapped === "RequestDenied") return Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied" }));
     if (mapped === "UpstreamChanged") return Effect.fail(zeroEffect ? new Rejected({ operation: operation.id, error: "UpstreamChanged" }) : unchanged(operation));
     return Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Throttled({ operation: operation.id, until: now + retryFallback, zeroEffect })));
   };
@@ -162,6 +164,7 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
 
   const decodeWrite = (operation: CompiledOperation) => (reply: SessionReply, input: JsonObject, roles: ReadonlyMap<RoleName, Json>) =>
     Effect.gen(function* () {
+      if (reply.status === operation.declaration.condition?.mismatch) return yield* new SessionChanged({ account: context.account });
       const body = readBody(reply.body);
       const matched = (operation.declaration.outcomes ?? []).filter(({ status, equal = {} }) => {
         const statuses = typeof status === "number" ? [status] : status;
@@ -322,7 +325,7 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
         const binding: WriteBinding = {
           ...keysOf(writeOperation),
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
-          screen: screenOf([liveOperation, tokenOperation]),
+          screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
           ...(writeOperation.declaration.invalidates === undefined
             ? {}
             : { invalidates: writeOperation.declaration.invalidates.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputFor(raw), "the input"), field) ?? null) })) }),
