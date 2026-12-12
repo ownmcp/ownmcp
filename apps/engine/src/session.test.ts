@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { type Front, maxOpenRequests, serveConnection } from "@ownmcp/front/server";
 import { Effect, Fiber } from "effect";
+import { actingAs, Principal } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { statusTool } from "./actions.ts";
 import { makeToolbox } from "./tools.ts";
@@ -28,7 +29,7 @@ afterEach(async () => {
 
 const serve = async (duplex: Duplex) => {
   const { catalog, dispatcher } = await Effect.runPromise(makeToolbox({ tools: [statusTool], resources: [] }));
-  const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog, dispatcher };
+  const front: Front = { identity: { name: "test", version: "1.0.0" }, catalog, dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs("default")) } };
   const fiber = Effect.runFork(serveConnection(front, openSession(duplex, grace).streams));
   running.push(fiber);
   return fiber;

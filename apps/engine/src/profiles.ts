@@ -40,7 +40,13 @@ const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", de
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
 
-export const Principal = Context.Reference<Option.Option<string>>("ownmcp/engine/Principal", { defaultValue: () => Option.none() });
+export type Caller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
+
+export class Principal extends Context.Service<Principal, Caller>()("ownmcp/engine/Principal") {}
+
+export const owner: Caller = { _tag: "Owner" };
+
+export const actingAs = (profile: string): Caller => ({ _tag: "Profile", profile });
 
 const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));

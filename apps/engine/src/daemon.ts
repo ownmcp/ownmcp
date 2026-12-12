@@ -23,7 +23,7 @@ import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { Principal, Profiles } from "./profiles.ts";
+import { actingAs, Principal, Profiles } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
@@ -156,7 +156,7 @@ export const daemon = <R = never>(toolbox: Effect.Effect<Toolbox, never, R>, tar
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
       const report = (error: Error) => void log(Effect.logError(error.message));
-      const front: Front = { identity: { name: "ownmcp", version }, catalog, dispatcher, onError: report };
+      const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
       const stopping = yield* Deferred.make<void>();
       yield* Effect.logInfo(mirrorLine(yield* Mirror));
 
@@ -171,7 +171,7 @@ export const daemon = <R = never>(toolbox: Effect.Effect<Toolbox, never, R>, tar
       const frontOf = (profile: string): Front => ({
         ...front,
         catalog: { ...catalog, tools: visibleTo(profile) },
-        dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, Option.some(profile)) },
+        dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
         onClient: (name) => profiles.used(profile, name),
         visible: allowed(profile),
       });

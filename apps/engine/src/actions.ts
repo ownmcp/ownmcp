@@ -7,7 +7,7 @@ import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
 import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
-import { Principal, Profiles } from "./profiles.ts";
+import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
@@ -26,7 +26,7 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices> };
+type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
@@ -37,11 +37,11 @@ const handlers = {
       const autostart = yield* shell.autostart;
       if (effectiveFor === undefined) return { autostart };
       const principal = yield* Principal;
-      if (Option.isSome(principal) && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.value) {
+      if (principal._tag === "Profile" && effectiveFor.profile !== undefined && effectiveFor.profile !== principal.profile) {
         return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "An MCP client reads the group of its own profile only." }], paths: ["/effectiveFor/profile"] });
       }
-      const given = Option.isNone(principal) && effectiveFor.profile !== undefined;
-      const id = Option.getOrElse(principal, () => effectiveFor.profile ?? defaultProfile);
+      const given = principal._tag === "Owner" && effectiveFor.profile !== undefined;
+      const id = principal._tag === "Profile" ? principal.profile : (effectiveFor.profile ?? defaultProfile);
       const profiles = yield* Profiles;
       const profile = yield* profiles.find(id);
       if (Option.isNone(profile)) {
@@ -79,7 +79,9 @@ const handlers = {
   "limit set": setLimit,
 } satisfies Handlers;
 
-export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
+export const layerActionsFor = (caller: Caller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
+
+export const layerActions = layerActionsFor(owner);
 
 const asToolError = (error: CatalogError): Effect.Effect<never, ToolResultError> =>
   error._tag === "DesktopAppNotRunning" ? Effect.die(new Error("The engine runs without the desktop app.")) : Effect.fail(error);
@@ -92,7 +94,7 @@ const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true 
 
 type Codec = Schema.Codec<unknown, JsonObject>;
 
-export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError>) => {
+export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError, Principal>) => {
   const revisionRead = revisionReadOf(rpc);
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema, ...(revisionRead === undefined ? {} : { revisionRead }) };
   const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
@@ -107,7 +109,7 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
     admit(definition.name, input).pipe(
       Effect.provideContext(services),
       Effect.catchTag("Unlisted", () => Effect.fail(grantDenied)),
-      Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError> => {
+      Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError, Principal> => {
         if (admitted._tag === "Recorded") return Effect.succeed(admitted.record);
         const sent = dispatch(admitted.authority, input);
         return isWrite(admitted.authority) ? Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join) : sent;

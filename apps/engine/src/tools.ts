@@ -1,18 +1,19 @@
 import { invalidInputFor, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
-import type { Dispatcher } from "@ownmcp/core/dispatcher";
+import type { ToolCall } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Schema } from "effect";
+import type { Principal } from "./profiles.ts";
 
 export type EngineTool = {
   readonly definition: ToolDefinition;
   readonly desktopControl?: true;
-  readonly run: (input: Schema.Json) => Effect.Effect<Schema.Json, ToolResultError>;
+  readonly run: (input: Schema.Json) => Effect.Effect<Schema.Json, ToolResultError, Principal>;
 };
 
 export const engineTool = <const Definition extends ToolDefinition>(
   definition: Definition,
-  handler: (input: Definition["input"]["Type"]) => Effect.Effect<Definition["output"]["Type"], ToolResultError>,
+  handler: (input: Definition["input"]["Type"]) => Effect.Effect<Definition["output"]["Type"], ToolResultError, Principal>,
 ): EngineTool => {
   const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" });
   const encode = Schema.encodeEffect(Schema.toCodecJson(definition.output));
@@ -29,7 +30,7 @@ export const engineTool = <const Definition extends ToolDefinition>(
 
 export type Toolbox = {
   readonly catalog: Catalog;
-  readonly dispatcher: Dispatcher;
+  readonly dispatcher: { readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError, Principal> };
   readonly add: (tool: EngineTool) => Effect.Effect<void>;
   readonly desktopControl: (name: string) => boolean;
 };
