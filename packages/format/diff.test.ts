@@ -468,6 +468,15 @@ describe("diffRecipes", () => {
       ],
     });
   });
+
+  test("requires a major for an added, changed or removed checkpoint marker, and none for the same markers", () => {
+    const marked = (markers: ReadonlyArray<Node>) => (document: Node) => void (at(document, "auth").checkpoint = markers);
+    const text = marked([{ text: "/checkpoint/challenge" }]);
+    const major = { level: "major", changes: [{ level: "major", direction: "document", path: "/auth/checkpoint", reason: "the candidate changes the markers that settle a reply as AccountCheckpoint" }] } as const;
+    expect(
+      [compare(unchanged, text, none), compare(text, marked([{ selector: "#/challenge" }]), none), compare(text, (document) => void delete at(document, "auth")["checkpoint"], none), compare(text, unchanged, none)].map(classified),
+    ).toEqual([major, major, major, { level: "none", changes: [] } as const]);
+  });
 });
 
 describe("the encoded projection of a native codec", () => {
