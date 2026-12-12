@@ -119,7 +119,9 @@
                           "SessionUnavailable",
                           "UnicodeUnavailable",
                           "CarrierUnavailable",
-                          "StoreRefused"
+                          "StoreRefused",
+                          "AccountCheckpoint",
+                          "RequestDenied"
                         ]
                       },
                       "write": {
@@ -237,7 +239,9 @@
                                 "SessionUnavailable",
                                 "UnicodeUnavailable",
                                 "CarrierUnavailable",
-                                "StoreRefused"
+                                "StoreRefused",
+                                "AccountCheckpoint",
+                                "RequestDenied"
                               ]
                             },
                             "write": {
@@ -405,9 +409,19 @@
                           "type": "object",
                           "properties": {
                             "status": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
                             },
                             "headers": {
                               "type": "object",
@@ -427,9 +441,19 @@
                           "type": "object",
                           "properties": {
                             "status": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
                             },
                             "headers": {
                               "type": "object",
@@ -451,9 +475,19 @@
                           "type": "object",
                           "properties": {
                             "status": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
                             },
                             "headers": {
                               "type": "object",
