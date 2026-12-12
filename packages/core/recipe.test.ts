@@ -13,7 +13,7 @@ import { Digest } from "effect/crypto";
 import { makeDispatcher } from "./dispatcher.ts";
 import { type Executor, fixedLease, ExecutorLease, ReplyLost, type SessionReply, type SessionRequest } from "./executor.ts";
 import { type Journal } from "./journal.ts";
-import { compileRecipe, continuationOf, type RecipeContext } from "./recipe.ts";
+import { type CompileFailure, compileRecipe, compileTools, continuationOf, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
 import { always, session } from "./test/dispatch.ts";
 import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
@@ -193,8 +193,12 @@ describe("the write condition", () => {
     });
   });
 
+  test("a recipe with a write that declares no condition does not compile and names the operation's condition", () => {
+    expect(compileRecipe(unconditioned, context)).toEqual(Result.fail<CompileFailure>({ _tag: "ConditionMissing", pointers: ["/operations/sendMessage/condition"] }));
+  });
+
   test("a write without a condition is refused before its claim and sends nothing", async () => {
-    const tools = Result.getOrThrow(compileRecipe(unconditioned, context));
+    const tools = Result.getOrThrow(compileTools(unconditioned, context));
     expect(await sentWith(caseOf("hello"), caseOf("hello").input ?? {}, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
   });
 });
