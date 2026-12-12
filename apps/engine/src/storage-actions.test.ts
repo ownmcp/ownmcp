@@ -78,7 +78,7 @@ const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Gran
 
 const writesOnA = grantOn({ kind: "namedAccounts" }, [{ account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
 
-const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices>, caller: Caller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
+const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices | Mirror>, caller: Caller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -180,6 +180,30 @@ describe("storage reclaim", () => {
       intents: readdirSync(mirrorLayout(root).ledger),
     }).toEqual({ receipt: { completed: [id], remaining: [], skipped: [] }, left: ["repopulated", "added after the intent"], intents: [] });
     expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
+  });
+
+  test.skipIf(held)("completes a retry after startup recovery settled the killed reclaim, with a fresh capacity sample of the destination that storage show names", async () => {
+    const root = await withCopy("a");
+    const before = await shown(root);
+    const id = before.selections[0]?.id ?? "";
+    expect((await prepared(root, "reclaim", "a", "unlink", id)).stdout).toContain("killed-after-unlink");
+    const seen = await served(root, (client) =>
+      Effect.gen(function* () {
+        const mirror = yield* Mirror;
+        const recovered = mirror._tag === "Started" ? yield* mirror.storage.recovered : undefined;
+        const receipt = yield* client["storage reclaim"]({ selections: [id] });
+        return { recovered: recovered?.completed, receipt };
+      }),
+    );
+    expect({
+      recovered: seen.recovered,
+      receipt: { ...seen.receipt, capacity: { destination: seen.receipt.capacity.destination, available: typeof seen.receipt.capacity.available } },
+      left: copiesOf(root, "a").filter((file) => existsSync(file)),
+    }).toEqual({
+      recovered: [id],
+      receipt: { completed: [id], remaining: [], skipped: [], capacity: { destination: before.destinations[0]?.id ?? "", available: "number" } },
+      left: [],
+    });
   });
 
   test("refuses a client profile with desktop control off with GrantDenied and removes no file, and the same call with desktop control on and readWrite on the account returns a receipt", async () => {

@@ -291,6 +291,25 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     skipped: outcomes.flatMap((entry) => (entry.outcome === "skipped" ? [{ id: entry.id, reason: entry.reason }] : [])),
   });
 
+  const directoryOf = (account: string) => {
+    const directory = path.join(root.path, account);
+    try {
+      const stats = host.lstat(directory);
+      return stats.isDirectory() ? { directory, destination: String(stats.dev) } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+
+  const sampledAt = (owners: ReadonlyArray<string | undefined>) =>
+    Effect.gen(function* () {
+      for (const owner of owners) {
+        const found = owner === undefined ? undefined : directoryOf(owner);
+        if (found !== undefined) return { destination: found.destination, available: (yield* availableAt(found.directory, host)).available };
+      }
+      return undefined;
+    });
+
   const reclaim = <E>(ids: ReadonlyArray<string>, admit: Admit<E>) =>
     Effect.gen(function* () {
       const found = yield* scanned;
@@ -340,8 +359,11 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       const destinations = new Set(plans.map((plan) => plan.intent.destination));
       if (destinations.size > 1) return yield* new ReclaimRefused({ reason: "MixedDestinations" });
       outcomes.push(...(yield* settled(plans)));
-      const first = plans[0]?.intent.primary;
-      const capacity = first === undefined ? { destination: undefined, available: unknownAs("notReported") } : { destination: plans[0]?.intent.destination, available: (yield* availableAt(path.dirname(first), host)).available };
+      const [first] = plans;
+      const capacity =
+        first === undefined
+          ? ((yield* sampledAt(owners)) ?? { destination: undefined, available: unknownAs("notReported") })
+          : { destination: first.intent.destination, available: (yield* availableAt(path.dirname(first.intent.primary), host)).available };
       return { ...grouped(outcomes), capacity } satisfies ReclaimResult;
     });
 
