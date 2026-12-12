@@ -137,7 +137,7 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
     "",
-    "`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, system and filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.",
+    "`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, its build as its version command reports it, the system and the filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"

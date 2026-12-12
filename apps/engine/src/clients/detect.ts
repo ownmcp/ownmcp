@@ -3,7 +3,7 @@ import { Effect, FileSystem, Option } from "effect";
 import { system } from "../system.ts";
 import { joinIn, resolve, type Surroundings, surroundingsOf } from "./places.ts";
 
-const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
+export const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
   if (signal.kind === "loginPath") return surroundings.loginPath.map((directory) => joinIn(on)(directory, signal.name));
   const place = resolve(on, surroundings, signal.at);
   return place === undefined ? [] : [place];

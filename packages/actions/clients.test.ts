@@ -39,8 +39,18 @@ describe("the assistant program definitions", () => {
     expect(routes).toEqual(routes.map(([id]) => [id, "https://relay.example/installations/abcdefghijklmnopqrstuvwxyz/mcp"]));
   });
 
-  test("a file operation qualifies only on an observed row with its passing outcome for that program, system and filesystem", () => {
-    const passed = (patch: Partial<EvidenceRow>): EvidenceRow => ({ client: "codex-cli", class: "observed", observedOn: "2026-12-09", system: "linux", filesystem: "ext4", observations: { creation: { outcome: "passed" } }, features: {}, ...patch });
+  test("a file operation qualifies only on an observed row with its passing outcome for that program, build, system and filesystem", () => {
+    const passed = (patch: Partial<EvidenceRow>): EvidenceRow => ({
+      client: "codex-cli",
+      class: "observed",
+      observedOn: "2026-12-09",
+      build: "0.172.0",
+      system: "linux",
+      filesystem: "ext4",
+      observations: { creation: { outcome: "passed" } },
+      features: {},
+      ...patch,
+    });
     const cases = [
       passed({}),
       passed({ class: "synthetic" }),
@@ -49,8 +59,9 @@ describe("the assistant program definitions", () => {
       passed({ client: "codex-desktop" }),
       passed({ observations: { creation: { outcome: "failed" } } }),
       passed({ observations: { removal: { outcome: "passed" } } }),
+      passed({ build: "0.173.0" }),
     ];
-    expect(cases.map((row) => fileOperationPassed([row], "codex-cli", "creation", "linux", "ext4"))).toEqual([true, false, false, false, false, false, false]);
+    expect(cases.map((row) => fileOperationPassed([row], "creation", { client: "codex-cli", build: "0.172.0", system: "linux", filesystem: "ext4" }))).toEqual([true, false, false, false, false, false, false, false]);
   });
 
   test("each program has its own id", () => {

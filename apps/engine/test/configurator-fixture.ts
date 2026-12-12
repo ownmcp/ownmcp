@@ -3,7 +3,7 @@ import path from "node:path";
 import { type LocalClient, localClients, type System } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Result } from "effect";
-import { type Configurator, makeConfigurator, type Point } from "../src/clients/configurator.ts";
+import { type Configurator, makeConfigurator, type Point, type Settings } from "../src/clients/configurator.ts";
 import { installationIn } from "../src/clients/installation.ts";
 import { journalIn, osUserOf } from "../src/clients/layer.ts";
 import { openJournal } from "../src/clients/journal.ts";
@@ -57,7 +57,7 @@ export const definition = (id: LocalClient["id"]) => {
 
 export const prepareDirectory = (where: Root, client: LocalClient) => made(path.dirname(destinationIn(where, client)));
 
-export type Options = { readonly qualified?: boolean; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
+export type Options = { readonly qualified?: boolean; readonly qualifies?: Settings["qualifies"]; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
 
 export const configuratorIn = (where: Root, options: Options = {}) =>
   Effect.gen(function* () {
@@ -71,7 +71,7 @@ export const configuratorIn = (where: Root, options: Options = {}) =>
       osUser,
       installation,
       command: where.command,
-      qualifies: () => options.qualified ?? true,
+      qualifies: options.qualifies ?? (() => Effect.succeed(options.qualified ?? true)),
       ...(options.reached === undefined ? {} : { reached: options.reached }),
     });
   });

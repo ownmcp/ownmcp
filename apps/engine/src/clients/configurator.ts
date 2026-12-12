@@ -15,7 +15,7 @@ export type Settings = {
   readonly osUser: string;
   readonly installation: string;
   readonly command: string | undefined;
-  readonly qualifies: (client: LocalClient, operation: FileOperation, destination: string) => boolean;
+  readonly qualifies: (client: LocalClient, operation: FileOperation, destination: string) => Effect.Effect<boolean>;
   readonly reached?: (point: Point) => Effect.Effect<void>;
 };
 
@@ -148,7 +148,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         return yield* settle(id, "existing_file", Effect.succeed(managed(target.path, "existing_file", addStep(client, wanted))));
       }
       if (!seen.directory) return yield* settle(id, "missing_directory", Effect.succeed(managed(target.path, "missing_directory", addStep(client, wanted))));
-      if (!settings.qualifies(client, "creation", target.path)) return yield* settle(id, "no_qualified_operation", Effect.succeed(managed(target.path, "no_qualified_operation", addStep(client, wanted))));
+      if (!(yield* settings.qualifies(client, "creation", target.path))) return yield* settle(id, "no_qualified_operation", Effect.succeed(managed(target.path, "no_qualified_operation", addStep(client, wanted))));
       return yield* publish(client, planned, id, wanted);
     });
 
@@ -207,7 +207,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       const bound = receipt.osUser === osUser && receipt.installation === installation && receipt.target === command && seen.fingerprint === receipt.fingerprint;
       if (!bound) return yield* settle(id, "changed", Effect.fail<CatalogError>({ _tag: "ClientRegistrationChanged", receipt: receipt.id }));
       if (seen.generation !== receipt.generation) return yield* settle(id, "shared_file", Effect.succeed({ ...managed(target.path, "shared_file", removeStep(client)), ...owned }));
-      if (!settings.qualifies(client, "removal", target.path)) return yield* settle(id, "no_qualified_operation", Effect.succeed({ ...managed(target.path, "no_qualified_operation", removeStep(client)), ...owned }));
+      if (!(yield* settings.qualifies(client, "removal", target.path))) return yield* settle(id, "no_qualified_operation", Effect.succeed({ ...managed(target.path, "no_qualified_operation", removeStep(client)), ...owned }));
       return yield* remove(client, target.path, id, receipt);
     });
 

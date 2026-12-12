@@ -54,6 +54,8 @@ export type Commands = {
 
 export type Group = "device" | "phoneAndWeb";
 
+export type Version = { readonly args: ReadonlyArray<string>; readonly build: RegExp };
+
 type Shown = { readonly id: string; readonly name: string; readonly surface: string; readonly logo: `logos/${string}.svg`; readonly group: Group };
 
 export type LocalClient = Shown & {
@@ -62,6 +64,7 @@ export type LocalClient = Shown & {
   readonly format: Format;
   readonly entries: Entries;
   readonly commands?: Commands;
+  readonly version?: Version;
   readonly after: string;
   readonly systems: { readonly [S in System]: OsSetup<S> };
 };
@@ -129,6 +132,7 @@ export const clients = [
       },
       remove: ["claude", "mcp", "remove", alias, "--scope", "user"],
     },
+    version: { args: ["--version"], build: /^(\S+) \(Claude Code\)$/mu },
     after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
     systems: {
       darwin: {
@@ -185,6 +189,7 @@ export const clients = [
       add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
       remove: ["codex", "mcp", "remove", alias],
     },
+    version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",
     systems: {
       darwin: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
@@ -338,8 +343,18 @@ export const verdictOf = (rows: ReadonlyArray<EvidenceRow>): Verdict => {
 
 export type FileOperation = "creation" | "removal";
 
-export const fileOperationPassed = (rows: ReadonlyArray<EvidenceRow>, client: string, operation: FileOperation, system: System, filesystem: string) =>
-  rows.some((row) => row.class === "observed" && row.client === client && row.system === system && row.filesystem === filesystem && row.observations[operation]?.outcome === "passed");
+export type Installed = { readonly client: string; readonly build: string; readonly system: System; readonly filesystem: string };
+
+export const fileOperationPassed = (rows: ReadonlyArray<EvidenceRow>, operation: FileOperation, installed: Installed) =>
+  rows.some(
+    (row) =>
+      row.class === "observed" &&
+      row.client === installed.client &&
+      row.build === installed.build &&
+      row.system === installed.system &&
+      row.filesystem === installed.filesystem &&
+      row.observations[operation]?.outcome === "passed",
+  );
 
 export const ConnectRequest = Schema.Struct({ client: LocalClientId, profile: Schema.optionalKey(ProfileId) });
 

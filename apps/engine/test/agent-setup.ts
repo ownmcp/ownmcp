@@ -38,7 +38,10 @@ await script(async () => {
   fs.mkdirSync(codexHome);
   const base = isolatedEnvironment();
   const data = path.join(work, "local app data");
-  const env: Environment = { ...base, CODEX_HOME: codexHome, ...(system === "win32" ? { LOCALAPPDATA: data } : {}) };
+  const vendor = path.join(work, "vendor bin");
+  fs.mkdirSync(vendor);
+  fs.writeFileSync(path.join(vendor, "codex"), '#!/bin/sh\necho "codex-cli 0.172.0"\n', { mode: 0o755 });
+  const env: Environment = { ...base, CODEX_HOME: codexHome, ...(system === "win32" ? { LOCALAPPDATA: data } : { PATH: [vendor, base["PATH"] ?? ""].join(path.delimiter) }) };
   const projects = [path.join(work, "project one"), path.join(work, "project two")];
   for (const project of projects) fs.mkdirSync(project);
   const destination = path.join(codexHome, "config.toml");

@@ -4,10 +4,12 @@ import path from "node:path";
 import { type EvidenceRow, type LocalClient, localClients } from "@ownmcp/actions/clients";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { clientsDocumentFile, evidenceFile, readEvidence, renderClientsDocument } from "../../../packages/actions/clients-document.ts";
+import * as BunServices from "@effect/platform-bun/BunServices";
 import { Deferred, Effect, Fiber } from "effect";
+import { ChildProcessSpawner } from "effect/process";
 import type { Configurator, Point } from "../src/clients/configurator.ts";
 import { journalFiles, openJournal } from "../src/clients/journal.ts";
-import { filesystemOf, journalIn, osUserOf } from "../src/clients/layer.ts";
+import { buildOf, filesystemOf, journalIn, osUserOf, qualifiedBy } from "../src/clients/layer.ts";
 import { system } from "../src/system.ts";
 import { daclOf, othersIn } from "../src/windows/acl.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
@@ -197,6 +199,37 @@ describe("the outcomes of a connect", () => {
     fs.chmodSync(unreadable, 0o600);
     fs.chmodSync(path.dirname(closed), 0o755);
     expect({ outcomes: outcomes.map(stateOf), unreadable: bytesOf(unreadable), closed: fs.readdirSync(path.dirname(closed)) }).toEqual({ outcomes: ["ConfigUnreadable", "ReadOnly"], unreadable: "{}", closed: [] });
+  });
+});
+
+describe("the build behind a vacant creation", () => {
+  const spawner = Effect.runSync(
+    Effect.provide(
+      Effect.gen(function* () {
+        return yield* ChildProcessSpawner.ChildProcessSpawner;
+      }),
+      BunServices.layer,
+    ),
+  );
+
+  const connectWith = async (label: string, build: string | undefined) => {
+    const where = rootIn(label, moved);
+    const vendor = path.join(where.root, "vendor bin");
+    fs.mkdirSync(vendor);
+    if (build !== undefined) fs.writeFileSync(path.join(vendor, "codex"), `#!/bin/sh\necho "codex-cli ${build}"\n`, { mode: 0o755 });
+    const surroundings = { ...where.surroundings, loginPath: [vendor] };
+    const destination = destinationIn(where, definition("codex-cli"));
+    const rows: ReadonlyArray<EvidenceRow> = [
+      { client: "codex-cli", class: "observed", observedOn: "2026-12-09", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), observations: { creation: { outcome: "passed" } }, features: {} },
+    ];
+    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildOf(spawner, system, surroundings)) });
+    return { state: stateOf(outcome), reason: field(outcome, "reason") ?? null, written: fs.existsSync(destination) };
+  };
+
+  test.skipIf(!posix)("the Codex CLI build 0.172.0 that its version command reports qualifies on the observed row of 0.172.0, while 0.173.0 and an unreadable build get the documented step and no file", async () => {
+    const seen = { observed: await connectWith("build-observed", "0.172.0"), newer: await connectWith("build-newer", "0.173.0"), unreadable: await connectWith("build-unreadable", undefined) };
+    const step = { state: "client_managed", reason: "no_qualified_operation", written: false };
+    expect(seen).toEqual({ observed: { state: "applied", reason: null, written: true }, newer: step, unreadable: step });
   });
 });
 
