@@ -35,7 +35,7 @@ describe("the command line projected from declarations", () => {
   });
 
   test("hands an intent id to a journaled write unchanged beside field flags and beside --input, refuses an empty one, and a local write takes no intent id", async () => {
-    const intentId = " Ä-1\u00a0台北 ";
+    const intentId = "Ab-1_z";
     const outputs = await Promise.all([
       run(["note", "keep", "--text", "hi", "--intent-id", intentId, "--json"]),
       run(["note", "keep", "--input", "-", "--intent-id", intentId, "--json"], JSON.stringify({ text: "hi" })),

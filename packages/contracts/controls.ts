@@ -1,4 +1,5 @@
-import { Result, type Schema } from "effect";
+import { Result, Schema } from "effect";
+import { IntentId } from "./attempt.ts";
 import { pointerOf, type ToolResultError } from "./errors.ts";
 
 export const intentIdLength = 128;
@@ -10,7 +11,7 @@ export type Split = { readonly content: Schema.JsonObject; readonly controls: Co
 export type InputRefused = Extract<ToolResultError, { readonly _tag: "InputInvalid" }>;
 
 export const controlProperties = {
-  intentId: { type: "string", minLength: 1, maxLength: intentIdLength },
+  intentId: { type: "string", minLength: 1, maxLength: intentIdLength, pattern: "^[A-Za-z0-9_-]{1,128}$" },
   repeatOf: { type: "string", minLength: 1 },
 } as const;
 
@@ -43,6 +44,8 @@ const jsonAt = (value: unknown, path: ReadonlyArray<string>): Result.Result<Sche
   return Result.succeed(Object.fromEntries(members));
 };
 
+const isIntentId = Schema.is(IntentId);
+
 const isJsonObject = (value: Schema.Json): value is Schema.JsonObject => isRecord(value);
 
 export const splitControls = (input: unknown): Result.Result<Split, InputRefused> =>
@@ -50,9 +53,7 @@ export const splitControls = (input: unknown): Result.Result<Split, InputRefused
     if (!isJsonObject(json)) return refused("The input is no JSON object.", []);
     const { intentId, repeatOf, ...content } = json;
     if (intentId !== undefined && repeatOf !== undefined) return refused("A call takes intentId or repeatOf, not both.", []);
-    if (intentId !== undefined && (typeof intentId !== "string" || intentId.length === 0 || [...intentId].length > intentIdLength)) {
-      return refused(`intentId takes 1 to ${intentIdLength} characters.`, ["intentId"]);
-    }
+    if (intentId !== undefined && !isIntentId(intentId)) return refused(`intentId takes 1 to ${intentIdLength} ASCII letters, digits, - and _.`, ["intentId"]);
     if (repeatOf !== undefined && (typeof repeatOf !== "string" || repeatOf.length === 0)) return refused("repeatOf takes the claim id of an earlier write.", ["repeatOf"]);
     return Result.succeed({ content, controls: { ...(intentId === undefined ? {} : { intentId }), ...(repeatOf === undefined ? {} : { repeatOf }) } });
   });
