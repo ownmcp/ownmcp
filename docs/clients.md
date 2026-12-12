@@ -1,0 +1,251 @@
+# Assistant programs
+
+`bun packages/actions/clients-document.ts` writes this file from `packages/actions/clients.ts`. Edit the definitions, then run it.
+
+`client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
+
+`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id and `<address>` for the server address. No row below claims a connection result.
+
+## Claude, Desktop app
+
+Program `claude-desktop`, group "On this device", logo `packages/actions/logos/claude.svg`.
+
+The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+
+The entry is `mcpServers.ownmcp` in JSON.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | App bundle `/Applications/Claude.app`, unverified<br>App bundle `~/Applications/Claude.app`, unverified |
+| Linux | `~/.config/Claude/claude_desktop_config.json` | Executable `/usr/bin/claude-desktop`, P3.8 2026-12-09 Linux, ownmcp-spikes 4169ec3, claude-desktop 18.35363.2<br>Executable on the login path `claude-desktop`, unverified |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, unverified<br>Executable `%LOCALAPPDATA%\AnthropicClaude\Update.exe`, unverified |
+
+Local stdio entry:
+
+```json
+{
+  "mcpServers": {
+    "ownmcp": {
+      "command": "<ownmcp>",
+      "args": [
+        "stdio",
+        "--client-profile",
+        "<profile>"
+      ]
+    }
+  }
+}
+```
+
+The vendor documents no command that adds or removes the entry.
+
+After a write: Quit Claude completely, then open it again.
+
+## Claude Code, For coding
+
+Program `claude-code`, group "On this device", logo `packages/actions/logos/claude-code.svg`.
+
+The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+
+The entry is `mcpServers.ownmcp` in JSON.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude`, unverified<br>Executable on the login path `claude`, unverified |
+| Linux | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude`, P3.8 2026-12-09 Linux, ownmcp-spikes 4169ec3, Claude Code 2.1.332 and 2.1.326<br>Executable on the login path `claude`, unverified |
+| Windows | `%CLAUDE_CONFIG_DIR%\.claude.json`, otherwise `%USERPROFILE%\.claude.json` | Executable `%USERPROFILE%\.local\bin\claude.exe`, unverified<br>Executable on the login path `claude.exe`, unverified |
+
+Local stdio entry:
+
+```json
+{
+  "mcpServers": {
+    "ownmcp": {
+      "type": "stdio",
+      "command": "<ownmcp>",
+      "args": [
+        "stdio",
+        "--client-profile",
+        "<profile>"
+      ]
+    }
+  }
+}
+```
+
+HTTP entry:
+
+```json
+{
+  "mcpServers": {
+    "ownmcp": {
+      "type": "http",
+      "url": "<address>"
+    }
+  }
+}
+```
+
+- Add for local stdio: `claude mcp add --transport stdio --scope user ownmcp -- <ownmcp> stdio --client-profile <profile>`
+- Add for HTTP: `claude mcp add --transport http --scope user ownmcp <address>`
+- Remove: `claude mcp remove ownmcp --scope user`
+
+After a write: Start a new Claude Code session, then run /mcp to see OwnMCP.
+
+## Grok Build, Code editor
+
+Program `grok-build`, group "On this device", logo `packages/actions/logos/grok.svg`.
+
+The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+
+The entry is `mcpServers.ownmcp` in JSON.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `~/.cursor/mcp.json` | App bundle `/Applications/Grok Build.app`, unverified<br>App bundle `~/Applications/Grok Build.app`, unverified<br>App bundle `/Applications/Cursor.app`, unverified<br>App bundle `~/Applications/Cursor.app`, unverified<br>Executable on the login path `cursor-agent`, unverified |
+| Linux | `~/.cursor/mcp.json` | Executable `/usr/share/cursor/cursor`, P3.8 2026-12-09 Linux, ownmcp-spikes 4169ec3, cursor 3.33.38-1796777339<br>Executable on the login path `cursor-agent`, unverified |
+| Windows | `%USERPROFILE%\.cursor\mcp.json` | Executable `%LOCALAPPDATA%\Programs\cursor\Cursor.exe`, unverified<br>Executable `%ProgramFiles%\cursor\Cursor.exe`, unverified |
+
+Local stdio entry:
+
+```json
+{
+  "mcpServers": {
+    "ownmcp": {
+      "command": "<ownmcp>",
+      "args": [
+        "stdio",
+        "--client-profile",
+        "<profile>"
+      ]
+    }
+  }
+}
+```
+
+HTTP entry:
+
+```json
+{
+  "mcpServers": {
+    "ownmcp": {
+      "url": "<address>"
+    }
+  }
+}
+```
+
+The vendor documents no command that adds or removes the entry.
+
+After a write: Restart Grok Build.
+
+## Codex, Terminal
+
+Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai.svg`.
+
+The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
+
+The entry is `mcp_servers.ownmcp` in TOML.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `codex`, unverified |
+| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `codex`, unverified |
+| Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | Executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, unverified<br>Executable on the login path `codex.exe`, unverified |
+
+Local stdio entry:
+
+```toml
+[mcp_servers.ownmcp]
+command = "<ownmcp>"
+args = ["stdio", "--client-profile", "<profile>"]
+```
+
+HTTP entry:
+
+```toml
+[mcp_servers.ownmcp]
+url = "<address>"
+```
+
+- Add for local stdio: `codex mcp add ownmcp -- <ownmcp> stdio --client-profile <profile>`
+- Add for HTTP: `codex mcp add ownmcp --url <address>`
+- Remove: `codex mcp remove ownmcp`
+
+After a write: Start a new Codex session.
+
+## Codex, ChatGPT desktop app
+
+Program `codex-desktop`, group "On this device", logo `packages/actions/logos/openai.svg`.
+
+The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
+
+The entry is `mcp_servers.ownmcp` in TOML.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | App bundle `/Applications/ChatGPT.app`, unverified<br>App bundle `~/Applications/ChatGPT.app`, unverified<br>App bundle `/Applications/Codex.app`, unverified<br>App bundle `~/Applications/Codex.app`, unverified |
+| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `chatgpt`, unverified |
+| Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | none known |
+
+Local stdio entry:
+
+```toml
+[mcp_servers.ownmcp]
+command = "<ownmcp>"
+args = ["stdio", "--client-profile", "<profile>"]
+```
+
+HTTP entry:
+
+```toml
+[mcp_servers.ownmcp]
+url = "<address>"
+```
+
+The vendor documents no command that adds or removes the entry.
+
+After a write: In ChatGPT, open Settings, then MCP servers, and select Restart.
+
+## Grok Build, Terminal
+
+Program `grok-terminal`, group "On this device", logo `packages/actions/logos/grok.svg`.
+
+The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
+
+The entry is `mcp_servers.ownmcp` in TOML.
+
+| System | Personal destination | Installation signals |
+| --- | --- | --- |
+| macOS | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable on the login path `grok`, unverified |
+| Linux | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable on the login path `grok`, unverified |
+| Windows | `%GROK_HOME%\config.toml`, otherwise `%USERPROFILE%\.grok\config.toml` | Executable on the login path `grok.exe`, unverified |
+
+Local stdio entry:
+
+```toml
+[mcp_servers.ownmcp]
+command = "<ownmcp>"
+args = ["stdio", "--client-profile", "<profile>"]
+```
+
+HTTP entry:
+
+```toml
+[mcp_servers.ownmcp]
+url = "<address>"
+```
+
+- Add for local stdio: `grok mcp add ownmcp -- <ownmcp> stdio --client-profile <profile>`
+- Add for HTTP: `grok mcp add --transport http ownmcp <address>`
+- Remove: `grok mcp remove ownmcp`
+
+After a write: In grok, open /mcps and press r.
+
+## Other assistant, Custom server address
+
+Program `other`, group "On your phone and the web", logo `packages/actions/logos/assistant.svg`.
+
+Paste this address into an assistant that takes a custom server address, speaks MCP 2026-07-28 over Streamable HTTP and signs in to the relay with OAuth.
+
+It has no local setup and no installation check.

@@ -1,0 +1,108 @@
+import { type Base, clients, type Destination, type Entries, type Group, launchOf, type LocalClient, type Place, type Signal, type SignalKind, type System, systems } from "./clients.ts";
+
+export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
+
+const systemNames: { readonly [S in System]: string } = { darwin: "macOS", linux: "Linux", win32: "Windows" };
+
+const groupNames: { readonly [G in Group]: string } = { device: "On this device", phoneAndWeb: "On your phone and the web" };
+
+const signalNames: { readonly [K in SignalKind]: string } = { bundle: "App bundle", package: "Package registration", executable: "Executable", loginPath: "Executable on the login path" };
+
+const baseNames: { readonly [S in System]: { readonly [B in Base]?: string } } = {
+  darwin: { home: "~", root: "" },
+  linux: { home: "~", root: "" },
+  win32: { home: "%USERPROFILE%", localAppData: "%LOCALAPPDATA%", appData: "%APPDATA%", programFiles: "%ProgramFiles%" },
+};
+
+const separators: { readonly [S in System]: string } = { darwin: "/", linux: "/", win32: "\\" };
+
+const shown = (system: System, [base, ...segments]: Place) => [baseNames[system][base] ?? base, ...segments].join(separators[system]);
+
+const variableIn = (system: System, variable: string) => (system === "win32" ? `%${variable}%` : `$${variable}`);
+
+const destinationText = (system: System, { at, override }: Destination) =>
+  override === undefined ? `\`${shown(system, at)}\`` : `\`${variableIn(system, override.variable)}${separators[system]}${override.file}\`, otherwise \`${shown(system, at)}\``;
+
+const signalText = (system: System, signal: Signal) => {
+  const where = signal.kind === "loginPath" ? `\`${signal.name}\`` : `\`${shown(system, signal.at)}\``;
+  return `${signalNames[signal.kind]} ${where}, ${signal.qualified ?? "unverified"}`;
+};
+
+const example = launchOf("<ownmcp>", "<profile>");
+
+const exampleUrl = "<address>";
+
+const tomlValue = (value: unknown): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : JSON.stringify(value));
+
+const entryBlock = (client: LocalClient, entry: { readonly [name: string]: unknown }) => {
+  const [table, alias] = client.format.key;
+  if (client.format.format === "json") return ["```json", JSON.stringify({ [table]: { [alias]: entry } }, null, 2), "```"];
+  return ["```toml", `[${table}.${alias}]`, ...Object.entries(entry).map(([name, value]) => `${name} = ${tomlValue(value)}`), "```"];
+};
+
+const entryLines = (client: LocalClient, entries: Entries) => [
+  "Local stdio entry:",
+  "",
+  ...entryBlock(client, entries.stdio(example)),
+  ...(entries.http === undefined ? [] : ["", "HTTP entry:", "", ...entryBlock(client, entries.http(exampleUrl))]),
+];
+
+const commandLines = (client: LocalClient) => {
+  const { commands } = client;
+  if (commands === undefined) return ["The vendor documents no command that adds or removes the entry."];
+  return [
+    `- Add for local stdio: \`${commands.add.stdio(example).join(" ")}\``,
+    ...(commands.add.http === undefined ? [] : [`- Add for HTTP: \`${commands.add.http(exampleUrl).join(" ")}\``]),
+    `- Remove: \`${commands.remove.join(" ")}\``,
+  ];
+};
+
+const offerText = (client: LocalClient) =>
+  client.offer === "afterResult"
+    ? "The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build."
+    : "The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.";
+
+const localSection = (client: LocalClient) => [
+  `## ${client.name}, ${client.surface}`,
+  "",
+  `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`,
+  "",
+  offerText(client),
+  "",
+  `The entry is \`${client.format.key.join(".")}\` in ${client.format.format.toUpperCase()}.`,
+  "",
+  "| System | Personal destination | Installation signals |",
+  "| --- | --- | --- |",
+  ...systems.map((system) => {
+    const { signals, destination } = client.systems[system];
+    return `| ${systemNames[system]} | ${destinationText(system, destination)} | ${signals.length === 0 ? "none known" : signals.map((signal) => signalText(system, signal)).join("<br>")} |`;
+  }),
+  "",
+  ...entryLines(client, client.entries),
+  "",
+  ...commandLines(client),
+  "",
+  `After a write: ${client.after}`,
+  "",
+];
+
+export const renderClientsDocument = () =>
+  [
+    "# Assistant programs",
+    "",
+    "`bun packages/actions/clients-document.ts` writes this file from `packages/actions/clients.ts`. Edit the definitions, then run it.",
+    "",
+    "`client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
+    "",
+    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id and `<address>` for the server address. No row below claims a connection result.",
+    "",
+    ...clients.flatMap((client) =>
+      client.setup === "local"
+        ? localSection(client)
+        : [`## ${client.name}, ${client.surface}`, "", `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`, "", client.explanation, "", "It has no local setup and no installation check.", ""],
+    ),
+  ]
+    .join("\n")
+    .replace(/\n+$/u, "\n");
+
+if (import.meta.main) await Bun.write(clientsDocumentFile, renderClientsDocument());

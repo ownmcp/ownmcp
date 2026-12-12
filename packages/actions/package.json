@@ -8,6 +8,7 @@
     "./registry": "./registry.ts",
     "./client": "./client.ts",
     "./control": "./control.ts",
+    "./clients": "./clients.ts",
     "./cli": "./cli.ts"
   },
   "dependencies": {

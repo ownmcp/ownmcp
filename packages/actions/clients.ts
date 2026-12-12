@@ -1,0 +1,266 @@
+import { Schema } from "effect";
+
+export const systems = ["darwin", "linux", "win32"] as const;
+
+export type System = (typeof systems)[number];
+
+type BaseOf = {
+  readonly darwin: "home" | "root";
+  readonly linux: "home" | "root";
+  readonly win32: "home" | "localAppData" | "appData" | "programFiles";
+};
+
+export type Base = BaseOf[System];
+
+export type Place<S extends System = System> = readonly [BaseOf[S], ...string[]];
+
+export const signalKinds = ["bundle", "package", "executable", "loginPath"] as const;
+
+export type SignalKind = (typeof signalKinds)[number];
+
+type Located<S extends System> =
+  | (S extends "darwin" ? { readonly kind: "bundle"; readonly at: Place<S> } : never)
+  | (S extends "win32" ? { readonly kind: "package"; readonly at: Place<S> } : never)
+  | { readonly kind: "executable"; readonly at: Place<S> }
+  | { readonly kind: "loginPath"; readonly name: string };
+
+export type Signal<S extends System = System> = Located<S> & { readonly qualified?: `P3.8 ${string}` };
+
+export type Variable = "CLAUDE_CONFIG_DIR" | "CODEX_HOME" | "GROK_HOME";
+
+export type Destination<S extends System = System> = { readonly at: Place<S>; readonly override?: { readonly variable: Variable; readonly file: string } };
+
+export type OsSetup<S extends System = System> = { readonly signals: ReadonlyArray<Signal<S>>; readonly destination: Destination<S> };
+
+export const alias = "ownmcp";
+
+export type Format = { readonly format: "json"; readonly key: readonly ["mcpServers", typeof alias] } | { readonly format: "toml"; readonly key: readonly ["mcp_servers", typeof alias] };
+
+export type Launch = { readonly command: string; readonly args: ReadonlyArray<string> };
+
+export const launchOf = (command: string, profile: string): Launch => ({ command, args: ["stdio", "--client-profile", profile] });
+
+type Entry = { readonly [name: string]: Schema.Json };
+
+export type Entries = { readonly stdio: (launch: Launch) => Entry; readonly http?: (url: string) => Entry };
+
+export type Commands = {
+  readonly add: { readonly stdio: (launch: Launch) => ReadonlyArray<string>; readonly http?: (url: string) => ReadonlyArray<string> };
+  readonly remove: ReadonlyArray<string>;
+};
+
+export type Group = "device" | "phoneAndWeb";
+
+type Shown = { readonly id: string; readonly name: string; readonly surface: string; readonly logo: `logos/${string}.svg`; readonly group: Group };
+
+export type LocalClient = Shown & {
+  readonly setup: "local";
+  readonly offer: "afterResult" | "none";
+  readonly format: Format;
+  readonly entries: Entries;
+  readonly commands?: Commands;
+  readonly after: string;
+  readonly systems: { readonly [S in System]: OsSetup<S> };
+};
+
+export type AddressClient = Shown & { readonly setup: "address"; readonly explanation: string; readonly systems?: never };
+
+type Client = LocalClient | AddressClient;
+
+const json = { format: "json", key: ["mcpServers", alias] } as const;
+
+const toml = { format: "toml", key: ["mcp_servers", alias] } as const;
+
+const commandAndArgs = ({ command, args }: Launch): Entry => ({ command, args: [...args] });
+
+const urlOnly = (url: string): Entry => ({ url });
+
+const onP38 = (artifact: string) => `P3.8 2026-12-09 Linux, ownmcp-spikes 4169ec3, ${artifact}` as const;
+
+const bundles = (name: string) => [
+  { kind: "bundle", at: ["root", "Applications", name] },
+  { kind: "bundle", at: ["home", "Applications", name] },
+] as const;
+
+export const clients = [
+  {
+    id: "claude-desktop",
+    name: "Claude",
+    surface: "Desktop app",
+    logo: "logos/claude.svg",
+    group: "device",
+    setup: "local",
+    offer: "afterResult",
+    format: json,
+    entries: { stdio: commandAndArgs },
+    after: "Quit Claude completely, then open it again.",
+    systems: {
+      darwin: { signals: bundles("Claude.app"), destination: { at: ["home", "Library", "Application Support", "Claude", "claude_desktop_config.json"] } },
+      linux: {
+        signals: [{ kind: "executable", at: ["root", "usr", "bin", "claude-desktop"], qualified: onP38("claude-desktop 18.35363.2") }, { kind: "loginPath", name: "claude-desktop" }],
+        destination: { at: ["home", ".config", "Claude", "claude_desktop_config.json"] },
+      },
+      win32: {
+        signals: [
+          { kind: "package", at: ["localAppData", "Packages", "Claude_pzs8sxrjxfjjc"] },
+          { kind: "executable", at: ["localAppData", "AnthropicClaude", "Update.exe"] },
+        ],
+        destination: { at: ["appData", "Claude", "claude_desktop_config.json"] },
+      },
+    },
+  },
+  {
+    id: "claude-code",
+    name: "Claude Code",
+    surface: "For coding",
+    logo: "logos/claude-code.svg",
+    group: "device",
+    setup: "local",
+    offer: "afterResult",
+    format: json,
+    entries: { stdio: (launch) => ({ type: "stdio", ...commandAndArgs(launch) }), http: (url) => ({ type: "http", url }) },
+    commands: {
+      add: {
+        stdio: ({ command, args }) => ["claude", "mcp", "add", "--transport", "stdio", "--scope", "user", alias, "--", command, ...args],
+        http: (url) => ["claude", "mcp", "add", "--transport", "http", "--scope", "user", alias, url],
+      },
+      remove: ["claude", "mcp", "remove", alias, "--scope", "user"],
+    },
+    after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
+    systems: {
+      darwin: {
+        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude"] }, { kind: "loginPath", name: "claude" }],
+        destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
+      },
+      linux: {
+        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude"], qualified: onP38("Claude Code 2.1.332 and 2.1.326") }, { kind: "loginPath", name: "claude" }],
+        destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
+      },
+      win32: {
+        signals: [{ kind: "executable", at: ["home", ".local", "bin", "claude.exe"] }, { kind: "loginPath", name: "claude.exe" }],
+        destination: { at: ["home", ".claude.json"], override: { variable: "CLAUDE_CONFIG_DIR", file: ".claude.json" } },
+      },
+    },
+  },
+  {
+    id: "grok-build",
+    name: "Grok Build",
+    surface: "Code editor",
+    logo: "logos/grok.svg",
+    group: "device",
+    setup: "local",
+    offer: "afterResult",
+    format: json,
+    entries: { stdio: commandAndArgs, http: urlOnly },
+    after: "Restart Grok Build.",
+    systems: {
+      darwin: { signals: [...bundles("Grok Build.app"), ...bundles("Cursor.app"), { kind: "loginPath", name: "cursor-agent" }], destination: { at: ["home", ".cursor", "mcp.json"] } },
+      linux: {
+        signals: [{ kind: "executable", at: ["root", "usr", "share", "cursor", "cursor"], qualified: onP38("cursor 3.33.38-1796777339") }, { kind: "loginPath", name: "cursor-agent" }],
+        destination: { at: ["home", ".cursor", "mcp.json"] },
+      },
+      win32: {
+        signals: [
+          { kind: "executable", at: ["localAppData", "Programs", "cursor", "Cursor.exe"] },
+          { kind: "executable", at: ["programFiles", "cursor", "Cursor.exe"] },
+        ],
+        destination: { at: ["home", ".cursor", "mcp.json"] },
+      },
+    },
+  },
+  {
+    id: "codex-cli",
+    name: "Codex",
+    surface: "Terminal",
+    logo: "logos/openai.svg",
+    group: "device",
+    setup: "local",
+    offer: "none",
+    format: toml,
+    entries: { stdio: commandAndArgs, http: urlOnly },
+    commands: {
+      add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
+      remove: ["codex", "mcp", "remove", alias],
+    },
+    after: "Start a new Codex session.",
+    systems: {
+      darwin: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      linux: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      win32: {
+        signals: [{ kind: "executable", at: ["localAppData", "Programs", "OpenAI", "Codex", "bin", "codex.exe"] }, { kind: "loginPath", name: "codex.exe" }],
+        destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } },
+      },
+    },
+  },
+  {
+    id: "codex-desktop",
+    name: "Codex",
+    surface: "ChatGPT desktop app",
+    logo: "logos/openai.svg",
+    group: "device",
+    setup: "local",
+    offer: "none",
+    format: toml,
+    entries: { stdio: commandAndArgs, http: urlOnly },
+    after: "In ChatGPT, open Settings, then MCP servers, and select Restart.",
+    systems: {
+      darwin: { signals: [...bundles("ChatGPT.app"), ...bundles("Codex.app")], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      linux: { signals: [{ kind: "loginPath", name: "chatgpt" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+      win32: { signals: [], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
+    },
+  },
+  {
+    id: "grok-terminal",
+    name: "Grok Build",
+    surface: "Terminal",
+    logo: "logos/grok.svg",
+    group: "device",
+    setup: "local",
+    offer: "none",
+    format: toml,
+    entries: { stdio: commandAndArgs, http: urlOnly },
+    commands: {
+      add: { stdio: ({ command, args }) => ["grok", "mcp", "add", alias, "--", command, ...args], http: (url) => ["grok", "mcp", "add", "--transport", "http", alias, url] },
+      remove: ["grok", "mcp", "remove", alias],
+    },
+    after: "In grok, open /mcps and press r.",
+    systems: {
+      darwin: { signals: [{ kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      linux: { signals: [{ kind: "loginPath", name: "grok" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+      win32: { signals: [{ kind: "loginPath", name: "grok.exe" }], destination: { at: ["home", ".grok", "config.toml"], override: { variable: "GROK_HOME", file: "config.toml" } } },
+    },
+  },
+  {
+    id: "other",
+    name: "Other assistant",
+    surface: "Custom server address",
+    logo: "logos/assistant.svg",
+    group: "phoneAndWeb",
+    setup: "address",
+    explanation: "Paste this address into an assistant that takes a custom server address, speaks MCP 2026-07-28 over Streamable HTTP and signs in to the relay with OAuth.",
+  },
+] as const satisfies ReadonlyArray<Client>;
+
+type Listed = (typeof clients)[number];
+
+export type ClientId = Listed["id"];
+
+export type LocalDefinition = Extract<Listed, { readonly setup: "local" }>;
+
+export const localClients = clients.filter((client): client is LocalDefinition => client.setup === "local");
+
+const qualifiedSetup = <S extends System>(setup: OsSetup<S>): OsSetup<S> => ({ ...setup, signals: setup.signals.filter((signal) => signal.qualified !== undefined) });
+
+export const qualifiedOnly = <Id extends string>(client: LocalClient & { readonly id: Id }): LocalClient & { readonly id: Id } => ({
+  ...client,
+  systems: { darwin: qualifiedSetup(client.systems.darwin), linux: qualifiedSetup(client.systems.linux), win32: qualifiedSetup(client.systems.win32) },
+});
+
+const LocalClientId = Schema.Literals(localClients.map(({ id }) => id));
+
+export const Detected = Schema.Union([
+  Schema.Struct({ client: LocalClientId, status: Schema.Literal("found"), signal: Schema.Literals(signalKinds) }),
+  Schema.Struct({ client: LocalClientId, status: Schema.Literal("not found") }),
+]);
+
+export type Detected = typeof Detected.Type;
