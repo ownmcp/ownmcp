@@ -123,6 +123,11 @@ describe("a bounded excerpt", () => {
     ]).toEqual([smallest, null, null, null]);
   });
 
+  test("yields no excerpt whose kept body is only whitespace", () => {
+    const spaced: Item = { label: labels.externalText, text: "\n\nThe meeting moved" };
+    expect([excerpt(spaced, { bytes: 128, characters: 3 }), excerpt(spaced, { bytes: 128, characters: 4 })]).toEqual([null, 'External text: {"cut":"end","text":"\\n\\nT\u2026"}']);
+  });
+
   test("takes only whole positive limits", () => {
     const short: Item = { label: labels.externalText, text: "abcd" };
     expect([

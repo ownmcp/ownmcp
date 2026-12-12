@@ -87,6 +87,8 @@ const utf8 = new TextEncoder();
 
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
 
+const blank = /^\s*$/u;
+
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 const clip = (item: Item, { bytes, characters = Number.POSITIVE_INFINITY }: Limit): Option.Option<string> => {
@@ -102,7 +104,7 @@ const clip = (item: Item, { bytes, characters = Number.POSITIVE_INFINITY }: Limi
     if (fits(middle)) low = middle;
     else high = middle - 1;
   }
-  return low >= 1 && fits(low) ? Option.some(clipped(low)) : Option.none();
+  return low >= 1 && fits(low) && !blank.test(graphemes.slice(0, low).join("")) ? Option.some(clipped(low)) : Option.none();
 };
 
 export const excerptLine = (item: Item, limit: Limit): Option.Option<FormattedLine> =>
