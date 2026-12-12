@@ -3,6 +3,7 @@ import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
+import { StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
@@ -230,7 +231,16 @@ export const limitSet = action("limit set", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet);
+export const storageShow = action("storage show", {
+  description: "Returns the bytes of local storage per destination and category, and each temporary copy that storage reclaim can remove under an opaque selection id.",
+  effect: "read",
+  mcp: "desktopControl",
+  payload: Schema.Struct({}),
+  success: StorageShown,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet, storageShow);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

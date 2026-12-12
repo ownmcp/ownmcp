@@ -3997,6 +3997,366 @@
           }
         ]
       }
+    },
+    "storage show": {
+      "effect": "read",
+      "mcp": "desktopControl",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "destinations": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/DestinationId"
+                },
+                "available": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "quota": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "apparent": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "allocated": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "categories": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "category": {
+                        "type": "string",
+                        "enum": [
+                          "database",
+                          "wal",
+                          "shm",
+                          "journal",
+                          "migrationCopy",
+                          "stagedGeneration",
+                          "selector",
+                          "temporary",
+                          "tombstone",
+                          "unattributed",
+                          "profile",
+                          "staging",
+                          "media"
+                        ]
+                      },
+                      "files": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "apparent": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "unknown": {
+                                "type": "string",
+                                "enum": [
+                                  "unreadable",
+                                  "notReported",
+                                  "storeClosed",
+                                  "engineStopped"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "unknown"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "allocated": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "unknown": {
+                                "type": "string",
+                                "enum": [
+                                  "unreadable",
+                                  "notReported",
+                                  "storeClosed",
+                                  "engineStopped"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "unknown"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "payload": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "unknown": {
+                                "type": "string",
+                                "enum": [
+                                  "unreadable",
+                                  "notReported",
+                                  "storeClosed",
+                                  "engineStopped"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "unknown"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      },
+                      "reusable": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 0,
+                            "maximum": 9007199254740991
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "unknown": {
+                                "type": "string",
+                                "enum": [
+                                  "unreadable",
+                                  "notReported",
+                                  "storeClosed",
+                                  "engineStopped"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "unknown"
+                            ],
+                            "additionalProperties": false
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "category",
+                      "files",
+                      "apparent",
+                      "allocated",
+                      "payload",
+                      "reusable"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "available",
+                "quota",
+                "apparent",
+                "allocated",
+                "categories"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "selections": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "$ref": "#/$defs/SelectionId"
+                },
+                "destination": {
+                  "$ref": "#/$defs/DestinationId"
+                },
+                "releases": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "exclusive": {
+                  "type": "string",
+                  "enum": [
+                    "known",
+                    "unknown"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "destination",
+                "releases",
+                "exclusive"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "destinations",
+          "selections"
+        ],
+        "additionalProperties": false,
+        "$defs": {
+          "DestinationId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}$"
+          },
+          "SelectionId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{22}\\.[A-Za-z0-9_-]{22}$"
+          }
+        }
+      }
     }
   }
 }
