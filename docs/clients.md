@@ -12,7 +12,7 @@ Program `claude-desktop`, group "On this device", logo `packages/actions/logos/c
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on Desktop app: unverified. No observed row exists, and nothing here claims support.
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -49,7 +49,13 @@ Program `claude-code`, group "On this device", logo `packages/actions/logos/clau
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on For coding: observed on 2026-07-28 in at least one row. This makes no setup offer.
+
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-27 | observed | 2.1.331 | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -102,7 +108,14 @@ Program `grok-build`, group "On this device", logo `packages/actions/logos/grok.
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on Code editor: unverified. No observed row exists, and nothing here claims support.
+Read on Cursor CLI: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
+
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-27 | observed | 2026.11.19 | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, earlier | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -151,7 +164,15 @@ Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on Terminal: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.
+
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | localStdio | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
+| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | deviceHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
+| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | relayHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -188,7 +209,7 @@ Program `codex-desktop`, group "On this device", logo `packages/actions/logos/op
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on ChatGPT desktop app: unverified. No observed row exists, and nothing here claims support.
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -223,7 +244,7 @@ Program `grok-terminal`, group "On this device", logo `packages/actions/logos/gr
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on Terminal: unverified. No observed row exists, and nothing here claims support.
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -260,6 +281,6 @@ Program `other`, group "On your phone and the web", logo `packages/actions/logos
 
 Paste this address into an assistant that takes a custom server address, speaks MCP 2026-07-28 over Streamable HTTP and signs in to the relay with OAuth.
 
-Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+Read on Custom server address: unverified. No observed row exists, and nothing here claims support.
 
 It has no local setup and no installation check.

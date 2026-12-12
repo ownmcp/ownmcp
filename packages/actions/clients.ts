@@ -265,9 +265,13 @@ export const Detected = Schema.Union([
 
 export type Detected = typeof Detected.Type;
 
+export const protocolRevision = "2026-07-28";
+
+const Day = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u));
+
 const Observation = Schema.Struct({
-  outcome: Schema.Literals(["passed", "failed"]),
-  source: Schema.Literals(["observed", "vendorDeclared", "sourceOnly"]),
+  outcome: Schema.optionalKey(Schema.Literals(["passed", "failed"])),
+  revision: Schema.optionalKey(Schema.Union([Day, Schema.Literal("earlier")])),
   detail: Schema.optionalKey(Schema.String),
 });
 
@@ -296,15 +300,16 @@ const Features = Schema.Struct({
 
 export const EvidenceRow = Schema.Struct({
   client: Schema.Literals(clients.map(({ id }) => id)),
-  build: Schema.String,
-  observedOn: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)),
-  system: Schema.Literals(systems),
-  surface: Schema.String,
-  channel: Schema.String,
-  route: Schema.Literals(["localStdio", "deviceHttp", "relayHttp", "privateNetwork", "hosted"]),
-  tier: Schema.String,
-  runtime: Schema.String,
-  settings: Schema.String,
+  class: Schema.Literals(["observed", "synthetic", "vendor-declared"]),
+  observedOn: Day,
+  build: Schema.optionalKey(Schema.String),
+  system: Schema.optionalKey(Schema.Literals(systems)),
+  surface: Schema.optionalKey(Schema.String),
+  channel: Schema.optionalKey(Schema.String),
+  route: Schema.optionalKey(Schema.Literals(["localStdio", "deviceHttp", "relayHttp", "privateNetwork", "hosted"])),
+  tier: Schema.optionalKey(Schema.String),
+  runtime: Schema.optionalKey(Schema.String),
+  settings: Schema.optionalKey(Schema.String),
   observations: Observations,
   features: Features,
 });
@@ -314,3 +319,13 @@ export type EvidenceRow = typeof EvidenceRow.Type;
 export const Evidence = Schema.Struct({ rows: Schema.Array(EvidenceRow) });
 
 export type Evidence = typeof Evidence.Type;
+
+export type Verdict = "unverified" | "notSupported" | "observed";
+
+const reachedRevision = (row: EvidenceRow) => row.observations.firstMethod?.revision;
+
+export const verdictOf = (rows: ReadonlyArray<EvidenceRow>): Verdict => {
+  const revisions = rows.filter((row) => row.class === "observed").map(reachedRevision);
+  if (revisions.includes(protocolRevision)) return "observed";
+  return revisions.some((revision) => revision === "earlier" || (revision !== undefined && revision < protocolRevision)) ? "notSupported" : "unverified";
+};

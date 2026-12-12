@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { type Base, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, launchOf, type LocalClient, type Place, type Signal, type SignalKind, type System, systems } from "./clients.ts";
+import { type Base, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, launchOf, type LocalClient, type Place, protocolRevision, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
@@ -67,23 +67,38 @@ const offerText = (client: LocalClient) =>
     ? "The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build."
     : "The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.";
 
-const recorded = (results: { readonly [name: string]: { readonly outcome: string; readonly source: string; readonly detail?: string } | undefined }) => {
-  const lines = Object.entries(results).flatMap(([name, result]) => (result === undefined ? [] : [`${name} ${result.outcome}, ${result.source}${result.detail === undefined ? "" : `, ${result.detail}`}`]));
+const verdictTexts: { readonly [V in Verdict]: string } = {
+  unverified: "unverified. No observed row exists, and nothing here claims support.",
+  notSupported: `not supported until it updates. An observed row opened on an earlier revision than ${protocolRevision}.`,
+  observed: `observed on ${protocolRevision} in at least one row. This makes no setup offer.`,
+};
+
+const notRecorded = (value: string | undefined) => value ?? "not recorded";
+
+const recorded = (results: { readonly [name: string]: { readonly outcome?: string; readonly revision?: string; readonly detail?: string } | undefined }) => {
+  const lines = Object.entries(results).flatMap(([name, result]) => (result === undefined ? [] : [[name, result.outcome, result.revision, result.detail].filter((part) => part !== undefined).join(", ")]));
   return lines.length === 0 ? "none" : lines.join("<br>");
 };
 
-const evidenceLines = (client: { readonly id: string }, evidence: Evidence) => {
+const evidenceLines = (client: { readonly id: string; readonly surface: string }, evidence: Evidence) => {
   const rows = evidence.rows.filter((row) => row.client === client.id);
-  if (rows.length === 0) return ["Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.", ""];
+  const surfaces = [...new Set([client.surface, ...rows.map((row) => row.surface ?? client.surface)])];
   return [
-    "Evidence, from `docs/clients/evidence.json`. An observation or feature without an entry reads unverified.",
+    ...surfaces.map((surface) => `Read on ${surface}: ${verdictTexts[verdictOf(rows.filter((row) => (row.surface ?? client.surface) === surface))]}`),
     "",
-    "| Observed | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
-    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
-    ...rows.map((row: EvidenceRow) =>
-      `| ${row.observedOn} | ${row.build} | ${systemNames[row.system]} | ${row.surface} | ${row.channel} | ${row.route} | ${row.tier} | ${row.runtime} | ${row.settings} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
-    ),
-    "",
+    ...(rows.length === 0
+      ? []
+      : [
+          "Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.",
+          "",
+          "| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+          ...rows.map(
+            (row: EvidenceRow) =>
+              `| ${row.observedOn} | ${row.class} | ${notRecorded(row.build)} | ${row.system === undefined ? "not recorded" : systemNames[row.system]} | ${row.surface ?? client.surface} | ${notRecorded(row.channel)} | ${notRecorded(row.route)} | ${notRecorded(row.tier)} | ${notRecorded(row.runtime)} | ${notRecorded(row.settings)} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
+          ),
+          "",
+        ]),
   ];
 };
 

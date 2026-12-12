@@ -3,20 +3,14 @@ import { checkLogo } from "../format/brand.ts";
 import { clients, type EvidenceRow, launchOf, type LocalClient, localClients } from "./clients.ts";
 import { clientsDocumentFile, readEvidence, renderClientsDocument } from "./clients-document.ts";
 
-const observedRow: EvidenceRow = {
-  client: "claude-code",
-  build: "2.1.332",
-  observedOn: "2026-11-27",
-  system: "linux",
-  surface: "Terminal",
-  channel: "latest",
-  route: "localStdio",
-  tier: "Pro",
-  runtime: "Agent SDK v2",
-  settings: "defaults",
-  observations: { configuration: { outcome: "passed", source: "observed" }, firstMethod: { outcome: "passed", source: "observed", detail: "2026-07-28" } },
-  features: { listChange: { outcome: "failed", source: "vendorDeclared" } },
-};
+const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
+  client,
+  class: kind,
+  observedOn: "2026-12-01",
+  build: "9.9.9",
+  observations: { firstMethod: { revision, detail: "initialize" }, list: { outcome: "passed" } },
+  features: { listChange: { outcome: "failed" } },
+});
 
 const sectionOf = (document: string, heading: string) => document.slice(document.indexOf(heading), document.indexOf("\n## ", document.indexOf(heading) + 1));
 
@@ -25,15 +19,14 @@ describe("the assistant program definitions", () => {
     expect((await Bun.file(clientsDocumentFile).text()).replaceAll("\r\n", "\n")).toBe(renderClientsDocument(await readEvidence()));
   });
 
-  test("an evidence row appears with each recorded observation and feature in its program's section, and a program without a row reads unobserved", () => {
-    const document = renderClientsDocument({ rows: [observedRow] });
-    expect({
-      observed: sectionOf(document, "## Claude Code, For coding").split("\n").filter((line) => line.startsWith("| 2026-")),
-      unobserved: sectionOf(document, "## Claude, Desktop app").split("\n").filter((line) => line.startsWith("Evidence")),
-    }).toEqual({
-      observed: ["| 2026-11-27 | 2.1.332 | Linux | Terminal | latest | localStdio | Pro | Agent SDK v2 | defaults | configuration passed, observed<br>firstMethod passed, observed, 2026-07-28 | listChange failed, vendorDeclared |"],
-      unobserved: ["Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support."],
-    });
+  test("a read without an observed row is unverified, an observed earlier revision is not supported, and an observed July revision is observed", () => {
+    const document = renderClientsDocument({ rows: [row("claude-desktop", "synthetic", "2026-07-28"), row("codex-desktop", "observed", "2025-06-18"), row("grok-terminal", "observed", "2026-07-28")] });
+    const readsOf = (heading: string) => sectionOf(document, heading).split("\n").filter((line) => line.startsWith("Read on") || line.startsWith("| 2026-"));
+    expect([readsOf("## Claude, Desktop app"), readsOf("## Codex, ChatGPT desktop app"), readsOf("## Grok Build, Terminal")]).toEqual([
+      ["Read on Desktop app: unverified. No observed row exists, and nothing here claims support.", "| 2026-12-01 | synthetic | 9.9.9 | not recorded | Desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
+      ["Read on ChatGPT desktop app: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.", "| 2026-12-01 | observed | 9.9.9 | not recorded | ChatGPT desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-06-18, initialize<br>list, passed | listChange, failed |"],
+      ["Read on Terminal: observed on 2026-07-28 in at least one row. This makes no setup offer.", "| 2026-12-01 | observed | 9.9.9 | not recorded | Terminal | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
+    ]);
   });
 
   test("every logo file passes the integration logo check of stage 2", async () => {
