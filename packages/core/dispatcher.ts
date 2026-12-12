@@ -11,6 +11,7 @@ import {
   listPaged,
   listThenDetail,
   lookupThenRead,
+  ReplyLost,
   type Role,
   SessionExecutor,
   type SessionReply,
@@ -24,8 +25,9 @@ import {
 import type { Authorities } from "./attempt.ts";
 import { checkGrant, grantDenied, isWrite as grantsWrite } from "./grant.ts";
 import { identityOf } from "./identity.ts";
-import type { Admission, Budget, Claim, HistoryResult, Journal, NotDispatchable, Settlement } from "./journal.ts";
-import { admitTask } from "./limits.ts";
+import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
+import type { Admission, Budget, Claim, HistoryResult, Journal, Keys, NotDispatchable, RoleReservation, Settlement, SpentClasses } from "./journal.ts";
+import { admitTask, type Balances } from "./limits.ts";
 import { type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
@@ -60,7 +62,7 @@ export type WriteTask = {
   readonly target: (input: Json) => string;
 };
 
-type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & { readonly allowance: Allowance; readonly task: Task };
+type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & { readonly allowance: Allowance; readonly task: Task; readonly summary?: ToolSummary };
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
@@ -169,21 +171,63 @@ const screened = (request: SessionRequest, reply: SessionReply) =>
     return reply;
   });
 
-const gated = (inner: Executor, allowance: Allowance, spend: Effect.Effect<void>): Executor => {
+const timed = <R>(request: SessionRequest, sending: Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+  Effect.gen(function* () {
+    const begun = yield* Clock.currentTimeMillis;
+    const reply = yield* Effect.timeoutOption(sending, Duration.millis(ceilings.timeMs + 1));
+    const ended = yield* Clock.currentTimeMillis;
+    if (Option.isNone(reply) || ended - begun > ceilings.timeMs) return yield* new ReplyLost({ operation: request.operation });
+    return reply.value;
+  });
+
+type Charge = { readonly role: string; readonly units: number };
+
+type Charging = { readonly chargeOf: (operation: string) => Charge; readonly spend: (charge: Charge) => Effect.Effect<void>; readonly performed: Map<string, number> };
+
+const gated = (inner: Executor, allowance: Allowance, charging: Charging): Executor => {
   const spent = new Map<string, number>();
+  const seen = new WeakSet<SessionRequest>();
   let total = 0;
   const pass =
-    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, counted: Effect.Effect<void>) =>
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, counted: boolean) =>
     (request: SessionRequest) =>
       Effect.suspend(() => {
         const used = spent.get(request.operation) ?? 0;
         if (total >= allowance.invocation || used >= (allowance.roles[request.operation] ?? 0)) return Effect.fail(new CeilingReached({ operation: request.operation, ceiling: "requests" }));
         total += 1;
         spent.set(request.operation, used + 1);
-        return Effect.flatMap(Effect.andThen(counted, send(request)), (reply) => screened(request, reply));
+        const charge = charging.chargeOf(request.operation);
+        if (!seen.has(request)) {
+          seen.add(request);
+          charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + 1);
+        }
+        return Effect.flatMap(Effect.andThen(counted ? charging.spend(charge) : Effect.void, timed(request, send(request))), (reply) => screened(request, reply));
       });
-  return { prepare: inner.prepare, read: pass(inner.read, spend), write: pass(inner.write, Effect.void) };
+  return { prepare: inner.prepare, read: pass(inner.read, true), write: pass(inner.write, false) };
 };
+
+const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
+  binding.summary === undefined
+    ? [{ role: "operation", operation: binding.operation, class: binding.class, route: binding.route, weight: binding.weight, multiplicity: 1, attempts: binding.allowance.invocation, handoffs: binding.allowance.invocation }]
+    : binding.summary.roles.map((role) => ({
+        role: role.role,
+        operation: role.operation,
+        class: role.class,
+        route: role.route,
+        weight: role.weight,
+        multiplicity: role.multiplicity,
+        attempts: role.maxOriginRequests,
+        handoffs: role.maxHandoffs,
+      }));
+
+const chargesOf = (binding: Bound<unknown>) => {
+  const charges = new Map<string, Charge>();
+  for (const role of reservationsOf(binding)) if (!charges.has(role.operation)) charges.set(role.operation, { role: role.role, units: role.handoffs === 0 ? 1 : Math.max(1, role.attempts / role.handoffs) });
+  return (operation: string): Charge => charges.get(operation) ?? { role: "operation", units: 1 };
+};
+
+const spentOf = (binding: Bound<unknown>, performed: ReadonlyMap<string, number>): SpentClasses | undefined =>
+  binding.summary === undefined ? undefined : spentClasses(binding.summary, new Map(binding.summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
 
 const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
   switch (task.kind) {
@@ -205,6 +249,8 @@ const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "
 
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
+const withSpent = <S extends Settlement & { readonly outcome: "committed" | "rejected" }>(settlement: S, classes: SpentClasses | undefined): S => (classes === undefined ? settlement : { ...settlement, classes });
+
 const leaseLost = (failure: LeaseFailure): ToolResultError => catalogErrorOf(failure);
 
 const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultError> =>
@@ -219,13 +265,16 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 ) =>
   Effect.gen(function* () {
     const zones = yield* Zones;
-    const budgets = new Map<Binding, Budget>();
+    const budgets = new Map<string, Budget>();
+    const keyOf = (keys: Keys) => JSON.stringify([keys.class, keys.route]);
     for (const [tool, binding] of Object.entries(bindings)) {
       if (binding === undefined) continue;
-      const classLimit = limits.classes[binding.class];
-      const route = limits.routes[binding.route];
-      if (classLimit === undefined || route === undefined) return yield* Effect.die(new Error(`The limits declare no class ${binding.class} or route ${binding.route} for the tool ${tool}.`));
-      budgets.set(binding, zonedBudget(zones, session.zone, { classLimit: classLimit.limit, classPeriod: classLimit.window, routeLimit: route.perMinute, dayLimit: limits.accountPerDay }));
+      for (const role of reservationsOf(binding)) {
+        const classLimit = limits.classes[role.class];
+        const route = limits.routes[role.route];
+        if (classLimit === undefined || route === undefined) return yield* Effect.die(new Error(`The limits declare no class ${role.class} or route ${role.route} for the tool ${tool}.`));
+        budgets.set(keyOf(role), zonedBudget(zones, session.zone, { classLimit: classLimit.limit, classPeriod: classLimit.window, routeLimit: route.perMinute, dayLimit: limits.accountPerDay }));
+      }
     }
     yield* bind(journal, session);
     const context = yield* Effect.context<ExecutorLease | Digest.Digest>();
@@ -233,21 +282,36 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const answers = yield* Effect.serviceOption(MirrorAnswers);
     const held = new Map<string, Deferred.Deferred<void>>();
 
-    const budgetOf = (binding: Binding) => {
-      const budget = budgets.get(binding);
-      if (budget === undefined) throw new Error(`The dispatcher holds no budget for the operation ${binding.operation}.`);
+    const budgetOf = (keys: Keys) => {
+      const budget = budgets.get(keyOf(keys));
+      if (budget === undefined) throw new Error(`The dispatcher holds no budget for the class ${keys.class} and the route ${keys.route}.`);
       return budget;
     };
 
     const opened = (binding: Binding) => (now: number) =>
       Effect.gen(function* () {
-        const budget = budgetOf(binding);
+        const [primary, ...rest] = reservationsOf(binding);
+        const budget = budgetOf(primary ?? binding);
         const current = yield* schedule;
         const at = DateTime.makeUnsafe(now);
-        const balances = yield* journal.balances(session.account, budget, binding, now);
+        const known = new Map<string, Balances>();
+        for (const role of [primary ?? binding, ...rest]) if (!known.has(keyOf(role))) known.set(keyOf(role), yield* journal.balances(session.account, budgetOf(role), role, now));
+        const balancesOf = (keys: Keys) => known.get(keyOf(keys));
+        const roles = reservationsOf(binding).map((role) => ({ class: role.class, route: role.route, weight: role.weight * role.multiplicity, requests: role.attempts }));
+        const [first, ...others] = roles;
+        if (first === undefined) return;
         const decision = admitTask(
-          { account: session.account, roles: [{ class: binding.class, route: binding.route, weight: binding.weight, requests: binding.allowance.invocation }], answer: "origin", fresh: false },
-          { at, budget, schedule: (classes) => admit(zones, current, classes, at), balances: () => balances },
+          { account: session.account, roles: [first, ...others], answer: "origin", fresh: false },
+          {
+            at,
+            budget,
+            schedule: (classes) => admit(zones, current, classes, at),
+            balances: (keys) => {
+              const balance = balancesOf(keys);
+              if (balance === undefined) throw new Error(`The dispatcher read no balance for the class ${keys.class} and the route ${keys.route}.`);
+              return balance;
+            },
+          },
         );
         if (Result.isSuccess(decision) || decision.failure._tag === "Short") return;
         if (decision.failure._tag === "TimeOutOfRange") return yield* Effect.die(decision.failure);
@@ -263,7 +327,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       class: binding.class,
       route: binding.route,
       weight: binding.weight,
-      requests: binding.allowance.invocation,
+      requests: reservationsOf(binding).reduce((total, role) => total + role.attempts, 0),
+      roles: reservationsOf(binding),
     });
 
     const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
@@ -275,12 +340,14 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const released = (claim: string, failure: LeaseFailure) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(leaseLost(failure)));
 
-    const leased = <A, R>(binding: Binding, claim: string, use: (gate: Executor) => Effect.Effect<A, ToolResultError, R>) =>
+    const leased = <A, R>(binding: Binding, claim: string, use: (gate: Executor, spent: () => SpentClasses | undefined) => Effect.Effect<A, ToolResultError, R>) =>
       Effect.scoped(
         Effect.gen(function* () {
           const acquired = yield* Effect.result(lease.acquire(binding.origin).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
           if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
-          return yield* use(gated(acquired.success, binding.allowance, Effect.orDie(journal.spend(claim))));
+          const performed = new Map<string, number>();
+          const charging: Charging = { chargeOf: chargesOf(binding), spend: ({ role, units }) => Effect.orDie(journal.spend(claim, role, units)), performed };
+          return yield* use(gated(acquired.success, binding.allowance, charging), () => spentOf(binding, performed));
         }),
       );
 
@@ -308,15 +375,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (Option.isSome(answer)) return yield* fitted(answer.value);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const readAt = yield* Clock.currentTimeMillis;
-        const admitted = yield* sorted(journal.admit(budgetOf(binding), admissionOf(binding, "read"), opened(binding)));
+        const admitted = yield* sorted(journal.admit(budgetOf, admissionOf(binding, "read"), opened(binding)));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
-        return yield* leased(binding, claim, (gate) =>
+        return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
             const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
-              yield* settled(claim, { outcome: "committed" }, "succeeded");
+              yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
               if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
                 const { rule, store, key } = cached.value;
                 yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
@@ -324,13 +391,13 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
               return yield* fitted(ran.success);
             }
             if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
-            yield* settled(claim, { outcome: "rejected" }, historyOf(ran.failure));
+            yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
             return yield* Effect.fail(toolErrorOf(ran.failure));
           }),
         );
       });
 
-    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor) =>
+    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const { live, token, write: send, target } = binding.task;
         const marker = { set: false };
@@ -346,7 +413,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           Effect.onError(() => kept(claim)),
         );
         if (Result.isSuccess(ran)) {
-          yield* settled(claim, { outcome: "committed" }, "succeeded");
+          yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
           return yield* fitted(ran.success);
         }
         const failure = ran.failure;
@@ -358,7 +425,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
           yield* coolDown(binding, failure.until);
-          yield* settled(claim, { outcome: "rejected" }, "cooldown");
+          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), "cooldown");
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled") {
@@ -366,7 +433,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           return yield* Effect.fail(outcomeUnknown);
         }
         if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
-          yield* settled(claim, { outcome: "rejected" }, historyOf(failure));
+          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
         yield* settled(claim, { outcome: "maybe_committed" }, "outcomeUnknown");
@@ -383,10 +450,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       Effect.gen(function* () {
         if (resuming) {
           if (!(yield* permitted(tool, claim))) return yield* Effect.fail(grantDenied);
-          const replenished = yield* sorted(journal.resume(claim.id, budgetOf(binding), binding.allowance.invocation, opened(binding)));
+          const replenished = yield* sorted(journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding)));
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
-        return yield* leased(binding, claim.id, (gate) => dispatched(binding, claim.id, content, gate));
+        return yield* leased(binding, claim.id, (gate, spent) => dispatched(binding, claim.id, content, gate, spent));
       });
 
     const recorded = (claim: Claim | undefined) =>
@@ -412,7 +479,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
           ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
         };
-        const admitted = yield* sorted(journal.admit(budgetOf(binding), admission, opened(binding)));
+        const admitted = yield* sorted(journal.admit(budgetOf, admission, opened(binding)));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const { _tag, claim } = admitted.success;
         const running = held.get(claim.id);

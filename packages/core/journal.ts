@@ -74,6 +74,27 @@ export const journalMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE claim ADD COLUMN attempt TEXT NOT NULL DEFAULT '{"v":1,"attempt":{"state":"incomplete"}}'`;
   }),
+  "4_vector": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE claim_role (
+      claim TEXT NOT NULL REFERENCES claim (id),
+      role TEXT NOT NULL,
+      operation TEXT NOT NULL,
+      class TEXT NOT NULL,
+      class_start INTEGER NOT NULL,
+      route TEXT NOT NULL,
+      weight INTEGER NOT NULL CHECK (weight > 0),
+      multiplicity INTEGER NOT NULL CHECK (multiplicity >= 0),
+      class_units INTEGER NOT NULL CHECK (class_units >= 0),
+      attempts INTEGER NOT NULL CHECK (attempts >= 0),
+      handoffs INTEGER NOT NULL CHECK (handoffs >= 0),
+      used INTEGER NOT NULL DEFAULT 0 CHECK (used >= 0),
+      charged INTEGER NOT NULL DEFAULT 0 CHECK (charged >= 0),
+      PRIMARY KEY (claim, role)
+    )`;
+    yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs, used, charged)
+      SELECT id, 'operation', operation, class, class_start, route, weight, 1, weight, requests, requests, spent, charged FROM claim`;
+  }),
 };
 
 export { LimitKey };
@@ -98,6 +119,20 @@ export interface Window {
   readonly end: number;
 }
 
+export interface Keys {
+  readonly class: string;
+  readonly route: string;
+}
+
+export interface RoleReservation extends Keys {
+  readonly role: string;
+  readonly operation: string;
+  readonly weight: number;
+  readonly multiplicity: number;
+  readonly attempts: number;
+  readonly handoffs: number;
+}
+
 export interface Budget {
   readonly classLimit: number;
   readonly classWindow: (at: number) => Window;
@@ -120,7 +155,31 @@ export interface Admission {
   readonly intent?: string;
   readonly repeatOf?: string;
   readonly invalidates?: ReadonlyArray<string>;
+  readonly roles?: ReadonlyArray<RoleReservation>;
 }
+
+export type Budgets = Budget | ((keys: Keys) => Budget);
+
+const budgetFor = (budgets: Budgets, keys: Keys) => (typeof budgets === "function" ? budgets(keys) : budgets);
+
+export const reservationsOf = (admission: Admission): readonly [RoleReservation, ...Array<RoleReservation>] => {
+  const [first, ...rest] = admission.roles ?? [];
+  if (first !== undefined) return [first, ...rest];
+  const { operation, class: name, route, weight, requests } = admission;
+  return [{ role: "operation", operation, class: name, route, weight, multiplicity: 1, attempts: requests, handoffs: requests }];
+};
+
+const grouped = <K extends string>(roles: ReadonlyArray<RoleReservation>, keyOf: (role: RoleReservation) => K, amountOf: (role: RoleReservation) => number) => {
+  const sums = new Map<K, { readonly role: RoleReservation; readonly amount: number }>();
+  for (const role of roles) {
+    const key = keyOf(role);
+    const held = sums.get(key);
+    sums.set(key, { role: held?.role ?? role, amount: (held?.amount ?? 0) + amountOf(role) });
+  }
+  return [...sums.values()];
+};
+
+const classUnitsOf = (role: RoleReservation) => role.weight * role.multiplicity;
 
 export interface Claim {
   readonly id: string;
@@ -134,9 +193,11 @@ export interface Claim {
 
 export type Entry = { readonly _tag: "Claimed" | "Resumed" | "Duplicate"; readonly claim: Claim };
 
+export type SpentClasses = Readonly<Record<string, number>>;
+
 export type Settlement =
-  | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json }
-  | { readonly outcome: "rejected"; readonly retry?: Retry }
+  | { readonly outcome: "committed"; readonly value?: Schema.Json; readonly continuation?: Schema.Json; readonly classes?: SpentClasses }
+  | { readonly outcome: "rejected"; readonly retry?: Retry; readonly classes?: SpentClasses }
   | { readonly outcome: "maybe_committed"; readonly cooldownUntil?: number };
 
 const attemptOfSettlement = (claim: string, settlement: Settlement): StoredAttempt => {
@@ -241,8 +302,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const refund = (account: string, dayStart: number, units: number) => sql`UPDATE counter SET spent = spent - ${units} WHERE account = ${account} AND kind = 'day' AND name = '' AND starts = ${dayStart}`;
 
-  const used = (claim: string, units: number, now: number) =>
-    sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE claim = ${claim} AND place IN (SELECT place FROM slot WHERE claim = ${claim} ORDER BY place LIMIT ${units})`;
+  const used = (account: string, route: string, claim: string, units: number, now: number) =>
+    sql`UPDATE slot SET claim = NULL, last_use = ${now} WHERE account = ${account} AND route = ${route} AND claim = ${claim}
+      AND place IN (SELECT place FROM slot WHERE account = ${account} AND route = ${route} AND claim = ${claim} ORDER BY place LIMIT ${units})`;
+
+  type RoleRow = { readonly role: string; readonly class: string; readonly class_start: number; readonly route: string; readonly class_units: number; readonly attempts: number; readonly used: number; readonly charged: number };
+
+  const rolesOf = (claim: string) => sql<RoleRow>`SELECT role, class, class_start, route, class_units, attempts, used, charged FROM claim_role WHERE claim = ${claim} ORDER BY rowid`;
 
   const accounted = (claim: string, result: HistoryResult, now: number) =>
     Effect.gen(function* () {
@@ -250,7 +316,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row === undefined || row.spent <= row.charged) return;
       const units = row.spent - row.charged;
       const taken = Math.min(units, row.held);
-      yield* used(claim, taken, now);
+      let left = taken;
+      for (const role of yield* rolesOf(claim)) {
+        const stamped = Math.min(role.used - role.charged, left);
+        if (stamped > 0) yield* used(row.account, role.route, claim, stamped, now);
+        left -= Math.max(stamped, 0);
+        yield* sql`UPDATE claim_role SET charged = used WHERE claim = ${claim} AND role = ${role.role}`;
+      }
       if (units > taken) yield* debit(row.account, "day", "", row.day_start, units - taken);
       yield* sql`UPDATE claim SET held = held - ${taken}, charged = spent WHERE id = ${claim}`;
       yield* sql`INSERT INTO history (account, operation, requests, at, result) VALUES (${row.account}, ${row.operation}, ${units}, ${now}, ${result})`;
@@ -266,20 +338,29 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       yield* sql`UPDATE claim SET held = 0 WHERE id = ${claim}`;
     });
 
-  const replenished = (claim: string, budget: Budget, requests: number, now: number) =>
+  const replenished = (claim: string, budgets: Budgets, requests: number, now: number) =>
     Effect.gen(function* () {
-      const [row] = yield* sql<{ readonly account: string; readonly route: string; readonly held: number; readonly day_start: number; readonly attempt: string }>`SELECT account, route, held, day_start, attempt FROM claim WHERE id = ${claim} AND state = 'claimed'`;
+      const [row] = yield* sql<{ readonly account: string; readonly class: string; readonly route: string; readonly held: number; readonly day_start: number; readonly attempt: string }>`SELECT account, class, route, held, day_start, attempt FROM claim WHERE id = ${claim} AND state = 'claimed'`;
       if (row === undefined) return;
       if (decodeAttempt(row.attempt).state === "incomplete") return yield* new NotDispatchable({ claim, state: "incomplete" });
+      const budget = budgetFor(budgets, row);
       const dayWindow = budget.dayWindow(now);
       const moved = dayWindow.start !== row.day_start;
-      const reserved = Math.max(row.held, requests);
+      const roles = yield* rolesOf(claim);
+      const reserved = Math.max(row.held, requests, roles.reduce((total, role) => total + role.attempts, 0));
       const missing = reserved - row.held;
       yield* sql`UPDATE claim SET attempt = ${encodeAttempt(pending)} WHERE id = ${claim}`;
       if (!moved && missing === 0) return;
-      const free = yield* routeRoom(row.account, row.route, missing, budget, now);
+      const routes = new Map<string, { readonly class: string; readonly attempts: number }>();
+      for (const role of roles) routes.set(role.route, { class: routes.get(role.route)?.class ?? role.class, attempts: (routes.get(role.route)?.attempts ?? 0) + role.attempts });
+      const taken: Array<readonly [string, ReadonlyArray<number>]> = [];
+      for (const [route, { class: name, attempts }] of routes) {
+        const [count] = yield* sql<{ readonly held: number }>`SELECT count(*) AS held FROM slot WHERE account = ${row.account} AND route = ${route} AND claim = ${claim}`;
+        const short = attempts - (count?.held ?? 0);
+        if (short > 0) taken.push([route, yield* routeRoom(row.account, route, short, budgetFor(budgets, { class: name, route }), now)]);
+      }
       yield* dayRoom(row.account, dayWindow, moved ? reserved : missing, budget, now);
-      yield* occupy(row.account, row.route, free, claim);
+      for (const [route, free] of taken) yield* occupy(row.account, route, free, claim);
       if (moved) yield* refund(row.account, row.day_start, row.held);
       yield* debit(row.account, "day", "", dayWindow.start, moved ? reserved : missing);
       yield* sql`UPDATE claim SET held = ${reserved}, day_start = ${dayWindow.start} WHERE id = ${claim}`;
@@ -315,34 +396,49 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) return yield* new CoolingDown({ until: row.until });
     });
 
-  const admit = <G = never>(budget: Budget, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+  const admit = <G = never>(budgets: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const { account, origin, route } = admission;
+        const { account, origin } = admission;
         if (admission.effect === "write") {
           const found = yield* matching(admission, now);
           if (found !== undefined) return resolved(found);
         }
         yield* opened(now);
         yield* cooling(account, origin, now);
-        const classWindow = budget.classWindow(now);
-        const dayWindow = budget.dayWindow(now);
-        const classLimit = yield* effective(account, "class", admission.class, budget.classLimit, now);
-        if ((yield* spentIn(account, "class", admission.class, classWindow.start)) + admission.weight > classLimit.limit) {
-          return yield* new LimitReached({ key: "class", resetAt: classWindow.end, share: classLimit.shared });
+        const roles = reservationsOf(admission);
+        const [primary] = roles;
+        const budget = budgetFor(budgets, primary);
+        const classes: Array<{ readonly name: string; readonly start: number; readonly units: number }> = [];
+        for (const { role, amount } of grouped(roles, (role) => role.class, classUnitsOf)) {
+          const classBudget = budgetFor(budgets, role);
+          const classWindow = classBudget.classWindow(now);
+          const classLimit = yield* effective(account, "class", role.class, classBudget.classLimit, now);
+          if ((yield* spentIn(account, "class", role.class, classWindow.start)) + amount > classLimit.limit) {
+            return yield* new LimitReached({ key: "class", resetAt: classWindow.end, share: classLimit.shared });
+          }
+          classes.push({ name: role.class, start: classWindow.start, units: amount });
         }
-        const free = yield* routeRoom(account, route, admission.requests, budget, now);
-        yield* dayRoom(account, dayWindow, admission.requests, budget, now);
+        const routes: Array<readonly [string, ReadonlyArray<number>]> = [];
+        for (const { role, amount } of grouped(roles, (role) => role.route, (role) => role.attempts)) routes.push([role.route, yield* routeRoom(account, role.route, amount, budgetFor(budgets, role), now)]);
+        const requests = roles.reduce((total, role) => total + role.attempts, 0);
+        const dayWindow = budget.dayWindow(now);
+        yield* dayRoom(account, dayWindow, requests, budget, now);
         const id = crypto.randomUUID();
-        yield* debit(account, "class", admission.class, classWindow.start, admission.weight);
+        const startOf = (name: string) => classes.find((held) => held.name === name)?.start ?? 0;
+        for (const held of classes) yield* debit(account, "class", held.name, held.start, held.units);
         yield* at("class");
-        yield* occupy(account, route, free, id);
+        for (const [route, free] of routes) yield* occupy(account, route, free, id);
         yield* at("route");
-        yield* debit(account, "day", "", dayWindow.start, admission.requests);
+        yield* debit(account, "day", "", dayWindow.start, requests);
         yield* at("day");
         yield* sql`INSERT INTO claim (id, account, scope, operation, effect, identity, intent, repeat_of, origin, class, route, weight, requests, held, class_start, day_start, state, created_at, attempt)
-          VALUES (${id}, ${account}, ${admission.scope}, ${admission.operation}, ${admission.effect}, ${admission.identity ?? null}, ${admission.intent ?? null}, ${admission.repeatOf ?? null}, ${origin}, ${admission.class}, ${route}, ${admission.weight}, ${admission.requests}, ${admission.requests}, ${classWindow.start}, ${dayWindow.start}, 'claimed', ${now}, ${encodeAttempt(pending)})`;
+          VALUES (${id}, ${account}, ${admission.scope}, ${admission.operation}, ${admission.effect}, ${admission.identity ?? null}, ${admission.intent ?? null}, ${admission.repeatOf ?? null}, ${origin}, ${primary.class}, ${primary.route}, ${primary.weight}, ${requests}, ${requests}, ${startOf(primary.class)}, ${dayWindow.start}, 'claimed', ${now}, ${encodeAttempt(pending)})`;
+        for (const role of roles) {
+          yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs)
+            VALUES (${id}, ${role.role}, ${role.operation}, ${role.class}, ${startOf(role.class)}, ${role.route}, ${role.weight}, ${role.multiplicity}, ${classUnitsOf(role)}, ${role.attempts}, ${role.handoffs})`;
+        }
         for (const entity of admission.invalidates ?? []) yield* sql`INSERT INTO invalidation (claim, entity) VALUES (${id}, ${entity})`;
         yield* at("claim");
         const entry: Entry = { _tag: "Claimed", claim: { id, account, scope: admission.scope, operation: admission.operation, state: "claimed", outcome: null, repeatOf: admission.repeatOf ?? null } };
@@ -374,9 +470,10 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}
-          WHERE id = ${claim} AND state = 'claimed' RETURNING account`;
+        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}
+          WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
+        if (row.effect === "write") yield* sql`UPDATE claim_role SET used = used + 1 WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
         yield* bumpFences(claim, row.account);
         if (occurrence !== undefined) {
           yield* sql`INSERT INTO occurrence (source, place, claim, disposition, consumed) VALUES (${occurrence.source}, ${occurrence.place}, ${claim}, 'dispatched', NULL)`;
@@ -397,6 +494,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           WHERE id = ${claim} AND state = 'dispatched' AND (outcome IS NULL OR outcome = 'maybe_committed')`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
+        if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
         yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${unknown ? null : now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement))} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
@@ -405,14 +503,25 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
+  const unspent = (claim: string, account: string, spent: SpentClasses) =>
+    Effect.gen(function* () {
+      const reserved = new Map<string, { readonly start: number; readonly units: number }>();
+      for (const role of yield* rolesOf(claim)) reserved.set(role.class, { start: role.class_start, units: (reserved.get(role.class)?.units ?? 0) + role.class_units });
+      for (const [name, { start, units }] of reserved) {
+        const kept = Math.min(Math.max(Object.hasOwn(spent, name) ? (spent[name] ?? 0) : 0, 0), units);
+        if (kept < units) yield* sql`UPDATE counter SET spent = spent - ${units - kept} WHERE account = ${account} AND kind = 'class' AND name = ${name} AND starts = ${start}`;
+        yield* sql`UPDATE claim_role SET class_units = 0 WHERE claim = ${claim} AND class = ${name}`;
+      }
+    });
+
   const release = (claim: string, result: HistoryResult, retry: Retry = "as_is") =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string; readonly class: string; readonly weight: number; readonly class_start: number }>`UPDATE claim SET state = 'released', outcome = 'not_sent', attempt = ${encodeAttempt({ state: "not_sent", retry })}
-          WHERE id = ${claim} AND state = 'claimed' RETURNING account, class, weight, class_start`;
+        const [row] = yield* sql<{ readonly account: string }>`UPDATE claim SET state = 'released', outcome = 'not_sent', attempt = ${encodeAttempt({ state: "not_sent", retry })}
+          WHERE id = ${claim} AND state = 'claimed' RETURNING account`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
-        yield* sql`UPDATE counter SET spent = spent - ${row.weight} WHERE account = ${row.account} AND kind = 'class' AND name = ${row.class} AND starts = ${row.class_start}`;
+        yield* unspent(claim, row.account, {});
         yield* accounted(claim, result, now);
         yield* freed(claim);
       }),
@@ -424,7 +533,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) yield* cooling(row.account, row.origin, now);
     });
 
-  const resume = <G = never>(claim: string, budget: Budget, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+  const resume = <G = never>(claim: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       yield* opened(now);
@@ -435,7 +544,12 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
 
-  const spend = (claim: string) => Effect.asVoid(sql`UPDATE claim SET spent = spent + 1 WHERE id = ${claim}`);
+  const spend = (claim: string, role = "operation", units = 1) =>
+    sql.withTransaction(
+      Effect.asVoid(
+        Effect.andThen(sql`UPDATE claim SET spent = spent + ${units} WHERE id = ${claim}`, sql`UPDATE claim_role SET used = used + ${units} WHERE claim = ${claim} AND role = ${role}`),
+      ),
+    );
 
   const recover = sql.withTransaction(
     Effect.gen(function* () {

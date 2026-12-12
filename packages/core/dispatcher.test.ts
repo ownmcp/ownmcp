@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
@@ -13,13 +13,14 @@ import type { Authorities } from "./attempt.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budget, historySpan, type Journal, journalMigrations } from "./journal.ts";
+import { type Admission, type Budgets, historySpan, type Journal, journalMigrations } from "./journal.ts";
 import { always, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import { periodWindow } from "./windows.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
 import type { ReadTool, ToolDefinition } from "./tool.ts";
+import type { RoleSummary, ToolSummary } from "@ownmcp/format/summary";
 
 type Json = Schema.Json;
 
@@ -40,6 +41,8 @@ export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<Retu
 
 const readBinding = (allowance: Allowance): ReadBinding => ({ operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
 
+const listRole = { request: requestOf("conversation.list"), decode: (reply: SessionReply) => Effect.mapError(parseList(reply.body), () => new UpstreamChanged({ operation: "conversation.list" })) };
+
 const listBinding = (allowance: Allowance): ReadBinding => ({
   operation: "conversation.list",
   origin: fixture,
@@ -47,12 +50,7 @@ const listBinding = (allowance: Allowance): ReadBinding => ({
   route: "read",
   weight: 1,
   allowance,
-  task: {
-    kind: "listThenDetail",
-    list: { request: requestOf("conversation.list"), decode: (reply) => Effect.mapError(parseList(reply.body), () => new UpstreamChanged({ operation: "conversation.list" })) },
-    detail: jsonRole("conversation.read"),
-    cap: 20,
-  },
+  task: { kind: "listThenDetail", list: listRole, detail: jsonRole("conversation.read"), cap: 20 },
 });
 
 const throttled = (headers: Readonly<Record<string, string>>, body = ""): SessionReply => ({ status: 429, headers, body });
@@ -171,7 +169,7 @@ const crossingAdmission = (real: Journal) => {
   });
   const journal: Journal = {
     ...real,
-    admit: <G = never>(budget: Budget, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+    admit: <G = never>(budget: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
       real.admit(budget, admission, (now) =>
         Effect.suspend(() => {
           const passes = armed;
@@ -827,8 +825,11 @@ describe("the dispatcher over the journal and the session executor", () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site());
-        const paused = yield* pausing(origin.executor, "csrf.token");
-        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const reached = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const lease: ExecutorLease["Service"] = { acquire: () => Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(gate)), Effect.succeed(origin.executor)) };
+        const paused = { reached: Deferred.await(reached), open: Deferred.succeed(gate, undefined) };
+        const call = callOf(yield* dispatcherOf(journal, origin.executor, {}, session, limitsOf(), always, lease));
         const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "d" }));
         yield* paused.reached;
         const dayOf = Effect.map(ledger(journal, sends), ({ spent }) => spent.day);
@@ -1023,5 +1024,121 @@ describe("the executor lease", () => {
       ),
     );
     expect(observed).toMatchObject({ first: { result: { text: "sent" } }, second: { result: { outcome: "committed" } }, mutations: 1 });
+  });
+});
+
+type RoleShape = Pick<RoleSummary, "role" | "operation" | "class" | "route" | "weight" | "multiplicity" | "maxHandoffs" | "maxOriginRequests">;
+
+const summaryOf = (tool: string, kind: ToolSummary["kind"], shapes: ReadonlyArray<RoleShape>): ToolSummary => {
+  const roles = shapes.map((shape): RoleSummary => ({ ...shape, origin: fixture, method: "GET", routeTemplate: `/${shape.operation}`, effect: "read", classUnits: shape.weight * shape.multiplicity }));
+  const summed = (keyOf: (role: RoleSummary) => string, amountOf: (role: RoleSummary) => number) => {
+    const sums = new Map<string, number>();
+    for (const role of roles) sums.set(keyOf(role), (sums.get(keyOf(role)) ?? 0) + amountOf(role));
+    return Object.fromEntries(sums);
+  };
+  const total = (amountOf: (role: RoleSummary) => number) => roles.reduce((sum, role) => sum + amountOf(role), 0);
+  return {
+    tool,
+    kind,
+    effect: "read",
+    operations: roles.map((role) => role.operation),
+    origins: [fixture],
+    methods: ["GET"],
+    routeTemplates: roles.map((role) => role.routeTemplate),
+    roles,
+    maxHandoffs: total((role) => role.maxHandoffs),
+    maxOriginRequests: total((role) => role.maxOriginRequests),
+    maxMutationHandoffs: 0,
+    cost: { classes: summed((role) => role.class, (role) => role.classUnits), routes: summed((role) => role.route, (role) => role.maxOriginRequests), day: total((role) => role.maxOriginRequests) },
+  };
+};
+
+const detailed: ReadBinding = {
+  operation: "conversation.list",
+  origin: fixture,
+  class: "read",
+  route: "read",
+  weight: 1,
+  allowance: { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } },
+  task: { kind: "listThenDetail", list: listRole, detail: jsonRole("conversation.read"), cap: 3 },
+  summary: summaryOf("conversation_list", "listThenDetail", [
+    { role: "list", operation: "conversation.list", class: "read", route: "read", weight: 1, multiplicity: 1, maxHandoffs: 1, maxOriginRequests: 1 },
+    { role: "detail", operation: "conversation.read", class: "read", route: "detail", weight: 1, multiplicity: 3, maxHandoffs: 3, maxOriginRequests: 6 },
+  ]),
+};
+
+const detailedOf = (journal: Journal, executor: Executor) =>
+  makeDispatcher<Tools>(journal, { ...limitsOf(), routes: { ...limitsOf().routes, detail: { perMinute: 10 } } }, always, { message_send: writeBinding, conversation_list: detailed }, session).pipe(
+    Effect.provideService(ExecutorLease, fixedLease(executor)),
+    Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+  );
+
+const vectorLedger = (journal: Journal) =>
+  Effect.orDie(
+    Effect.map(
+      Effect.all([journal.balances(session.account, counted, { class: "read", route: "read" }), journal.balances(session.account, counted, { class: "read", route: "detail" })]),
+      ([read, detail]) => ({ class: read.class.spent, read: read.route.spent, detail: detail.route.spent, day: read.day.spent }),
+    ),
+  );
+
+const oneKey = site(({ request }) => (request.operation === "conversation.list" ? ok(keys(1)) : undefined));
+
+describe("the role vector in the dispatcher", () => {
+  test("a detail role with cap 3 and one transport retry reserves 3 class weights and 6 detail attempts, and one detail read keeps one weight and its 2 attempts", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(oneKey);
+        const paused = yield* pausing(origin.executor, "conversation.read");
+        const call = callOf(yield* detailedOf(journal, paused.executor));
+        const listed = yield* Effect.forkChild(call("conversation_list", {}));
+        yield* paused.reached;
+        const reserved = yield* vectorLedger(journal);
+        yield* paused.open;
+        const outcome = yield* Fiber.join(listed);
+        return { outcome, reserved, settled: yield* vectorLedger(journal), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({
+      outcome: { result: [{ id: "c" }] },
+      reserved: { class: 4, read: 1, detail: 6, day: 7 },
+      settled: { class: 2, read: 1, detail: 2, day: 3 },
+      sent: 2,
+    });
+  });
+
+  test("a lost detail reply keeps both of its reserved origin attempts on the route and the day, and one class weight", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site(({ request }) => (request.operation === "conversation.list" ? ok(keys(1)) : request.operation === "conversation.read" ? "lost" : undefined)));
+        const call = callOf(yield* detailedOf(journal, origin.executor));
+        const outcome = yield* call("conversation_list", {});
+        return { outcome, settled: yield* vectorLedger(journal), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({ outcome: unknownOutcome, settled: { class: 2, read: 1, detail: 2, day: 3 }, sent: 2 });
+  });
+});
+
+describe("the time ceiling", () => {
+  test("a reply after exactly 60,000 ms passes and one after 60,001 ms is lost", async () => {
+    const replied = (millis: number) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site());
+          const reached = yield* Deferred.make<void>();
+          const slow: Executor = {
+            prepare: origin.executor.prepare,
+            read: (request) => Effect.andThen(Deferred.succeed(reached, undefined), Effect.andThen(Effect.sleep(Duration.millis(millis)), origin.executor.read(request))),
+            write: origin.executor.write,
+          };
+          const call = callOf(yield* dispatcherOf(journal, slow));
+          const reading = yield* Effect.forkChild(call("conversation_read", {}));
+          yield* Deferred.await(reached);
+          for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+          yield* TestClock.adjust(millis);
+          return yield* Fiber.join(reading);
+        }),
+      );
+    expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: unknownOutcome });
   });
 });
