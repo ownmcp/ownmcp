@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
-import { FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
+import { accountHeader, FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Layer, Option, Schema, type Scope } from "effect";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
@@ -83,7 +83,12 @@ export const tagOf = <A, E extends { readonly _tag: string }>(exit: Exit.Exit<A,
 
 export const subjectInReply = { reply: ["account", "id"] } as const;
 
-export const providerChecked = { provider: "the csrf token binds the write to the signed-in account" } as const;
+export const providerChecked = { provider: "the csrf token binds the write to the signed-in account", mismatch: 403 } as const;
+
+export const askedForA: Partial<SessionRequest> = {
+  headers: { [accountHeader]: "a" },
+  subject: { provider: "the site answers only for the account the request names", mismatch: 409 },
+};
 
 export const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, subject: subjectInReply, ...extra });
 

@@ -4,7 +4,7 @@ import type { Admitted } from "./journal.ts";
 export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
 export type TaskKind = typeof TaskKind.Type;
 
-export type SubjectCheck = { readonly provider: string } | { readonly reply: ReadonlyArray<string> };
+export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> };
 
 export interface SessionRequest {
   readonly account: string;

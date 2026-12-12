@@ -3,7 +3,7 @@ import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -127,7 +127,7 @@ describe("the Chrome executor against the fixture site", () => {
           refusedReads,
           refusedSends,
           refusedProofs,
-          providerRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { subject: { provider: "the list belongs to the signed-in account" } }))),
+          providerRead: yield* outcome(executor.read(get("held", "/api/held", askedForA))),
           replyRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
           providerWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", message, csrf))),
           sends: (yield* site.count("send")).requests,

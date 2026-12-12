@@ -28,6 +28,7 @@ export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry
 export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
+export const accountHeader = "x-account";
 export const pageSize = 2;
 export const streamChunk = 65_536;
 export const streamChunks = 128;
@@ -258,7 +259,15 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/api/held",
-      counted(state, "held", (request) => Effect.andThen(state.pass("held", "before"), signedIn(state, request, identity))),
+      counted(state, "held", (request) =>
+        Effect.andThen(
+          state.pass("held", "before"),
+          signedIn(state, request, (account) => {
+            const expected = request.headers[accountHeader];
+            return expected === undefined || expected === account ? identity(account) : Effect.succeed(failure(409, "account-mismatch"));
+          }),
+        ),
+      ),
     ),
     HttpRouter.route(
       "GET",
