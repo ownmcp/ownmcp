@@ -1,6 +1,6 @@
 # Assistant programs
 
-`bun packages/actions/clients-document.ts` writes this file from `packages/actions/clients.ts`. Edit the definitions, then run it.
+`bun packages/actions/clients-document.ts` writes this file from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.
 
 `client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
 
@@ -11,6 +11,8 @@
 Program `claude-desktop`, group "On this device", logo `packages/actions/logos/claude.svg`.
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -46,6 +48,8 @@ After a write: Quit Claude completely, then open it again.
 Program `claude-code`, group "On this device", logo `packages/actions/logos/claude-code.svg`.
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
+
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -98,6 +102,8 @@ Program `grok-build`, group "On this device", logo `packages/actions/logos/grok.
 
 The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build.
 
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+
 The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
@@ -145,6 +151,8 @@ Program `codex-cli`, group "On this device", logo `packages/actions/logos/openai
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
@@ -180,6 +188,8 @@ Program `codex-desktop`, group "On this device", logo `packages/actions/logos/op
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
+
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
@@ -212,6 +222,8 @@ After a write: In ChatGPT, open Settings, then MCP servers, and select Restart.
 Program `grok-terminal`, group "On this device", logo `packages/actions/logos/grok.svg`.
 
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
+
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -247,5 +259,7 @@ After a write: In grok, open /mcps and press r.
 Program `other`, group "On your phone and the web", logo `packages/actions/logos/assistant.svg`.
 
 Paste this address into an assistant that takes a custom server address, speaks MCP 2026-07-28 over Streamable HTTP and signs in to the relay with OAuth.
+
+Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.
 
 It has no local setup and no installation check.

@@ -1,6 +1,11 @@
-import { type Base, clients, type Destination, type Entries, type Group, launchOf, type LocalClient, type Place, type Signal, type SignalKind, type System, systems } from "./clients.ts";
+import { Schema } from "effect";
+import { type Base, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, launchOf, type LocalClient, type Place, type Signal, type SignalKind, type System, systems } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
+
+export const evidenceFile = new URL("../../docs/clients/evidence.json", import.meta.url);
+
+export const readEvidence = async () => Schema.decodeUnknownSync(Evidence)(await Bun.file(evidenceFile).json());
 
 const systemNames: { readonly [S in System]: string } = { darwin: "macOS", linux: "Linux", win32: "Windows" };
 
@@ -62,13 +67,34 @@ const offerText = (client: LocalClient) =>
     ? "The dialog offers setup for a surface, operation and route only after a dated passing result for the tested build."
     : "The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.";
 
-const localSection = (client: LocalClient) => [
+const recorded = (results: { readonly [name: string]: { readonly outcome: string; readonly source: string; readonly detail?: string } | undefined }) => {
+  const lines = Object.entries(results).flatMap(([name, result]) => (result === undefined ? [] : [`${name} ${result.outcome}, ${result.source}${result.detail === undefined ? "" : `, ${result.detail}`}`]));
+  return lines.length === 0 ? "none" : lines.join("<br>");
+};
+
+const evidenceLines = (client: { readonly id: string }, evidence: Evidence) => {
+  const rows = evidence.rows.filter((row) => row.client === client.id);
+  if (rows.length === 0) return ["Evidence: no dated observation exists. The program reads unobserved, and nothing here claims support.", ""];
+  return [
+    "Evidence, from `docs/clients/evidence.json`. An observation or feature without an entry reads unverified.",
+    "",
+    "| Observed | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
+    "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+    ...rows.map((row: EvidenceRow) =>
+      `| ${row.observedOn} | ${row.build} | ${systemNames[row.system]} | ${row.surface} | ${row.channel} | ${row.route} | ${row.tier} | ${row.runtime} | ${row.settings} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
+    ),
+    "",
+  ];
+};
+
+const localSection = (client: LocalClient, evidence: Evidence) => [
   `## ${client.name}, ${client.surface}`,
   "",
   `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`,
   "",
   offerText(client),
   "",
+  ...evidenceLines(client, evidence),
   `The entry is \`${client.format.key.join(".")}\` in ${client.format.format.toUpperCase()}.`,
   "",
   "| System | Personal destination | Installation signals |",
@@ -86,11 +112,11 @@ const localSection = (client: LocalClient) => [
   "",
 ];
 
-export const renderClientsDocument = () =>
+export const renderClientsDocument = (evidence: Evidence) =>
   [
     "# Assistant programs",
     "",
-    "`bun packages/actions/clients-document.ts` writes this file from `packages/actions/clients.ts`. Edit the definitions, then run it.",
+    "`bun packages/actions/clients-document.ts` writes this file from the definitions in `packages/actions/clients.ts` and the dated evidence in `docs/clients/evidence.json`. Edit either, then run it.",
     "",
     "`client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
     "",
@@ -98,11 +124,11 @@ export const renderClientsDocument = () =>
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"
-        ? localSection(client)
-        : [`## ${client.name}, ${client.surface}`, "", `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`, "", client.explanation, "", "It has no local setup and no installation check.", ""],
+        ? localSection(client, evidence)
+        : [`## ${client.name}, ${client.surface}`, "", `Program \`${client.id}\`, group "${groupNames[client.group]}", logo \`packages/actions/${client.logo}\`.`, "", client.explanation, "", ...evidenceLines(client, evidence), "It has no local setup and no installation check.", ""],
     ),
   ]
     .join("\n")
     .replace(/\n+$/u, "\n");
 
-if (import.meta.main) await Bun.write(clientsDocumentFile, renderClientsDocument());
+if (import.meta.main) await Bun.write(clientsDocumentFile, renderClientsDocument(await readEvidence()));

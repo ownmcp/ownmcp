@@ -264,3 +264,53 @@ export const Detected = Schema.Union([
 ]);
 
 export type Detected = typeof Detected.Type;
+
+const Observation = Schema.Struct({
+  outcome: Schema.Literals(["passed", "failed"]),
+  source: Schema.Literals(["observed", "vendorDeclared", "sourceOnly"]),
+  detail: Schema.optionalKey(Schema.String),
+});
+
+const unobserved = Schema.optionalKey(Observation);
+
+const Observations = Schema.Struct({
+  configuration: unobserved,
+  attach: unobserved,
+  oauthIdentity: unobserved,
+  firstMethod: unobserved,
+  list: unobserved,
+  chatCall: unobserved,
+  fixtureRead: unobserved,
+  markedWrite: unobserved,
+});
+
+const Features = Schema.Struct({
+  listChange: unobserved,
+  feedAcknowledgement: unobserved,
+  feedDelivery: unobserved,
+  hostRefresh: unobserved,
+  appsMount: unobserved,
+  textFallback: unobserved,
+  writePolicy: unobserved,
+});
+
+export const EvidenceRow = Schema.Struct({
+  client: Schema.Literals(clients.map(({ id }) => id)),
+  build: Schema.String,
+  observedOn: Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u)),
+  system: Schema.Literals(systems),
+  surface: Schema.String,
+  channel: Schema.String,
+  route: Schema.Literals(["localStdio", "deviceHttp", "relayHttp", "privateNetwork", "hosted"]),
+  tier: Schema.String,
+  runtime: Schema.String,
+  settings: Schema.String,
+  observations: Observations,
+  features: Features,
+});
+
+export type EvidenceRow = typeof EvidenceRow.Type;
+
+export const Evidence = Schema.Struct({ rows: Schema.Array(EvidenceRow) });
+
+export type Evidence = typeof Evidence.Type;
