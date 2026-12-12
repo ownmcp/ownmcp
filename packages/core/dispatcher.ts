@@ -4,6 +4,7 @@ import { Clock, DateTime, Deferred, Duration, Effect, Option, Result, Schema } f
 import type { Digest } from "effect/crypto";
 import {
   CeilingReached,
+  type DecodeFailure,
   type Executor,
   type ExecutorFailure,
   ExecutorLease,
@@ -11,6 +12,7 @@ import {
   listPaged,
   listThenDetail,
   lookupThenRead,
+  type Rejected,
   ReplyLost,
   type Role,
   SessionExecutor,
@@ -51,24 +53,29 @@ export type Allowance = { readonly invocation: number; readonly roles: { readonl
 export type ReadTask =
   | { readonly kind: "single"; readonly read: Role<Json, Json> }
   | { readonly kind: "listPaged"; readonly list: Role<Json, Json> }
-  | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, Json>; readonly read: Role<Json, Json> }
-  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<Json>>; readonly detail: Role<Json, Json>; readonly cap: number };
+  | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
+  | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number };
 
 export type WriteTask = {
   readonly kind: "tokenThenWrite";
   readonly live: Role<Json, string>;
-  readonly token: Role<Json, Json>;
-  readonly write: Role<{ readonly input: Json; readonly token: Json }, Json>;
+  readonly token: Role<Json, unknown>;
+  readonly write: Role<{ readonly input: Json; readonly token: unknown }, Json>;
   readonly target: (input: Json) => string;
 };
 
-type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & { readonly allowance: Allowance; readonly task: Task; readonly summary?: ToolSummary };
+type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
+  readonly allowance: Allowance;
+  readonly task: Task;
+  readonly summary?: ToolSummary;
+  readonly screen?: (input: Json) => Result.Result<void, ToolResultError>;
+};
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
 export type WriteBinding = Bound<WriteTask> & { readonly invalidates?: ReadonlyArray<EntityRef> };
 
-type Binding = ReadBinding | WriteBinding;
+export type Binding = ReadBinding | WriteBinding;
 
 export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T extends WriteTool ? T["name"] : never]: WriteBinding } & {
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
@@ -99,7 +106,7 @@ const bind = (journal: Journal, session: Session) => {
   );
 };
 
-type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | TargetMismatch | NotDispatchable | OutsideSchedule;
+type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | TargetMismatch | NotDispatchable | OutsideSchedule;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -118,6 +125,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "OutsideSchedule",
   "OriginDenied",
   "Redirected",
+  "Rejected",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -131,6 +139,7 @@ const sorted = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect
 const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
+  if (failure._tag === "Rejected") return { _tag: failure.error };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
@@ -229,7 +238,7 @@ const chargesOf = (binding: Bound<unknown>) => {
 const spentOf = (binding: Bound<unknown>, performed: ReadonlyMap<string, number>): SpentClasses | undefined =>
   binding.summary === undefined ? undefined : spentClasses(binding.summary, new Map(binding.summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
 
-const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | UpstreamChanged, SessionExecutor> => {
+const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | DecodeFailure, SessionExecutor> => {
   switch (task.kind) {
     case "single":
       return single(task.read, input);
@@ -368,8 +377,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch ? Option.some(held.value.body) : Option.none<Json>();
       });
 
+    const unfit = (binding: Binding, input: Json) => {
+      const refusal = binding.screen?.(input);
+      return refusal !== undefined && Result.isFailure(refusal) ? Option.some(refusal.failure) : Option.none<ToolResultError>();
+    };
+
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
+        const refusal = unfit(binding, input);
+        if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
         const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
         const answer = yield* answered(cached);
         if (Option.isSome(answer)) return yield* fitted(answer.value);
@@ -432,7 +448,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "Rejected" || failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
@@ -470,6 +486,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
         const done = yield* Deferred.make<void>();
         const { content, controls } = split.success;
+        const refusal = unfit(binding, content);
+        if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
         const { live, token } = binding.task;
         if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
