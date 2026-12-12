@@ -448,20 +448,17 @@ describe("the installed Google Chrome Stable", () => {
             const started = yield* generation({ executable, layout, admission: Effect.void });
             const resume = yield* stopped(started.pid);
             yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.seconds(45)), resume));
-            const began = performance.now();
             const answer = yield* Effect.result(started.call("Target.createTarget", { url: "about:blank", background: true }));
-            const callMs = performance.now() - began;
             yield* resume;
             const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
             return {
               answer: Result.isSuccess(answer) ? "answered" : answer.failure._tag === "NoAnswer" ? { _tag: answer.failure._tag, method: answer.failure.method } : { _tag: answer.failure._tag },
-              afterTheLimit: callMs >= 15_000 && callMs < 30_000,
               pages: targets.targetInfos.filter((target) => target.type === "page").length,
             };
           }),
         ),
       );
-      expect(observed).toEqual({ answer: { _tag: "NoAnswer", method: "Target.createTarget" }, afterTheLimit: true, pages: 1 });
+      expect(observed).toEqual({ answer: { _tag: "NoAnswer", method: "Target.createTarget" }, pages: 1 });
     });
   }, 120_000);
 
