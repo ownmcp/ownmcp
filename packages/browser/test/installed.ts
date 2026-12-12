@@ -365,10 +365,13 @@ describe("the installed Google Chrome Stable", () => {
       const marker = `ownmcp-crash-marker-${crypto.randomUUID()}`;
       const page = `data:text/html,<p>${marker}</p><script>globalThis.held = ${JSON.stringify(marker)}.repeat(4096)</script>`;
       const before = new Set(dumpsIn(data));
+      const userBefore = new Set(dumpsIn(userDumps));
+      let uploads = { enabled: true, lastAttempt: -1 };
       const observed = await run(
         Effect.scoped(
           Effect.gen(function* () {
             const opened = yield* generation({ executable, layout, admission: Effect.void });
+            yield* Effect.addFinalizer(() => Effect.sync(() => (uploads = uploadRecord(opened.crashDumps))));
             const created = (yield* opened.call("Target.createTarget", { url: page, background: true })) as { readonly targetId: string };
             yield* Effect.sleep(Duration.millis(1000));
             const attached = (yield* opened.call("Target.attachToTarget", { targetId: created.targetId, flatten: true })) as { readonly sessionId: string };
@@ -381,24 +384,25 @@ describe("the installed Google Chrome Stable", () => {
               crashDumps: opened.crashDumps,
               generation: dumpsIn(opened.crashDumps).length,
               markedInGeneration: filesIn(opened.crashDumps).filter((file) => marked(file, marker)).length,
-              uploads: uploadRecord(opened.crashDumps),
-              newDumps: dumpsIn(data).filter((file) => !file.startsWith(opened.crashDumps) && !before.has(file)),
             };
           }),
         ),
       );
+      const newDumps = dumpsIn(data).filter((file) => !file.startsWith(observed.directory) && !before.has(file));
+      const newInUser = dumpsIn(userDumps).filter((file) => !userBefore.has(file));
       const markedOutside = crashFilesIn(data).filter((file) => !file.startsWith(observed.crashDumps) && marked(file, marker));
       const markedInUser = filesIn(userDumps).filter((file) => marked(file, marker));
-      console.log(`crash: ${JSON.stringify({ ...observed, markedOutside, markedInUser })}`);
+      console.log(`crash: ${JSON.stringify({ ...observed, uploadsBeforeTheStop: uploads, newDumps, newInUser, markedOutside, markedInUser })}`);
       expect({
         markedInUser,
+        newInUser,
         markedOutside,
-        newDumps: observed.newDumps,
-        uploads: observed.uploads,
+        newDumps,
+        uploads,
         generation: sweptDumps ? observed.generation === 0 : observed.generation > 0,
         markedInGeneration: observed.markedInGeneration,
         removed: !existsSync(observed.directory),
-      }).toEqual({ markedInUser: [], markedOutside: [], newDumps: [], uploads: { enabled: false, lastAttempt: 0 }, generation: true, markedInGeneration: 0, removed: true });
+      }).toEqual({ markedInUser: [], newInUser: [], markedOutside: [], newDumps: [], uploads: { enabled: false, lastAttempt: 0 }, generation: true, markedInGeneration: 0, removed: true });
     });
   }, 120_000);
 
