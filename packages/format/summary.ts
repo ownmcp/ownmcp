@@ -36,6 +36,8 @@ export interface RoleSummary {
   readonly routeTemplate: string;
   readonly effect: "read" | "write";
   readonly class: string;
+  readonly weight: number;
+  readonly classUnits: number;
   readonly multiplicity: number;
   readonly maxHandoffs: number;
   readonly maxOriginRequests: number;
@@ -95,6 +97,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
       const multiplicity = task.kind === "listThenDetail" && role === "detail" ? task.cap : 1;
       const maxHandoffs = exact(multiplicity * (1 + (retries.get(role) ?? 0)), role);
       const maxOriginRequests = exact(maxHandoffs * (1 + (transportRetries.get(declaration.route) ?? 0)), role);
+      const classUnits = exact(declaration.weight * multiplicity, role);
       return {
         role,
         operation: id,
@@ -104,6 +107,8 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
         routeTemplate: declaration.path,
         effect: declaration.effect,
         class: declaration.class,
+        weight: declaration.weight,
+        classUnits,
         multiplicity,
         maxHandoffs,
         maxOriginRequests,
@@ -112,8 +117,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
     const classes = new Map<string, number>();
     const routes = new Map<string, number>();
     for (const role of roles) {
-      const weight = recipe.operations.get(role.operation)?.declaration.weight ?? 0;
-      classes.set(role.class, Math.max(classes.get(role.class) ?? 0, weight));
+      classes.set(role.class, exact((classes.get(role.class) ?? 0) + role.classUnits, role.role));
       routes.set(role.route, exact((routes.get(role.route) ?? 0) + role.maxOriginRequests));
     }
     const maxOriginRequests = sum(roles.map((role) => role.maxOriginRequests));
@@ -139,3 +143,12 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
 
 export const summarize = (recipe: CompiledRecipe, policy: unknown = {}): Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure> =>
   Result.all(Object.keys(recipe.document.tools).map((tool) => summarizeTool(recipe, tool, policy)));
+
+export const spentClasses = (summary: ToolSummary, performed: ReadonlyMap<RoleName, number>): Readonly<Record<string, number>> => {
+  const classes = new Map<string, number>();
+  for (const role of summary.roles) {
+    const operations = Math.min(Math.max(performed.get(role.role) ?? 0, 0), role.multiplicity);
+    classes.set(role.class, exact((classes.get(role.class) ?? 0) + exact(role.weight * operations, role.role), role.role));
+  }
+  return Object.fromEntries(classes);
+};

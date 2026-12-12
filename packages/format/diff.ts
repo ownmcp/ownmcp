@@ -224,7 +224,7 @@ const contractChanges = (budget: GapBudget, tool: string, released: Contract, ca
 };
 
 const grantsOf = (recipe: CompiledRecipe, { origin, declaration }: CompiledOperation): ReadonlyArray<string> => {
-  const derived = recipe.document.auth.derived ?? {};
+  const derived = recipe.origins.get(origin)?.derived ?? {};
   return Object.values(declaration.request?.slots ?? {}).flatMap((slot) => {
     const cookie = slot.from === "auth" && Object.hasOwn(derived, slot.value) ? derived[slot.value]?.cookie : undefined;
     return cookie === undefined ? [] : [`${origin} cookie ${cookie}`];
@@ -235,6 +235,19 @@ const delta = (direction: Direction, at: string, before: ReadonlySet<string>, af
   ...[...after].filter((entry) => !before.has(entry)).map((entry): Change => ({ level: "major", direction, path: at, reason: `${gained} ${entry}` })),
   ...[...before].filter((entry) => !after.has(entry)).map((entry): Change => ({ level: "minor", direction, path: at, reason: `${lost} ${entry}` })),
 ];
+
+const aliasChanges = (at: string, before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlyArray<Change> => [
+  ...[...before].filter(([alias, field]) => after.get(alias) !== field).map(([alias, field]): Change => ({ level: "major", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate no longer reads the argument ${alias} as ${field}` })),
+  ...[...after].filter(([alias, field]) => before.get(alias) !== field).map(([alias, field]): Change => ({ level: "minor", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate reads the argument ${alias} as ${field}` })),
+];
+
+const checked = ["subject", "outcomes", "evidence", "rows", "paging"] as const;
+
+const checkChanges = (at: string, left: CompiledOperation, right: CompiledOperation): ReadonlyArray<Change> =>
+  checked.flatMap((key): ReadonlyArray<Change> => {
+    const [before, after] = [left.declaration[key], right.declaration[key]];
+    return sameJson(before ?? null, after ?? null) ? [] : [{ level: "major", direction: "operation", path: `${at}/${key}`, reason: `the candidate changes the declared ${key} of the operation` }];
+  });
 
 const effectChange = (at: string, subject: string, before: "read" | "write", after: "read" | "write"): ReadonlyArray<Change> =>
   before === after ? [] : [{ level: after === "write" ? "major" : "minor", direction: "effect", path: at, reason: after === "write" ? `the ${subject} now writes` : `the ${subject} no longer writes` }];
@@ -324,6 +337,7 @@ const operationChanges = (budget: GapBudget, released: CompiledRecipe, candidate
       ...origin,
       ...effectChange(at, "operation", left.declaration.effect, right.declaration.effect),
       ...delta("grant", at, new Set(grantsOf(released, left)), new Set(grantsOf(candidate, right)), "the operation newly sends", "the operation no longer sends"),
+      ...checkChanges(at, left, right),
       ...(sameSides(leftSides, rightSides) ? [] : sideChanges(budget, at, leftSides, rightSides, "output")),
     ];
   });
@@ -343,7 +357,11 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
       return changed([{ level: "minor", direction: "tool", path: at, reason: `the candidate adds the tool${reach}` }]);
     }
     const [leftTask, rightTask] = [released.document.tools[tool]?.task, candidate.document.tools[tool]?.task];
-    const tasks = leftTask === undefined || rightTask === undefined ? [] : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask)];
+    const aliasesOf = (recipe: CompiledRecipe) => new Map(Object.entries(recipe.document.tools[tool]?.aliases ?? {}));
+    const tasks =
+      leftTask === undefined || rightTask === undefined
+        ? []
+        : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask), ...aliasChanges(at, aliasesOf(released), aliasesOf(candidate))];
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));

@@ -492,4 +492,37 @@ describe("the encoded projection of a native codec", () => {
       child: reference,
     });
   });
+
+  test("reports a removed alias as breaking, an added alias as minor, and a changed outcome, subject or evidence declaration as major", () => {
+    const aliased = (aliases: Node) => (document: Node) => void (at(document, "tools", "list_conversations").aliases = aliases);
+    const removed = compare(aliased({ size: "limit" }), aliased({}), none);
+    const added = compare(unchanged, aliased({ size: "limit" }), none);
+    const aliasChanges = (diff: RecipeDiff) => diff.changes.filter(({ path }) => path.includes("/aliases/")).map(shown);
+    expect({ removed: aliasChanges(removed), added: aliasChanges(added), levels: [removed.level, added.level] }).toEqual({
+      removed: [{ level: "major", direction: "input", path: "/tools/list_conversations/aliases/size" }],
+      added: [{ level: "minor", direction: "input", path: "/tools/list_conversations/aliases/size" }],
+      levels: ["major", "minor"],
+    });
+    const outcome = (status: number) => (document: Node) => void (at(document, "operations", "sendMessage").outcomes = [{ status, equal: { "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" }]);
+    const declared = (diff: RecipeDiff) => diff.changes.filter(({ direction }) => direction === "operation").map(shown);
+    expect(declared(compare(outcome(200), outcome(201), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/sendMessage/outcomes" }]);
+    expect(declared(compare(unchanged, (document) => void (at(document, "operations", "readConversation").subject = "#/account"), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/readConversation/subject" }]);
+    const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
+    expect(declared(compare(unchanged, (document) => void (at(document, "operations", "listConversations").evidence = evidence), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/listConversations/evidence" }]);
+  });
+
+  test("names a cookie grant by the origin that declares the derived value", () => {
+    const transport = "http://127.0.0.1:8788";
+    const origins = (document: Node) => {
+      at(document, "auth").origins = { [transport]: { probe: "transportSession", derived: { csrf: { cookie: "transport_csrf", transform: "raw" } } } };
+      at(document, "operations").transportSession = { ...structuredClone(at(document, "operations", "session")), origin: transport };
+    };
+    const moved = compare(origins, (document) => void (at(document, "operations", "sendMessage").origin = transport), none);
+    expect(moved.changes.filter(({ direction }) => direction === "grant").map(({ path, reason }) => ({ path, reason }))).toEqual([
+      { path: "/tools/send_message", reason: "the tool newly sends http://127.0.0.1:8788 cookie transport_csrf" },
+      { path: "/tools/send_message", reason: "the tool no longer sends http://127.0.0.1:8787 cookie csrf" },
+      { path: "/operations/sendMessage", reason: "the operation newly sends http://127.0.0.1:8788 cookie transport_csrf" },
+      { path: "/operations/sendMessage", reason: "the operation no longer sends http://127.0.0.1:8787 cookie csrf" },
+    ]);
+  });
 });

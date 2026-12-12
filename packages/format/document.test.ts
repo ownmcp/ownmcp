@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result, Schema } from "effect";
-import { RecipeDocument, validateRecipe } from "./document.ts";
+import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -14,7 +14,7 @@ const edited = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown
     const parent = path.slice(0, -1).reduce((node, key) => node[key] as Node, document);
     const last = path.at(-1) ?? "";
     if (value === undefined) delete parent[last];
-    else parent[last] = value;
+    else parent[last] = structuredClone(value);
   }
   return encode(JSON.stringify(document));
 };
@@ -252,5 +252,147 @@ describe("validateRecipe", () => {
   test("projects to a JSON Schema document through the encoded side", () => {
     const projected = Schema.toJsonSchemaDocument(Schema.toEncoded(RecipeDocument));
     expect(JSON.stringify(projected)).toContain(JSON.stringify("^#[0-9A-Fa-f]{6}$"));
+  });
+});
+
+const transport = "http://127.0.0.1:8788";
+const outcomes = [
+  { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/conversationId": { from: "input", field: "conversation" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
+  { status: 202, outcome: "unknown" },
+  { status: [409, 429], equal: { "#/applied": { from: "const", value: false }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "zeroEffect" },
+];
+const listMessages = {
+  origin: "http://127.0.0.1:8787",
+  method: "GET",
+  path: "/api/conversations/{conversation}/messages",
+  input: { type: "object", properties: { conversation: { type: "string" }, unread: { type: "boolean" } }, required: ["conversation"] },
+  request: { query: [{ name: "unread", value: "{unread}" }], slots: { conversation: { from: "input", field: "conversation" }, unread: { from: "input", field: "unread" } } },
+  paging: { kind: "nextLink", next: "#/next", values: ["after"] },
+  projection: "#/messages",
+  output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id"] } }, entity: "message" },
+  effect: "read",
+  class: "read",
+  weight: 1,
+  route: "api",
+  evidence: { scope: "thread", filter: ["conversation"], order: "oldestFirst", identity: "id", covered: ["id", "text"], end: "#/end" },
+};
+const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
+  [["auth", "origins"], { [transport]: { probe: "transportSession", derived: { csrf: { cookie: "transport_csrf", transform: "raw" } } } }],
+  [["operations", "transportSession"], { origin: transport, method: "GET", path: "/session", input: { type: "object" }, projection: { id: "#/id" }, output: { schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, effect: "read", class: "read", weight: 1, route: "api" }],
+  [["operations", "readConversation", "subject"], "#/account"],
+  [["operations", "readConversation", "output", "schema", "properties", "messages"], { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }],
+  [["operations", "readConversation", "rows"], ["#/messages"]],
+  [["operations", "sendMessage", "request", "headers", "x-expected-account"], "{subject}"],
+  [["operations", "sendMessage", "request", "slots", "subject"], { from: "binding", value: "subject" }],
+  [["operations", "sendMessage", "outcomes"], outcomes],
+  [["operations", "listConversations", "evidence"], { scope: "account", filter: [], order: "newestFirst", epoch: "#/epoch", identity: "id", covered: ["id"], end: "#/end" }],
+  [["operations", "listMessages"], listMessages],
+  [["tools", "list_messages"], { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } }],
+  [["entities", "message", "schema", "properties", "legacyId"], { type: "string" }],
+  [["entities", "message", "schema", "properties", "direction"], { type: "string" }],
+  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" } } }],
+  [["entities", "message", "legacy"], "legacyId"],
+  [["entities", "message", "direction"], { at: "#/direction", outgoing: "out", incoming: "in" }],
+  [["entities", "message", "author"], "#/author/id"],
+];
+const withMechanisms = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited(...mechanisms, ...edits));
+
+describe("the format mechanisms", () => {
+  test("accept a recipe that declares each of them, with one auth entry per origin", () => {
+    expect(withMechanisms()).toEqual([]);
+    const recipe = Result.getOrThrow(validateRecipe(edited(...mechanisms)));
+    expect([...recipe.origins].map(([origin, { probe, derived }]) => ({ origin, probe, derived: Object.keys(derived) }))).toEqual([
+      { origin: "http://127.0.0.1:8787", probe: "session", derived: ["csrf"] },
+      { origin: transport, probe: "transportSession", derived: ["csrf"] },
+    ]);
+  });
+
+  test("send a cookie slot only to an origin that declares its derived value, and refuse an undeclared port", () => {
+    expect(withMechanisms([["operations", "sendMessage", "origin"], transport])).toEqual([]);
+    expect(withMechanisms([["operations", "sendMessage", "origin"], "http://127.0.0.1:8789"])).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+    expect(withMechanisms([["auth", "origins", transport, "derived"], undefined], [["operations", "sendMessage", "origin"], transport])).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+    expect(withMechanisms([["auth", "origins", "HTTP://127.0.0.1:8787"], { probe: "session" }])).toEqual(["/auth/origins/HTTP:~1~1127.0.0.1:8787"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "session"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject"]);
+  });
+
+  test("qualify the subject by a request condition or a reply pointer, and leave it unchecked at the probe", () => {
+    expect(withMechanisms([["operations", "readConversation", "subject"], "account"])).toEqual(["/operations/readConversation/subject"]);
+    expect(withMechanisms([["operations", "session", "subject"], "#/id"])).toEqual(["/operations/session/subject"]);
+    expect(withMechanisms([["operations", "transportSession", "subject"], "#/id"])).toEqual(["/operations/transportSession/subject"]);
+    expect(withMechanisms([["operations", "session", "request"], { headers: { "x-account": "{subject}" }, slots: { subject: { from: "binding", value: "subject" } } }])).toEqual(["/operations/session/request/slots/subject"]);
+  });
+
+  test("bind a write outcome to the reply status and to comparisons with the call", () => {
+    expect(withMechanisms([["operations", "readConversation", "outcomes"], outcomes.slice(1, 2)])).toEqual(["/operations/readConversation/outcomes"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "status"], 409])).toEqual(["/operations/sendMessage/outcomes/0/status"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "2", "equal"], { "#/applied": { from: "const", value: false } }])).toEqual(["/operations/sendMessage/outcomes/2/equal"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal"], {}])).toEqual(["/operations/sendMessage/outcomes/0/equal"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/conversationId"], { from: "input", field: "thread" }])).toEqual(["/operations/sendMessage/outcomes/0/equal/#~1conversationId/field"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "write", field: "token" }])).toEqual(["/tools/send_message/task/write"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "token", field: "secret" }])).toEqual(["/tools/send_message/task/write"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "account"], { from: "binding", value: "subject" }])).toEqual(["/operations/sendMessage/outcomes/0/equal/account"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "1", "outcome"], "applied"])).toEqual(["/operations/sendMessage/outcomes/1/outcome"]);
+  });
+
+  test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {
+    const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
+    const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);
+    expect(withMechanisms([["operations", "readConversation", "evidence"], evidence])).toEqual(["/operations/readConversation/evidence", "/operations/readConversation/evidence"]);
+    expect(on("identity", "title")).toEqual(["/operations/listConversations/evidence/identity"]);
+    expect(on("covered", ["id", "title"])).toEqual(["/operations/listConversations/evidence/covered/1"]);
+    expect(on("filter", ["since"])).toEqual(["/operations/listConversations/evidence/filter/0"]);
+    expect(on("scope", "thread")).toEqual(["/operations/listConversations/evidence/filter"]);
+    expect(on("end", "end")).toEqual(["/operations/listConversations/evidence/end"]);
+    expect(on("epoch", "epoch")).toEqual(["/operations/listConversations/evidence/epoch"]);
+    expect(withMechanisms([["operations", "listConversations", "cache"], { maxAge: 60 }])).toEqual(["/operations/listConversations/cache"]);
+  });
+
+  test("take only declared paging values from a next link, apart from the fixed query arguments", () => {
+    expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["unread"]])).toEqual(["/operations/listMessages/paging/values/0"]);
+    expect(withMechanisms([["operations", "listMessages", "paging", "next"], "next"])).toEqual(["/operations/listMessages/paging/next"]);
+  });
+
+  test("translate a tool alias to an input field, and refuse an alias named like a write control or a field", () => {
+    const alias = (name: string, field: string) => withMechanisms([["tools", "list_messages", "aliases"], { [name]: field }]);
+    expect(alias("intentId", "conversation")).toEqual(["/tools/list_messages/aliases/intentId"]);
+    expect(alias("repeatOf", "conversation")).toEqual(["/tools/list_messages/aliases/repeatOf"]);
+    expect(alias("unread", "conversation")).toEqual(["/tools/list_messages/aliases/unread"]);
+    expect(alias("conversationId", "thread")).toEqual(["/tools/list_messages/aliases/conversationId"]);
+  });
+
+  test("declare a legacy key apart from the entity key", () => {
+    expect(withMechanisms([["entities", "message", "legacy"], "id"])).toEqual(["/entities/message/legacy"]);
+    expect(withMechanisms([["entities", "message", "legacy"], "oldId"])).toEqual(["/entities/message/legacy"]);
+  });
+
+  test("declare the direction and author of an entity row by fields of its schema", () => {
+    expect(withMechanisms([["entities", "message", "direction", "at"], "#/way"])).toEqual(["/entities/message/direction/at"]);
+    expect(withMechanisms([["entities", "message", "direction", "incoming"], "out"])).toEqual(["/entities/message/direction"]);
+    expect(withMechanisms([["entities", "message", "author"], "#/sender/id"])).toEqual(["/entities/message/author"]);
+  });
+
+  test("derive the author reference and isSelf from proven direction or a verified identity match", () => {
+    const recipe = Result.getOrThrow(validateRecipe(edited(...mechanisms)));
+    const message = recipe.document.entities?.["message"];
+    if (message === undefined) throw new Error("the recipe declares no message entity");
+    const rows = [{ direction: "out" }, { direction: "in", author: { id: "ada" } }, { direction: "in" }, { author: { id: "me" } }, { author: { id: "ada" } }, {}, { direction: "sideways" }];
+    expect(rows.map((row) => authorshipOf(message, row, "me"))).toEqual([
+      { direction: "outgoing", author: "me", isSelf: true },
+      { direction: "incoming", author: "ada", isSelf: false },
+      { direction: "incoming", author: null, isSelf: false },
+      { direction: null, author: "me", isSelf: true },
+      { direction: null, author: "ada", isSelf: null },
+      { direction: null, author: null, isSelf: null },
+      { direction: null, author: null, isSelf: null },
+    ]);
+  });
+
+  test("name row-bearing arrays by output pointers that the output schema declares as arrays", () => {
+    expect(withMechanisms([["operations", "readConversation", "rows"], ["#/missing"]])).toEqual(["/operations/readConversation/rows/0"]);
+    expect(withMechanisms([["operations", "readConversation", "rows"], ["#/title"]])).toEqual(["/operations/readConversation/rows/0"]);
+    expect(withMechanisms([["operations", "readConversation", "rows"], ["messages"]])).toEqual(["/operations/readConversation/rows/0"]);
+    expect(withMechanisms([["operations", "listConversations", "rows"], ["#"]])).toEqual([]);
   });
 });
