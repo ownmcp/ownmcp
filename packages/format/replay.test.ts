@@ -877,6 +877,32 @@ describe("a denial and a checkpoint by the site", () => {
     ]);
   });
 
+  test("distinguishes an absent probe body from a recorded null for text and selector markers", async () => {
+    for (const marker of [{ text: "null" }, { selector: "#" }]) {
+      const recipe = compiled((document) => {
+        denyAt999(document);
+        at(document, "auth").checkpoint = [marker];
+      });
+      const verdicts = await Promise.all([
+        run(caseOf("signed-out"), recipe),
+        run(replying("signed-out", { status: 999 }, { error: "RequestDenied" }), recipe),
+        run(replying("signed-out", { status: 401, json: null }, { error: "AccountCheckpoint" }), recipe),
+        run(replying("signed-out", { status: 401, text: "null" }, { error: "AccountCheckpoint" }), recipe),
+      ]);
+      expect(verdicts.map(summary)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+    }
+  });
+
+  test("resolves a relative probe redirect against the request path before matching a location", async () => {
+    const nested = compiled((document) => void (at(document, "auth").checkpoint = [{ location: "/api/checkpoint/" }]));
+    const reply = { status: 302, redirect: "checkpoint/challenge" };
+    const verdicts = await Promise.all([
+      run(replying("signed-in", reply, { error: "Redirected" }), guarded),
+      run(replying("signed-in", reply, { error: "AccountCheckpoint" }), nested),
+    ]);
+    expect(verdicts.map(summary)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+  });
+
   test("settles a probe redirect to a declared location as AccountCheckpoint, with no retry and no trace of the target", async () => {
     const verdicts = await Promise.all([
       run(replying("signed-in", { status: 302, redirect: "/checkpoint/challenge/token-7" }, { error: "AccountCheckpoint" }), guarded),

@@ -222,12 +222,14 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       };
 
       const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
-      const checkpointed = (origin: string, reply: RecordedReply, text: string, body: Body | undefined) =>
+      const checkpointed = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) =>
         (document.auth.checkpoint ?? []).some((marker) => {
-          if ("text" in marker) return text.includes(marker.text);
-          if ("selector" in marker) return selected(body, marker.selector) !== undefined;
-          const target = reply.status >= 300 && reply.status < 400 && reply.redirect !== undefined ? URL.parse(reply.redirect, origin) : null;
-          return target?.origin === origin && target.pathname.startsWith(marker.location);
+          if ("location" in marker) {
+            const target = reply.status >= 300 && reply.status < 400 && reply.redirect !== undefined ? URL.parse(reply.redirect, url.href) : null;
+            return target?.origin === url.origin && target.pathname.startsWith(marker.location);
+          }
+          if (!("text" in reply || "json" in reply)) return false;
+          return "text" in marker ? text.includes(marker.text) : selected(body, marker.selector) !== undefined;
         });
 
       const call = (id: string, roles: ReadonlyMap<RoleName, Json>, paging: { readonly cursor?: string; readonly values?: Values } = {}): Effect.Effect<Called, Halt> =>
@@ -285,7 +287,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             }
             write = "committed";
           } else {
-            if (probes.has(id) && checkpointed(operation.origin, reply, text, body)) return yield* refused("AccountCheckpoint");
+            if (probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
             if (mapped !== undefined) return yield* refused(mapped.error);
