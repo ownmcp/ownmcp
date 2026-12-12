@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/format": "workspace:*",
     "canonicalize": "5.1.0",
     "clockworktz": "1.0.2",
     "effect": "4.2.0"
