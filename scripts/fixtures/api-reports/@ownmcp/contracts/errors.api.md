@@ -102,6 +102,13 @@ export const catalog: {
     readonly UpstreamChanged: {
         readonly code: "upstream_changed";
         readonly summary: "The site changed, and the integration no longer matches it.";
+        readonly details: (error: {
+            readonly _tag: "UpstreamChanged";
+            readonly derived?: string;
+        }) => readonly {
+            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly OutcomeUnknown: {
@@ -284,7 +291,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
     }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
-    readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {}>;
+    readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {
+        readonly derived: Schema.optionalKey<Schema.String>;
+    }>;
     readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
     readonly DeviceOffline: Schema.TaggedStruct<"DeviceOffline", {}>;
     readonly RecordingOff: Schema.TaggedStruct<"RecordingOff", {}>;

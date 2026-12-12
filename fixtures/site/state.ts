@@ -8,7 +8,11 @@ export const otherAccount = (account: AccountId): AccountId => (account === "a" 
 
 export type WriteOperation = "send" | "transport";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker";
+export type HeldOperation = WriteOperation | "held";
+
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker" | "stream" | "held" | "download";
+
+export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
 export type Side = "before" | "after";
 
@@ -54,18 +58,20 @@ export const makeState = Effect.sync(() => {
   const conversations = seed();
   const sessions = new Map<string, Session>();
   const counts = new Map<Operation, Counts>();
-  const holds = new Map<`${WriteOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
+  const holds = new Map<`${HeldOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
   const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
+  const secondOriginPaths: string[] = [];
+  const streamEnds = { cancelled: 0, completed: 0 };
 
   const bump = (operation: Operation, field: keyof Counts) => {
     const current = counts.get(operation) ?? zero;
     counts.set(operation, { ...current, [field]: current[field] + 1 });
   };
 
-  const pass = (operation: WriteOperation, side: Side) =>
+  const pass = (operation: HeldOperation, side: Side) =>
     Effect.suspend(() => {
       const hold = holds.get(`${operation}:${side}`);
       if (hold === undefined) return Effect.void;
@@ -98,9 +104,18 @@ export const makeState = Effect.sync(() => {
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     secondOriginRequests: Effect.sync(() => armed.secondOriginRequests),
     request: (operation: Operation) => Effect.sync(() => bump(operation, "requests")),
-    secondOriginRequest: Effect.sync(() => {
-      armed.secondOriginRequests += 1;
-    }),
+    secondOriginPaths: Effect.sync((): readonly string[] => [...secondOriginPaths]),
+    secondOriginRequest: (path: string) =>
+      Effect.sync(() => {
+        armed.secondOriginRequests += 1;
+        secondOriginPaths.push(path);
+      }),
+    pass,
+    streamEnds: Effect.sync((): StreamEnds => ({ ...streamEnds })),
+    streamEnded: (end: keyof StreamEnds) =>
+      Effect.sync(() => {
+        streamEnds[end] += 1;
+      }),
     signIn: (account: AccountId) =>
       Effect.sync(() => {
         const id = crypto.randomUUID();
@@ -123,7 +138,7 @@ export const makeState = Effect.sync(() => {
         Effect.andThen(Effect.sync(() => choose(operation, account, conversation, text))),
         Effect.tap(() => pass(operation, "after")),
       ),
-    hold: (operation: WriteOperation, side: Side) =>
+    hold: (operation: HeldOperation, side: Side) =>
       Effect.gen(function* () {
         const reached = yield* Deferred.make<void>();
         const release = yield* Deferred.make<void>();

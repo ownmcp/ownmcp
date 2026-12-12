@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import { type Executor, ReplyLost, type SessionReply, type SessionRequest } from "../executor.ts";
+import { type Executor, type ExecutorFailure, ReplyLost, type SessionReply, type SessionRequest } from "../executor.ts";
 
-export type Answer = SessionReply | "lost";
+export type Answer = SessionReply | ExecutorFailure | "lost";
 
 export interface Sent {
   readonly effect: "read" | "write";
@@ -16,9 +16,11 @@ export const makeOrigin = (answer: (sent: Sent) => Answer) => {
     Effect.suspend(() => {
       sent.push(entry);
       const answered = answer(entry);
-      return answered === "lost" ? Effect.fail(new ReplyLost({ operation: entry.request.operation })) : Effect.succeed(answered);
+      if (answered === "lost") return Effect.fail(new ReplyLost({ operation: entry.request.operation }));
+      return "_tag" in answered ? Effect.fail(answered) : Effect.succeed(answered);
     });
   const executor: Executor = {
+    prepare: () => Effect.void,
     read: (request) => reply({ effect: "read", request }),
     write: (request) => reply({ effect: "write", request }),
   };

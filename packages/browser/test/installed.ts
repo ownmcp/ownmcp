@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Exit } from "effect";
+import { Duration, Effect, Exit, Result } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
@@ -106,6 +106,20 @@ const suspend = (pid: number) => {
     kernel.CloseHandle(handle);
   }
 };
+
+const stopped = (pid: number) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      process.kill(pid, "SIGSTOP");
+      let running = false;
+      return Effect.sync(() => {
+        if (running) return;
+        running = true;
+        process.kill(pid, "SIGCONT");
+      });
+    }),
+    (resume) => resume,
+  );
 
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
@@ -423,6 +437,31 @@ describe("the installed Google Chrome Stable", () => {
         ),
       );
       expect({ leftBehind: process.platform === "win32" ? "job" : leftBehind, ...next, left: await holders(layout) }).toEqual({ leftBehind: process.platform === "win32" ? "job" : true, oldAlive: false, newHolds: true, left: [] });
+    });
+  }, 120_000);
+
+  test.skipIf(process.platform === "win32")("a Chrome suspended past the per-call limit fails the call with NoAnswer, and the request reaches Chrome once", async () => {
+    await withData(async (_data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* generation({ executable, layout, admission: Effect.void });
+            const resume = yield* stopped(started.pid);
+            yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.seconds(45)), resume));
+            const began = performance.now();
+            const answer = yield* Effect.result(started.call("Target.createTarget", { url: "about:blank", background: true }));
+            const callMs = performance.now() - began;
+            yield* resume;
+            const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
+            return {
+              answer: Result.isSuccess(answer) ? "answered" : answer.failure._tag === "NoAnswer" ? { _tag: answer.failure._tag, method: answer.failure.method } : { _tag: answer.failure._tag },
+              afterTheLimit: callMs >= 15_000 && callMs < 30_000,
+              pages: targets.targetInfos.filter((target) => target.type === "page").length,
+            };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ answer: { _tag: "NoAnswer", method: "Target.createTarget" }, afterTheLimit: true, pages: 1 });
     });
   }, 120_000);
 
