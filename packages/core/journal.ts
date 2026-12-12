@@ -1,5 +1,6 @@
 import { Clock, Context, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
+import { LimitKey } from "@ownmcp/contracts/settings";
 
 export const slotSpan = 60_000;
 export const contentWindow = 600_000;
@@ -51,8 +52,7 @@ export const journalMigrations = {
   }),
 };
 
-export const LimitKey = Schema.Literals(["class", "route", "day"]);
-export type LimitKey = typeof LimitKey.Type;
+export { LimitKey };
 
 export class LimitReached extends Schema.TaggedError<LimitReached>()("LimitReached", { key: LimitKey, resetAt: Schema.Number, share: Schema.Boolean }) {}
 export class ShareExpired extends Schema.TaggedError<ShareExpired>()("ShareExpired", { key: LimitKey }) {}

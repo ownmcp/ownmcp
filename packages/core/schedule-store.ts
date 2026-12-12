@@ -48,15 +48,24 @@ export interface Receipt {
   readonly reverses: string | null;
 }
 
-export type Change = { readonly status: "unchanged"; readonly revision: string } | { readonly status: "applied"; readonly revision: string; readonly receipt: Receipt };
+export interface RuleEntry<R> {
+  readonly id: string;
+  readonly revision: string;
+  readonly rule: R;
+}
 
 export interface ScheduleView<R> {
   readonly account: string;
   readonly on: boolean;
   readonly closedDates: ReadonlyArray<string>;
-  readonly rules: ReadonlyArray<{ readonly id: string; readonly revision: string; readonly rule: R }>;
+  readonly rules: ReadonlyArray<RuleEntry<R>>;
   readonly revision: string;
 }
+
+export type Change<R = unknown> =
+  | { readonly status: "unchanged"; readonly revision: string }
+  | { readonly status: "applied"; readonly revision: string; readonly rule: RuleEntry<R>; readonly receipt: Receipt }
+  | { readonly status: "applied"; readonly revision: string; readonly schedule: ScheduleView<R>; readonly receipt: Receipt };
 
 export interface RuleEdit<I> {
   readonly account: string;
@@ -190,24 +199,21 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
       return receiptOf(stamp, row);
     });
 
-  const show = (account: string) =>
-    Effect.gen(function* () {
-      const stamp = yield* generation;
-      const state = yield* load(account);
-      const rules = yield* Effect.forEach(state.rules, (stored) =>
-        Effect.map(Schema.decodeUnknownEffect(Schema.fromJsonString(shape.rule))(stored.value).pipe(Effect.orDie), (rule) => ({ id: stored.id, revision: tokenOf(stamp, account, stored.id, stored.revision), rule })),
-      );
-      const view: ScheduleView<R> = { account, on: state.on, closedDates: state.closedDates, rules, revision: tokenOf(stamp, account, null, state.revision) };
-      return view;
-    });
+  const entryOf = (stamp: string, account: string, stored: StoredRule) =>
+    Effect.map(Schema.decodeUnknownEffect(Schema.fromJsonString(shape.rule))(stored.value).pipe(Effect.orDie), (rule): RuleEntry<R> => ({ id: stored.id, revision: tokenOf(stamp, account, stored.id, stored.revision), rule }));
+
+  const viewOf = (stamp: string, account: string, state: State) =>
+    Effect.map(Effect.forEach(state.rules, (stored) => entryOf(stamp, account, stored)), (rules): ScheduleView<R> => ({ account, on: state.on, closedDates: state.closedDates, rules, revision: tokenOf(stamp, account, null, state.revision) }));
+
+  const show = (account: string) => Effect.flatMap(generation, (stamp) => Effect.flatMap(load(account), (state) => viewOf(stamp, account, state)));
 
   const ruleChange = (stamp: string, actor: Actor, account: string, state: State, current: StoredRule, value: string, action: "setRule" | "restore", reverses: string | null) =>
     Effect.gen(function* () {
       const history = yield* historyFor(account, current.id);
-      const revision = current.revision + 1;
-      yield* save(account, { ...state, revision: state.revision + 1, rules: state.rules.map((rule) => (rule.id === current.id ? { id: rule.id, value, revision } : rule)) });
-      const receipt = yield* commit(stamp, actor, { account, ruleId: current.id, action, before: current.revision, after: revision, history, reverses, pair: { prior: current.value, next: value } });
-      const change: Change = { status: "applied", revision: tokenOf(stamp, account, current.id, revision), receipt };
+      const committed: StoredRule = { id: current.id, value, revision: current.revision + 1 };
+      yield* save(account, { ...state, revision: state.revision + 1, rules: state.rules.map((rule) => (rule.id === current.id ? committed : rule)) });
+      const receipt = yield* commit(stamp, actor, { account, ruleId: current.id, action, before: current.revision, after: committed.revision, history, reverses, pair: { prior: current.value, next: value } });
+      const change: Change<R> = { status: "applied", revision: tokenOf(stamp, account, current.id, committed.revision), rule: yield* entryOf(stamp, account, committed), receipt };
       return change;
     });
 
@@ -220,7 +226,7 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
         if (current === undefined || tokenOf(stamp, edit.account, current.id, current.revision) !== edit.expectedRevision) return yield* conflict();
         const value = yield* Effect.fromResult(canonical("/rule", edit.rule));
         if (value === current.value) {
-          const unchanged: Change = { status: "unchanged", revision: edit.expectedRevision };
+          const unchanged: Change<R> = { status: "unchanged", revision: edit.expectedRevision };
           return unchanged;
         }
         return yield* ruleChange(stamp, actor, edit.account, state, current, value, "setRule", null);
@@ -255,13 +261,13 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
         const on = replacement.on ?? state.on;
         const same = on === state.on && JSON.stringify(closedDates) === JSON.stringify(state.closedDates) && rules.length === state.rules.length && rules.every((rule, index) => rule === state.rules[index]);
         if (same) {
-          const unchanged: Change = { status: "unchanged", revision: replacement.expectedRevision };
+          const unchanged: Change<R> = { status: "unchanged", revision: replacement.expectedRevision };
           return unchanged;
         }
-        const revision = state.revision + 1;
-        yield* save(replacement.account, { on, closedDates, revision, nextRule, rules });
-        const receipt = yield* commit(stamp, actor, { account: replacement.account, ruleId: null, action: "replace", before: state.revision, after: revision, history: "none", reverses: null });
-        const change: Change = { status: "applied", revision: tokenOf(stamp, replacement.account, null, revision), receipt };
+        const next: State = { on, closedDates, revision: state.revision + 1, nextRule, rules };
+        yield* save(replacement.account, next);
+        const receipt = yield* commit(stamp, actor, { account: replacement.account, ruleId: null, action: "replace", before: state.revision, after: next.revision, history: "none", reverses: null });
+        const change: Change<R> = { status: "applied", revision: tokenOf(stamp, replacement.account, null, next.revision), schedule: yield* viewOf(stamp, replacement.account, next), receipt };
         return change;
       }),
     );
@@ -273,13 +279,13 @@ export const makeScheduleStore = <R, I>(sql: SqlClient.SqlClient, shape: Schedul
         const state = yield* load(request.account);
         if (tokenOf(stamp, request.account, null, state.revision) !== request.expectedRevision) return yield* conflict();
         if (!state.on) {
-          const unchanged: Change = { status: "unchanged", revision: request.expectedRevision };
+          const unchanged: Change<R> = { status: "unchanged", revision: request.expectedRevision };
           return unchanged;
         }
-        const revision = state.revision + 1;
-        yield* save(request.account, { ...state, on: false, revision });
-        const receipt = yield* commit(stamp, actor, { account: request.account, ruleId: null, action: "off", before: state.revision, after: revision, history: "none", reverses: null });
-        const change: Change = { status: "applied", revision: tokenOf(stamp, request.account, null, revision), receipt };
+        const next: State = { ...state, on: false, revision: state.revision + 1 };
+        yield* save(request.account, next);
+        const receipt = yield* commit(stamp, actor, { account: request.account, ruleId: null, action: "off", before: state.revision, after: next.revision, history: "none", reverses: null });
+        const change: Change<R> = { status: "applied", revision: tokenOf(stamp, request.account, null, next.revision), schedule: yield* viewOf(stamp, request.account, next), receipt };
         return change;
       }),
     );

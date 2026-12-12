@@ -1,45 +1,30 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, DateTime, Effect, Layer, Option, Result, Schema } from "effect";
 import { type Interval, intersectAll, union } from "./interval.ts";
-import { dataVersion, offsetAt, offsetChanges, type readerOf, supportedRange, TimeOutOfRange, TimeZone } from "./time.ts";
+import { CalendarDate as WireDate, Rule as WireRule, Weekday, weekdayNames } from "@ownmcp/contracts/schedule";
+import { dataVersion, offsetAt, offsetChanges, type readerOf, supportedRange, TimeOutOfRange, type TimeZone } from "./time.ts";
+
+export { Weekday };
 
 const minute = 60_000;
 const day = 86_400_000;
 const chunk = 31 * day;
 
-const weekdayNames = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"] as const;
-
-export const Weekday = Schema.Literals(weekdayNames);
-
-export type Weekday = typeof Weekday.Type;
-
-const LocalTime = Schema.String.check(Schema.isPattern(/^(?:(?:[01]\d|2[0-3]):[0-5]\d|24:00)$/u));
-
 const minutesOf = (time: string) => Number(time.slice(0, 2)) * 60 + Number(time.slice(3, 5));
 
-const epochDayOf = (date: string) => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / day;
+const isCalendarDate = (date: string) => new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10)))).toISOString().slice(0, 10) === date;
 
-const isCalendarDate = (date: string) => new Date(epochDayOf(date) * day).toISOString().slice(0, 10) === date;
+export const CalendarDate = WireDate.check(Schema.makeFilter(isCalendarDate, { expected: "a calendar date YYYY-MM-DD" }));
 
-const CalendarDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u), Schema.makeFilter(isCalendarDate, { expected: "a calendar date YYYY-MM-DD" }));
-
-const ActionClass = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
-
-export const Rule = Schema.Struct({
-  weekdays: Schema.NonEmptyArray(Weekday),
-  start: LocalTime,
-  end: LocalTime,
-  zone: TimeZone,
-  interval: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 52 })),
-  anchor: CalendarDate,
-  classes: Schema.optionalKey(Schema.NonEmptyArray(ActionClass)),
-}).check(Schema.makeFilter((rule) => minutesOf(rule.end) > minutesOf(rule.start) || { path: ["end"], issue: "the end must come after the start" }));
+export const Rule = Schema.Struct({ ...WireRule.fields, anchor: CalendarDate }).check(Schema.makeFilter((rule) => minutesOf(rule.end) > minutesOf(rule.start) || { path: ["end"], issue: "the end must come after the start" }));
 
 export type Rule = typeof Rule.Type;
 
 export const Schedule = Schema.Struct({ on: Schema.Boolean, closedDates: Schema.Array(CalendarDate), rules: Schema.Array(Rule) });
 
 export type Schedule = typeof Schedule.Type;
+
+const epochDayOf = (date: string) => Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8, 10))) / day;
 
 export type Classes = readonly [string, ...Array<string>];
 

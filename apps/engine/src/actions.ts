@@ -1,13 +1,14 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import { grantDenied, isWrite } from "@ownmcp/core/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, mcpNameOf, mcpOf, type Output, schema, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
 import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { Principal, Profiles } from "./profiles.ts";
+import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { ShellControl } from "./supervised.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
@@ -73,6 +74,9 @@ const handlers = {
       const current = yield* callerAuthorities;
       return yield* readAttempt(current, request, yield* WriteJournal);
     }),
+  "schedule set": setSchedule,
+  "schedule off": turnScheduleOff,
+  "limit set": setLimit,
 } satisfies Handlers;
 
 export const layerActions = Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites);
@@ -89,7 +93,8 @@ const write = { readOnlyHint: false, destructiveHint: true, openWorldHint: true 
 type Codec = Schema.Codec<unknown, JsonObject>;
 
 export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError>) => {
-  const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema };
+  const revisionRead = revisionReadOf(rpc);
+  const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema, ...(revisionRead === undefined ? {} : { revisionRead }) };
   const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
   const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
   return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
@@ -124,6 +129,9 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client grant": toolOf(clientGrant, handlers["client grant"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
+  "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
+  "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),
+  "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),
 });
 
 export const actionTools = Effect.map(Effect.context<AdmissionServices>(), (services) => {

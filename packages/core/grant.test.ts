@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { type Account, type Call, checkGrant, type CurrentTool, listed } from "./grant.ts";
+import { type Account, type Call, checkGrant, type CurrentTool, listed, managesAccount } from "./grant.ts";
 
 const principal = { entry: "stdio", profile: "default" } as const;
 const accounts: ReadonlyArray<Account> = [
@@ -57,5 +57,20 @@ describe("checkGrant", () => {
       allExcept: [read.name],
       namedTools: [write.name],
     });
+  });
+});
+
+describe("managesAccount", () => {
+  test("holds an account name only with readWrite on every integration that holds it, and never an unknown name", () => {
+    const shared: ReadonlyArray<Account> = [...accounts, { account: "a1", integration: "mail" }];
+    const siteOnly = allAccounts("read", { entries: [{ account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
+    const both = allAccounts("read", { entries: [{ account: "a1", integration: "site", level: "readWrite", exceptions: [] }, { account: "a1", integration: "mail", level: "readWrite", exceptions: [] }] });
+    expect({
+      everywhere: managesAccount(allAccounts("readWrite"), shared, "a1"),
+      siteOnly: managesAccount(siteOnly, shared, "a1"),
+      siteOnlyHeldOnce: managesAccount(siteOnly, accounts, "a1"),
+      both: managesAccount(both, shared, "a1"),
+      unknown: managesAccount(allAccounts("readWrite"), shared, "a9"),
+    }).toEqual({ everywhere: true, siteOnly: false, siteOnlyHeldOnce: true, both: true, unknown: false });
   });
 });

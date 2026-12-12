@@ -10,8 +10,11 @@
     "./describe": "./describe.ts",
     "./dispatcher": "./dispatcher.ts",
     "./grant": "./grant.ts",
+    "./limit-store": "./limit-store.ts",
     "./mirror-answers": "./mirror-answers.ts",
     "./retry-after": "./retry-after.ts",
+    "./schedule": "./schedule.ts",
+    "./schedule-store": "./schedule-store.ts",
     "./time": "./time.ts",
     "./tool": "./tool.ts"
   },

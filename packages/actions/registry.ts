@@ -1,7 +1,8 @@
 import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
-import { CatalogError } from "@ownmcp/contracts/errors";
+import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
+import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
@@ -22,6 +23,8 @@ export const ActionJournaled = Context.Reference<boolean>("ownmcp/actions/Action
 export const ActionMcp = Context.Reference<McpExposure>("ownmcp/actions/ActionMcp", { defaultValue: () => "none" });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
+
+export const RevisionRead = Context.Reference<SettingsRead | undefined>("ownmcp/actions/RevisionRead", { defaultValue: () => undefined });
 
 type Word<Text extends string> = Text extends "" | `${string} ${string}` ? never : Text;
 
@@ -45,13 +48,14 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly success: Success;
   readonly error: Error;
   readonly journaled?: true;
+  readonly revisionRead?: SettingsRead;
 };
 
 const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, mcp, payload, success, error, journaled }: ActionOptions<Payload, Success, Error>,
+  { description, effect, mcp, payload, success, error, journaled, revisionRead }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -59,7 +63,10 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(ActionJournaled, effect === "write" && journaled === true)
     .annotate(ActionMcp, mcp)
     .annotate(CommandPath, name.split(" "))
+    .annotate(RevisionRead, revisionRead)
     .annotate(Rpc.ParseOptions, strict);
+
+export const revisionReadOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, RevisionRead);
 
 export const mcpNameOf = (rpc: Rpc.Any) => `ownmcp_${Context.get(rpc.annotations, CommandPath).join("_").replaceAll("-", "_")}`;
 
@@ -191,7 +198,39 @@ export const attemptShow = action("attempt show", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow);
+export const scheduleSet = action("schedule set", {
+  description:
+    "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
+  effect: "write",
+  mcp: "desktopControl",
+  revisionRead: "schedule show",
+  payload: ScheduleSet,
+  success: ScheduleChange,
+  error: CatalogError,
+});
+
+export const scheduleOff = action("schedule off", {
+  description: "Turns the working times of one account off with the aggregate revision and keeps its rules and closed dates.",
+  effect: "write",
+  mcp: "desktopControl",
+  revisionRead: "schedule show",
+  payload: ScheduleOff,
+  success: ScheduleChange,
+  error: CatalogError,
+});
+
+export const limitSet = action("limit set", {
+  description:
+    "Sets the configured limit of an action class, a route or the day total of one account with its revision, up to the integration's maximum for that key, or restores an earlier value by the id of the change that replaced it.",
+  effect: "write",
+  mcp: "desktopControl",
+  revisionRead: "limit show",
+  payload: LimitSet,
+  success: LimitChange,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

@@ -12,7 +12,9 @@
     "./grant": "./grant.ts",
     "./voluntary-count": "./voluntary-count.ts",
     "./profile": "./profile.ts",
-    "./result": "./result.ts"
+    "./result": "./result.ts",
+    "./schedule": "./schedule.ts",
+    "./settings": "./settings.ts"
   },
   "dependencies": {
     "effect": "4.2.0"

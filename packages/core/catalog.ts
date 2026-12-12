@@ -29,9 +29,9 @@ const copied = (value: Schema.Json): Schema.Json => {
 };
 
 const published = (tool: ToolDefinition): readonly [string, PublishedTool] => {
-  const { name, title, description, input, output, annotations, meta } = tool;
+  const { name, title, description, input, output, annotations, meta, revisionRead } = tool;
   const { readOnlyHint, idempotentHint, openWorldHint } = annotations;
-  const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }) };
+  const described = { name, ...(title === undefined ? {} : { title }), description, input, output, ...(meta === undefined ? {} : { meta: copiedMeta(meta) }), ...(revisionRead === undefined ? {} : { revisionRead }) };
   const idempotent = idempotentHint === undefined ? {} : { idempotentHint };
   if (readOnlyHint === true) {
     const read = { readOnlyHint, destructiveHint: false as const, ...idempotent, ...(openWorldHint === undefined ? {} : { openWorldHint }) };
