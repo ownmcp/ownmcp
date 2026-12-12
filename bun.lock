@@ -49,6 +49,7 @@
       "dependencies": {
         "@effect/platform-bun": "4.2.0",
         "@ownmcp/actions": "workspace:*",
+        "@ownmcp/browser": "workspace:*",
         "@ownmcp/contracts": "workspace:*",
         "@ownmcp/core": "workspace:*",
         "@ownmcp/format": "workspace:*",
@@ -77,6 +78,17 @@
       "dependencies": {
         "@ownmcp/contracts": "workspace:*",
         "effect": "4.2.0",
+      },
+    },
+    "packages/browser": {
+      "name": "@ownmcp/browser",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ownmcp/contracts": "workspace:*",
+        "effect": "4.2.0",
+      },
+      "devDependencies": {
+        "@effect/platform-bun": "4.2.0",
       },
     },
     "packages/contracts": {
@@ -256,6 +268,8 @@
     "@napi-rs/wasm-runtime": ["@napi-rs/wasm-runtime@1.2.6", "", { "dependencies": { "@tybys/wasm-util": "^0.10.3" }, "peerDependencies": { "@emnapi/core": "^1.7.1 || 2.0.0-beta.2", "@emnapi/runtime": "^1.7.1 || 2.0.0-beta.2" } }, "sha512-mRyDmEw9/fCDXCGfL1sbgIw/GUK0PVxRW4YwgPN61F3LQ+fSyoBFarJVzgGyhF6kRzEQZ0FejDqm4WLXSeqQmw=="],
 
     "@ownmcp/actions": ["@ownmcp/actions@workspace:packages/actions"],
+
+    "@ownmcp/browser": ["@ownmcp/browser@workspace:packages/browser"],
 
     "@ownmcp/contracts": ["@ownmcp/contracts@workspace:packages/contracts"],
 

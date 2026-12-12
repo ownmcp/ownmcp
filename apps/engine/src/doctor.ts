@@ -1,10 +1,12 @@
 import { actions } from "@ownmcp/actions/registry";
+import { layoutIn, resetProfile } from "@ownmcp/browser/profile";
 import { lockOf } from "@ownmcp/mirror/gate";
 import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
-import { Clock, Console, Duration, Effect, Schema } from "effect";
+import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
 import { Command, Flag } from "effect/cli";
 import { dataDirectory, type Endpoint, endpoint } from "./endpoint.ts";
-import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering } from "./errors.ts";
+import { engineFence } from "./fence-file.ts";
+import { EndpointForeign, EndpointUnavailable, EndpointUnsafe, EngineNotAnswering, ResetPending } from "./errors.ts";
 import { callerOver } from "./rpc.ts";
 import { dial } from "./transport.ts";
 import { guide, repair, type State } from "./repair.ts";
@@ -111,14 +113,36 @@ const storage = (asJson: boolean) =>
     yield* asJson ? Console.log(JSON.stringify(report)) : Effect.forEach(plainReport(report), (line) => Console.log(line), { discard: true });
   });
 
+const browserProfile = Effect.scoped(Effect.gen(function* () {
+  const data = yield* dataDirectory;
+  const layout = layoutIn(data);
+  yield* Console.log(`profile: ${layout.profile}`);
+  const fence = yield* engineFence(data);
+  if (fence._tag !== "Taken") {
+    yield* Console.log("pending: the engine is running or stopping. Quit OwnMCP, then run the reset again.");
+    return yield* new ResetPending();
+  }
+  const reset = yield* Effect.orDie(resetProfile(layout));
+  if (reset._tag === "Pending") {
+    yield* Console.log("pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again.");
+    return yield* new ResetPending();
+  }
+  yield* Console.log("cleared: every sign-in held in this profile");
+}));
+
 export const doctor = Command.make(
   "doctor",
   {
     json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with one record per file.")),
+    reset: Flag.Literals("reset", ["browser-profile"]).pipe(
+      Flag.optional,
+      Flag.withDescription("browser-profile deletes the profile of the Chrome that OwnMCP starts, with every sign-in held there, once the engine and every Chrome on that profile have stopped."),
+    ),
     storage: Flag.Boolean("storage").pipe(Flag.withDefault(false), Flag.withDescription("Reads the storage of this installation from disk, with the stores closed, and leaves every file unchanged.")),
   },
   (flags) =>
   Effect.gen(function* () {
+    if (Option.isSome(flags.reset)) return yield* browserProfile;
     if (flags.storage) return yield* storage(flags.json);
     const observation = yield* observe(endpoint, statusOf);
     yield* (flags.json ? json : plain)(observation).pipe(Effect.orDie);

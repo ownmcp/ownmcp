@@ -234,6 +234,16 @@ const dismiss = (collection: Address, prompt: string, cancellable: bigint) => {
   if (value !== null) glib.g_variant_unref(value);
 };
 
+const keyringIn = (service: Address, cancellable: bigint): Answer => {
+  const alias = checked((error) => secret.secret_collection_for_alias_sync(service, text("default"), 0, cancellable, error));
+  if (alias === null) return unavailable("DefaultAbsent");
+  try {
+    return secret.secret_collection_get_locked(alias) !== 0 ? unavailable("DefaultLocked") : { _tag: "Ready" };
+  } finally {
+    gio.g_object_unref(alias);
+  }
+};
+
 const createdIn = (service: Address, request: Request, key: Uint8Array, cancellable: bigint): Answer | undefined => {
   const alias = checked((error) => secret.secret_collection_for_alias_sync(service, text("default"), 0, cancellable, error));
   if (alias === null) return unavailable("DefaultAbsent");
@@ -304,7 +314,7 @@ const answer = (request: Request): { readonly lookup: Answer; readonly provider:
   const cancellable = BigInt(request.cancellable);
   let provider: Provider = { owner: undefined, backend: undefined, algorithms: undefined };
   try {
-    const service = checked((error) => secret.secret_service_open_sync(secret.secret_service_get_type(), null, openSession, cancellable, error));
+    const service = checked((error) => secret.secret_service_open_sync(secret.secret_service_get_type(), null, request.op === "keyring" ? 0 : openSession, cancellable, error));
     if (service === null) return { lookup: unavailable("ServiceAbsent"), provider };
     try {
       const connection = gio.g_dbus_proxy_get_connection(service);
@@ -312,6 +322,7 @@ const answer = (request: Request): { readonly lookup: Answer; readonly provider:
       provider = { owner: ownerOf(connection, cancellable), backend: backendOf(connection, cancellable), algorithms: string(secret.secret_service_get_session_algorithms(service)) };
       const lookup = (() => {
         try {
+          if (request.op === "keyring") return keyringIn(service, cancellable);
           return request.op === "lookup" ? lookupIn(service, request, cancellable) : request.op === "create" ? createIn(service, connection, request, cancellable) : removeIn(service, request, cancellable);
         } catch (error) {
           if (error instanceof Stopped) return error.lookup;

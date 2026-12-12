@@ -1,0 +1,48 @@
+import { chmodSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { BunServices } from "@effect/platform-bun";
+import { Effect, Layer } from "effect";
+import { holdersOf, processTable } from "../processes.ts";
+import { type Layout, layoutIn } from "../profile.ts";
+
+export const standIn = path.join(import.meta.dir, "stand-in.ts");
+
+export const services = Layer.mergeAll(BunServices.layer);
+
+export const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services>>) => Effect.runPromise(Effect.provide(effect, services));
+
+export const withData = async <A>(use: (data: string, layout: Layout) => Promise<A>) => {
+  const data = await mkdtemp(path.join(tmpdir(), "ownmcp-browser-"));
+  try {
+    return await use(data, layoutIn(data));
+  } finally {
+    await rm(data, { recursive: true, force: true });
+  }
+};
+
+export const standInExecutable = (directory: string, mode: string) => {
+  const file = path.join(directory, `chrome-${mode}`);
+  if (process.platform === "win32") {
+    const built = Bun.spawnSync([process.execPath, "build", "--compile", standIn, "--outfile", file], { stdout: "ignore", stderr: "pipe" });
+    if (built.exitCode !== 0) throw new Error(`the stand-in did not compile: ${built.stderr.toString()}`);
+    return `${file}.exe`;
+  }
+  writeFileSync(file, `#!/bin/sh\nSTAND_IN_MODE=${mode} exec "${process.execPath}" "${standIn}" "$@"\n`);
+  chmodSync(file, 0o755);
+  return file;
+};
+
+export const holders = (layout: Layout) => Effect.runPromise(Effect.map(processTable(), (rows) => holdersOf(process.platform, rows, layout.profile).holders.map((row) => row.pid)));
+
+export const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+export const longRunning = (args: ReadonlyArray<string>) => Bun.spawn([process.execPath, path.join(import.meta.dir, "idle.ts"), ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });

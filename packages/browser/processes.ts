@@ -1,0 +1,226 @@
+import { dlopen, FFIType, ptr } from "bun:ffi";
+import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import path from "node:path";
+import { Effect } from "effect";
+import { SetupFailed } from "./errors.ts";
+
+export type Row = {
+  readonly pid: number;
+  readonly name: string | undefined;
+  readonly owner: number | undefined;
+  readonly parent: number | undefined;
+  readonly group: number | undefined;
+  readonly created: string | undefined;
+  readonly zombie: boolean;
+  readonly args: ReadonlyArray<string> | undefined;
+};
+
+const vanished = (error: unknown) => error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "ESRCH");
+
+const readable = (file: string) => {
+  try {
+    return readFileSync(file, "utf8");
+  } catch (error) {
+    if (vanished(error)) throw error;
+    return undefined;
+  }
+};
+
+let bootId: string | undefined;
+
+const linuxBoot = () => (bootId ??= readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
+
+const linuxRow = (pid: number): Row | undefined => {
+  try {
+    const stat = readable(`/proc/${pid}/stat`);
+    const cmdline = readable(`/proc/${pid}/cmdline`);
+    const status = readable(`/proc/${pid}/status`);
+    const owner = status === undefined ? undefined : /^Uid:\s+(\d+)/m.exec(status)?.[1];
+    const fields = stat?.slice(stat.lastIndexOf(")") + 2).split(" ");
+    const args = cmdline?.split("\0");
+    if (args?.at(-1) === "") args.pop();
+    return {
+      pid,
+      name: stat?.slice(stat.indexOf("(") + 1, stat.lastIndexOf(")")),
+      owner: owner === undefined ? undefined : Number(owner),
+      parent: fields?.[1] === undefined ? undefined : Number(fields[1]),
+      group: fields?.[2] === undefined ? undefined : Number(fields[2]),
+      created: fields?.[19] === undefined ? undefined : `${linuxBoot()}:${fields[19]}`,
+      zombie: fields?.[0] === "Z",
+      args,
+    };
+  } catch {
+    return undefined;
+  }
+};
+
+const linuxTable = () =>
+  readdirSync("/proc")
+    .filter((name) => /^\d+$/.test(name))
+    .flatMap((name) => linuxRow(Number(name)) ?? []);
+
+const darwinLine = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(\w{3} \w{3} [ \d]\d \d{2}:\d{2}:\d{2} \d{4}) ?(.*)$/;
+
+const kernArgmax = 8;
+const kernProcargs2 = 49;
+
+const openArguments = () => {
+  const { sysctl } = dlopen("/usr/lib/libSystem.B.dylib", { sysctl: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u64], returns: FFIType.i32 } }).symbols;
+  const limitName = Int32Array.of(1, kernArgmax);
+  const limit = Int32Array.of(0);
+  const limitSize = BigUint64Array.of(4n);
+  if (sysctl(ptr(limitName), 2, ptr(limit), ptr(limitSize), null, 0n) !== 0) throw new Error("sysctl kern.argmax failed");
+  const buffer = Buffer.alloc(limit[0] ?? 0);
+  return (pid: number): ReadonlyArray<string> | undefined => {
+    const name = Int32Array.of(1, kernProcargs2, pid);
+    const size = BigUint64Array.of(BigInt(buffer.length));
+    if (sysctl(ptr(name), 3, ptr(buffer), ptr(size), null, 0n) !== 0) return undefined;
+    const end = Number(size[0]);
+    if (end < 4) return undefined;
+    const count = buffer.readInt32LE(0);
+    let position = buffer.indexOf(0, 4);
+    if (position === -1 || position >= end) return undefined;
+    while (position < end && buffer[position] === 0) position++;
+    const args: Array<string> = [];
+    while (args.length < count) {
+      const stop = buffer.indexOf(0, position);
+      if (stop === -1 || stop >= end) return undefined;
+      args.push(buffer.toString("utf8", position, stop));
+      position = stop + 1;
+    }
+    return args;
+  };
+};
+
+let darwinArguments: ReturnType<typeof openArguments> | undefined;
+
+const darwinTable = () => {
+  const argumentsOf = (darwinArguments ??= openArguments());
+  return execFileSync("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } })
+    .split("\n")
+    .flatMap((line): Array<Row> => {
+      const match = darwinLine.exec(line);
+      if (match === null) return [];
+      const pid = Number(match[1]);
+      const args = match[7]?.includes("user-data-dir") ? argumentsOf(pid) : [];
+      return [{ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created: match[6], zombie: match[5]?.startsWith("Z") ?? false, args }];
+    });
+};
+
+const windowsScript = [
+  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
+  "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; n = $_.Name; q = $_.ParentProcessId; c = $(if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { $null }); l = $_.CommandLine } } | ConvertTo-Json -Compress",
+].join("; ");
+
+type WindowsEntry = { readonly p: number; readonly n: string | null; readonly q: number; readonly c: string | null; readonly l: string | null };
+
+export const windowsArgs = (line: string) => {
+  const args: Array<string> = [];
+  let current = "";
+  let quoted = false;
+  let started = false;
+  let index = 0;
+  while (index < line.length) {
+    const character = line[index];
+    if (character === "\\") {
+      let slashes = 0;
+      while (line[index] === "\\") {
+        slashes++;
+        index++;
+      }
+      if (line[index] === '"') {
+        current += "\\".repeat(Math.floor(slashes / 2));
+        if (slashes % 2 === 1) current += '"';
+        else quoted = !quoted;
+        index++;
+      } else current += "\\".repeat(slashes);
+      started = true;
+    } else if (character === '"') {
+      if (quoted && line[index + 1] === '"') {
+        current += '"';
+        index += 2;
+      } else {
+        quoted = !quoted;
+        index++;
+      }
+      started = true;
+    } else if ((character === " " || character === "\t") && !quoted) {
+      if (started) args.push(current);
+      current = "";
+      started = false;
+      index++;
+    } else {
+      current += character;
+      started = true;
+      index++;
+    }
+  }
+  if (started) args.push(current);
+  return args;
+};
+
+const windowsTable = () => {
+  const output = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsScript], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+  const parsed: unknown = JSON.parse(output);
+  const entries = (Array.isArray(parsed) ? parsed : [parsed]) as ReadonlyArray<WindowsEntry>;
+  return entries.map((entry): Row => {
+    const args = entry.l === null ? undefined : windowsArgs(entry.l);
+    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: false, args };
+  });
+};
+
+export const processTable = (system: NodeJS.Platform = process.platform) =>
+  Effect.try({
+    try: (): ReadonlyArray<Row> => (system === "win32" ? windowsTable() : system === "darwin" ? darwinTable() : linuxTable()),
+    catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
+  });
+
+export const identityOf = (system: NodeJS.Platform, pid: number) => {
+  if (system === "linux") return linuxRow(pid)?.created;
+  try {
+    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim() || undefined;
+  } catch {
+    return undefined;
+  }
+};
+
+const pathOf = (system: NodeJS.Platform) => (system === "win32" ? path.win32 : path.posix);
+
+export const canonical = (system: NodeJS.Platform, value: string) => {
+  const paths = pathOf(system);
+  let resolved = paths.resolve(value);
+  try {
+    resolved = realpathSync.native(resolved);
+  } catch {}
+  const trimmed = resolved.length > 1 ? resolved.replace(/[\\/]+$/, "") : resolved;
+  return system === "linux" ? trimmed : trimmed.toLowerCase();
+};
+
+const switchPattern = (system: NodeJS.Platform) => (system === "win32" ? /^(?:--|-|\/)user-data-dir=(.*)$/is : /^(?:--|-)user-data-dir=(.*)$/s);
+
+export const profilesOf = (system: NodeJS.Platform, row: Row): ReadonlyArray<string> | undefined => {
+  if (row.args === undefined) return undefined;
+  const pattern = switchPattern(system);
+  const last = row.args.slice(1).flatMap((arg) => pattern.exec(arg)?.[1] ?? []).at(-1);
+  return last === undefined ? [] : [last];
+};
+
+export type Holding = { readonly holders: ReadonlyArray<Row>; readonly unreadable: ReadonlyArray<Row> };
+
+export const holdersOf = (system: NodeJS.Platform, rows: ReadonlyArray<Row>, profile: string): Holding => {
+  const target = canonical(system, profile);
+  const user = process.getuid?.();
+  const holders: Array<Row> = [];
+  const unreadable: Array<Row> = [];
+  for (const row of rows) {
+    if (row.pid === process.pid || row.zombie) continue;
+    if (user !== undefined && row.owner !== undefined && row.owner !== user) continue;
+    const profiles = profilesOf(system, row);
+    if (profiles === undefined) {
+      if (row.name === undefined || /chrome/i.test(row.name)) unreadable.push(row);
+    }
+    else if (profiles.some((value) => canonical(system, value) === target)) holders.push(row);
+  }
+  return { holders, unreadable };
+};

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node
 import path from "node:path";
 import { dataFile, libraryFile } from "@ownmcp/icu/build";
 import { Carrier, carrierAt } from "@ownmcp/mirror/carrier";
-import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, removal } from "@ownmcp/mirror/credential";
+import { type CredentialRef, Credentials, found, keyFor, layerFor, missing, ready, removal } from "@ownmcp/mirror/credential";
 import { makeMirror, mirrorMigrations, type Observation } from "@ownmcp/mirror/mirror";
 import { open } from "@ownmcp/mirror/store";
 import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
@@ -41,6 +41,7 @@ export const fileCredentials = (root: string, hold: Effect.Effect<void> = Effect
           return removal;
         }),
       ),
+    keyring: Effect.succeed(ready),
   });
 
 export const countedCarrier = () => {

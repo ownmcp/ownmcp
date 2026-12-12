@@ -20,12 +20,17 @@ export const found = (key: Uint8Array): Lookup => ({ _tag: "Found", key: Redacte
 export const missing: Extract<Lookup, { readonly _tag: "Missing" }> = { _tag: "Missing" };
 export const unavailable = (cause: LockCause): Extract<Lookup, { readonly _tag: "Unavailable" }> => ({ _tag: "Unavailable", cause });
 
+export type Keyring = { readonly _tag: "Ready" } | { readonly _tag: "Unavailable"; readonly cause: LockCause };
+
+export const ready: Keyring = { _tag: "Ready" };
+
 export class Credentials extends Context.Service<
   Credentials,
   {
     readonly lookup: (ref: CredentialRef) => Effect.Effect<Lookup>;
     readonly create: (ref: CredentialRef, key: Uint8Array) => Effect.Effect<Lookup>;
     readonly remove: (ref: CredentialRef) => Effect.Effect<Removal>;
+    readonly keyring: Effect.Effect<Keyring>;
   }
 >()("ownmcp/mirror/Credentials") {}
 
@@ -78,7 +83,7 @@ export const storeStateOf = (exit: Exit.Exit<unknown, unknown>, current: boolean
 
 const held = unavailable("BLOCKED-MAC-CARRIER");
 
-export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held), remove: () => Effect.succeed(held) });
+export const layerHeld = Layer.succeed(Credentials)({ lookup: () => Effect.succeed(held), create: () => Effect.succeed(held), remove: () => Effect.succeed(held), keyring: Effect.succeed(ready) });
 
 export type Loaders = Readonly<Record<"linux" | "win32", () => Promise<Layer.Layer<Credentials>>>>;
 

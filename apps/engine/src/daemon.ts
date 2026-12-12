@@ -146,10 +146,11 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
-export const daemon = <R = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint) =>
+export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);
+      const ready = yield* Deferred.make<void>();
       const { catalog, dispatcher, desktopControl } = yield* toolbox;
       const profiles = yield* Profiles;
       const sessions = yield* SessionTransport;
@@ -199,6 +200,7 @@ export const daemon = <R = never>(toolbox: Effect.Effect<Toolbox, never, R>, tar
       const serve = (duplex: Duplex) =>
         Effect.scoped(
           Effect.gen(function* () {
+            yield* Deferred.await(ready);
             if (yield* Deferred.isDone(stopping)) return duplex.destroy();
             const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
             if (Option.isNone(routed)) return duplex.destroy();
@@ -212,6 +214,8 @@ export const daemon = <R = never>(toolbox: Effect.Effect<Toolbox, never, R>, tar
       const admitted = yield* FiberSet.make<void>();
       const run = yield* FiberSet.runtime(admitted)<ActionServices>();
       yield* Scope.provide(transport.listen(where, (duplex) => void run(serve(duplex)), report), listening);
+      yield* fenced;
+      yield* Deferred.succeed(ready, undefined);
       yield* Effect.logInfo(`listening on ${where.path}`);
       const supervisor = yield* SupervisorChannel;
       yield* supervisor.announce(where.path);

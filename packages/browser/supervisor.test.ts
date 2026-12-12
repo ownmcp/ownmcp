@@ -1,0 +1,300 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
+import { Duration, Effect, Exit, Stream } from "effect";
+import { catalogErrorOf } from "./errors.ts";
+import { processTable } from "./processes.ts";
+import { type Layout, writeRecord } from "./profile.ts";
+import type { Launched } from "./launch.ts";
+import { generation, type Stopped, stopBrowser } from "./supervisor.ts";
+import { alive, holders, longRunning, run, standInExecutable, withData } from "./test/support.ts";
+
+const stopsOf = (executable: string, layout: Layout) =>
+  run(
+    Effect.gen(function* () {
+      const started = yield* Effect.scoped(Effect.map(generation({ executable, layout, admission: Effect.void }), (opened) => opened));
+      return yield* started.stopped;
+    }),
+  );
+
+const posixOnly = test.skipIf(process.platform === "win32");
+
+const shape = (stopped: Stopped) => ({ step: stopped.step, helpersKilled: stopped.helpersKilled, zero: stopped.zeroMs !== undefined });
+
+const scripted = (alive: () => boolean, members: () => number): Launched => ({
+  pid: 0,
+  send: () => Effect.void,
+  incoming: Stream.empty,
+  broken: Effect.never,
+  closePipes: Effect.void,
+  alive: Effect.sync(alive),
+  members: Effect.sync(members),
+  terminate: Effect.void,
+  kill: Effect.void,
+});
+
+const shortSteps = { close: Duration.millis(500), terminate: Duration.millis(500), settle: Duration.millis(2000) };
+
+describe("the stop of a browser", () => {
+  test("a zero that the check observes after the first deadline counts as late, and the stop kills the helpers", async () => {
+    let checks = 0;
+    const released = Effect.suspend(() => (checks++ === 0 ? Effect.as(Effect.sleep(Duration.millis(800)), true) : Effect.succeed(true)));
+    const stopped = await Effect.runPromise(stopBrowser(scripted(() => false, () => 0), released, shortSteps));
+    expect({ step: stopped.step, helpersKilled: stopped.helpersKilled, observedAfterCheck: (stopped.zeroMs ?? 0) >= 800, resolved: stopped.resolved }).toEqual({
+      step: 1,
+      helpersKilled: true,
+      observedAfterCheck: true,
+      resolved: true,
+    });
+  });
+
+  test("a leader that outlives the forced kill ends the stop unresolved without a further wait for helpers", async () => {
+    let counted = 0;
+    const stopped = await Effect.runPromise(
+      stopBrowser(
+        scripted(
+          () => true,
+          () => {
+            counted++;
+            return 0;
+          },
+        ),
+        Effect.succeed(true),
+        shortSteps,
+      ),
+    );
+    expect({ ...stopped, counted }).toEqual({ step: 3, leaderMs: undefined, zeroMs: undefined, helpersKilled: false, resolved: false, counted: 0 });
+  });
+});
+
+describe("ChromeSupervisor with a stand-in browser", () => {
+  posixOnly("a browser that answers Browser.close ends at step 1 with no process of the profile left", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "obedient"), layout);
+      expect({ ...shape(stopped), within: (stopped.leaderMs ?? Infinity) < 5000, left: await holders(layout) }).toEqual({ step: 1, helpersKilled: false, zero: true, within: true, left: [] });
+    });
+  }, 40_000);
+
+  test("a browser and its helper that ignore Browser.close and the closed pipe are ended by step 2 after 5 s", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "ignores-close"), layout);
+      expect({ ...shape(stopped), afterFirstStep: (stopped.leaderMs ?? 0) >= 5000, left: await holders(layout) }).toEqual({ step: 2, helpersKilled: false, zero: true, afterFirstStep: true, left: [] });
+    });
+  }, 60_000);
+
+  posixOnly("a browser that exits inside the first 5 s without a reply gets no step 2, and its helper is ended", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "exits-without-reply"), layout);
+      expect({ ...shape(stopped), within: (stopped.leaderMs ?? Infinity) < 5000, left: await holders(layout) }).toEqual({ step: 1, helpersKilled: true, zero: true, within: true, left: [] });
+    });
+  }, 40_000);
+
+  posixOnly("a helper outside the process group that holds the profile for 2 s after the browser exits keeps the stop open until it is gone", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "lingering"), layout);
+      expect({ step: stopped.step, zero: stopped.zeroMs !== undefined, left: await holders(layout) }).toEqual({ step: 1, zero: true, left: [] });
+    });
+  }, 40_000);
+
+  posixOnly("a browser that ignores SIGTERM is ended by step 3", async () => {
+    await withData(async (data, layout) => {
+      const stopped = await stopsOf(standInExecutable(data, "ignores-terminate"), layout);
+      expect({ ...shape(stopped), left: await holders(layout) }).toEqual({ step: 3, helpersKilled: false, zero: true, left: [] });
+    });
+  }, 60_000);
+
+  posixOnly("a frame over the budget fails the generation before its reply is decoded, and no process of the profile remains", async () => {
+    await withData(async (data, layout) => {
+      const exit = await run(Effect.exit(Effect.scoped(generation({ executable: standInExecutable(data, "oversized"), layout, admission: Effect.void, budget: 1024 * 1024 }))));
+      expect({ failure: Exit.isFailure(exit) ? JSON.stringify(exit.cause) : "none", left: await holders(layout) }).toEqual({ failure: expect.stringContaining("FrameTooLarge"), left: [] });
+    });
+  }, 40_000);
+
+  posixOnly("a browser that closes its request pipe and keeps its reply pipe open fails the pending call with PipeEnded", async () => {
+    await withData(async (data, layout) => {
+      const failure = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "closes-requests"), layout, admission: Effect.void });
+            yield* Effect.sleep(Duration.millis(500));
+            return yield* Effect.flip(opened.call("Target.getTargets", undefined, undefined, Duration.seconds(5)));
+          }),
+        ),
+      );
+      expect(failure._tag).toBe("PipeEnded");
+    });
+  }, 40_000);
+
+  test("a browser that stops reading its requests fails a call over the pipe buffer within the call deadline, and the stop reaches step 2 on time", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.gen(function* () {
+          const held = yield* Effect.scoped(
+            Effect.gen(function* () {
+              const opened = yield* generation({ executable: standInExecutable(data, "holds-requests"), layout, admission: Effect.void });
+              yield* Effect.sleep(Duration.millis(500));
+              const started = Date.now();
+              const failure = yield* Effect.flip(opened.call("Runtime.evaluate", { expression: "x".repeat(512 * 1024) }, undefined, Duration.seconds(3)));
+              return { opened, failure: failure._tag, callMs: Date.now() - started };
+            }),
+          );
+          const stopped = yield* held.opened.stopped;
+          return { failure: held.failure, withinCall: held.callMs < 4000, step: stopped.step, leaderOnTime: (stopped.leaderMs ?? Infinity) < 10_000, resolved: stopped.resolved };
+        }),
+      );
+      expect(observed).toEqual({ failure: "NoAnswer", withinCall: true, step: 2, leaderOnTime: true, resolved: true });
+    });
+  }, 60_000);
+
+  test("a request over the frame budget fails with FrameTooLarge before it is sent, and the generation keeps answering", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void, budget: 1024 * 1024 });
+            const failure = yield* Effect.flip(opened.call("Runtime.evaluate", { expression: "x".repeat(2 * 1024 * 1024) }));
+            const after = (yield* opened.call("Browser.getVersion")) as { readonly product: string };
+            return { failure: failure._tag, after: after.product };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ failure: "FrameTooLarge", after: "Chrome/158.0.0.0" });
+    });
+  }, 40_000);
+
+  test("a generation left by an earlier start is removed before the browser starts", async () => {
+    await withData(async (data, layout) => {
+      const leftover = path.join(layout.generations, "earlier", "crash-dumps");
+      mkdirSync(leftover, { recursive: true });
+      writeFileSync(path.join(leftover, "earlier.dmp"), "earlier");
+      const observed = await run(
+        Effect.scoped(
+          Effect.map(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }), (opened) => ({
+            leftover: existsSync(path.join(layout.generations, "earlier")),
+            current: existsSync(opened.crashDumps),
+          })),
+        ),
+      );
+      expect(observed).toEqual({ leftover: false, current: true });
+    });
+  }, 40_000);
+
+  test.skipIf(process.platform !== "win32")("a dump written into the generation's crash directory is removed while the generation runs, and the crash settings stay", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
+            const reports = path.join(opened.crashDumps, "reports");
+            mkdirSync(reports, { recursive: true });
+            writeFileSync(path.join(reports, "written.dmp"), "payload");
+            writeFileSync(path.join(opened.crashDumps, "settings.dat"), "settings");
+            yield* Effect.sleep(Duration.seconds(2));
+            return { dump: existsSync(path.join(reports, "written.dmp")), settings: existsSync(path.join(opened.crashDumps, "settings.dat")) };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ dump: false, settings: true });
+    });
+  }, 40_000);
+
+  posixOnly("a request on a closed pipe fails with a catalog error, and the engine keeps its process id", async () => {
+    await withData(async (data, layout) => {
+      const engine = process.pid;
+      const failure = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
+            yield* Effect.ignore(opened.call("Browser.close"));
+            yield* opened.ended;
+            return yield* Effect.flip(opened.call("Browser.getVersion"));
+          }),
+        ),
+      );
+      expect({ failure: failure._tag, catalog: catalogErrorOf(failure), engine: process.pid }).toEqual({ failure: "PipeEnded", catalog: { _tag: "SessionUnavailable" }, engine });
+    });
+  }, 40_000);
+});
+
+describe.skipIf(process.platform === "win32")("leftovers of a killed engine", () => {
+  test("the browser of a killed engine is ended before the next start, which starts exactly one browser", async () => {
+    await withData(async (data, layout) => {
+      const executable = standInExecutable(data, "ignores-close");
+      const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "engine-child.ts"), executable, data], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+      const reader = engine.stdout.getReader();
+      const first = JSON.parse(new TextDecoder().decode((await reader.read()).value)) as { readonly pid: number };
+      engine.kill("SIGKILL");
+      await engine.exited;
+      const leftBehind = { alive: alive(first.pid), holders: (await holders(layout)).length };
+      const next = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
+            const current = yield* Effect.promise(() => holders(layout));
+            return { pid: opened.pid, oldAlive: alive(first.pid), current: current.length, includesNew: current.includes(opened.pid) };
+          }),
+        ),
+      );
+      expect({ leftBehind, next: { oldAlive: next.oldAlive, current: next.current, includesNew: next.includesNew }, left: await holders(layout) }).toEqual({
+        leftBehind: { alive: true, holders: 2 },
+        next: { oldAlive: false, current: 2, includesNew: true },
+        left: [],
+      });
+    });
+  }, 60_000);
+
+  test("a recorded id that now names another process and a browser on another profile that names this profile in another argument keep running", async () => {
+    await withData(async (data, layout) => {
+      const reused = longRunning([]);
+      const other = longRunning([`--user-data-dir=${path.join(data, "other")}`, `--load-extension=${layout.profile}`]);
+      try {
+        await Effect.runPromise(writeRecord(layout, { pid: reused.pid, created: "0", profile: layout.profile }));
+        const stopped = await stopsOf(standInExecutable(data, "obedient"), layout);
+        expect({ step: stopped.step, reused: alive(reused.pid), other: alive(other.pid) }).toEqual({ step: 1, reused: true, other: true });
+      } finally {
+        reused.kill("SIGKILL");
+        other.kill("SIGKILL");
+      }
+    });
+  }, 40_000);
+
+  test.skipIf(process.platform !== "linux")("a record with the start ticks of a running holder but another boot id authorizes no kill", async () => {
+    await withData(async (data, layout) => {
+      const holder = longRunning([`--user-data-dir=${layout.profile}`]);
+      try {
+        await Bun.sleep(300);
+        const identity = (await Effect.runPromise(processTable())).find((row) => row.pid === holder.pid)?.created ?? "";
+        await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: identity.replace(/^[^:]*:/, "00000000-0000-0000-0000-000000000000:"), profile: layout.profile }));
+        const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }))));
+        expect({ failure, alive: alive(holder.pid) }).toEqual({ failure: expect.objectContaining({ _tag: "ProfileHeld", reason: "foreign" }), alive: true });
+      } finally {
+        holder.kill("SIGKILL");
+      }
+    });
+  }, 40_000);
+
+  test("a refused admission fails the generation with its error and starts no process on the profile", async () => {
+    await withData(async (data, layout) => {
+      const refusal = { _tag: "KeyringLocked" } as const;
+      const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.fail(refusal) }))));
+      expect({ failure, started: await holders(layout), recorded: existsSync(layout.record) }).toEqual({ failure: refusal, started: [], recorded: false });
+    });
+  }, 40_000);
+
+  test("a process on the profile that the record does not name stops the start, ends nothing, and the error names the profile", async () => {
+    await withData(async (data, layout) => {
+      const foreign = longRunning([`--user-data-dir=${layout.profile}`]);
+      try {
+        await Bun.sleep(300);
+        const failure = await run(Effect.flip(Effect.scoped(generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void }))));
+        expect({ failure, foreign: alive(foreign.pid), started: (await holders(layout)).filter((pid) => pid !== foreign.pid) }).toEqual({
+          failure: expect.objectContaining({ _tag: "ProfileHeld", profile: layout.profile, reason: "foreign" }),
+          foreign: true,
+          started: [],
+        });
+      } finally {
+        foreign.kill("SIGKILL");
+      }
+    });
+  }, 40_000);
+});

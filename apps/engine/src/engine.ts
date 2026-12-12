@@ -5,7 +5,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { layerFor } from "@ownmcp/mirror/credential";
 import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
-import { Cause, ConfigProvider, Console, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
@@ -19,7 +19,8 @@ import { probeSearch } from "./probe-search.ts";
 import { probeUnicode } from "./probe-unicode.ts";
 import { probeTime } from "./probe-time.ts";
 import { doctor } from "./doctor.ts";
-import { UsageError } from "./errors.ts";
+import { EngineFenced, UsageError } from "./errors.ts";
+import { engineFence, fenceIn } from "./fence-file.ts";
 import { DesktopApp } from "./launch.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { layerProfiles } from "./profiles.ts";
@@ -83,12 +84,23 @@ const daemonServices = (daemonLayer: Layer.Layer<never>) =>
     }),
   );
 
+const fenceWait = Duration.seconds(15);
+
+const fenced = Effect.gen(function* () {
+  const data = yield* dataDirectory;
+  const fence = yield* engineFence(data, fenceWait);
+  if (fence._tag === "Held") return yield* new EngineFenced({ fence: fenceIn(data), reason: "another engine or a browser profile reset holds it" });
+  if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
+});
+
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
         Effect.provide(
-          supervised ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell)))) : daemon(toolbox),
+          supervised
+            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox, undefined, fenced).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
+            : daemon(toolbox, undefined, fenced),
           daemonServices(daemonLayer),
         ),
       ),

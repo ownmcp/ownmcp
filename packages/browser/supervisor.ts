@@ -1,0 +1,228 @@
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { Clock, Deferred, Duration, Effect, Option, Schema, type Scope, Stream } from "effect";
+import type { ChildProcessSpawner } from "effect/process";
+import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
+import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
+import { launch, type Launched } from "./launch.ts";
+import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
+import { processTable } from "./processes.ts";
+
+export type Stopped = {
+  readonly step: 1 | 2 | 3;
+  readonly leaderMs: number | undefined;
+  readonly zeroMs: number | undefined;
+  readonly helpersKilled: boolean;
+  readonly resolved: boolean;
+};
+
+export type Version = { readonly product: string; readonly revision: string; readonly protocolVersion: string };
+
+export type Generation = {
+  readonly pid: number;
+  readonly directory: string;
+  readonly crashDumps: string;
+  readonly version: Version;
+  readonly call: (method: string, params?: object, sessionId?: string, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
+  readonly ended: Effect.Effect<BrowserFailure>;
+  readonly stopped: Effect.Effect<Stopped>;
+};
+
+export type Options<E> = {
+  readonly executable: string;
+  readonly layout: Layout;
+  readonly admission: Effect.Effect<void, E>;
+  readonly budget?: number;
+  readonly firstAnswer?: Duration.Duration;
+};
+
+export const stopSteps = { close: Duration.seconds(5), terminate: Duration.seconds(5), settle: Duration.seconds(25) } as const;
+
+const Reply = Schema.Struct({
+  id: Schema.Number,
+  result: Schema.optionalKey(Schema.Unknown),
+  error: Schema.optionalKey(Schema.Struct({ message: Schema.String })),
+});
+
+const Event = Schema.Struct({ method: Schema.String });
+
+const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Reply, Event])));
+
+const VersionReply = Schema.Struct({ product: Schema.String, revision: Schema.String, protocolVersion: Schema.String });
+
+const strictText = new TextDecoder("utf-8", { fatal: true });
+
+const textOf = (frame: Uint8Array) => {
+  try {
+    return strictText.decode(frame);
+  } catch {
+    return undefined;
+  }
+};
+
+const waitFor = (holds: Effect.Effect<boolean>, deadline: number, since: number) =>
+  Effect.gen(function* () {
+    for (;;) {
+      if ((yield* Clock.currentTimeMillis) >= deadline) return undefined;
+      const held = yield* holds;
+      const observed = yield* Clock.currentTimeMillis;
+      if (held) return observed <= deadline ? observed - since : undefined;
+      yield* Effect.sleep(Duration.millis(50));
+    }
+  });
+
+export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>, steps: { readonly [S in keyof typeof stopSteps]: Duration.Duration } = stopSteps) =>
+  Effect.gen(function* () {
+    const started = yield* Clock.currentTimeMillis;
+    const after = (duration: Duration.Duration) => Effect.map(Clock.currentTimeMillis, (now) => now + Duration.toMillis(duration));
+    const gone = Effect.map(launched.alive, (alive) => !alive);
+    const empty = Effect.flatMap(launched.members, (count) => (count === 0 ? released : Effect.succeed(false)));
+    yield* Effect.ignore(launched.send(nulFrame({ id: 0, method: "Browser.close" })));
+    let step: Stopped["step"] = 1;
+    let leaderMs = yield* waitFor(gone, started + Duration.toMillis(steps.close), started);
+    if (leaderMs === undefined) {
+      step = 2;
+      yield* launched.closePipes;
+      yield* launched.terminate;
+      leaderMs = yield* waitFor(gone, yield* after(steps.terminate), started);
+    }
+    if (leaderMs === undefined) {
+      step = 3;
+      yield* launched.kill;
+      leaderMs = yield* waitFor(gone, yield* after(steps.settle), started);
+    }
+    if (leaderMs === undefined) {
+      yield* launched.closePipes;
+      return { step, leaderMs, zeroMs: undefined, helpersKilled: false, resolved: false } satisfies Stopped;
+    }
+    const exited = started + leaderMs;
+    let zeroMs = yield* waitFor(empty, exited + Duration.toMillis(steps.close), started);
+    const helpersKilled = zeroMs === undefined;
+    if (helpersKilled) {
+      yield* launched.kill;
+      zeroMs = yield* waitFor(empty, exited + Duration.toMillis(steps.settle), started);
+    }
+    yield* launched.closePipes;
+    return { step, leaderMs, zeroMs, helpersKilled, resolved: zeroMs !== undefined } satisfies Stopped;
+  });
+
+const creationOf = (pid: number) =>
+  Effect.gen(function* () {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const row = (yield* processTable()).find((entry) => entry.pid === pid);
+      if (row?.created !== undefined) return row.created;
+      yield* Effect.sleep(Duration.millis(100));
+    }
+    return yield* new SetupFailed({ setup: "the process record", detail: `no creation time for process ${pid}` });
+  });
+
+const removeDumps = (crashDumps: string) =>
+  Effect.gen(function* () {
+    const names = yield* Effect.orElseSucceed(Effect.try(() => readdirSync(crashDumps, { recursive: true, encoding: "utf8" })), () => []);
+    for (const name of names.filter((entry) => /\.dmp$/i.test(entry))) yield* Effect.ignore(Effect.try(() => rmSync(path.join(crashDumps, name))));
+  });
+
+export const chromeArguments = (layout: Layout) => [
+  `--user-data-dir=${layout.profile}`,
+  "--remote-debugging-pipe",
+  "--no-first-run",
+  "--no-default-browser-check",
+  "--no-startup-window",
+  "--disable-background-networking",
+];
+
+export const generation = <E>(options: Options<E>): Effect.Effect<Generation, BrowserFailure | E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
+  Effect.gen(function* () {
+    const { layout } = options;
+    const budget = options.budget ?? frameBudget;
+    yield* options.admission;
+    yield* clearLeftovers(layout);
+    const directory = path.join(layout.generations, crypto.randomUUID());
+    const crashDumps = path.join(directory, "crash-dumps");
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () => {
+          rmSync(layout.generations, { recursive: true, force: true });
+          mkdirSync(crashDumps, { recursive: true });
+          mkdirSync(layout.profile, { recursive: true });
+        },
+        catch: (cause) => new SetupFailed({ setup: "the generation directory", detail: cause instanceof Error ? cause.message : String(cause) }),
+      }),
+      () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
+    );
+    const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
+    if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
+    const ended = yield* Deferred.make<never, BrowserFailure>();
+    const stopped = yield* Deferred.make<Stopped>();
+    const waiters = new Map<number, Deferred.Deferred<unknown, BrowserFailure>>();
+    const settle = (failure: BrowserFailure) =>
+      Effect.gen(function* () {
+        yield* Deferred.fail(ended, failure);
+        for (const waiter of waiters.values()) yield* Deferred.fail(waiter, failure);
+        waiters.clear();
+      });
+    yield* Effect.forkScoped(Effect.flatMap(launched.broken, settle));
+    const deliver = (frame: Uint8Array) =>
+      Effect.gen(function* () {
+        const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
+        if (Option.isNone(message)) return yield* settle(new PipeEnded({ detail: "a frame that is neither a reply nor an event" }));
+        if (!("id" in message.value)) return;
+        const reply = message.value;
+        const waiter = waiters.get(reply.id);
+        if (waiter === undefined) return;
+        waiters.delete(reply.id);
+        yield* reply.error === undefined ? Deferred.succeed(waiter, reply.result) : Deferred.fail(waiter, new Refused({ method: String(reply.id), detail: reply.error.message }));
+      });
+    yield* Effect.forkScoped(
+      launched.incoming.pipe(
+        nulFrames(budget),
+        Stream.runForEach(deliver),
+        Effect.matchEffect({ onSuccess: () => settle(new PipeEnded({ detail: "end of input" })), onFailure: settle }),
+      ),
+    );
+    let next = 0;
+    const call = (method: string, params?: object, sessionId?: string, within: Duration.Duration = Duration.seconds(15)) =>
+      Effect.gen(function* () {
+        const finished = yield* Deferred.poll(ended);
+        if (Option.isSome(finished)) return yield* finished.value;
+        const id = ++next;
+        const frame = nulFrame({ id, method, ...(params === undefined ? {} : { params }), ...(sessionId === undefined ? {} : { sessionId }) });
+        if (frame.length > budget) return yield* new FrameTooLarge({ budget });
+        const waiter = yield* Deferred.make<unknown, BrowserFailure>();
+        waiters.set(id, waiter);
+        const sent = yield* Effect.exit(launched.send(frame));
+        if (sent._tag === "Failure") {
+          const failure = new PipeEnded({ detail: "the request could not be written" });
+          yield* settle(failure);
+          return yield* failure;
+        }
+        const answer = yield* Effect.ensuring(
+          Effect.timeoutOption(Deferred.await(waiter), within),
+          Effect.sync(() => waiters.delete(id)),
+        );
+        if (Option.isNone(answer)) return yield* new NoAnswer({ method });
+        return answer.value;
+      }).pipe(Effect.mapError((failure) => (failure._tag === "Refused" ? new Refused({ method, detail: failure.detail }) : failure)));
+    const created = yield* creationOf(launched.pid);
+    yield* writeRecord(layout, { pid: launched.pid, created, profile: layout.profile });
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        const result = yield* stopBrowser(launched, profileReleased(layout));
+        yield* Deferred.succeed(stopped, result);
+        if (result.resolved) yield* removeRecord(layout);
+      }),
+    );
+    const version = yield* call("Browser.getVersion", undefined, undefined, options.firstAnswer ?? Duration.seconds(60)).pipe(
+      Effect.flatMap(Schema.decodeUnknownEffect(VersionReply)),
+      Effect.mapError((failure) => new SetupFailed({ setup: "the first answer of Chrome", detail: failure._tag === "SchemaError" ? failure.message : failure._tag })),
+    );
+    return {
+      pid: launched.pid,
+      directory,
+      crashDumps,
+      version,
+      call,
+      ended: Effect.flip(Deferred.await(ended)),
+      stopped: Deferred.await(stopped),
+    } satisfies Generation;
+  });
