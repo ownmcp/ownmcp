@@ -101,13 +101,16 @@ export const RecordedReply: Schema.Union<readonly [Schema.Struct<{
     readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
     readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly redirect: Schema.optionalKey<Schema.String>;
 }>, Schema.Struct<{
     readonly text: Schema.String;
     readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
     readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly redirect: Schema.optionalKey<Schema.String>;
 }>, Schema.Struct<{
     status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
     headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    redirect: Schema.optionalKey<Schema.String>;
 }>]>;
 
 // @public (undocumented)
@@ -201,13 +204,16 @@ export const ReplayCase: Schema.Struct<{
             readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
             readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
             readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            readonly redirect: Schema.optionalKey<Schema.String>;
         }>, Schema.Struct<{
             readonly text: Schema.String;
             readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
             readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            readonly redirect: Schema.optionalKey<Schema.String>;
         }>, Schema.Struct<{
             status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
             headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            redirect: Schema.optionalKey<Schema.String>;
         }>]>>;
     }>>;
 }>;
@@ -286,13 +292,16 @@ export const ReplayCases: Schema.Struct<{
                 readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
                 readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
                 readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly redirect: Schema.optionalKey<Schema.String>;
             }>, Schema.Struct<{
                 readonly text: Schema.String;
                 readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
                 readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly redirect: Schema.optionalKey<Schema.String>;
             }>, Schema.Struct<{
                 status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
                 headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                redirect: Schema.optionalKey<Schema.String>;
             }>]>>;
         }>>;
     }>>;
