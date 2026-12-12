@@ -327,7 +327,7 @@ const callerObservations = (tool: string, released: CompiledRecipe, candidate: C
       return [{ _tag: "Change", change: { level: "major", direction: "caller", path: at, reason: `the released case ${replayCase.id} fails on the candidate: ${observed}`, witness: replayCase.id } }];
     });
 
-const continuationWitness = (id: string, cases: ReadonlyArray<ReplayCase>) => cases.find(({ continuation }) => continuation?.startsWith(`${id}:`) === true)?.continuation ?? continuationOf(id, "next");
+const continuationWitness = (id: string, cases: ReadonlyArray<ReplayCase>) => cases.find(({ continuation }) => continuation?.startsWith(continuationOf(id, "")) === true)?.continuation ?? continuationOf(id, "next");
 
 const pagingChanges = (tool: string, leftTask: Task, rightTask: Task, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> => {
   if (leftTask.kind !== "listPaged" || (rightTask.kind === "listPaged" && rightTask.list === leftTask.list)) return [];

@@ -257,7 +257,7 @@ describe("runCase", () => {
   });
 
   test("returns InputInvalid for a malformed continuation and runs the following case", async () => {
-    const malformed = ["listConversations:%", "listConversations:%C3%28"].map((continuation) => caseOf("second-page", (replayCase) => void (replayCase.continuation = continuation)));
+    const malformed = ["listConversations:1:%", "listConversations:1:%C3%28"].map((continuation) => caseOf("second-page", (replayCase) => void (replayCase.continuation = continuation)));
     const verdicts = await Effect.runPromise(runCases(recipe, [...malformed, caseOf("second-page")]));
     expect(verdicts.map((verdict) => ({ passed: verdict.passed, ...observed(verdict) }))).toEqual([
       { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
@@ -355,6 +355,11 @@ const withMechanisms = (document: Node) => {
 const mechanisms = compiled(withMechanisms);
 const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
 const replayed = (replayCase: Node) => run(replayCase as unknown as ReplayCase, mechanisms);
+const validatedRun = (replayCase: Node) => {
+  const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] })), mechanisms)).cases;
+  if (validated === undefined) throw new Error("the case file holds one case");
+  return run(validated, mechanisms);
+};
 const calls = (verdict: CaseVerdict): ReadonlyArray<Node> => verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error }), ...(write === undefined ? {} : { write }) }));
 
 describe("runCase with the format mechanisms", () => {
@@ -512,7 +517,7 @@ describe("runCase with the format mechanisms", () => {
         replayed(continued({ binding: { generation: 1 } })),
         replayed(continued({ binding: { account: "b" } })),
         replayed(continued({ input: { conversation: "c2" } })),
-        replayed(continued({ continuation: "listMessages:%7Bbad" })),
+        replayed(continued({ continuation: "listMessages:1:%7Bbad" })),
         replayed(continued({ continuation: bound([{ name: "after", value: "x" }]).replace("listMessages", "listConversations") })),
       ]);
       expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
@@ -689,9 +694,9 @@ describe("runCase with the format mechanisms", () => {
   });
 
   test("decodes a supplied continuation strictly, so a repeated member, an escaped lone surrogate, a negative generation or the old raw form sends nothing and paging restarts", async () => {
-    const envelope = (members: string) => `listConversations:${encodeURIComponent(`{"account":"","device":"","input":{"limit":2},${members}}`)}`;
-    const checked = async (continuation: string) => {
-      const replayCase = {
+    const envelope = (members: string) => continuationOf("listConversations", `{"account":"","device":"","input":{"limit":2},${members}}`);
+    const checked = (continuation: string) =>
+      validatedRun({
         id: "supplied",
         tool: "list_conversations",
         input: { limit: 2 },
@@ -699,11 +704,7 @@ describe("runCase with the format mechanisms", () => {
         expect: { error: "InputInvalid" },
         then: [{ expect: { result: { items: [{ id: "c1", title: "c1" }] } } }],
         exchanges: [exchange("/api/conversations?limit=2", { items: [{ id: "c1", title: "c1" }], end: true })],
-      };
-      const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] })), mechanisms)).cases;
-      if (validated === undefined) throw new Error("the case file holds one case");
-      return run(validated, mechanisms);
-    };
+      });
     const verdicts = await Promise.all([
       checked(envelope(`"generation":0,"cursor":"p9","cursor":"p2"`)),
       checked(envelope(`"generation":0,"cursor":"p2\\uD800"`)),
@@ -713,5 +714,39 @@ describe("runCase with the format mechanisms", () => {
     expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual(
       [0, 1, 2, 3].map(() => ({ attempts: 1, calls: [{ error: "InputInvalid" }, { result: { items: [{ id: "c1", title: "c1" }] } }] })),
     );
+  });
+
+  test("refuses an old raw continuation whose provider cursor reads like an envelope, and takes the new form for the same position", async () => {
+    const position = JSON.stringify({ account: "", device: "", generation: 0, input: { limit: 2 }, cursor: "p2" });
+    const supplied = (continuation: string): Node => ({
+      id: "supplied",
+      tool: "list_conversations",
+      input: { limit: 2 },
+      continuation,
+      expect: { result: {} },
+      exchanges: [exchange("/api/conversations?limit=2&cursor=p2", { items: [{ id: "c3", title: "c3" }], end: true })],
+    });
+    const verdicts = await Promise.all([validatedRun(supplied(`listConversations:${encodeURIComponent(position)}`)), validatedRun(supplied(continuationOf("listConversations", position)))]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "c3", title: "c3" }] } }] },
+    ]);
+  });
+
+  test("issues no continuation its own reader refuses, so a provider cursor or link value with a noncharacter ends UpstreamChanged on the first page", async () => {
+    const listed = (text: string): Node => ({ id: "listed", tool: "list_conversations", input: { limit: 2 }, expect: { result: {} }, exchanges: [{ ...exchange("/api/conversations?limit=2"), reply: { status: 200, text } }] });
+    const messages = (next: string): Node => ({ id: "messages", tool: "list_messages", input: { conversation: "c1" }, expect: { result: {} }, exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1" }], next })] });
+    const verdicts = await Promise.all([
+      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2\\uFDD0"}')),
+      validatedRun(messages("messages?after=x%EF%B7%90")),
+      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2"}')),
+      validatedRun(messages("messages?after=x")),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 1, calls: [{ error: "UpstreamChanged" }] },
+      { attempts: 1, calls: [{ error: "UpstreamChanged" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "c1" }], continuation: cursorAt("p2") } }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "m1" }], continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1" }, values: [{ name: "after", value: "x" }] })) } }] },
+    ]);
   });
 });

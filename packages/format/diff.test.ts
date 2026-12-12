@@ -229,7 +229,7 @@ describe("diffRecipes", () => {
       changes: [
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "first-page" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
-        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D" },
+        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:1:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D" },
         { level: "minor", direction: "operation", path: "/operations/listConversationsV2" },
       ],
     });
@@ -373,7 +373,7 @@ describe("diffRecipes", () => {
     const switched = compare(copy, (document) => void (at(document, "tools", "list_conversations", "task").list = "listConversationsV2"), none);
     expect({ level: switched.level, changes: switched.changes.filter(({ direction }) => direction === "tool").map(shown) }).toEqual({
       level: "major",
-      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:next" }],
+      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:1:next" }],
     });
   });
 

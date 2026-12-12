@@ -94,13 +94,15 @@ const cursorIn = (body: Body | undefined, fragment: string): Result.Result<strin
   return typeof cursor === "number" ? Result.succeed(String(cursor)) : Result.fail("UpstreamChanged");
 };
 
-export const continuationOf = (operation: string, cursor: string) => `${operation}:${encodeURIComponent(cursor)}`;
+export const continuationOf = (operation: string, envelope: string) => `${operation}:1:${encodeURIComponent(envelope)}`;
 
 const cursorOf = (operation: string, continuation: string | undefined) => {
   if (continuation === undefined) return Result.succeed(undefined);
-  if (!continuation.startsWith(`${operation}:`)) return Result.fail("InputInvalid" as const);
+  const prefix = continuationOf(operation, "");
+  const payload = continuation.startsWith(prefix) ? continuation.slice(prefix.length) : undefined;
+  if (payload === undefined) return Result.fail("InputInvalid" as const);
   try {
-    return Result.succeed(decodeURIComponent(continuation.slice(operation.length + 1)));
+    return Result.succeed(decodeURIComponent(payload));
   } catch {
     return Result.fail("InputInvalid" as const);
   }
@@ -330,7 +332,9 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const next = paging.kind === "nextLink" && called.next !== undefined ? linkValues(paging, called.request, called.next) : Result.succeed(undefined);
           if (Result.isFailure(next)) return yield* refused(next.failure);
           const position = paging.kind === "cursor" ? (called.next === undefined ? undefined : { cursor: called.next }) : next.success === undefined ? undefined : { values: next.success };
-          const issued = position === undefined ? undefined : continuationOf(id, JSON.stringify({ account: binding.account, device: binding.device, generation: binding.generation, input, ...position }));
+          const envelope = position === undefined ? undefined : JSON.stringify({ account: binding.account, device: binding.device, generation: binding.generation, input, ...position });
+          if (envelope !== undefined && Result.isFailure(linkStateOf(envelope))) return yield* refused("UpstreamChanged");
+          const issued = envelope === undefined ? undefined : continuationOf(id, envelope);
           page(id, operation, called, issued, anchor);
           return issued === undefined ? { items: called.value } : { items: called.value, continuation: issued };
         });
