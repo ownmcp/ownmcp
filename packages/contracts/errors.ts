@@ -137,7 +137,12 @@ export const catalog = {
   },
   Cooldown: { code: "cooldown", summary: "The site asked the device to slow down.", next: waitUntil },
   OriginDenied: { code: "origin_denied", summary: "The request would reach an origin the recipe does not declare.", next: repairIntegration },
-  UpstreamChanged: { code: "upstream_changed", summary: "The site changed, and the integration no longer matches it.", next: repairIntegration },
+  UpstreamChanged: {
+    code: "upstream_changed",
+    summary: "The site changed, and the integration no longer matches it.",
+    details: (error) => (error.derived === undefined ? [] : engineText(`The page cannot read the value behind ${error.derived}.`)),
+    next: repairIntegration,
+  },
   OutcomeUnknown: { code: "outcome_unknown", summary: "No readable reply arrived, so the outcome of the call is unknown.", next: checkOutcome },
   DeviceOffline: { code: "device_offline", summary: "The device does not answer.", next: askTheUser },
   RecordingOff: { code: "recording_off", summary: "Recording is switched off for this client.", next: askTheUser },

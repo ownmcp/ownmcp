@@ -200,6 +200,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
           case "ready":
             return undefined;
           case "reply":
+            if (request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
             if (request.subject !== undefined && "reply" in request.subject && subjectOf(outcome.body, request.subject.reply) !== binding.subject) return yield* changed;
             return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
         }

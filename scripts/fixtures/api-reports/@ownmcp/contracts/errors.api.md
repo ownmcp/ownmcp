@@ -102,6 +102,13 @@ export const catalog: {
     readonly UpstreamChanged: {
         readonly code: "upstream_changed";
         readonly summary: "The site changed, and the integration no longer matches it.";
+        readonly details: (error: {
+            readonly _tag: "UpstreamChanged";
+            readonly derived?: string;
+        }) => readonly {
+            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly OutcomeUnknown: {
