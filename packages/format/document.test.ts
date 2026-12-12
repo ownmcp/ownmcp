@@ -5,7 +5,8 @@ import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
 
 type Node = { [name: string]: unknown };
 
-const source = readFileSync(new URL("./fixture-recipe.json", import.meta.url));
+const source = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url));
+const writeTools = (...roles: ReadonlyArray<string>) => ["send_message", "post_message"].flatMap((tool) => roles.map((role) => `/tools/${tool}/task/${role}`));
 const encode = (text: string) => new TextEncoder().encode(text);
 
 const edited = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => {
@@ -68,7 +69,7 @@ describe("validateRecipe", () => {
 
   test("refuses a cookie-derived slot outside a header", () => {
     const bytes = edited(
-      [["operations", "sendMessage", "request", "headers"], undefined],
+      [["operations", "sendMessage", "request", "headers"], { "x-expected-account": "{subject}" }],
       [["operations", "sendMessage", "request", "body", "value"], { text: "{text}", token: "{token}", csrf: "{csrf}" }],
     );
     expect(refusalsOf(bytes)).toEqual([{ declaration: "operations.sendMessage.request", field: "csrf", pointer: "/operations/sendMessage/request/body/value/csrf" }]);
@@ -115,6 +116,7 @@ describe("validateRecipe", () => {
       "/tools/send_message/task/token",
       "/tools/send_message/task/token",
       "/tools/send_message/task/token",
+      "/tools/send_message/task/token",
       "/tools/send_message/task/write",
       "/tools/send_message/task/live",
     ]);
@@ -123,30 +125,31 @@ describe("validateRecipe", () => {
 
   test("requires the live read of tokenThenWrite to return an entity that the write invalidates", () => {
     expect(pointersOf(edited([["tools", "send_message", "task", "live"], "session"]))).toEqual(["/tools/send_message/task/live"]);
-    expect(pointersOf(edited([["operations", "sendMessage", "invalidates"], [{ entity: "message", key: "conversation" }]]))).toEqual(["/tools/send_message/task/live"]);
+    expect(pointersOf(edited([["operations", "sendMessage", "invalidates"], [{ entity: "message", key: "conversation" }]]))).toEqual(writeTools("live"));
     expect(pointersOf(edited([["tools", "send_message", "task", "live"], undefined]))).toEqual(["/tools/send_message/task/live"]);
   });
 
   test("binds the live read to the conversation the write invalidates through the same input in a path or query slot", () => {
     const live = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => pointersOf(edited(...edits.map(([path, value]) => [["operations", "liveConversation", ...path], value] as const)));
-    expect(live([["path"], "/api/conversations/other"], [["request"], undefined])).toEqual(["/tools/send_message/task/live"]);
+    expect(live([["path"], "/api/conversations/other"], [["request"], undefined])).toEqual(writeTools("live"));
     expect(
       live(
         [["input"], { type: "object", properties: { otherConversation: { type: "string" } }, required: ["otherConversation"] }],
         [["path"], "/api/conversations/{other}"],
         [["request"], { slots: { other: { from: "input", field: "otherConversation" } } }],
       ),
-    ).toEqual(["/tools/send_message/task/live"]);
-    expect(live([["path"], "/api/conversations/current"], [["request", "headers"], { "x-conversation": "{conversation}" }])).toEqual(["/tools/send_message/task/live"]);
-    expect(live([["input", "properties", "conversation"], { type: "string", minLength: 1 }])).toEqual(["/tools/send_message/task/write", "/tools/send_message/task/live"]);
+    ).toEqual(writeTools("live"));
+    expect(live([["path"], "/api/conversations/current"], [["request", "headers"], { "x-conversation": "{conversation}" }])).toEqual(writeTools("live"));
+    expect(live([["input", "properties", "conversation"], { type: "string", minLength: 1 }])).toEqual(writeTools("token", "write", "live"));
     expect(live([["path"], "/api/conversation"], [["request", "query"], [{ name: "id", value: "{conversation}" }]])).toEqual([]);
   });
 
   test("requires the live read to bypass the mirror", () => {
     const reasons = (cache: unknown) =>
       Result.match(validateRecipe(edited([["operations", "liveConversation", "cache"], cache])), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
-    expect(reasons({ maxAge: 60 })).toEqual(["/tools/send_message/task/live the live read declares cache maxAge 0, so the mirror never answers it"]);
-    expect(reasons(undefined)).toEqual(["/tools/send_message/task/live the live read declares cache maxAge 0, so the mirror never answers it"]);
+    const bypass = writeTools("live").map((pointer) => `${pointer} the live read declares cache maxAge 0, so the mirror never answers it`);
+    expect(reasons({ maxAge: 60 })).toEqual(bypass);
+    expect(reasons(undefined)).toEqual(bypass);
   });
 
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {
@@ -174,6 +177,7 @@ describe("validateRecipe", () => {
       pointersOf(
         edited(
           [["operations", "readConversation", "output", "schema"], output],
+          [["operations", "readConversation", "rows"], undefined],
           [["operations", "findConversation", "input"], input],
           [["operations", "readConversation", "input"], { ...input, required: [] }],
         ),
@@ -183,12 +187,12 @@ describe("validateRecipe", () => {
   });
 
   test("requires an output that names an entity to declare the entity key with its schema", () => {
-    const output = (schema: unknown) => edited([["operations", "readConversation", "output", "schema"], schema]);
+    const output = (schema: unknown) => edited([["operations", "readConversation", "output", "schema"], schema], [["operations", "readConversation", "rows"], undefined]);
     expect(pointersOf(output({ type: "object", properties: { title: { type: "string" } }, required: ["title"] }))).toEqual(["/operations/readConversation/output/schema"]);
     expect(pointersOf(output({ type: "object", properties: { id: { type: "string" } } }))).toEqual(["/operations/readConversation/output/schema"]);
     expect(pointersOf(output({ type: "object", properties: { id: { type: "integer" } }, required: ["id"] }))).toEqual(["/operations/readConversation/output/schema"]);
     expect(pointersOf(output({ type: "object", properties: { id: { $ref: "#/$defs/Id" } }, required: ["id"], $defs: { Id: { type: "string" } } }))).toEqual([]);
-    const list = (id: unknown) => edited([["operations", "listConversations", "output"], { schema: { type: "array", items: { type: "object", properties: { id }, required: ["id"] } }, entity: "conversation" }]);
+    const list = (id: unknown) => edited([["operations", "listConversations", "output"], { schema: { type: "array", items: { type: "object", properties: { id, title: { type: "string" } }, required: ["id"] } }, entity: "conversation" }]);
     expect(pointersOf(list({ type: "string" }))).toEqual([]);
     expect(pointersOf(list({ type: "integer" }))).toEqual(["/operations/listConversations/output/schema"]);
   });
@@ -221,10 +225,11 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["operations", "readConversation", "path"], "/{id}"]))).toEqual([]);
   });
 
-  test("sends an auth slot only to the origin of the auth probe", () => {
+  test("sends an auth slot only to an origin whose auth entry declares it", () => {
     expect(pointersOf(edited([["operations", "sendMessage", "origin"], "HTTP://127.0.0.1:8787/"]))).toEqual([]);
+    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "http://127.0.0.1:8788"]))).toEqual([]);
     expect(pointersOf(edited([["operations", "sendMessage", "origin"], "https://evil.example"]))).toEqual(["/operations/sendMessage/request/slots/csrf"]);
-    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "http://127.0.0.1:8788"]))).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+    expect(pointersOf(edited([["operations", "sendMessage", "origin"], "http://127.0.0.1:8789"]))).toEqual(["/operations/sendMessage/request/slots/csrf"]);
   });
 
   test("refuses class and route names that Object.prototype carries unless limits declares them", () => {
@@ -311,10 +316,10 @@ describe("the format mechanisms", () => {
   test("send a cookie slot only to an origin that declares its derived value, and refuse an undeclared port", () => {
     expect(withMechanisms([["operations", "sendMessage", "origin"], transport])).toEqual([]);
     expect(withMechanisms([["operations", "sendMessage", "origin"], "http://127.0.0.1:8789"])).toEqual(["/operations/sendMessage/request/slots/csrf"]);
-    expect(withMechanisms([["auth", "origins", transport, "derived"], undefined], [["operations", "sendMessage", "origin"], transport])).toEqual(["/operations/sendMessage/request/slots/csrf"]);
+    expect(withMechanisms([["auth", "origins", transport, "derived"], undefined], [["operations", "sendMessage", "origin"], transport])).toEqual(["/operations/sendMessage/request/slots/csrf", "/operations/transportWrite/request/slots/csrf"]);
     expect(withMechanisms([["auth", "origins", "HTTP://127.0.0.1:8787"], { probe: "session" }])).toEqual(["/auth/origins/HTTP:~1~1127.0.0.1:8787"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "session"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
-    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/composeToken/subject"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject"]);
   });
 
@@ -331,8 +336,8 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "2", "equal"], { "#/applied": { from: "const", value: false } }])).toEqual(["/operations/sendMessage/outcomes/2/equal"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal"], {}])).toEqual(["/operations/sendMessage/outcomes/0/equal"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/conversationId"], { from: "input", field: "thread" }])).toEqual(["/operations/sendMessage/outcomes/0/equal/#~1conversationId/field"]);
-    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "write", field: "token" }])).toEqual(["/tools/send_message/task/write"]);
-    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "token", field: "secret" }])).toEqual(["/tools/send_message/task/write"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "write", field: "token" }])).toEqual(writeTools("write"));
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "token", field: "secret" }])).toEqual(writeTools("write"));
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "account"], { from: "binding", value: "subject" }])).toEqual(["/operations/sendMessage/outcomes/0/equal/account"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "1", "outcome"], "applied"])).toEqual(["/operations/sendMessage/outcomes/1/outcome"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], outcome: "zeroEffect" }])).toEqual(["/operations/sendMessage/outcomes/3"]);
@@ -344,8 +349,8 @@ describe("the format mechanisms", () => {
     const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);
     expect(withMechanisms([["operations", "readConversation", "evidence"], evidence])).toEqual(["/operations/readConversation/evidence", "/operations/readConversation/evidence"]);
-    expect(on("identity", "title")).toEqual(["/operations/listConversations/evidence/identity"]);
-    expect(on("covered", ["id", "title"])).toEqual(["/operations/listConversations/evidence/covered/1"]);
+    expect(on("identity", "unread")).toEqual(["/operations/listConversations/evidence/identity"]);
+    expect(on("covered", ["id", "unread"])).toEqual(["/operations/listConversations/evidence/covered/1"]);
     expect(on("filter", ["since"])).toEqual(["/operations/listConversations/evidence/filter/0"]);
     expect(on("scope", "thread")).toEqual(["/operations/listConversations/evidence/filter"]);
     expect(on("end", "end")).toEqual(["/operations/listConversations/evidence/end"]);

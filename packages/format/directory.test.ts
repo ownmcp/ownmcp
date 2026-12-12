@@ -5,8 +5,9 @@ import { checkDirectory } from "./directory.ts";
 
 type Files = { readonly [name: string]: string };
 
-const recipe = readFileSync(new URL("./fixture-recipe.json", import.meta.url), "utf8");
-const cases = readFileSync(new URL("./fixture-cases.json", import.meta.url), "utf8");
+const recipe = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8");
+const cases = readFileSync(new URL("../../fixtures/site/recipe/cases.json", import.meta.url), "utf8");
+const caseCount = (JSON.parse(cases) as { cases: ReadonlyArray<unknown> }).cases.length;
 const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20v20H2z"/></svg>\n';
 const complete: Files = { "recipe.json": recipe, "icon.svg": icon, "cases.json": cases, "README.md": "# Fixture site\n" };
 
@@ -54,7 +55,7 @@ const refusalsOf = async (files: Files) => (await checked(files)).refusals.map((
 describe("checkDirectory", () => {
   test("accepts a recipe directory with its required and optional files", async () => {
     const result = await checked(complete);
-    expect({ refusals: result.refusals, recipe: result.recipe?.document.id, cases: result.cases?.cases.length }).toEqual({ refusals: [], recipe: "fixture-site", cases: 9 });
+    expect({ refusals: result.refusals, recipe: result.recipe?.document.id, cases: result.cases?.cases.length }).toEqual({ refusals: [], recipe: "fixture-site", cases: 42 });
     const { "cases.json": _cases, "README.md": _readme, ...required } = complete;
     expect(await refusalsOf(required)).toEqual([]);
   });
@@ -103,8 +104,8 @@ describe("checkDirectory", () => {
       list.push({ ...list[0], tool: "unknown_tool" }, { ...list[0] });
     });
     expect(await refusalsOf({ ...complete, "cases.json": repeated })).toEqual([
-      { file: "cases.json", pointer: "/cases/9/tool" },
-      { file: "cases.json", pointer: "/cases/10/id" },
+      { file: "cases.json", pointer: `/cases/${caseCount}/tool` },
+      { file: "cases.json", pointer: `/cases/${caseCount + 1}/id` },
     ]);
   });
 
@@ -113,8 +114,9 @@ describe("checkDirectory", () => {
       edited(recipe, (document) => void ((document.tools as { [name: string]: { [name: string]: unknown } })[tool] = { ...(document.tools as { [name: string]: { [name: string]: unknown } })[tool], inputDependent: [field] }));
     const dependent = { ...complete, "recipe.json": declared("read_conversation", "title") };
     const caseNamed = (document: { [name: string]: unknown }, id: string) => (document.cases as Array<{ [name: string]: unknown }>).find((replayCase) => replayCase["id"] === id) ?? {};
-    const sameTitle = edited(cases, (document) => void (caseNamed(document, "bob").expect = { result: { id: "c2", title: "Ada" } }));
-    const sameInput = edited(cases, (document) => void (caseNamed(document, "bob").input = { with: "ada" }));
+    const resultOf = (document: { [name: string]: unknown }, id: string) => (caseNamed(document, id)["expect"] as { result: { [name: string]: unknown } }).result;
+    const sameTitle = edited(cases, (document) => void (caseNamed(document, "lee").expect = { result: { ...resultOf(document, "lee"), title: resultOf(document, "pat")["title"] } }));
+    const sameInput = edited(cases, (document) => void (caseNamed(document, "lee").input = { with: "pat" }));
     const evidence = { file: "cases.json", pointer: "/cases" };
     expect([await refusalsOf(dependent), await refusalsOf({ ...dependent, "cases.json": sameTitle }), await refusalsOf({ ...dependent, "cases.json": sameInput })]).toEqual([[], [evidence], [evidence]]);
     const witness = (first: unknown, second: unknown) =>
@@ -123,7 +125,7 @@ describe("checkDirectory", () => {
         const other = structuredClone(signedIn);
         signedIn.input = first;
         Object.assign(other, { id: "other", input: second, expect: { result: { id: "you" } } });
-        (other.exchanges as Array<{ reply: { [name: string]: unknown } }>).forEach((exchange) => void (exchange.reply = { status: 200, json: { id: "you" } }));
+        (other.exchanges as Array<{ reply: { [name: string]: unknown } }>).forEach((exchange) => void (exchange.reply = { status: 200, json: { account: { id: "you" } } }));
         (document.cases as Array<unknown>).push(other);
       });
     const byId = { ...complete, "recipe.json": declared("whoami", "id") };

@@ -1,0 +1,510 @@
+{
+  "format": "ownmcp.cases",
+  "version": 1,
+  "cases": [
+    {
+      "id": "signed-in",
+      "tool": "whoami",
+      "input": {},
+      "expect": { "result": { "id": "a" } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/session" }, "reply": { "status": 200, "json": { "account": { "id": "a", "name": "Ada" } } } }
+      ]
+    },
+    {
+      "id": "signed-out",
+      "tool": "whoami",
+      "input": {},
+      "expect": { "error": "SignedOut" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/session" }, "reply": { "status": 401, "json": { "error": "signed-out" } } }
+      ]
+    },
+    {
+      "id": "redirected",
+      "tool": "whoami",
+      "input": {},
+      "expect": { "error": "Redirected" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/session" }, "reply": { "status": 302, "headers": { "location": "https://login.example/start" } } }
+      ]
+    },
+    {
+      "id": "found",
+      "tool": "get_conversation",
+      "input": { "id": "c-1" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "other-account",
+      "tool": "get_conversation",
+      "input": { "id": "c-1" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "SessionChanged" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "b", "conversation": { "id": "c-1", "title": "Pat and Ben", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "b", "name": "Ben" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "not-found",
+      "tool": "get_conversation",
+      "input": { "id": "c-9" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-9" }, "reply": { "status": 404, "json": { "error": "not-found" } } }
+      ]
+    },
+    {
+      "id": "legacy",
+      "tool": "get_conversation",
+      "input": { "id": "old-4" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-4", "title": "Max and Ada", "legacyId": "old-4", "messages": [{ "id": "c-4-m1", "text": "Message 1", "sentAt": "2026-01-04T10:01:00.000Z", "author": { "id": "p-4", "name": "Max" }, "direction": "in" }, { "id": "c-4-m2", "text": "Message 2", "sentAt": "2026-01-04T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-4-m3", "text": "Message 3", "sentAt": "2026-01-04T10:03:00.000Z", "author": { "id": "p-4", "name": null }, "direction": "in" }] } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/old-4" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-4", "title": "Max and Ada", "legacyId": "old-4", "messages": [{ "id": "c-4-m1", "text": "Message 1", "sentAt": "2026-01-04T10:01:00.000Z", "author": { "id": "p-4", "name": "Max" }, "direction": "in" }, { "id": "c-4-m2", "text": "Message 2", "sentAt": "2026-01-04T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-4-m3", "text": "Message 3", "sentAt": "2026-01-04T10:03:00.000Z", "author": { "id": "p-4", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "pat",
+      "tool": "read_conversation",
+      "input": { "with": "pat" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } },
+      "exchanges": [
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/search", "body": { "kind": "json", "value": { "with": "pat" } } }, "reply": { "status": 200, "json": { "account": "a", "match": { "id": "c-1" } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "lee",
+      "tool": "read_conversation",
+      "input": { "with": "lee" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-2", "title": "Lee and Ada", "messages": [{ "id": "c-2-m1", "text": "Message 1", "sentAt": "2026-01-02T10:01:00.000Z", "author": { "id": "p-2", "name": "Lee" }, "direction": "in" }, { "id": "c-2-m2", "text": "Message 2", "sentAt": "2026-01-02T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-2-m3", "text": "Message 3", "sentAt": "2026-01-02T10:03:00.000Z", "author": { "id": "p-2", "name": null }, "direction": "in" }] } },
+      "exchanges": [
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/search", "body": { "kind": "json", "value": { "with": "lee" } } }, "reply": { "status": 200, "json": { "account": "a", "match": { "id": "c-2" } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-2" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-2", "title": "Lee and Ada", "messages": [{ "id": "c-2-m1", "text": "Message 1", "sentAt": "2026-01-02T10:01:00.000Z", "author": { "id": "p-2", "name": "Lee" }, "direction": "in" }, { "id": "c-2-m2", "text": "Message 2", "sentAt": "2026-01-02T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-2-m3", "text": "Message 3", "sentAt": "2026-01-02T10:03:00.000Z", "author": { "id": "p-2", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "not-found",
+      "tool": "read_conversation",
+      "input": { "with": "zoe" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged" },
+      "exchanges": [
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/search", "body": { "kind": "json", "value": { "with": "zoe" } } }, "reply": { "status": 404, "json": { "error": "not-found" } } }
+      ]
+    },
+    {
+      "id": "first-page",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D" } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "end": false, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "second-page",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D",
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-3", "title": "Kim and Ada" }, { "id": "c-4", "title": "Max and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%224%22%7D" } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-3", "title": "Kim and Ada" }, { "id": "c-4", "title": "Max and Ada" }], "next": "4", "end": false, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "full-sequence",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-3", "title": "Kim and Ada" }, { "id": "c-4", "title": "Max and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%224%22%7D" } } },
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-5", "title": "Sam and Ada" }] } } }
+      ],
+      "coverage": [{ "operation": "listConversations", "scope": "account", "filter": {}, "order": "listed", "account": "a", "generation": 0, "identities": ["c-1", "c-2", "c-3", "c-4", "c-5"] }],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "end": false, "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-3", "title": "Kim and Ada" }, { "id": "c-4", "title": "Max and Ada" }], "next": "4", "end": false, "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=4" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-5", "title": "Sam and Ada" }], "next": null, "end": true, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "sixteen",
+      "tool": "list_conversations",
+      "input": { "limit": 15 },
+      "binding": { "account": "c", "subject": "c" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Cy" }, { "id": "c-2", "title": "Lee and Cy" }, { "id": "c-3", "title": "Kim and Cy" }, { "id": "c-4", "title": "Max and Cy" }, { "id": "c-5", "title": "Sam and Cy" }, { "id": "c-6", "title": "Ari and Cy" }, { "id": "c-7", "title": "Jo and Cy" }, { "id": "c-8", "title": "Noa and Cy" }, { "id": "c-9", "title": "Rae and Cy" }, { "id": "c-10", "title": "Tal and Cy" }, { "id": "c-11", "title": "Uma and Cy" }, { "id": "c-12", "title": "Vic and Cy" }, { "id": "c-13", "title": "Wes and Cy" }, { "id": "c-14", "title": "Xen and Cy" }, { "id": "c-15", "title": "Yui and Cy" }], "continuation": "listConversations:%7B%22account%22%3A%22c%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A15%7D%2C%22cursor%22%3A%2215%22%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-16", "title": "Zed and Cy" }] } } }
+      ],
+      "coverage": [{ "operation": "listConversations", "scope": "account", "filter": {}, "order": "listed", "account": "c", "generation": 0, "identities": ["c-1", "c-2", "c-3", "c-4", "c-5", "c-6", "c-7", "c-8", "c-9", "c-10", "c-11", "c-12", "c-13", "c-14", "c-15", "c-16"] }],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=15" }, "reply": { "status": 200, "json": { "account": "c", "items": [{ "id": "c-1", "title": "Pat and Cy" }, { "id": "c-2", "title": "Lee and Cy" }, { "id": "c-3", "title": "Kim and Cy" }, { "id": "c-4", "title": "Max and Cy" }, { "id": "c-5", "title": "Sam and Cy" }, { "id": "c-6", "title": "Ari and Cy" }, { "id": "c-7", "title": "Jo and Cy" }, { "id": "c-8", "title": "Noa and Cy" }, { "id": "c-9", "title": "Rae and Cy" }, { "id": "c-10", "title": "Tal and Cy" }, { "id": "c-11", "title": "Uma and Cy" }, { "id": "c-12", "title": "Vic and Cy" }, { "id": "c-13", "title": "Wes and Cy" }, { "id": "c-14", "title": "Xen and Cy" }, { "id": "c-15", "title": "Yui and Cy" }], "next": "15", "end": false, "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=15&cursor=15" }, "reply": { "status": 200, "json": { "account": "c", "items": [{ "id": "c-16", "title": "Zed and Cy" }], "next": null, "end": true, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "end-only",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%224%22%7D",
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-5", "title": "Sam and Ada" }] } },
+      "coverage": [],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=4" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-5", "title": "Sam and Ada" }], "next": null, "end": true, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "moved-entity",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-4", "title": "Max and Ada" }, { "id": "c-5", "title": "Sam and Ada" }] } } }
+      ],
+      "coverage": [],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-4", "title": "Max and Ada" }, { "id": "c-5", "title": "Sam and Ada" }], "next": null, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "deleted-entity",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-4", "title": "Max and Ada" }, { "id": "c-5", "title": "Sam and Ada" }] } } }
+      ],
+      "coverage": [],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-4", "title": "Max and Ada" }, { "id": "c-5", "title": "Sam and Ada" }], "next": null, "epoch": 1 } } }
+      ]
+    },
+    {
+      "id": "changed-epoch",
+      "tool": "list_conversations",
+      "input": { "limit": 2 },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "continuation": "listConversations:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%222%22%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-3", "title": "Kim and Ada" }] } } }
+      ],
+      "coverage": [],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "end": false, "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=2" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-3", "title": "Kim and Ada" }], "next": null, "end": true, "epoch": 2 } } }
+      ]
+    },
+    {
+      "id": "thread-complete",
+      "tool": "list_messages",
+      "input": { "conversation": "c-1" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "items": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }], "continuation": "listMessages:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22conversation%22%3A%22c-1%22%7D%2C%22values%22%3A%5B%7B%22name%22%3A%22after%22%2C%22value%22%3A%22c-1-m2%22%7D%5D%7D" } },
+      "then": [
+        { "follow": true, "expect": { "result": { "items": [{ "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } }
+      ],
+      "coverage": [{ "operation": "listMessages", "scope": "thread", "filter": { "conversation": "c-1" }, "order": "oldestFirst", "account": "a", "generation": 0, "identities": ["c-1-m1", "c-1-m2", "c-1-m3"] }],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages" }, "reply": { "status": 200, "json": { "account": "a", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }], "next": "messages?after=c-1-m2", "end": false } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages?after=c-1-m2" }, "reply": { "status": 200, "json": { "account": "a", "messages": [{ "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }], "next": null, "end": true } } }
+      ]
+    },
+    {
+      "id": "foreign-link",
+      "tool": "list_messages",
+      "input": { "conversation": "c-1" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OriginDenied" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages" }, "reply": { "status": 200, "json": { "account": "a", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }], "next": "https://evil.example/api/conversations/c-1/messages?after=c-1-m2", "end": false } } }
+      ]
+    },
+    {
+      "id": "other-operation",
+      "tool": "list_messages",
+      "input": { "conversation": "c-1" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages" }, "reply": { "status": 200, "json": { "account": "a", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }], "next": "/api/conversations?after=c-1-m2", "end": false } } }
+      ]
+    },
+    {
+      "id": "stale-generation",
+      "tool": "list_messages",
+      "input": { "conversation": "c-1" },
+      "continuation": "listMessages:%7B%22account%22%3A%22a%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22conversation%22%3A%22c-1%22%7D%2C%22values%22%3A%5B%7B%22name%22%3A%22after%22%2C%22value%22%3A%22c-1-m2%22%7D%5D%7D",
+      "binding": { "account": "a", "subject": "a", "generation": 1 },
+      "expect": { "error": "CursorExpired" },
+      "exchanges": []
+    },
+    {
+      "id": "two-details",
+      "tool": "list_conversation_details",
+      "input": {},
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": [{ "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] }, { "id": "c-2", "title": "Lee and Ada", "messages": [{ "id": "c-2-m1", "text": "Message 1", "sentAt": "2026-01-02T10:01:00.000Z", "author": { "id": "p-2", "name": "Lee" }, "direction": "in" }, { "id": "c-2-m2", "text": "Message 2", "sentAt": "2026-01-02T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-2-m3", "text": "Message 3", "sentAt": "2026-01-02T10:03:00.000Z", "author": { "id": "p-2", "name": null }, "direction": "in" }] }] },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations" }, "reply": { "status": 200, "json": { "account": "a", "items": [{ "id": "c-1", "title": "Pat and Ada" }, { "id": "c-2", "title": "Lee and Ada" }], "next": "2", "end": false, "epoch": 1 } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-2" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-2", "title": "Lee and Ada", "messages": [{ "id": "c-2-m1", "text": "Message 1", "sentAt": "2026-01-02T10:01:00.000Z", "author": { "id": "p-2", "name": "Lee" }, "direction": "in" }, { "id": "c-2-m2", "text": "Message 2", "sentAt": "2026-01-02T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-2-m3", "text": "Message 3", "sentAt": "2026-01-02T10:03:00.000Z", "author": { "id": "p-2", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "committed",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1-m4" }, "write": "committed" },
+      "coverage": [],
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "accepted",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 202, "headers": { "location": "http://127.0.0.1:8787/api/receipts/c-1-m4" }, "json": { "status": "accepted", "receipt": "http://127.0.0.1:8787/api/receipts/c-1-m4" } } }
+      ]
+    },
+    {
+      "id": "bare-error",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 500 } }
+      ]
+    },
+    {
+      "id": "refusal",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged", "write": "rejected" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 409, "json": { "error": "refused", "applied": false, "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "wrong-subject",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged", "write": "rejected" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 409, "json": { "error": "refused", "applied": false, "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "partial",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 200, "json": { "conversationId": "c-1" } } }
+      ]
+    },
+    {
+      "id": "duplicate",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 200, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m3", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "other-account",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "b", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "rate-limited",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "RateLimited", "write": "rejected" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 429, "headers": { "retry-after": "2" }, "json": { "applied": false, "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "rate-limited-foreign-token",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 429, "headers": { "retry-after": "2" }, "json": { "applied": false, "token": "t-1-foreign" } } }
+      ]
+    },
+    {
+      "id": "rate-limited-tokenless",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 429, "headers": { "retry-after": "2" }, "json": { "applied": false } } }
+      ]
+    },
+    {
+      "id": "rate-limited-bare",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 429, "headers": { "retry-after": "2" } } }
+      ]
+    },
+    {
+      "id": "absent-reply",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "OutcomeUnknown", "write": "maybe_committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } } }
+      ]
+    },
+    {
+      "id": "signed-out",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "SignedOut", "write": "not_sent" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 401, "json": { "error": "signed-out" } } }
+      ]
+    },
+    {
+      "id": "moved-target",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged", "write": "not_sent" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-2", "title": "Lee and Ada", "messages": [{ "id": "c-2-m1", "text": "Message 1", "sentAt": "2026-01-02T10:01:00.000Z", "author": { "id": "p-2", "name": "Lee" }, "direction": "in" }, { "id": "c-2-m2", "text": "Message 2", "sentAt": "2026-01-02T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-2-m3", "text": "Message 3", "sentAt": "2026-01-02T10:03:00.000Z", "author": { "id": "p-2", "name": null }, "direction": "in" }] } } } }
+      ]
+    },
+    {
+      "id": "csrf-missing",
+      "tool": "send_message",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "error": "UpstreamChanged", "write": "not_sent" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "alias",
+      "tool": "post_message",
+      "input": { "thread": "c-1", "body": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1-m4" }, "write": "committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "committed",
+      "tool": "send_transport",
+      "input": { "conversation": "c-1", "text": "hello" },
+      "cookies": { "csrf": "\"k1\"" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1-m4" }, "write": "committed" },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8788/transport/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8788/transport/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8788/transport/c-1", "headers": { "x-csrf-token": "k1", "x-expected-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+      ]
+    },
+    {
+      "id": "found",
+      "tool": "read_receipt",
+      "input": { "id": "c-1-m4" },
+      "binding": { "account": "a", "subject": "a" },
+      "expect": { "result": { "id": "c-1-m4", "conversationId": "c-1" } },
+      "exchanges": [
+        { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/receipts/c-1-m4" }, "reply": { "status": 200, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+      ]
+    }
+  ]
+}
