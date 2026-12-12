@@ -39,12 +39,41 @@
                   "type": "string"
                 }
               },
+              "binding": {
+                "type": "object",
+                "properties": {
+                  "account": {
+                    "type": "string"
+                  },
+                  "device": {
+                    "type": "string"
+                  },
+                  "generation": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  "subject": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
               "expect": {
                 "anyOf": [
                   {
                     "type": "object",
                     "properties": {
-                      "result": {}
+                      "result": {},
+                      "write": {
+                        "type": "string",
+                        "enum": [
+                          "committed",
+                          "rejected",
+                          "not_sent",
+                          "maybe_committed"
+                        ]
+                      }
                     },
                     "required": [
                       "result"
@@ -92,6 +121,15 @@
                           "CarrierUnavailable",
                           "StoreRefused"
                         ]
+                      },
+                      "write": {
+                        "type": "string",
+                        "enum": [
+                          "committed",
+                          "rejected",
+                          "not_sent",
+                          "maybe_committed"
+                        ]
                       }
                     },
                     "required": [
@@ -100,6 +138,176 @@
                     "additionalProperties": false
                   }
                 ]
+              },
+              "then": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "tool": {
+                      "type": "string"
+                    },
+                    "input": {},
+                    "continuation": {
+                      "type": "string"
+                    },
+                    "follow": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    },
+                    "binding": {
+                      "type": "object",
+                      "properties": {
+                        "account": {
+                          "type": "string"
+                        },
+                        "device": {
+                          "type": "string"
+                        },
+                        "generation": {
+                          "type": "integer",
+                          "minimum": 0,
+                          "maximum": 9007199254740991
+                        },
+                        "subject": {
+                          "type": "string"
+                        }
+                      },
+                      "additionalProperties": false
+                    },
+                    "expect": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "result": {},
+                            "write": {
+                              "type": "string",
+                              "enum": [
+                                "committed",
+                                "rejected",
+                                "not_sent",
+                                "maybe_committed"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "result"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "error": {
+                              "type": "string",
+                              "enum": [
+                                "SignedOut",
+                                "InputInvalid",
+                                "RateLimited",
+                                "OutsideSchedule",
+                                "Cooldown",
+                                "OriginDenied",
+                                "UpstreamChanged",
+                                "OutcomeUnknown",
+                                "DeviceOffline",
+                                "RecordingOff",
+                                "Redirected",
+                                "GrantDenied",
+                                "RecipeRemoved",
+                                "BridgeIncompatible",
+                                "ResultTooLarge",
+                                "DesktopAppNotRunning",
+                                "CaptureUnavailable",
+                                "AccountPaused",
+                                "AccountRequired",
+                                "IntegrationDisabled",
+                                "CapabilityNotGranted",
+                                "CursorExpired",
+                                "ProviderOrderViolation",
+                                "SettingRefused",
+                                "StorageFull",
+                                "StoreLocked",
+                                "NetworkUnavailable",
+                                "SettingsConflict",
+                                "SettingHistoryUnavailable",
+                                "SessionChanged",
+                                "SessionUnavailable",
+                                "UnicodeUnavailable",
+                                "CarrierUnavailable",
+                                "StoreRefused"
+                              ]
+                            },
+                            "write": {
+                              "type": "string",
+                              "enum": [
+                                "committed",
+                                "rejected",
+                                "not_sent",
+                                "maybe_committed"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "expect"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "coverage": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "type": "string"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "account",
+                        "thread"
+                      ]
+                    },
+                    "filter": {
+                      "type": "object"
+                    },
+                    "order": {
+                      "type": "string"
+                    },
+                    "account": {
+                      "type": "string"
+                    },
+                    "generation": {
+                      "type": "integer",
+                      "minimum": -9007199254740991,
+                      "maximum": 9007199254740991
+                    },
+                    "identities": {
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "operation",
+                    "scope",
+                    "filter",
+                    "order",
+                    "account",
+                    "generation",
+                    "identities"
+                  ],
+                  "additionalProperties": false
+                }
               },
               "exchanges": {
                 "type": "array",
@@ -263,8 +471,7 @@
                     }
                   },
                   "required": [
-                    "request",
-                    "reply"
+                    "request"
                   ],
                   "additionalProperties": false
                 }

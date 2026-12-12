@@ -41,6 +41,8 @@ export interface RoleSummary {
     // (undocumented)
     readonly class: string;
     // (undocumented)
+    readonly classUnits: number;
+    // (undocumented)
     readonly effect: "read" | "write";
     // (undocumented)
     readonly maxHandoffs: number;
@@ -60,7 +62,12 @@ export interface RoleSummary {
     readonly route: string;
     // (undocumented)
     readonly routeTemplate: string;
+    // (undocumented)
+    readonly weight: number;
 }
+
+// @public (undocumented)
+export const spentClasses: (summary: ToolSummary, performed: ReadonlyMap<RoleName, number>) => Readonly<Record<string, number>>;
 
 // @public (undocumented)
 export const summarize: (recipe: CompiledRecipe, policy?: unknown) => Result.Result<ReadonlyArray<ToolSummary>, SummaryFailure>;

@@ -25,6 +25,13 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
             readonly id: string;
             readonly input: Json_2;
             readonly tool: string;
+            readonly expect: {
+                readonly result: Json_2;
+                readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
+            } | {
+                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable";
+                readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
+            };
             readonly exchanges: readonly {
                 readonly request: {
                     readonly url: string;
@@ -43,9 +50,9 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                         }[];
                     };
                 };
-                readonly reply: {
-                    readonly json: Json_2;
+                readonly reply?: {
                     readonly status: number;
+                    readonly json: Json_2;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
@@ -62,15 +69,46 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     };
                 };
             }[];
-            readonly expect: {
-                readonly result: Json_2;
-            } | {
-                readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable";
+            readonly binding?: {
+                readonly subject?: string;
+                readonly account?: string;
+                readonly device?: string;
+                readonly generation?: number;
             };
+            readonly then?: readonly {
+                readonly expect: {
+                    readonly result: Json_2;
+                    readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
+                } | {
+                    readonly error: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable";
+                    readonly write?: "committed" | "rejected" | "not_sent" | "maybe_committed";
+                };
+                readonly input?: Json_2;
+                readonly binding?: {
+                    readonly subject?: string;
+                    readonly account?: string;
+                    readonly device?: string;
+                    readonly generation?: number;
+                };
+                readonly tool?: string;
+                readonly continuation?: string;
+                readonly follow?: true;
+            }[];
             readonly continuation?: string;
             readonly cookies?: {
                 readonly [x: string]: string;
             };
+            readonly coverage?: readonly {
+                readonly operation: string;
+                readonly scope: "account" | "thread";
+                readonly filter: {
+                    readonly [x: string]: Json_2;
+                };
+                readonly order: string;
+                readonly account: string;
+                readonly generation: number;
+                readonly identities: readonly Json_2[];
+            }[];
         }[];
     } | undefined;
 }, never, FileSystem.FileSystem | Path.Path>;

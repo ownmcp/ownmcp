@@ -12,6 +12,14 @@ import { Schema } from 'effect';
 export const boundLength = 512;
 
 // @public (undocumented)
+export interface CallVerdict {
+    // (undocumented)
+    readonly outcome: Outcome;
+    // (undocumented)
+    readonly write: WriteState | undefined;
+}
+
+// @public (undocumented)
 export type CaseFailure = {
     readonly kind: "mismatch";
     readonly occurrence: number;
@@ -39,7 +47,11 @@ export interface CaseVerdict {
     // (undocumented)
     readonly attempts: number;
     // (undocumented)
+    readonly calls: ReadonlyArray<CallVerdict>;
+    // (undocumented)
     readonly claims: number;
+    // (undocumented)
+    readonly coverage: ReadonlyArray<Coverage>;
     // (undocumented)
     readonly failures: ReadonlyArray<CaseFailure>;
     // (undocumented)
