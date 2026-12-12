@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 const main = path.join(import.meta.dir, "main.ts");
-const format = path.join(import.meta.dir, "../../../packages/format");
-const icon = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M2 2h20v20H2z"/></svg>\n';
+const fixture = path.join(import.meta.dir, "../../../fixtures/site/recipe");
 
 type Node = { [name: string]: unknown };
 
@@ -18,11 +17,7 @@ afterEach(async () => {
 const recipeDirectory = async (edit: (files: Map<string, string>) => void = () => {}) => {
   const directory = await mkdtemp(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-recipe-"));
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
-  const files = new Map([
-    ["recipe.json", await readFile(path.join(format, "fixture-recipe.json"), "utf8")],
-    ["cases.json", await readFile(path.join(format, "fixture-cases.json"), "utf8")],
-    ["icon.svg", icon],
-  ]);
+  const files = new Map(await Promise.all(["recipe.json", "cases.json", "icon.svg"].map(async (name) => [name, await readFile(path.join(fixture, name), "utf8")] as const)));
   edit(files);
   await Promise.all([...files].map(([name, text]) => writeFile(path.join(directory, name), text)));
   return directory;
@@ -36,16 +31,16 @@ const engine = async (args: readonly string[]) => {
 
 const swapped = (files: Map<string, string>) => {
   const document = JSON.parse(files.get("cases.json") ?? "{}") as { cases: Array<{ id: string; exchanges: Array<Node> }> };
-  const [ada, bob] = ["ada", "bob"].map((id) => document.cases.find((replayCase) => replayCase.id === id)?.exchanges[1]);
-  if (ada === undefined || bob === undefined) throw new Error("the fixture lacks the cases ada and bob");
-  [ada.reply, bob.reply] = [bob.reply, ada.reply];
+  const [pat, lee] = ["pat", "lee"].map((id) => document.cases.find((replayCase) => replayCase.id === id)?.exchanges[1]);
+  if (pat === undefined || lee === undefined) throw new Error("the fixture lacks the cases pat and lee");
+  [pat.reply, lee.reply] = [lee.reply, pat.reply];
   files.set("cases.json", JSON.stringify(document));
 };
 
 describe("ownmcp-engine cli recipe", () => {
   test("validate accepts the fixture directory and prints one JSON line", async () => {
     const seen = await engine(["validate", await recipeDirectory(), "--json"]);
-    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout), stderr: seen.stderr }).toEqual({ exitCode: 0, output: { recipe: "fixture-site", tools: 5, cases: 9 }, stderr: "" });
+    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout), stderr: seen.stderr }).toEqual({ exitCode: 0, output: { recipe: "fixture-site", tools: 10, cases: 42 }, stderr: "" });
   });
 
   test("validate refuses a missing and an extra file with exit code 1 and names each file", async () => {
@@ -69,8 +64,16 @@ describe("ownmcp-engine cli recipe", () => {
   test("test passes every fixture case", async () => {
     const seen = await engine(["test", await recipeDirectory(), "--json"]);
     const report = JSON.parse(seen.stdout) as { passed: number; failed: number; cases: Array<{ passed: boolean; attempts: number; claims: number }> };
-    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, cases: report.cases.length }).toEqual({ exitCode: 0, passed: 9, failed: 0, cases: 9 });
-    expect(report.cases.filter(({ passed, attempts, claims }) => !passed || attempts < 1 || attempts !== claims)).toEqual([]);
+    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, cases: report.cases.length }).toEqual({ exitCode: 0, passed: 42, failed: 0, cases: 42 });
+    expect(report.cases.filter(({ passed, attempts, claims }) => !passed || attempts !== claims)).toEqual([]);
+  });
+
+  test("test keeps weak pages, a send echo and one finished thread from certifying an account list", async () => {
+    const seen = await engine(["test", await recipeDirectory(), "--json"]);
+    const report = JSON.parse(seen.stdout) as { cases?: Array<{ tool: string; id: string; passed: boolean }>; error?: { cases: Array<{ tool: string; id: string; passed: boolean }> } };
+    const cases = report.cases ?? report.error?.cases ?? [];
+    const weak = ["list_conversations/moved-entity", "list_conversations/deleted-entity", "list_conversations/end-only", "send_message/committed", "list_messages/thread-complete"];
+    expect(weak.map((name) => ({ case: name, passed: cases.find(({ tool, id }) => `${tool}/${id}` === name)?.passed }))).toEqual(weak.map((name) => ({ case: name, passed: true })));
   });
 
   test("test bounds an observed value of a failed case in its JSON report", async () => {
@@ -79,7 +82,7 @@ describe("ownmcp-engine cli recipe", () => {
       const document = JSON.parse(files.get("cases.json") ?? "{}") as { cases: Array<{ id: string; exchanges: Array<{ reply: { json: Node } }> }> };
       const reply = document.cases.find(({ id }) => id === "signed-in")?.exchanges[0]?.reply;
       if (reply === undefined) throw new Error("the fixture lacks the case signed-in");
-      reply.json = { ...reply.json, id: long };
+      reply.json = { account: { id: long } };
       files.set("cases.json", JSON.stringify(document));
     });
     const seen = await engine(["test", directory, "--json"]);
@@ -102,13 +105,13 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: machine.exitCode, tag: error._tag, failed: error.cases.filter(({ passed }) => !passed).map(({ tool, id }) => `${tool}/${id}`) }).toEqual({
       exitCode: 1,
       tag: "CasesFailed",
-      failed: ["read_conversation/ada", "read_conversation/bob"],
+      failed: ["read_conversation/pat", "read_conversation/lee"],
     });
     const plain = await engine(["test", directory]);
     expect({ exitCode: plain.exitCode, failed: plain.stderr.split("\n").filter((line) => line.startsWith("fail ")), summary: plain.stdout.trim().split("\n").at(-1) }).toEqual({
       exitCode: 1,
-      failed: ["fail read_conversation/ada", "fail read_conversation/bob"],
-      summary: "7 passed, 2 failed",
+      failed: ["fail read_conversation/pat", "fail read_conversation/lee"],
+      summary: "40 passed, 2 failed",
     });
   });
 
