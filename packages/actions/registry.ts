@@ -243,7 +243,7 @@ export const storageShow = action("storage show", {
 export const storageReclaim = action("storage reclaim", {
   description: "Removes temporary copies that OwnMCP rebuilds or fetches again, by the selection ids of one destination that storage show returns.",
   effect: "write",
-  mcp: "none",
+  mcp: "desktopControl",
   payload: StorageReclaim,
   success: ReclaimReceipt,
   error: CatalogError,

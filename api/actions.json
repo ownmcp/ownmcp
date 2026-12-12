@@ -4360,7 +4360,7 @@
     },
     "storage reclaim": {
       "effect": "write",
-      "mcp": "none",
+      "mcp": "desktopControl",
       "input": {
         "type": "object",
         "properties": {

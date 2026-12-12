@@ -4,16 +4,17 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
+import type { Grant } from "@ownmcp/contracts/grant";
 import { StorageShown } from "@ownmcp/contracts/storage";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
-import { Effect, Layer, Result, Schema } from "effect";
+import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
-import type { AdmissionServices } from "./admission.ts";
+import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence, storageAt } from "./daemon.ts";
-import { actingAs, type Caller, owner, Principal } from "./profiles.ts";
+import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 
 const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
 
@@ -67,12 +68,26 @@ const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("defaul
     return Effect.result(tool.run(input).pipe(Effect.provideService(Principal, caller)));
   });
 
-const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices>, caller: Caller = owner) =>
+const heldAccounts = Layer.mergeAll(
+  Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a", integration: "site" }, { account: "b", integration: "site" }]) }),
+  Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
+  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()) }),
+);
+
+const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries });
+
+const writesOnA = grantOn({ kind: "namedAccounts" }, [{ account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
+
+const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices>, caller: Caller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const mirror = yield* startedAt(root);
-        return yield* Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform)), Effect.provideService(Mirror, mirror));
+        const profiles = path.join(root, "profiles.json");
+        return yield* Effect.scoped(Effect.flatMap(connected, program)).pipe(
+          Effect.provide(Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), seams, layerProfiles(profiles))),
+          Effect.provideService(Mirror, mirror),
+        );
       }),
     ).pipe(Effect.provide(servicesAt(root))),
   );
@@ -165,5 +180,75 @@ describe("storage reclaim", () => {
       intents: readdirSync(mirrorLayout(root).ledger),
     }).toEqual({ receipt: { completed: [id], remaining: [], skipped: [] }, left: ["repopulated", "added after the intent"], intents: [] });
     expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
+  });
+
+  test("refuses a client profile with desktop control off with GrantDenied and removes no file, and the same call with desktop control on and readWrite on the account returns a receipt", async () => {
+    const root = await withCopy("a");
+    const [selection] = (await shown(root)).selections;
+    const input = { selections: [selection?.id ?? ""] };
+    const seen = await served(
+      root,
+      () =>
+        Effect.gen(function* () {
+          const profiles = yield* Profiles;
+          yield* profiles.setGrant(writesOnA);
+          yield* profiles.setGroup("default", false);
+          const off = yield* mcp("ownmcp_storage_reclaim", input);
+          const left = copiesOf(root, "a").filter((file) => existsSync(file)).length;
+          const intents = existsSync(mirrorLayout(root).ledger) ? readdirSync(mirrorLayout(root).ledger).length : 0;
+          yield* profiles.setGroup("default", true);
+          const on = yield* mcp("ownmcp_storage_reclaim", input);
+          return { off: Result.isFailure(off) ? off.failure : off.success, left, intents, on: Result.isSuccess(on) ? "receipt" : on.failure };
+        }),
+      owner,
+      heldAccounts,
+    );
+    expect(seen).toEqual({ off: { _tag: "GrantDenied" }, left: 3, intents: 0, on: "receipt" });
+  });
+
+  test.skipIf(held)("refuses a profile with readWrite on a alone a call that also selects the copy of b, before any intent or unlink, and the same profile reclaims the copy of a", async () => {
+    const root = await withCopy("a");
+    const [ofA] = (await shown(root)).selections;
+    expect((await prepared(root, "copy", "b", "copy")).stdout).toContain("killed-after-copy");
+    const ofB = (await shown(root)).selections.find(({ id }) => id !== ofA?.id);
+    const ids = { a: ofA?.id ?? "", b: ofB?.id ?? "" };
+    const left = () => ({ a: copiesOf(root, "a").filter((file) => existsSync(file)).length, b: copiesOf(root, "b").filter((file) => existsSync(file)).length });
+    const seen = await served(
+      root,
+      () =>
+        Effect.gen(function* () {
+          yield* (yield* Profiles).setGrant(writesOnA);
+          const both = yield* mcp("ownmcp_storage_reclaim", { selections: [ids.a, ids.b] });
+          const afterBoth = { left: left(), intents: existsSync(mirrorLayout(root).ledger) ? readdirSync(mirrorLayout(root).ledger).length : 0 };
+          const alone = yield* mcp("ownmcp_storage_reclaim", { selections: [ids.a] });
+          return { both: Result.isFailure(both) ? both.failure : both.success, afterBoth, alone: Result.isSuccess(alone) ? alone.success : alone.failure, afterAlone: left() };
+        }),
+      owner,
+      heldAccounts,
+    );
+    expect(seen).toEqual({
+      both: { _tag: "GrantDenied" },
+      afterBoth: { left: { a: 3, b: 3 }, intents: 0 },
+      alone: { completed: [ids.a], remaining: [], skipped: [], capacity: expect.anything() },
+      afterAlone: { a: 0, b: 3 },
+    });
+  });
+
+  test("refuses a selection that belongs to no account for a profile that writes every account, and the owner gets it skipped as Unknown", async () => {
+    const root = await withCopy("a");
+    const unowned = `${"A".repeat(22)}.${"A".repeat(22)}`;
+    const seen = await served(
+      root,
+      (client) =>
+        Effect.gen(function* () {
+          yield* (yield* Profiles).setGrant(grantOn({ kind: "allAccounts", defaultLevel: "readWrite" }, []));
+          const profile = yield* mcp("ownmcp_storage_reclaim", { selections: [unowned] });
+          const byOwner = yield* client["storage reclaim"]({ selections: [unowned] });
+          return { profile: Result.isFailure(profile) ? profile.failure : profile.success, owner: byOwner.skipped };
+        }),
+      owner,
+      heldAccounts,
+    );
+    expect(seen).toEqual({ profile: { _tag: "GrantDenied" }, owner: [{ id: unowned, reason: "Unknown" }] });
   });
 });

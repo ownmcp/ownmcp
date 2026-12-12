@@ -160,9 +160,9 @@ export const makeReclaimer = (options: ReclaimOptions) => {
   });
 
   const knownSlots = (found: Inventory) => {
-    const slots = new Map<string, "Leased" | "Absent">();
+    const slots = new Map<string, { readonly status: "Leased" | "Absent"; readonly account: string }>();
     for (const [account, selected] of found.selected) {
-      slots.set(slotAt(account, stagedSelectorOf(root, account)), "Absent");
+      slots.set(slotAt(account, stagedSelectorOf(root, account)), { status: "Absent", account });
       let generations: ReadonlyArray<string> = [];
       try {
         generations = host.readdir(path.join(root.path, account));
@@ -171,8 +171,8 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       }
       for (const generation of generations) {
         const { store, migration } = copyPaths(root, account, generation);
-        slots.set(slotAt(account, migration), "Absent");
-        slots.set(slotAt(account, store), generation === selected ? "Leased" : "Absent");
+        slots.set(slotAt(account, migration), { status: "Absent", account });
+        slots.set(slotAt(account, store), { status: generation === selected ? "Leased" : "Absent", account });
       }
     }
     return slots;
@@ -287,7 +287,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     skipped: outcomes.flatMap((entry) => (entry.outcome === "skipped" ? [{ id: entry.id, reason: entry.reason }] : [])),
   });
 
-  const reclaim = (ids: ReadonlyArray<string>) =>
+  const reclaim = <E = never>(ids: ReadonlyArray<string>, admit?: (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, E>) =>
     Effect.gen(function* () {
       const found = yield* scanned;
       const offered = new Map(found.copies.filter((copy) => eligible(found, copy)).map((copy) => [idOf(copy), copy]));
@@ -295,23 +295,28 @@ export const makeReclaimer = (options: ReclaimOptions) => {
       const slots = knownSlots(found);
       const outcomes: Array<Outcome> = [];
       const plans: Array<Plan> = [];
+      const owners: Array<string | undefined> = [];
       for (const id of new Set(ids)) {
         const slot = idPattern.exec(id)?.[1];
         if (slot === undefined) {
+          owners.push(undefined);
           outcomes.push({ id, outcome: "skipped", reason: "Unknown" });
           continue;
         }
         const read = yield* Effect.exit(intentOf(slot));
         if (Exit.isFailure(read)) {
+          owners.push(undefined);
           outcomes.push({ id, outcome: "skipped", reason: "Unverifiable" });
           continue;
         }
         const retained = read.value;
         if (retained?.id === id) {
+          owners.push(retained.account);
           plans.push({ id, intent: retained, recorded: true });
           continue;
         }
         const copy = offered.get(id);
+        owners.push(copy?.account ?? bySlot.get(slot)?.account ?? slots.get(slot)?.account);
         if (copy !== undefined) {
           const files = copy.items.flatMap((item) => (item.identity === undefined ? [] : [{ file: item.file, identity: item.identity }]));
           const intent = { id, slot, kind: copy.kind, account: copy.account, generation: copy.generation ?? null, destination: copy.destination, primary: copy.primary, files };
@@ -323,10 +328,11 @@ export const makeReclaimer = (options: ReclaimOptions) => {
           outcomes.push({ id, outcome: "skipped", reason: eligible(found, other) ? "Replaced" : "Unverifiable" });
           continue;
         }
-        const known = slots.get(slot);
+        const known = slots.get(slot)?.status;
         if (known === "Absent") outcomes.push({ id, outcome: "completed" });
         else outcomes.push({ id, outcome: "skipped", reason: known ?? "Unknown" });
       }
+      if (admit !== undefined) yield* admit(owners);
       const destinations = new Set(plans.map((plan) => plan.intent.destination));
       if (destinations.size > 1) return yield* new ReclaimRefused({ reason: "MixedDestinations" });
       outcomes.push(...(yield* settled(plans)));

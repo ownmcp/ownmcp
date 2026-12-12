@@ -75,8 +75,8 @@ export const makeStorage = ({ handles, fence, installation, layout, secret }: St
     } satisfies StorageShown;
   });
 
-  const reclaim = (selections: ReadonlyArray<string>) =>
-    reclaimer.reclaim(selections).pipe(
+  const reclaim = (selections: ReadonlyArray<string>, admit: (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, CatalogError>) =>
+    reclaimer.reclaim(selections, admit).pipe(
       Effect.catchTag("ReclaimRefused", () => Effect.fail(mixedDestinations)),
       Effect.map(
         ({ completed, remaining, skipped, capacity }) =>
