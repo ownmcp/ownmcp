@@ -34,6 +34,10 @@ const ioFailed = (operation: ReclaimIoFailed["operation"]) => (cause: unknown) =
 
 export class ReclaimRefused extends Schema.TaggedError<ReclaimRefused>()("ReclaimRefused", { reason: Schema.Literals(["MixedDestinations"]) }) {}
 
+export type Admit<E> = (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, E>;
+
+export const ownerAdmits: Admit<never> = () => Effect.void;
+
 export interface ReclaimOptions {
   readonly root: MirrorRoot;
   readonly secret: Uint8Array;
@@ -287,7 +291,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     skipped: outcomes.flatMap((entry) => (entry.outcome === "skipped" ? [{ id: entry.id, reason: entry.reason }] : [])),
   });
 
-  const reclaim = <E = never>(ids: ReadonlyArray<string>, admit?: (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, E>) =>
+  const reclaim = <E>(ids: ReadonlyArray<string>, admit: Admit<E>) =>
     Effect.gen(function* () {
       const found = yield* scanned;
       const offered = new Map(found.copies.filter((copy) => eligible(found, copy)).map((copy) => [idOf(copy), copy]));
@@ -332,7 +336,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
         if (known === "Absent") outcomes.push({ id, outcome: "completed" });
         else outcomes.push({ id, outcome: "skipped", reason: known ?? "Unknown" });
       }
-      if (admit !== undefined) yield* admit(owners);
+      yield* admit(owners);
       const destinations = new Set(plans.map((plan) => plan.intent.destination));
       if (destinations.size > 1) return yield* new ReclaimRefused({ reason: "MixedDestinations" });
       outcomes.push(...(yield* settled(plans)));

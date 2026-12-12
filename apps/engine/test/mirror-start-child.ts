@@ -10,7 +10,7 @@ import { exported } from "@ownmcp/mirror/snapshot";
 import { selectedFrom } from "@ownmcp/mirror/storage";
 import { volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
-import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
+import { makeReclaimer, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
@@ -111,7 +111,7 @@ const interrupted = Effect.gen(function* () {
       at: () => killed,
     });
     const selection = chosen ?? (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy" && entry.account === account)?.id;
-    if (selection !== undefined) yield* reclaimer.reclaim([selection]);
+    if (selection !== undefined) yield* reclaimer.reclaim([selection], ownerAdmits);
   }
   if (step === "erase") {
     const eraser = makeEraser({ handles, fence, storeOf: layout.fileOf, directoryOf: layout.directoryOf, removeCredential, afterIntent: () => killed });

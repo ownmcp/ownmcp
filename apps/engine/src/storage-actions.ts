@@ -1,6 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { grantDenied, managesAccount } from "@ownmcp/core/grant";
+import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
 import { Mirror, type MirrorState } from "./daemon.ts";
@@ -17,10 +18,6 @@ export const showStorage = Effect.gen(function* () {
   return yield* mirror.storage.show;
 });
 
-type Admit = (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, CatalogError>;
-
-const ownerAdmits: Admit = () => Effect.void;
-
 const admission = Effect.gen(function* () {
   const principal = yield* Principal;
   if (principal._tag === "Owner") return ownerAdmits;
@@ -28,7 +25,7 @@ const admission = Effect.gen(function* () {
   const profile = yield* profiles.find(principal.profile);
   if (Option.isNone(profile) || !profile.value.desktopControl) return yield* Effect.fail(grantDenied);
   const accounts = yield* Accounts;
-  const admit: Admit = (owners) =>
+  const admit: Admit<CatalogError> = (owners) =>
     Effect.gen(function* () {
       const grant = yield* profiles.grant(principal.profile);
       const held = yield* accounts.current;

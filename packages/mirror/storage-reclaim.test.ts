@@ -10,7 +10,7 @@ import type { Handles } from "./lifetime.ts";
 import { mirrorMigrations } from "./mirror.ts";
 import { exported } from "./snapshot.ts";
 import { type Host, nodeHost } from "./storage.ts";
-import { type Lease, makeReclaimer, type ReclaimOptions } from "./storage-reclaim.ts";
+import { type Lease, makeReclaimer, ownerAdmits, type ReclaimOptions } from "./storage-reclaim.ts";
 import { open as openStore } from "./store.ts";
 import { handlesAt, makeLog, observation, openFence, type Provided, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn, treeHashes } from "./test/storage-support.ts";
@@ -74,7 +74,7 @@ describe("storage reclaim", () => {
           Effect.gen(function* () {
             yield* store.put(observation("held", "a write while reclaim runs"));
             const offered = yield* reclaimer.selections;
-            const reclaimed = yield* reclaimer.reclaim(offered.map(({ id }) => id));
+            const reclaimed = yield* reclaimer.reclaim(offered.map(({ id }) => id), ownerAdmits);
             const row = yield* store.get("message", "held");
             const wal = existsSync(`${storeFile(path.join(installation, "mirror"), "a", "g1")}-wal`);
             return { wal, kinds: offered.map(({ kind, account }) => `${account} ${kind}`).toSorted(), reclaimed, row: row?.body, ids: offered.map(({ id }) => id) };
@@ -124,7 +124,7 @@ describe("storage reclaim", () => {
         (reclaimer) =>
           Effect.gen(function* () {
             const offered = yield* reclaimer.selections;
-            return yield* Effect.flip(reclaimer.reclaim(offered.map(({ id }) => id)));
+            return yield* Effect.flip(reclaimer.reclaim(offered.map(({ id }) => id), ownerAdmits));
           }),
         { host: moved },
       );
@@ -145,13 +145,13 @@ describe("storage reclaim", () => {
             const offered = yield* reclaimer.selections;
             const idOf = (kind: string) => offered.find((entry) => entry.kind === kind)?.id ?? "";
             yield* Effect.orDie(fence.rotating("a", "g1", "g3"));
-            const leased = yield* reclaimer.reclaim([idOf("stagedGeneration")]);
+            const leased = yield* reclaimer.reclaim([idOf("stagedGeneration")], ownerAdmits);
             yield* Effect.orDie(fence.rotated("a"));
             usable = false;
-            const unverifiable = yield* reclaimer.reclaim([idOf("migrationCopy")]);
+            const unverifiable = yield* reclaimer.reclaim([idOf("migrationCopy")], ownerAdmits);
             usable = true;
             writeFileSync(staged, JSON.stringify({ generation: "g9", file: "g9/mirror.db", note: "written after the selection was offered" }));
-            const replaced = yield* reclaimer.reclaim([idOf("stagedSelector")]);
+            const replaced = yield* reclaimer.reclaim([idOf("stagedSelector")], ownerAdmits);
             return { leased: leased.skipped, unverifiable: unverifiable.skipped, replaced: replaced.skipped, ids: offered };
           }),
         { usable: () => Effect.sync(() => usable) },
@@ -255,12 +255,12 @@ describe("storage reclaim", () => {
         (reclaimer) =>
           Effect.gen(function* () {
             const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
-            const first = yield* reclaimer.reclaim([id]);
+            const first = yield* reclaimer.reclaim([id], ownerAdmits);
             yield* Effect.sync(() => {
               rmSync(blocked, { recursive: true });
               renameSync(held, blocked);
             });
-            const second = yield* reclaimer.reclaim([id]);
+            const second = yield* reclaimer.reclaim([id], ownerAdmits);
             return { first: [first.completed.length, first.remaining.length], second: [second.completed.length, second.remaining.length], copy: existsSync(copy), ledger: readdirSync(ledger) };
           }),
         { at: block },
@@ -291,7 +291,7 @@ describe("storage reclaim", () => {
           Effect.gen(function* () {
             const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
             const first = yield* copyId;
-            const retained = yield* reclaimer.reclaim([first]);
+            const retained = yield* reclaimer.reclaim([first], ownerAdmits);
             yield* Effect.sync(() => {
               rmSync(blocked, { recursive: true });
               renameSync(held, blocked);
@@ -303,7 +303,7 @@ describe("storage reclaim", () => {
               }),
             );
             const next = yield* copyId;
-            const settled = yield* reclaimer.reclaim([next]);
+            const settled = yield* reclaimer.reclaim([next], ownerAdmits);
             return { retained: retained.remaining.length, distinct: next !== first, completed: settled.completed, copy: existsSync(copy), ledger: readdirSync(ledger) };
           }),
         { at: block },
@@ -325,7 +325,7 @@ describe("storage reclaim", () => {
         (reclaimer) =>
           Effect.gen(function* () {
             const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
-            return (yield* reclaimer.reclaim([id])).completed.length;
+            return (yield* reclaimer.reclaim([id], ownerAdmits)).completed.length;
           }),
         { host, at: () => Effect.sync(() => void events.push("unlink")) },
       );
@@ -368,7 +368,7 @@ describe("storage reclaim", () => {
           Effect.gen(function* () {
             const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
             const old = yield* copyId;
-            yield* reclaimer.reclaim([old]);
+            yield* reclaimer.reclaim([old], ownerAdmits);
             yield* Effect.sync(() => {
               rmSync(blocked, { recursive: true });
               renameSync(held, blocked);
@@ -381,9 +381,9 @@ describe("storage reclaim", () => {
             );
             const next = yield* copyId;
             failing = true;
-            const batch = yield* reclaimer.reclaim([next, old]);
+            const batch = yield* reclaimer.reclaim([next, old], ownerAdmits);
             const kept = intentIds();
-            const retried = yield* reclaimer.reclaim([next]);
+            const retried = yield* reclaimer.reclaim([next], ownerAdmits);
             return {
               batch: { remaining: batch.remaining.map((id) => id === next), completed: batch.completed.map((id) => id === old) },
               kept: kept.map((id) => id === next),
@@ -433,7 +433,7 @@ describe("storage reclaim", () => {
             const release = yield* Deferred.make<void>();
             const holder = yield* Effect.forkChild(handles.exclusive("b", () => Effect.andThen(Deferred.succeed(holding, undefined), Deferred.await(release))));
             yield* Deferred.await(holding);
-            const waiting = yield* Effect.forkChild(reclaimer.reclaim([other, stale]));
+            const waiting = yield* Effect.forkChild(reclaimer.reclaim([other, stale], ownerAdmits));
             yield* Deferred.await(planned);
             yield* Effect.sync(() => {
               for (const name of readdirSync(path.dirname(copy))) if (name.startsWith(path.basename(copy))) rmSync(path.join(path.dirname(copy), name));
@@ -446,12 +446,12 @@ describe("storage reclaim", () => {
             );
             const newer = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
             failing = true;
-            const interrupted = yield* reclaimer.reclaim([newer]);
+            const interrupted = yield* reclaimer.reclaim([newer], ownerAdmits);
             yield* Deferred.succeed(release, undefined);
             yield* Fiber.join(holder);
             const settled = yield* Fiber.join(waiting);
             const kept = intentIds();
-            const retried = yield* reclaimer.reclaim([newer]);
+            const retried = yield* reclaimer.reclaim([newer], ownerAdmits);
             return {
               interrupted: interrupted.remaining.map((id) => id === newer),
               stale: settled.completed.includes(stale),
@@ -488,10 +488,10 @@ describe("storage reclaim", () => {
         (reclaimer) =>
           Effect.gen(function* () {
             const id = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy")?.id ?? "";
-            const first = yield* reclaimer.reclaim([id]);
+            const first = yield* reclaimer.reclaim([id], ownerAdmits);
             const kept = existsSync(copy);
             events.length = 0;
-            const second = yield* reclaimer.reclaim([id]);
+            const second = yield* reclaimer.reclaim([id], ownerAdmits);
             return { first: first.remaining.length, kept, second: second.completed.length, removed: !existsSync(copy) };
           }),
         { host, at: () => Effect.sync(() => void events.push("unlink")) },
@@ -508,7 +508,7 @@ describe("storage reclaim", () => {
         Effect.gen(function* () {
           const copyId = Effect.map(reclaimer.selections, (offered) => offered.find((entry) => entry.kind === "migrationCopy")?.id ?? "");
           const firstId = yield* copyId;
-          const first = yield* reclaimer.reclaim([firstId]);
+          const first = yield* reclaimer.reclaim([firstId], ownerAdmits);
           const ledger = readdirSync(path.join(installation, "storage", "reclaim"));
           yield* Effect.scoped(
             Effect.gen(function* () {
@@ -517,8 +517,8 @@ describe("storage reclaim", () => {
             }),
           );
           const secondId = yield* copyId;
-          const second = yield* reclaimer.reclaim([secondId]);
-          const repeated = yield* reclaimer.reclaim([firstId]);
+          const second = yield* reclaimer.reclaim([secondId], ownerAdmits);
+          const repeated = yield* reclaimer.reclaim([firstId], ownerAdmits);
           return { first: first.completed.length, ledger, distinct: secondId !== firstId, second: second.completed.length, removed: !existsSync(copy), repeated: repeated.completed.length };
         }),
       );

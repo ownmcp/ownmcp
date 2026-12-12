@@ -5,7 +5,7 @@ import type { Fence } from "@ownmcp/mirror/fence";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { borrowedPages, inventory, isKnown, type Item, selectedFrom } from "@ownmcp/mirror/storage";
 import { installedRoots, storeName } from "@ownmcp/mirror/storage-doctor";
-import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
+import { type Admit, makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
 import { Effect } from "effect";
 
 export interface StorageLayout {
@@ -75,7 +75,7 @@ export const makeStorage = ({ handles, fence, installation, layout, secret }: St
     } satisfies StorageShown;
   });
 
-  const reclaim = (selections: ReadonlyArray<string>, admit: (owners: ReadonlyArray<string | undefined>) => Effect.Effect<void, CatalogError>) =>
+  const reclaim = (selections: ReadonlyArray<string>, admit: Admit<CatalogError>) =>
     reclaimer.reclaim(selections, admit).pipe(
       Effect.catchTag("ReclaimRefused", () => Effect.fail(mixedDestinations)),
       Effect.map(
