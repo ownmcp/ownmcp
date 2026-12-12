@@ -1,10 +1,10 @@
 import { connect } from "node:net";
 import { Context, Effect, Exit, Layer, Scope } from "effect";
-import { type AccountId, csrfHeader, FixtureSite, layer } from "./site.ts";
+import { type AccountId, csrfCookie, csrfHeader, FixtureSite, layerWith, type SiteOptions, subjectHeader } from "./site.ts";
 
-export const startSite = async () => {
+export const startSite = async (options: SiteOptions = {}) => {
   const scope = await Effect.runPromise(Scope.make());
-  const context = await Effect.runPromise(Layer.buildWithScope(layer, scope));
+  const context = await Effect.runPromise(Layer.buildWithScope(layerWith(options), scope));
   return {
     site: Context.get(context, FixtureSite),
     run: <A>(effect: Effect.Effect<A>) => Effect.runPromise(effect),
@@ -12,11 +12,26 @@ export const startSite = async () => {
   };
 };
 
+const unquoted = (value: string) => (value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
+
+export const csrfOf = (response: Response) => {
+  const pair = response.headers
+    .getSetCookie()
+    .map((header) => header.split(";")[0] ?? "")
+    .find((cookie) => cookie.startsWith(`${csrfCookie}=`));
+  return pair === undefined ? undefined : unquoted(pair.slice(csrfCookie.length + 1));
+};
+
 export const signIn = async (origin: string, account: AccountId) => {
   const response = await fetch(`${origin}/session`, { method: "POST", body: JSON.stringify({ account }) });
   const pairs = response.headers.getSetCookie().map((header) => header.split(";")[0] ?? "");
-  const csrf = pairs.find((pair) => pair.startsWith("csrf="))?.slice("csrf=".length) ?? "";
-  return { response, cookie: pairs.join("; "), csrf, headers: { cookie: pairs.join("; "), [csrfHeader]: csrf } };
+  const csrf = csrfOf(response) ?? "";
+  return { response, cookie: pairs.join("; "), csrf, headers: { cookie: pairs.join("; "), [csrfHeader]: csrf, [subjectHeader]: account } };
+};
+
+export const composeToken = async (origin: string, cookie: string, conversation: string, path = "/api/compose") => {
+  const response = await fetch(`${origin}${path}?conversation=${encodeURIComponent(conversation)}`, { headers: { cookie } });
+  return ((await response.json()) as { readonly token: string }).token;
 };
 
 export type RawResponse =

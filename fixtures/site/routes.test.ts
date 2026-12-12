@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { startSite } from "./harness.ts";
+import { readFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { Effect, Exit } from "effect";
+import { composeToken, csrfOf, signIn, startSite } from "./harness.ts";
+import { csrfHeader, fixedPorts, make, subjectHeader } from "./site.ts";
 
 let fixture: Awaited<ReturnType<typeof startSite>>;
 
@@ -84,5 +88,246 @@ describe("fixture site routes", () => {
     expect(await script.text()).toContain(`addEventListener("fetch"`);
     expect(await page.text()).toContain(`navigator.serviceWorker.register("/sw.js", { scope: "/" })`);
     expect(await fixture.run(fixture.site.count("worker"))).toEqual({ requests: 2, effects: 0, misdirected: 0 });
+  });
+});
+
+type Slot = { readonly from: "input" | "auth" | "role" | "binding"; readonly field?: string; readonly value?: string };
+type Operand = { readonly from: "input" | "role" | "binding" | "const"; readonly field?: string; readonly value?: unknown };
+type Declared = {
+  readonly origin: string;
+  readonly method: string;
+  readonly path: string;
+  readonly request?: {
+    readonly query?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+    readonly headers?: Readonly<Record<string, string>>;
+    readonly body?: { readonly kind: "json"; readonly value: unknown };
+    readonly slots?: Readonly<Record<string, Slot>>;
+  };
+  readonly projection: string | Readonly<Record<string, string>>;
+  readonly subject?: string;
+  readonly paging?: { readonly next: string };
+  readonly evidence?: { readonly end: string; readonly epoch?: string };
+  readonly rows?: ReadonlyArray<string>;
+  readonly effect: "read" | "write";
+  readonly outcomes?: ReadonlyArray<{ readonly status: number | ReadonlyArray<number>; readonly equal?: Readonly<Record<string, Operand>>; readonly outcome: string }>;
+};
+
+const recipe = JSON.parse(readFileSync(new URL("./recipe/recipe.json", import.meta.url), "utf8")) as { readonly operations: Readonly<Record<string, Declared>> };
+const recipeOrigins = { primary: "http://127.0.0.1:8787", transport: "http://127.0.0.1:8788" };
+
+const at = (body: unknown, fragment: string) =>
+  fragment
+    .slice(2)
+    .split("/")
+    .filter((token) => token !== "")
+    .map((token) => token.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .reduce<unknown>((node, key) => (typeof node === "object" && node !== null && Object.hasOwn(node, key) ? (node as Readonly<Record<string, unknown>>)[key] : undefined), body);
+
+const inputs: Readonly<Record<string, string>> = { id: "c-1", conversation: "c-1", with: "pat" };
+
+const called = async (declared: Declared, values: { readonly cookie: string; readonly csrf: string; readonly token: string; readonly receipt: string }) => {
+  const origin = declared.origin === recipeOrigins.transport ? fixture.site.transportOrigin : fixture.site.origin;
+  const slots = declared.request?.slots ?? {};
+  const valueOf = (name: string): string | undefined => {
+    const slot = slots[name];
+    if (slot === undefined) return undefined;
+    if (slot.from === "auth") return values.csrf;
+    if (slot.from === "binding") return "a";
+    if (slot.from === "role") return slot.field === "token" ? values.token : "c-1";
+    if (slot.field === "id" && declared.path.startsWith("/api/receipts/")) return values.receipt;
+    return slot.field === undefined ? undefined : (inputs[slot.field] ?? (slot.field === "text" ? "contract" : undefined));
+  };
+  const fill = (template: string) => template.replaceAll(/\{([^{}]*)\}/gu, (_, name: string) => encodeURIComponent(valueOf(name) ?? ""));
+  const filled = (value: unknown): unknown =>
+    typeof value === "string" ? fill(value) : Array.isArray(value) ? value.map(filled) : typeof value === "object" && value !== null ? Object.fromEntries(Object.entries(value).map(([name, item]) => [name, filled(item)])) : value;
+  const url = new URL(fill(declared.path), origin);
+  for (const { name, value } of declared.request?.query ?? []) {
+    const slot = /^\{([^{}]*)\}$/u.exec(value)?.[1];
+    if (slot === undefined || valueOf(slot) !== undefined) url.searchParams.append(name, fill(value));
+  }
+  const headers = { cookie: values.cookie, ...Object.fromEntries(Object.entries(declared.request?.headers ?? {}).map(([name, template]) => [name, fill(template)])) };
+  const body = declared.request?.body === undefined ? undefined : JSON.stringify(filled(declared.request.body.value));
+  const response = await fetch(url, { method: declared.method, headers, ...(body === undefined ? {} : { body }) });
+  return { status: response.status, body: (await response.json()) as unknown };
+};
+
+const projected = (declared: Declared, body: unknown) => {
+  const projection = typeof declared.projection === "string" ? at(body, declared.projection) : Object.fromEntries(Object.entries(declared.projection).map(([name, fragment]) => [name, at(body, fragment)]));
+  return projection !== undefined && (typeof declared.projection === "string" || Object.values(projection as object).every((value) => value !== undefined)) ? projection : undefined;
+};
+
+describe("fixture site route contract", () => {
+  test("answers each operation of the fixture recipe on its declared origin, path and request with its declared subject, projection, page and outcome fields", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const receiptToken = await composeToken(fixture.site.origin, ada.cookie, "c-1");
+    await fetch(`${fixture.site.origin}/api/conversations/c-1/messages`, { method: "POST", headers: ada.headers, body: JSON.stringify({ text: "seed", token: receiptToken }) });
+    const observed = [];
+    for (const [name, declared] of Object.entries(recipe.operations)) {
+      const composePath = declared.origin === recipeOrigins.transport ? "/transport/compose" : "/api/compose";
+      const token = declared.effect === "write" ? await composeToken(declared.origin === recipeOrigins.transport ? fixture.site.transportOrigin : fixture.site.origin, ada.cookie, "c-1", composePath) : "";
+      const { status, body } = await called(declared, { cookie: ada.cookie, csrf: ada.csrf, token, receipt: "c-1-m4" });
+      const projection = projected(declared, body);
+      const committed = declared.outcomes?.find(({ outcome }) => outcome === "committed");
+      const operand = (value: Operand) => (value.from === "binding" ? "a" : value.from === "role" ? token : value.from === "input" ? "c-1" : value.value);
+      observed.push({
+        name,
+        status,
+        subject: declared.subject === undefined ? null : at(body, declared.subject),
+        projected: projection !== undefined,
+        rows: (declared.rows ?? []).every((fragment) => Array.isArray(at(projection, fragment))),
+        next: declared.paging === undefined ? null : at(body, declared.paging.next) !== undefined,
+        end: declared.evidence === undefined ? null : typeof at(body, declared.evidence.end) === "boolean",
+        epoch: declared.evidence?.epoch === undefined ? null : at(body, declared.evidence.epoch) !== undefined,
+        committed: committed === undefined ? null : Object.entries(committed.equal ?? {}).every(([fragment, value]) => at(body, fragment) === operand(value)),
+      });
+    }
+    expect(observed).toEqual(
+      Object.entries(recipe.operations).map(([name, declared]) => ({
+        name,
+        status: declared.effect === "write" ? 201 : 200,
+        subject: declared.subject === undefined ? null : "a",
+        projected: true,
+        rows: true,
+        next: declared.paging === undefined ? null : true,
+        end: declared.evidence === undefined ? null : true,
+        epoch: declared.evidence?.epoch === undefined ? null : true,
+        committed: declared.outcomes === undefined ? null : true,
+      })),
+    );
+  });
+
+  test("names the fixed origins of the fixture recipe as the fixed ports of the site", () => {
+    const origins = new Set(Object.values(recipe.operations).map(({ origin }) => origin));
+    expect([...origins].toSorted()).toEqual([`http://127.0.0.1:${fixedPorts.origin}`, `http://127.0.0.1:${fixedPorts.transport}`]);
+  });
+
+  test("keeps the conversation c-1 of A and of B apart and pages each account at its own size with a body cursor", async () => {
+    const { origin } = fixture.site;
+    const [ada, ben, cy] = await Promise.all((["a", "b", "c"] as const).map((account) => signIn(origin, account)));
+    const titleOf = async (cookie: string) => ((await (await fetch(`${origin}/api/conversations/c-1`, { headers: { cookie } })).json()) as { account: string; conversation: { title: string } });
+    expect([await titleOf(ada?.cookie ?? ""), await titleOf(ben?.cookie ?? "")].map(({ account, conversation }) => ({ account, title: conversation.title }))).toEqual([
+      { account: "a", title: "Pat and Ada" },
+      { account: "b", title: "Pat and Ben" },
+    ]);
+    const first = (await (await fetch(`${origin}/api/conversations`, { headers: { cookie: cy?.cookie ?? "" } })).json()) as { items: unknown[]; next: string; end: boolean; epoch: number };
+    const second = (await (await fetch(`${origin}/api/conversations?cursor=${first.next}`, { headers: { cookie: cy?.cookie ?? "" } })).json()) as { items: Array<{ id: string }>; next: string | null; end: boolean; epoch: number };
+    expect({ first: [first.items.length, first.next, first.end, first.epoch], second: [second.items.map(({ id }) => id), second.next, second.end, second.epoch] }).toEqual({
+      first: [15, "15", false, 1],
+      second: [["c-16"], null, true, 1],
+    });
+  });
+
+  test("links message pages by a relative next link on the same path", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const body = (await (await fetch(`${fixture.site.origin}/api/conversations/c-1/messages`, { headers: { cookie: ada.cookie } })).json()) as { next: string };
+    const resolved = new URL(body.next, `${fixture.site.origin}/api/conversations/c-1/messages`);
+    expect({ next: body.next, path: resolved.pathname, after: resolved.searchParams.get("after") }).toEqual({ next: "messages?after=c-1-m2", path: "/api/conversations/c-1/messages", after: "c-1-m2" });
+  });
+
+  test("serves a conversation under its legacy id to its owner alone", async () => {
+    const [ada, ben] = await Promise.all([signIn(fixture.site.origin, "a"), signIn(fixture.site.origin, "b")]);
+    const read = (cookie: string) => fetch(`${fixture.site.origin}/api/conversations/old-4`, { headers: { cookie } });
+    const own = (await (await read(ada.cookie)).json()) as { conversation: { id: string; legacyId: string } };
+    expect({ own: [own.conversation.id, own.conversation.legacyId], other: (await read(ben.cookie)).status }).toEqual({ own: ["c-4", "old-4"], other: 404 });
+  });
+
+  test("reports a named, a nameless and a missing author, and an unknown direction", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const messagesOf = async (id: string) => (await fixture.run(fixture.site.messages("a", id))).map(({ author, direction }) => ({ author: author ?? "absent", direction }));
+    expect({ first: await messagesOf("c-1"), third: await messagesOf("c-3") }).toEqual({
+      first: [
+        { author: { id: "p-1", name: "Pat" }, direction: "in" },
+        { author: { id: "a", name: "Ada" }, direction: "out" },
+        { author: { id: "p-1", name: null }, direction: "in" },
+      ],
+      third: [
+        { author: { id: "p-3", name: "Kim" }, direction: "in" },
+        { author: "absent", direction: "out" },
+        { author: "absent", direction: null },
+      ],
+    });
+    const search = (peer: string) => fetch(`${fixture.site.origin}/api/conversations/search`, { method: "POST", headers: { cookie: ada.cookie }, body: JSON.stringify({ with: peer }) });
+    expect({ found: await (await search("Lee")).json(), missing: (await search("zoe")).status }).toEqual({ found: { account: "a", match: { id: "c-2" } }, missing: 404 });
+  });
+
+  test("binds a compose token to its account, conversation and single call", async () => {
+    const { origin } = fixture.site;
+    const [ada, ben] = await Promise.all([signIn(origin, "a"), signIn(origin, "b")]);
+    const post = (headers: Readonly<Record<string, string>>, token: string) => fetch(`${origin}/api/conversations/c-1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "x", token }) });
+    const refusal = async (response: Response) => ({ status: response.status, body: await response.json() });
+    const spent = await composeToken(origin, ada.cookie, "c-1");
+    expect((await post(ada.headers, spent)).status).toBe(201);
+    const otherConversation = await composeToken(origin, ada.cookie, "c-2");
+    const otherAccount = await composeToken(origin, ben.cookie, "c-1");
+    expect([await refusal(await post(ada.headers, spent)), await refusal(await post(ada.headers, otherConversation)), await refusal(await post(ada.headers, otherAccount))]).toEqual(
+      [spent, otherConversation, otherAccount].map((token) => ({ status: 409, body: { error: "token", applied: false, token } })),
+    );
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 4, effects: 1, misdirected: 0 });
+  });
+
+  test("refuses a write for another subject before it spends the token, with a reply that names no subject", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const token = await composeToken(fixture.site.origin, ada.cookie, "c-1");
+    const post = (subject: string) => fetch(`${fixture.site.origin}/api/conversations/c-1/messages`, { method: "POST", headers: { ...ada.headers, [subjectHeader]: subject }, body: JSON.stringify({ text: "x", token }) });
+    const refused = await post("b");
+    expect({ status: refused.status, body: await refused.json() }).toEqual({ status: 409, body: { error: "refused", applied: false, token } });
+    expect((await post("a")).status).toBe(201);
+    expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 2, effects: 1, misdirected: 0 });
+  });
+});
+
+describe("fixture site options", () => {
+  const started: Array<Awaited<ReturnType<typeof startSite>>> = [];
+  afterEach(async () => {
+    await Promise.all(started.splice(0).map((site) => site.close()));
+  });
+  const start = async (options: Parameters<typeof startSite>[0]) => {
+    const site = await startSite(options);
+    started.push(site);
+    return site;
+  };
+  const write = (origin: string, headers: Readonly<Record<string, string>>, token: string) =>
+    fetch(`${origin}/api/conversations/c-1/messages`, { method: "POST", headers, body: JSON.stringify({ text: "x", token }) });
+
+  test("quotes the CSRF cookie and takes the unquoted value in the header", async () => {
+    const { site } = await start({ csrf: { quoted: true } });
+    const ada = await signIn(site.origin, "a");
+    const raw = ada.response.headers.getSetCookie().find((header) => header.startsWith("csrf="))?.split(";")[0] ?? "";
+    expect(raw).toBe(`csrf="${ada.csrf}"`);
+    expect((await write(site.origin, { ...ada.headers, [csrfHeader]: `"${ada.csrf}"` }, await composeToken(site.origin, ada.cookie, "c-1"))).status).toBe(403);
+    expect((await write(site.origin, ada.headers, await composeToken(site.origin, ada.cookie, "c-1"))).status).toBe(201);
+  });
+
+  test("marks the CSRF cookie HttpOnly on request", async () => {
+    const { site } = await start({ csrf: { httpOnly: true } });
+    const ada = await signIn(site.origin, "a");
+    expect(ada.response.headers.getSetCookie().find((header) => header.startsWith("csrf="))?.toLowerCase()).toContain("httponly");
+  });
+
+  test("rotates the CSRF cookie after each write, so the earlier value is refused", async () => {
+    const { site } = await start({ csrf: { rotating: true } });
+    const ada = await signIn(site.origin, "a");
+    const first = await write(site.origin, ada.headers, await composeToken(site.origin, ada.cookie, "c-1"));
+    const rotated = csrfOf(first) ?? "";
+    const stale = await write(site.origin, ada.headers, await composeToken(site.origin, ada.cookie, "c-1"));
+    const fresh = await write(site.origin, { ...ada.headers, [csrfHeader]: rotated }, await composeToken(site.origin, ada.cookie, "c-1"));
+    expect({ first: first.status, changed: rotated !== "" && rotated !== ada.csrf, stale: stale.status, fresh: fresh.status }).toEqual({ first: 201, changed: true, stale: 403, fresh: 201 });
+  });
+
+  test("refuses to start on a held port and leaves its holder serving", async () => {
+    const holder = createServer((socket) => socket.end("held"));
+    const port = await new Promise<number>((resolve) => holder.listen(0, "127.0.0.1", () => resolve((holder.address() as { port: number }).port)));
+    try {
+      const exit = await Effect.runPromiseExit(Effect.scoped(make({ ports: { origin: port, transport: 0 } })));
+      const reason = Exit.isFailure(exit) ? exit.cause.reasons.find((candidate) => candidate._tag === "Fail") : undefined;
+      const failure = reason?._tag === "Fail" && reason.error._tag === "PortHeld" ? { tag: reason.error._tag, port: reason.error.port } : undefined;
+      const greeting = await new Promise<string>((resolve) => {
+        const socket = Bun.connect({ hostname: "127.0.0.1", port, socket: { data: (_, data) => resolve(Buffer.from(data).toString()), open: () => {} } });
+        void socket;
+      });
+      expect({ failure, greeting }).toEqual({ failure: { tag: "PortHeld", port }, greeting: "held" });
+    } finally {
+      await new Promise((resolve) => holder.close(resolve));
+    }
   });
 });

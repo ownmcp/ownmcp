@@ -1,18 +1,39 @@
 import { Deferred, Effect, Option } from "effect";
 
-export const accounts = { a: "Ada", b: "Ben" } as const;
+export const accounts = { a: "Ada", b: "Ben", c: "Cy" } as const;
 
 export type AccountId = keyof typeof accounts;
 
 export const otherAccount = (account: AccountId): AccountId => (account === "a" ? "b" : "a");
 
+export const pageSizes: Readonly<Record<AccountId, number>> = { a: 2, b: 2, c: 15 };
+
+const conversationCounts: Readonly<Record<AccountId, number>> = { a: 5, b: 3, c: 16 };
+
+const legacyIds: Readonly<Partial<Record<AccountId, Readonly<Record<string, string>>>>> = { a: { "c-4": "old-4" } };
+
+export const writeRetryAfter = 2;
+
+const peers = ["Pat", "Lee", "Kim", "Max", "Sam", "Ari", "Jo", "Noa", "Rae", "Tal", "Uma", "Vic", "Wes", "Xen", "Yui", "Zed"] as const;
+
 export type WriteOperation = "send" | "transport";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker";
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "worker";
 
 export type Side = "before" | "after";
 
-export type Reply = "receipt" | "accepted" | "bare-error" | "refusal" | "partial" | "duplicate" | "other-account";
+export type Reply =
+  | "receipt"
+  | "accepted"
+  | "bare-error"
+  | "refusal"
+  | "partial"
+  | "duplicate"
+  | "other-account"
+  | "rate-limited"
+  | "rate-limited-foreign-token"
+  | "rate-limited-tokenless"
+  | "rate-limited-bare";
 
 export type Counts = {
   readonly requests: number;
@@ -20,15 +41,21 @@ export type Counts = {
   readonly misdirected: number;
 };
 
-export type Message = { readonly id: string; readonly author: AccountId | "peer"; readonly text: string };
+export type Author = { readonly id: string; readonly name: string | null };
 
-export type Conversation = { readonly id: string; readonly owner: AccountId; readonly title: string; readonly messages: Message[] };
+export type Message = { readonly id: string; readonly text: string; readonly sentAt: string; readonly author?: Author; readonly direction: "out" | "in" | null };
 
-export type Receipt = { readonly account: AccountId; readonly conversationId: string; readonly messageId: string };
+export type Conversation = { readonly id: string; readonly owner: AccountId; readonly peer: string; readonly title: string; readonly legacyId: string | undefined; readonly messages: Message[] };
 
-export type Outcome = { readonly reply: "refusal" } | { readonly reply: Exclude<Reply, "refusal">; readonly receipt: Receipt };
+export type Receipt = { readonly account: AccountId; readonly conversationId: string; readonly messageId: string; readonly token: string };
+
+type ReceiptReply = "receipt" | "accepted" | "bare-error" | "partial" | "other-account" | "duplicate";
+
+export type Outcome = { readonly reply: ReceiptReply; readonly token: string; readonly receipt: Receipt } | { readonly reply: Exclude<Reply, ReceiptReply>; readonly token: string };
 
 export type Session = { readonly account: AccountId; readonly csrf: string };
+
+export type TokenCheck = "valid" | "invalid";
 
 export interface Hold {
   readonly reached: Effect.Effect<void>;
@@ -37,15 +64,34 @@ export interface Hold {
 
 const zero: Counts = { requests: 0, effects: 0, misdirected: 0 };
 
-const conversationCounts: Record<AccountId, number> = { a: 5, b: 3 };
+const applying: ReadonlySet<Reply> = new Set(["receipt", "accepted", "bare-error", "partial", "other-account"]);
+
+export const applies = (reply: Reply) => applying.has(reply);
+
+const isReceiptReply = (reply: Reply): reply is ReceiptReply => applies(reply) || reply === "duplicate";
+
+const keyOf = (owner: AccountId, id: string) => `${owner}/${id}`;
+
+const seededMessages = (owner: AccountId, id: string, index: number): Message[] => {
+  const peer: Author = { id: `p-${index}`, name: peers[(index - 1) % peers.length] ?? "Pat" };
+  const self: Author = { id: owner, name: accounts[owner] };
+  const sentAt = (minute: number) => `2026-01-${String(index).padStart(2, "0")}T10:0${minute}:00.000Z`;
+  const anonymous = index === 3;
+  return [
+    { id: `${id}-m1`, text: "Message 1", sentAt: sentAt(1), author: peer, direction: "in" },
+    { id: `${id}-m2`, text: "Message 2", sentAt: sentAt(2), ...(anonymous ? {} : { author: self }), direction: "out" },
+    { id: `${id}-m3`, text: "Message 3", sentAt: sentAt(3), ...(anonymous ? {} : { author: { id: peer.id, name: null } }), direction: anonymous ? null : "in" },
+  ];
+};
 
 const seed = () =>
   new Map(
-    (["a", "b"] as const).flatMap((owner) =>
-      Array.from({ length: conversationCounts[owner] }, (_, index): [string, Conversation] => {
-        const id = `${owner}-${index + 1}`;
-        const messages = [1, 2, 3].map((number): Message => ({ id: `${id}-m${number}`, author: number % 2 === 0 ? owner : "peer", text: `Message ${number}` }));
-        return [id, { id, owner, title: `Conversation ${index + 1} of ${accounts[owner]}`, messages }];
+    (Object.keys(accounts) as AccountId[]).flatMap((owner) =>
+      Array.from({ length: conversationCounts[owner] }, (_, position): [string, Conversation] => {
+        const index = position + 1;
+        const id = `c-${index}`;
+        const peer = peers[position % peers.length] ?? "Pat";
+        return [keyOf(owner, id), { id, owner, peer, title: `${peer} and ${accounts[owner]}`, legacyId: legacyIds[owner]?.[id], messages: seededMessages(owner, id, index) }];
       }),
     ),
   );
@@ -57,6 +103,7 @@ export const makeState = Effect.sync(() => {
   const holds = new Map<`${WriteOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
+  const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string }>();
   const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
 
@@ -73,25 +120,21 @@ export const makeState = Effect.sync(() => {
       return Deferred.succeed(hold.reached, undefined).pipe(Effect.andThen(Deferred.await(hold.release)));
     });
 
-  const latest = (conversation: Conversation): Receipt => {
-    const message = conversation.messages.at(-1);
-    return { account: conversation.owner, conversationId: conversation.id, messageId: message?.id ?? "" };
-  };
+  const latest = (conversation: Conversation, token: string): Receipt => ({ account: conversation.owner, conversationId: conversation.id, messageId: conversation.messages.at(-1)?.id ?? "", token });
 
-  const apply = (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string): Receipt => {
+  const apply = (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string, token: string): Receipt => {
     bump(operation, "effects");
-    const message: Message = { id: `${conversation.id}-m${conversation.messages.length + 1}`, author: account, text };
+    const message: Message = { id: `${conversation.id}-m${conversation.messages.length + 1}`, text, sentAt: new Date().toISOString(), author: { id: account, name: accounts[account] }, direction: "out" };
     conversation.messages.push(message);
-    const receipt: Receipt = { account, conversationId: conversation.id, messageId: message.id };
-    receipts.set(message.id, receipt);
+    const receipt: Receipt = { account, conversationId: conversation.id, messageId: message.id, token };
+    receipts.set(keyOf(account, message.id), receipt);
     return receipt;
   };
 
-  const choose = (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string): Outcome => {
+  const choose = (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string, token: string): Outcome => {
     const reply = scripted.get(operation)?.shift() ?? "receipt";
-    if (reply === "refusal") return { reply };
-    if (reply === "duplicate") return { reply, receipt: latest(conversation) };
-    return { reply, receipt: apply(operation, account, conversation, text) };
+    if (!isReceiptReply(reply)) return { reply, token };
+    return { reply, token, receipt: reply === "duplicate" ? latest(conversation, token) : apply(operation, account, conversation, text, token) };
   };
 
   return {
@@ -113,14 +156,37 @@ export const makeState = Effect.sync(() => {
         if (id !== undefined) sessions.delete(id);
       }),
     session: (id: string | undefined) => Effect.sync(() => Option.fromNullishOr(id === undefined ? undefined : sessions.get(id))),
+    rotate: (id: string) =>
+      Effect.sync(() => {
+        const session = sessions.get(id);
+        if (session === undefined) return undefined;
+        const rotated: Session = { ...session, csrf: crypto.randomUUID() };
+        sessions.set(id, rotated);
+        return rotated.csrf;
+      }),
     conversations: (account: AccountId) => Effect.sync(() => [...conversations.values()].filter((conversation) => conversation.owner === account)),
     conversation: (account: AccountId, id: string) =>
-      Effect.sync(() => Option.filter(Option.fromNullishOr(conversations.get(id)), (conversation) => conversation.owner === account)),
-    receipt: (account: AccountId, id: string) => Effect.sync(() => Option.filter(Option.fromNullishOr(receipts.get(id)), (receipt) => receipt.account === account)),
-    messages: (conversationId: string) => Effect.sync((): readonly Message[] => [...(conversations.get(conversationId)?.messages ?? [])]),
-    write: (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string) =>
+      Effect.sync(() => Option.fromNullishOr(conversations.get(keyOf(account, id)) ?? [...conversations.values()].find((conversation) => conversation.owner === account && conversation.legacyId === id))),
+    search: (account: AccountId, peer: string) =>
+      Effect.sync(() => Option.fromNullishOr([...conversations.values()].find((conversation) => conversation.owner === account && conversation.peer.toLowerCase() === peer.toLowerCase()))),
+    receipt: (account: AccountId, id: string) => Effect.sync(() => Option.fromNullishOr(receipts.get(keyOf(account, id)))),
+    messages: (account: AccountId, conversationId: string) => Effect.sync((): readonly Message[] => [...(conversations.get(keyOf(account, conversationId))?.messages ?? [])]),
+    issueToken: (account: AccountId, conversationId: string) =>
+      Effect.sync(() => {
+        const token = crypto.randomUUID();
+        tokens.set(token, { account, conversationId });
+        return token;
+      }),
+    spendToken: (account: AccountId, conversationId: string, token: string) =>
+      Effect.sync((): TokenCheck => {
+        const bound = tokens.get(token);
+        if (bound === undefined || bound.account !== account || bound.conversationId !== conversationId) return "invalid";
+        tokens.delete(token);
+        return "valid";
+      }),
+    write: (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string, token: string) =>
       pass(operation, "before").pipe(
-        Effect.andThen(Effect.sync(() => choose(operation, account, conversation, text))),
+        Effect.andThen(Effect.sync(() => choose(operation, account, conversation, text, token))),
         Effect.tap(() => pass(operation, "after")),
       ),
     hold: (operation: WriteOperation, side: Side) =>

@@ -1,20 +1,25 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer as createProbe } from "node:net";
 import { text } from "node:stream/consumers";
 import * as BunHttpServer from "@effect/platform-bun/BunHttpServer";
-import { Clock, Context, Effect, Exit, FiberSet, Layer, Option, Schema } from "effect";
+import { Clock, Context, Data, Effect, Exit, FiberSet, Layer, Option, Schema } from "effect";
 import { Cookies, HttpRouter, HttpServer, HttpServerError, HttpServerRequest, HttpServerResponse } from "effect/http";
 import { isRetryAfterForm, retryAfter } from "./retry-after.ts";
 import {
   type AccountId,
   accounts,
+  applies,
+  type Conversation,
   type Counts,
   type Hold,
-  type Message,
   makeState,
+  type Message,
   type Operation,
   otherAccount,
   type Outcome,
+  pageSizes,
   type Reply,
+  writeRetryAfter,
   type Side,
   type State,
   type WriteOperation,
@@ -26,7 +31,28 @@ export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry
 export const sessionCookie = "sid";
 export const csrfCookie = "csrf";
 export const csrfHeader = "x-csrf-token";
-export const pageSize = 2;
+export const subjectHeader = "x-expected-account";
+const listEpoch = 1;
+
+export interface Ports {
+  readonly origin: number;
+  readonly transport: number;
+}
+
+export const fixedPorts: Ports = { origin: 8787, transport: 8788 };
+
+export interface CsrfOptions {
+  readonly quoted?: boolean;
+  readonly rotating?: boolean;
+  readonly httpOnly?: boolean;
+}
+
+export interface SiteOptions {
+  readonly ports?: Ports;
+  readonly csrf?: CsrfOptions;
+}
+
+export class PortHeld extends Data.TaggedError("PortHeld")<{ readonly port: number }> {}
 
 export class FixtureSite extends Context.Service<
   FixtureSite,
@@ -40,13 +66,17 @@ export class FixtureSite extends Context.Service<
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
-    readonly messages: (conversationId: string) => Effect.Effect<readonly Message[]>;
+    readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
 >()("@ownmcp/fixture-site/FixtureSite") {}
 
-const loopback = { hostname: "127.0.0.1", port: 0, disablePreemptiveShutdown: true } as const;
+const hostname = "127.0.0.1";
 const quiet = { disableLogger: true, disableListenLog: true } as const;
 const cacheable = { "cache-control": "private, max-age=600" };
+const uncached = { "cache-control": "no-store" };
+
+type Answer = HttpServerResponse.HttpServerResponse;
+type CookieJar = Readonly<Record<string, string>>;
 
 const failure = (status: number, error: string) => HttpServerResponse.jsonUnsafe({ error }, { status });
 
@@ -62,29 +92,101 @@ self.addEventListener("fetch", (event) => {
 });
 `;
 
-const SignIn = Schema.fromJsonString(Schema.Struct({ account: Schema.Literals(["a", "b"]) }));
-const WriteBody = Schema.fromJsonString(Schema.Struct({ text: Schema.String }));
+const SignIn = Schema.fromJsonString(Schema.Struct({ account: Schema.Literals(Object.keys(accounts) as AccountId[]) }));
+const WriteBody = Schema.fromJsonString(Schema.Struct({ text: Schema.String, token: Schema.optionalKey(Schema.String) }));
+const Search = Schema.fromJsonString(Schema.Struct({ with: Schema.String }));
 const decodeSignIn = Schema.decodeUnknownOption(SignIn);
 const decodeWrite = Schema.decodeUnknownOption(WriteBody);
+const decodeSearch = Schema.decodeUnknownOption(Search);
 
-const located = (request: HttpServerRequest.HttpServerRequest) =>
-  Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, `http://${loopback.hostname}`));
-
-const withCursor = (url: URL, cursor: number) => {
-  const next = new URL(url);
-  next.searchParams.set("cursor", String(cursor));
-  return next.href;
+const withSetCookies = (response: Answer, cookies: ReadonlyArray<string>) => {
+  if (cookies.length === 0) return response;
+  const web = HttpServerResponse.toWeb(response);
+  const headers = new Headers(web.headers);
+  for (const cookie of cookies) headers.append("set-cookie", cookie);
+  return HttpServerResponse.raw(new globalThis.Response(web.body, { status: web.status, headers }));
 };
 
-const paged = <A>(url: URL, items: readonly A[]) => {
-  const cursor = Number(url.searchParams.get("cursor") ?? "0");
-  const start = Number.isSafeInteger(cursor) && cursor > 0 ? cursor : 0;
-  const end = start + pageSize;
-  const next = end < items.length ? withCursor(url, end) : null;
-  return HttpServerResponse.jsonUnsafe({ items: items.slice(start, end), next }, { headers: next === null ? cacheable : { ...cacheable, link: `<${next}>; rel="next"` } });
+const csrfSetCookie = (csrf: CsrfOptions, value: string) => `${csrfCookie}=${csrf.quoted === true ? `"${value}"` : value}; Path=/; SameSite=Lax${csrf.httpOnly === true ? "; HttpOnly" : ""}`;
+
+const located = (request: HttpServerRequest.HttpServerRequest) => Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, `http://${hostname}`));
+
+const count = (value: string | null, fallback: number, maximum: number) => {
+  if (value === null) return fallback;
+  const parsed = Number(value);
+  return /^(?:0|[1-9]\d*)$/u.test(value) && parsed <= maximum ? parsed : undefined;
 };
 
-const applies = (reply: Reply) => reply !== "refusal" && reply !== "duplicate";
+const conversationView = ({ id, title, legacyId, messages }: Conversation) => ({ id, title, ...(legacyId === undefined ? {} : { legacyId }), messages });
+
+const identity = (account: AccountId) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account, name: accounts[account] } }));
+
+const signedIn = <R>(state: State, cookies: CookieJar, use: (account: AccountId) => Effect.Effect<Answer, never, R>) =>
+  Effect.flatMap(state.session(cookies[sessionCookie]), (session) => (Option.isNone(session) ? Effect.succeed(failure(401, "signed-out")) : use(session.value.account)));
+
+const owned = (state: State, account: AccountId, id: string, use: (conversation: Conversation) => Answer) =>
+  Effect.map(state.conversation(account, id), (conversation) => (Option.isNone(conversation) ? failure(404, "not-found") : use(conversation.value)));
+
+const signInWith = (state: State, csrf: CsrfOptions, body: string) =>
+  Effect.gen(function* () {
+    const decoded = decodeSignIn(body);
+    if (Option.isNone(decoded)) return failure(400, "unknown-account");
+    const { id, session } = yield* state.signIn(decoded.value.account);
+    return withSetCookies(HttpServerResponse.jsonUnsafe({ account: { id: session.account, name: accounts[session.account] } }), [
+      `${sessionCookie}=${id}; Path=/; HttpOnly; SameSite=Lax`,
+      csrfSetCookie(csrf, session.csrf),
+    ]);
+  });
+
+const conversationRead = (state: State, cookies: CookieJar, id: string) =>
+  signedIn(state, cookies, (account) => owned(state, account, id, (conversation) => HttpServerResponse.jsonUnsafe({ account, conversation: conversationView(conversation) }, { headers: uncached })));
+
+const composeRead = (state: State, cookies: CookieJar, url: URL) =>
+  signedIn(state, cookies, (account) =>
+    Effect.flatMap(state.conversation(account, url.searchParams.get("conversation") ?? ""), (conversation) =>
+      Option.isNone(conversation)
+        ? Effect.succeed(failure(404, "not-found"))
+        : Effect.map(state.issueToken(account, conversation.value.id), (token) => HttpServerResponse.jsonUnsafe({ account, token }, { headers: uncached })),
+    ),
+  );
+
+const receiptRead = (state: State, cookies: CookieJar, id: string) =>
+  signedIn(state, cookies, (account) => Effect.map(state.receipt(account, id), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value))));
+
+const conversationList = (state: State, cookies: CookieJar, url: URL) =>
+  signedIn(state, cookies, (account) =>
+    Effect.map(state.conversations(account), (found) => {
+      const size = count(url.searchParams.get("limit"), pageSizes[account], 50);
+      const start = count(url.searchParams.get("cursor"), 0, found.length);
+      if (size === undefined || size === 0 || start === undefined) return failure(400, "invalid-page");
+      const end = Math.min(start + size, found.length);
+      const items = found.slice(start, end).map(({ id, title }) => ({ id, title }));
+      const last = end === found.length;
+      return HttpServerResponse.jsonUnsafe({ account, items, next: last ? null : String(end), end: last, epoch: listEpoch }, { headers: cacheable });
+    }),
+  );
+
+const messageList = (state: State, cookies: CookieJar, url: URL, id: string) =>
+  signedIn(state, cookies, (account) =>
+    owned(state, account, id, ({ messages }) => {
+      const after = url.searchParams.get("after");
+      const start = after === null ? 0 : messages.findIndex((message) => message.id === after) + 1;
+      if (start === 0 && after !== null) return failure(400, "invalid-page");
+      const end = Math.min(start + pageSizes[account], messages.length);
+      const last = end === messages.length;
+      const next = last ? null : `messages?after=${encodeURIComponent(messages[end - 1]?.id ?? "")}`;
+      return HttpServerResponse.jsonUnsafe({ account, messages: messages.slice(start, end), next, end: last }, { headers: cacheable });
+    }),
+  );
+
+const search = (state: State, cookies: CookieJar, body: string) =>
+  signedIn(state, cookies, (account) => {
+    const decoded = decodeSearch(body);
+    if (Option.isNone(decoded)) return Effect.succeed(failure(400, "invalid-body"));
+    return Effect.map(state.search(account, decoded.value.with), (found) => (Option.isNone(found) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe({ account, match: { id: found.value.id } })));
+  });
+
+const limitedBy = (body: unknown) => HttpServerResponse.jsonUnsafe(body, { status: 429, headers: { "retry-after": String(writeRetryAfter) } });
 
 const outcomeResponse = (origin: string, outcome: Outcome) => {
   switch (outcome.reply) {
@@ -97,77 +199,75 @@ const outcomeResponse = (origin: string, outcome: Outcome) => {
     case "bare-error":
       return HttpServerResponse.empty({ status: 500 });
     case "refusal":
-      return HttpServerResponse.jsonUnsafe({ error: "refused", applied: false }, { status: 409 });
+      return HttpServerResponse.jsonUnsafe({ error: "refused", applied: false, token: outcome.token }, { status: 409 });
     case "partial":
       return HttpServerResponse.jsonUnsafe({ conversationId: outcome.receipt.conversationId }, { status: 200 });
     case "duplicate":
       return HttpServerResponse.jsonUnsafe(outcome.receipt, { status: 200 });
     case "other-account":
       return HttpServerResponse.jsonUnsafe({ ...outcome.receipt, account: otherAccount(outcome.receipt.account) }, { status: 201 });
+    case "rate-limited":
+      return limitedBy({ applied: false, token: outcome.token });
+    case "rate-limited-foreign-token":
+      return limitedBy({ applied: false, token: `${outcome.token}-foreign` });
+    case "rate-limited-tokenless":
+      return limitedBy({ applied: false });
+    case "rate-limited-bare":
+      return HttpServerResponse.empty({ status: 429, headers: { "retry-after": String(writeRetryAfter) } });
   }
 };
 
 type WriteInput = {
   readonly origin: string;
-  readonly cookies: Readonly<Record<string, string>>;
+  readonly cookies: CookieJar;
   readonly csrf: string | undefined;
+  readonly subject: string | undefined;
   readonly conversationId: string;
   readonly body: string;
 };
 
-const write = (state: State, operation: WriteOperation, input: WriteInput) =>
+const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input: WriteInput) =>
   Effect.gen(function* () {
-    const session = yield* state.session(input.cookies[sessionCookie]);
-    if (Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
+    const sessionId = input.cookies[sessionCookie];
+    const session = yield* state.session(sessionId);
+    if (sessionId === undefined || Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
     if (input.csrf !== session.value.csrf) return { response: failure(403, "csrf"), applied: false };
-    const conversation = yield* state.conversation(session.value.account, input.conversationId);
-    if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
     const body = decodeWrite(input.body);
     if (Option.isNone(body)) return { response: failure(400, "invalid-body"), applied: false };
-    const outcome = yield* state.write(operation, session.value.account, conversation.value, body.value.text);
-    return { response: outcomeResponse(input.origin, outcome), applied: applies(outcome.reply) };
+    const token = body.value.token ?? "";
+    const { account } = session.value;
+    if (input.subject !== account) return { response: HttpServerResponse.jsonUnsafe({ error: "refused", applied: false, token }, { status: 409 }), applied: false };
+    const conversation = yield* state.conversation(account, input.conversationId);
+    if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
+    if ((yield* state.spendToken(account, conversation.value.id, token)) === "invalid") {
+      return { response: HttpServerResponse.jsonUnsafe({ error: "token", applied: false, token }, { status: 409 }), applied: false };
+    }
+    const outcome = yield* state.write(operation, account, conversation.value, body.value.text, token);
+    const rotated = csrf.rotating === true ? yield* state.rotate(sessionId) : undefined;
+    return { response: withSetCookies(outcomeResponse(input.origin, outcome), rotated === undefined ? [] : [csrfSetCookie(csrf, rotated)]), applied: applies(outcome.reply) };
   });
 
-const signedInWith = <A>(state: State, cookies: Readonly<Record<string, string>>, use: (account: AccountId) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, A>) =>
-  Effect.flatMap(state.session(cookies[sessionCookie]), (session) => (Option.isNone(session) ? Effect.succeed(failure(401, "signed-out")) : use(session.value.account)));
-
-const signedIn = <A>(state: State, request: HttpServerRequest.HttpServerRequest, use: (account: AccountId) => Effect.Effect<HttpServerResponse.HttpServerResponse, never, A>) =>
-  signedInWith(state, request.cookies, use);
-
-const identity = (account: AccountId) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account, name: accounts[account] } }));
-
-const receiptOf = (state: State, account: AccountId, id: string) =>
-  Effect.map(state.receipt(account, id), (receipt) => (Option.isNone(receipt) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe(receipt.value)));
-
-const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) =>
-  (request: HttpServerRequest.HttpServerRequest) => Effect.andThen(state.request(operation), handler(request));
+const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Answer, E, R>) => (request: HttpServerRequest.HttpServerRequest) =>
+  Effect.andThen(state.request(operation), handler(request));
 
 const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? "");
 
 const pathId = pathParam("id");
 
-const routes = (state: State, secondOrigin: string) =>
+const bodyOf = (request: HttpServerRequest.HttpServerRequest) => Effect.orElseSucceed(request.text, () => "");
+
+const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
   HttpRouter.addAll([
     HttpRouter.route("GET", "/", counted(state, "page", () => Effect.succeed(document("Fixture site", "<h1>Fixture site</h1>")))),
     HttpRouter.route(
       "POST",
       "/session",
-      counted(state, "session", (request) =>
-        Effect.gen(function* () {
-          const body = decodeSignIn(yield* Effect.orElseSucceed(request.text, () => ""));
-          if (Option.isNone(body)) return failure(400, "unknown-account");
-          const { id, session } = yield* state.signIn(body.value.account);
-          return HttpServerResponse.jsonUnsafe({ account: { id: session.account, name: accounts[session.account] } }).pipe(
-            HttpServerResponse.setCookieUnsafe(sessionCookie, id, { httpOnly: true, sameSite: "lax", path: "/" }),
-            HttpServerResponse.setCookieUnsafe(csrfCookie, session.csrf, { sameSite: "lax", path: "/" }),
-          );
-        }),
-      ),
+      counted(state, "session", (request) => Effect.flatMap(bodyOf(request), (body) => signInWith(state, csrf, body))),
     ),
     HttpRouter.route(
       "GET",
       "/session",
-      counted(state, "session", (request) => signedIn(state, request, identity)),
+      counted(state, "session", (request) => signedIn(state, request.cookies, identity)),
     ),
     HttpRouter.route(
       "DELETE",
@@ -182,40 +282,40 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/api/conversations",
-      counted(state, "conversations", (request) =>
-        signedIn(state, request, (account) =>
-          Effect.map(state.conversations(account), (found) =>
-            paged(
-              located(request),
-              found.map(({ id, title }) => ({ id, title })),
-            ),
-          ),
-        ),
-      ),
+      counted(state, "conversations", (request) => conversationList(state, request.cookies, located(request))),
+    ),
+    HttpRouter.route(
+      "POST",
+      "/api/conversations/search",
+      counted(state, "search", (request) => Effect.flatMap(bodyOf(request), (body) => search(state, request.cookies, body))),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/conversations/:id",
+      counted(state, "conversation", (request) => Effect.flatMap(pathId, (id) => conversationRead(state, request.cookies, id))),
     ),
     HttpRouter.route(
       "GET",
       "/api/conversations/:id/messages",
-      counted(state, "messages", (request) =>
-        signedIn(state, request, (account) =>
-          Effect.gen(function* () {
-            const conversation = yield* state.conversation(account, yield* pathId);
-            return Option.isNone(conversation) ? failure(404, "not-found") : paged(located(request), conversation.value.messages);
-          }),
-        ),
-      ),
+      counted(state, "messages", (request) => Effect.flatMap(pathId, (id) => messageList(state, request.cookies, located(request), id))),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/compose",
+      counted(state, "compose", (request) => composeRead(state, request.cookies, located(request))),
     ),
     HttpRouter.route(
       "POST",
       "/api/conversations/:id/messages",
       counted(state, "send", (request) =>
         Effect.gen(function* () {
-          const written = yield* write(state, "send", {
+          const written = yield* write(state, csrf, "send", {
             origin: located(request).origin,
             cookies: request.cookies,
             csrf: request.headers[csrfHeader],
+            subject: request.headers[subjectHeader],
             conversationId: yield* pathId,
-            body: yield* Effect.orElseSucceed(request.text, () => ""),
+            body: yield* bodyOf(request),
           });
           return written.response;
         }),
@@ -224,7 +324,7 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route(
       "GET",
       "/api/receipts/:id",
-      counted(state, "receipt", (request) => signedIn(state, request, (account) => Effect.flatMap(pathId, (id) => receiptOf(state, account, id)))),
+      counted(state, "receipt", (request) => Effect.flatMap(pathId, (id) => receiptRead(state, request.cookies, id))),
     ),
     HttpRouter.route(
       "GET",
@@ -258,50 +358,63 @@ const routes = (state: State, secondOrigin: string) =>
 
 const secondOriginRoutes = (state: State) => HttpRouter.add("*", "/*", Effect.as(state.secondOriginRequest, HttpServerResponse.text("second origin")));
 
-type TransportReply = { readonly response: Response; readonly drop: boolean };
+type TransportReply = { readonly response: globalThis.Response; readonly drop: boolean };
 
-const kept = (response: Response): TransportReply => ({ response, drop: false });
+const kept = (response: Answer): TransportReply => ({ response: HttpServerResponse.toWeb(response), drop: false });
 
 const single = (value: string | readonly string[] | undefined) => (typeof value === "string" ? value : value?.[0]);
 
 const cookiesOf = (request: IncomingMessage) => Cookies.parseHeader(single(request.headers.cookie) ?? "");
 
-const transportWrite = (state: State, origin: string, request: IncomingMessage, conversationId: string, reused: boolean) =>
+const requestText = (request: IncomingMessage) => Effect.promise(() => text(request));
+
+const transportWrite = (state: State, csrf: CsrfOptions, origin: string, request: IncomingMessage, conversationId: string, reused: boolean) =>
   Effect.gen(function* () {
     yield* state.request("transport");
-    if (reused && (yield* state.takeMisdirection("transport"))) return kept(new Response(null, { status: 421 }));
-    const written = yield* write(state, "transport", {
+    if (reused && (yield* state.takeMisdirection("transport"))) return { response: new globalThis.Response(null, { status: 421 }), drop: false };
+    const written = yield* write(state, csrf, "transport", {
       origin,
       cookies: cookiesOf(request),
       csrf: single(request.headers[csrfHeader]),
+      subject: single(request.headers[subjectHeader]),
       conversationId,
-      body: yield* Effect.promise(() => text(request)),
+      body: yield* requestText(request),
     });
     const response = HttpServerResponse.toWeb(written.response);
-    return written.applied && (yield* state.takeDrop) ? { response, drop: true } : kept(response);
+    return { response, drop: written.applied && (yield* state.takeDrop) };
   });
 
-const transportRoute = (state: State, request: IncomingMessage) =>
+const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessage) =>
   Effect.gen(function* () {
-    const origin = `http://${request.headers.host ?? loopback.hostname}`;
+    const origin = `http://${request.headers.host ?? hostname}`;
     const reused = yield* state.connection(request.socket);
-    const path = new URL(request.url ?? "/", origin).pathname;
-    const target = /^\/transport\/([^/]+)$/.exec(path)?.[1];
-    const receipt = /^\/api\/receipts\/([^/]+)$/.exec(path)?.[1];
+    const url = new URL(request.url ?? "/", origin);
+    const path = url.pathname;
+    const target = /^\/transport\/([^/]+)$/u.exec(path)?.[1];
+    const receipt = /^\/api\/receipts\/([^/]+)$/u.exec(path)?.[1];
+    const cookies = cookiesOf(request);
     if (request.method === "GET" && path === "/transport") {
       yield* state.request("page");
-      return kept(HttpServerResponse.toWeb(document("Transport", "<h1>Transport</h1>")));
+      return kept(document("Transport", "<h1>Transport</h1>"));
     }
-    if (request.method === "GET" && path === "/session") {
+    if (path === "/session" && (request.method === "GET" || request.method === "POST")) {
       yield* state.request("session");
-      return kept(HttpServerResponse.toWeb(yield* signedInWith(state, cookiesOf(request), identity)));
+      return kept(request.method === "GET" ? yield* signedIn(state, cookies, identity) : yield* signInWith(state, csrf, yield* requestText(request)));
+    }
+    if (request.method === "GET" && path === "/transport/compose") {
+      yield* state.request("compose");
+      return kept(yield* composeRead(state, cookies, url));
+    }
+    if (request.method === "GET" && target !== undefined) {
+      yield* state.request("conversation");
+      return kept(yield* conversationRead(state, cookies, decodeURIComponent(target)));
     }
     if (request.method === "GET" && receipt !== undefined) {
       yield* state.request("receipt");
-      return kept(HttpServerResponse.toWeb(yield* signedInWith(state, cookiesOf(request), (account) => receiptOf(state, account, decodeURIComponent(receipt)))));
+      return kept(yield* receiptRead(state, cookies, decodeURIComponent(receipt)));
     }
-    if (request.method === "POST" && target !== undefined) return yield* transportWrite(state, origin, request, decodeURIComponent(target), reused);
-    return kept(HttpServerResponse.toWeb(failure(404, "not-found")));
+    if (request.method === "POST" && target !== undefined) return yield* transportWrite(state, csrf, origin, request, decodeURIComponent(target), reused);
+    return kept(failure(404, "not-found"));
   });
 
 const deliver = async (reply: TransportReply, response: ServerResponse) => {
@@ -311,16 +424,27 @@ const deliver = async (reply: TransportReply, response: ServerResponse) => {
   }
   const body = Buffer.from(await reply.response.arrayBuffer());
   if (response.destroyed) return;
-  response.writeHead(reply.response.status, { ...Object.fromEntries(reply.response.headers), "content-length": String(body.length) });
+  const headers = [...reply.response.headers].filter(([name]) => name !== "set-cookie");
+  const cookies = reply.response.headers.getSetCookie();
+  response.writeHead(reply.response.status, { ...Object.fromEntries(headers), ...(cookies.length === 0 ? {} : { "set-cookie": cookies }), "content-length": String(body.length) });
   response.end(body);
 };
 
-const listen = (server: Server) =>
+const preflight = (port: number) =>
+  port === 0
+    ? Effect.void
+    : Effect.callback<void, PortHeld>((resume) => {
+        const probe = createProbe();
+        probe.once("error", (cause: NodeJS.ErrnoException) => resume(cause.code === "EADDRINUSE" ? Effect.fail(new PortHeld({ port })) : Effect.die(cause)));
+        probe.listen({ port, host: hostname, exclusive: true }, () => probe.close(() => resume(Effect.void)));
+      });
+
+const listen = (server: Server, port: number) =>
   Effect.callback<string, HttpServerError.ServeError>((resume) => {
     server.once("error", (cause) => resume(Effect.fail(new HttpServerError.ServeError({ cause }))));
-    server.listen(0, loopback.hostname, () => {
+    server.listen(port, hostname, () => {
       const address = server.address();
-      resume(typeof address === "object" && address !== null ? Effect.succeed(`http://${loopback.hostname}:${address.port}`) : Effect.die(address));
+      resume(typeof address === "object" && address !== null ? Effect.succeed(`http://${hostname}:${address.port}`) : Effect.die(address));
     });
   });
 
@@ -330,39 +454,48 @@ const close = (server: Server) =>
     server.closeAllConnections();
   });
 
-const serveTransport = (state: State) =>
+const serveTransport = (state: State, csrf: CsrfOptions, port: number) =>
   Effect.gen(function* () {
     const fibers = yield* FiberSet.make<TransportReply>();
     const run = yield* FiberSet.runtime(fibers)();
     const server = createServer((request, response) => {
-      run(transportRoute(state, request)).addObserver((exit) => {
+      run(transportRoute(state, csrf, request)).addObserver((exit) => {
         if (Exit.isSuccess(exit)) void deliver(exit.value, response).catch(() => response.destroy());
         else response.destroy();
       });
     });
-    return yield* Effect.acquireRelease(listen(server), () => Effect.andThen(close(server), FiberSet.clear(fibers)));
+    return yield* Effect.acquireRelease(listen(server, port), () => Effect.andThen(close(server), FiberSet.clear(fibers)));
   });
+
+const bunServer = (port: number) => BunHttpServer.layer({ hostname, port, disablePreemptiveShutdown: true });
 
 const serveOn = <E, R>(app: Layer.Layer<never, E, R>, server: ReturnType<typeof BunHttpServer.layer>) =>
   Layer.build(HttpRouter.serve(app, quiet).pipe(Layer.provideMerge(server))).pipe(Effect.map((context) => HttpServer.formatAddress(Context.get(context, HttpServer.HttpServer).address)));
 
-export const make = Effect.gen(function* () {
-  const state = yield* makeState;
-  const secondOrigin = yield* serveOn(secondOriginRoutes(state), BunHttpServer.layer(loopback));
-  const origin = yield* serveOn(routes(state, secondOrigin), BunHttpServer.layer(loopback));
-  const transportOrigin = yield* serveTransport(state);
-  return FixtureSite.of({
-    origin,
-    secondOrigin,
-    transportOrigin,
-    count: state.count,
-    secondOriginRequests: state.secondOriginRequests,
-    hold: state.hold,
-    reply: state.reply,
-    misdirect: state.misdirect,
-    dropReply: state.dropReply,
-    messages: state.messages,
+export const make = (options: SiteOptions = {}) =>
+  Effect.gen(function* () {
+    const ports = options.ports ?? { origin: 0, transport: 0 };
+    const csrf = options.csrf ?? {};
+    yield* preflight(ports.origin);
+    yield* preflight(ports.transport);
+    const state = yield* makeState;
+    const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
+    const origin = yield* serveOn(routes(state, csrf, secondOrigin), bunServer(ports.origin));
+    const transportOrigin = yield* serveTransport(state, csrf, ports.transport);
+    return FixtureSite.of({
+      origin,
+      secondOrigin,
+      transportOrigin,
+      count: state.count,
+      secondOriginRequests: state.secondOriginRequests,
+      hold: state.hold,
+      reply: state.reply,
+      misdirect: state.misdirect,
+      dropReply: state.dropReply,
+      messages: state.messages,
+    });
   });
-});
 
-export const layer = Layer.effect(FixtureSite)(make);
+export const layerWith = (options: SiteOptions) => Layer.effect(FixtureSite)(make(options));
+
+export const layer = layerWith({});
