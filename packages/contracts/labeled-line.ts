@@ -87,7 +87,7 @@ const utf8 = new TextEncoder();
 
 const bytesOf = (text: string) => utf8.encode(text).byteLength;
 
-const blank = /^\s*$/u;
+const blank = /^[\s\u0085]*$/u;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 

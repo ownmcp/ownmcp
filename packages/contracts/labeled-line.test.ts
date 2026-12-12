@@ -128,6 +128,12 @@ describe("a bounded excerpt", () => {
     expect([excerpt(spaced, { bytes: 128, characters: 3 }), excerpt(spaced, { bytes: 128, characters: 4 })]).toEqual([null, 'External text: {"cut":"end","text":"\\n\\nT\u2026"}']);
   });
 
+  test("keeps U+0085 in a clipped body only when text fits too", () => {
+    const spaced: Item = { label: labels.externalText, text: "\u0085\u0085The meeting moved" };
+    expect(excerpt(spaced, { bytes: 128, characters: 3 })).toBeNull();
+    expect(excerpt(spaced, { bytes: 128, characters: 4 })).toBe('External text: {"cut":"end","text":"\\u0085\\u0085T…"}');
+  });
+
   test("takes only whole positive limits", () => {
     const short: Item = { label: labels.externalText, text: "abcd" };
     expect([
