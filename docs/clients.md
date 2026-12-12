@@ -16,6 +16,14 @@ The dialog offers setup for a surface, operation and route only after a dated pa
 
 Read on Desktop app: unverified. No observed row exists, and nothing here claims support.
 
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | Desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | Desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | Desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+
 The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
@@ -60,6 +68,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2.1.331 | not recorded | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | For coding | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | For coding | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | For coding | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -122,6 +133,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2026.11.19 | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, earlier | none |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | Code editor | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | Code editor | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | Code editor | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -182,6 +196,9 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | deviceHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
 | 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | relayHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize | none |
 | 2026-12-09 | observed | 0.172.0 | Linux | ext4 | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh home, P3.5 at ownmcp-spikes 4169ec3 | configuration, passed, the vacant config.toml published by link loaded<br>creation, passed, 20 races and three SIGKILL cuts kept one complete file at mode 0600<br>firstMethod, 2025-06-18, initialize<br>fixtureRead, passed, mcpServer/tool/call returned the marker of each home | none |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client<br>removal, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client<br>removal, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client<br>removal, passed, e2e:connect-client fixture root, no released client | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -220,6 +237,14 @@ The dialog offers no setup. A found program shows that OwnMCP does not work with
 
 Read on ChatGPT desktop app: unverified. No observed row exists, and nothing here claims support.
 
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | ChatGPT desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | ChatGPT desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | ChatGPT desktop app | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+
 The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
@@ -254,6 +279,14 @@ Program `grok-terminal`, group "On this device", logo `packages/actions/logos/gr
 The dialog offers no setup. A found program shows that OwnMCP does not work with it yet. The format is a configurator fixture.
 
 Read on Terminal: unverified. No observed row exists, and nothing here claims support.
+
+Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
+
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-12-12 | synthetic | not recorded | Linux | ext4 | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | macOS | unknown | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
+| 2026-12-12 | synthetic | not recorded | Windows | unknown | Terminal | not recorded | localStdio | not recorded | not recorded | fixture | configuration, passed, e2e:connect-client fixture root, no released client<br>creation, passed, e2e:connect-client fixture root, no released client | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 

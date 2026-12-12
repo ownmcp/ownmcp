@@ -110,6 +110,378 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "removal": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "removal": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "darwin",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "claude-code",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "removal": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-desktop",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-terminal",
+      "class": "synthetic",
+      "observedOn": "2026-12-12",
+      "system": "win32",
+      "filesystem": "unknown",
+      "route": "localStdio",
+      "settings": "fixture",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "e2e:connect-client fixture root, no released client"
+        }
+      },
+      "features": {}
     }
   ]
 }
