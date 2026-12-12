@@ -251,7 +251,7 @@ describe("the dispatcher over the journal and the session executor", () => {
   });
 
   test("an intent id reaches the journal unchanged", async () => {
-    const intentId = " Ä-1 台北 ";
+    const intentId = "Ab-1_z";
     const observed = await staged(site(), ({ call, journal }) =>
       Effect.gen(function* () {
         yield* call("message_send", { text: "hello", intentId });

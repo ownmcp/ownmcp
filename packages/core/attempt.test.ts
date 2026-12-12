@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { Effect, Result } from "effect";
-import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt } from "./attempt.ts";
+import { Effect, Option, Result } from "effect";
+import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt, recordOf } from "./attempt.ts";
 import type { CurrentTool } from "./grant.ts";
+import type { StoredAttempt } from "./journal.ts";
 import { journalOf, type Scope } from "./test/attempt-journal.ts";
 
 const owner = { entry: "stdio", profile: "default" } as const;
@@ -73,6 +74,16 @@ describe("the attempt read", () => {
       before: ["GrantDenied", "GrantDenied"],
       lookupsBefore: 0,
       delivered: Result.fail({ _tag: "GrantDenied" }),
+    });
+  });
+
+  test("reads an unavailable journal as StoreLocked and a record the migration could not restore as OutcomeUnknown, never as absent", () => {
+    const request = { tool: send.name, account: "a1", intentId: "k1" };
+    const { journal } = journalOf([], { _tag: "StoreLocked" });
+    const restored = [recordOf(Option.some<StoredAttempt>({ state: "incomplete" })), recordOf(Option.none()), recordOf(Option.some(committed))].map((effect) => outcome(run(effect)));
+    expect({ locked: outcome(run(readAttempt(current(owner, "readWrite"), request, journal))), restored }).toEqual({
+      locked: "StoreLocked",
+      restored: ["OutcomeUnknown", Option.none(), Option.some(committed)],
     });
   });
 });
