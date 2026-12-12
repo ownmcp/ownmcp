@@ -50,17 +50,21 @@ export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acq
 
 export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
 
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged"]) }) {}
+
+export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | SessionChanged | SessionUnavailable | Throttled | Rejected;
+
 export interface Role<I, O> {
-  readonly request: (input: I) => SessionRequest;
-  readonly decode: (reply: SessionReply) => Effect.Effect<O, UpstreamChanged>;
+  request(input: I): SessionRequest;
+  decode(reply: SessionReply, input: I): Effect.Effect<O, DecodeFailure>;
 }
 
-const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input));
+const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);
 
-const readRequest = <I, O>(role: Role<I, O>, request: SessionRequest) =>
+const readRequest = <I, O>(role: Role<I, O>, request: SessionRequest, input: I) =>
   Effect.gen(function* () {
     const executor = yield* SessionExecutor;
-    return yield* role.decode(yield* executor.read(request));
+    return yield* role.decode(yield* executor.read(request), input);
   });
 
 export const single = readWith;
@@ -72,7 +76,7 @@ export const lookupThenRead = <I, K, O>(lookup: Role<I, K>, read: Role<K, O>, in
 export const listThenDetail = <I, K, O>(list: Role<I, ReadonlyArray<K>>, detail: Role<K, O>, cap: number, input: I) =>
   Effect.gen(function* () {
     const request = list.request(input);
-    const keys = yield* readRequest(list, request);
+    const keys = yield* readRequest(list, request, input);
     if (keys.length > cap) return yield* new UpstreamChanged({ operation: request.operation });
     return yield* Effect.forEach(keys, (key) => readWith(detail, key));
   });
@@ -87,18 +91,18 @@ export interface TokenThenWrite<I, T, O> {
 export const tokenThenWrite = <I, T, O, B, E, R>(
   roles: TokenThenWrite<I, T, O>,
   input: I,
-  handoff: (send: Effect.Effect<O, ExecutorFailure | UpstreamChanged, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
+  handoff: (send: Effect.Effect<O, ExecutorFailure | DecodeFailure, Admitted | SessionExecutor>) => Effect.Effect<B, E, R>,
 ) =>
   Effect.gen(function* () {
     const live = roles.live.request(input);
-    const key = yield* readRequest(roles.live, live);
+    const key = yield* readRequest(roles.live, live, input);
     if (key !== roles.target) return yield* new TargetMismatch({ operation: live.operation });
     const token = yield* readWith(roles.token, input);
     const request = roles.write.request({ input, token });
     yield* (yield* SessionExecutor).prepare(request);
     const send = Effect.gen(function* () {
       const executor = yield* SessionExecutor;
-      return yield* roles.write.decode(yield* executor.write(request));
+      return yield* roles.write.decode(yield* executor.write(request), { input, token });
     });
     return yield* handoff(send);
   });
