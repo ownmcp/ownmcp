@@ -3,8 +3,9 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
-import { compileSelector, type Projection } from "./selector.ts";
+import { compileSelector, type Projection, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 
 export const formatName = "ownmcp.recipe";
@@ -21,11 +22,37 @@ const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 export const RoleName = Schema.Literals(["operation", "lookup", "read", "list", "detail", "live", "token", "write"]);
 export type RoleName = typeof RoleName.Type;
 
-const Slot = Schema.Union([
-  Schema.Struct({ from: Schema.Literal("input"), field: Schema.String }),
-  Schema.Struct({ from: Schema.Literal("auth"), value: Name }),
-  Schema.Struct({ from: Schema.Literal("role"), role: RoleName, field: Schema.String }),
-]).pipe(Schema.toTaggedUnion("from"));
+const InputValue = Schema.Struct({ from: Schema.Literal("input"), field: Schema.String });
+const RoleValue = Schema.Struct({ from: Schema.Literal("role"), role: RoleName, field: Schema.String });
+const BindingValue = Schema.Struct({ from: Schema.Literal("binding"), value: Schema.Literal("subject") });
+
+const Slot = Schema.Union([InputValue, Schema.Struct({ from: Schema.Literal("auth"), value: Name }), RoleValue, BindingValue]).pipe(Schema.toTaggedUnion("from"));
+
+export const Operand = Schema.Union([InputValue, RoleValue, BindingValue, Schema.Struct({ from: Schema.Literal("const"), value: Schema.Json })]).pipe(Schema.toTaggedUnion("from"));
+export type Operand = typeof Operand.Type;
+
+const Status = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }));
+
+export const WriteOutcome = Schema.Literals(["committed", "unknown", "zeroEffect"]);
+export type WriteOutcome = typeof WriteOutcome.Type;
+
+const Predicate = Schema.Struct({
+  status: Schema.Union([Status, Schema.NonEmptyArray(Status)]),
+  equal: Schema.optionalKey(Schema.Record(Schema.String, Operand)),
+  outcome: WriteOutcome,
+});
+export type Predicate = typeof Predicate.Type;
+
+const Evidence = Schema.Struct({
+  scope: Schema.Literals(["account", "thread"]),
+  filter: Schema.Array(Schema.String),
+  order: Schema.NonEmptyString,
+  epoch: Schema.optionalKey(Schema.String),
+  identity: Schema.String,
+  covered: Schema.Array(Schema.String),
+  end: Schema.String,
+});
+export type Evidence = typeof Evidence.Type;
 
 const RequestBody = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("json"), value: Schema.Json }),
@@ -43,7 +70,7 @@ export const Paging = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("cursor"), next: Schema.String, slot: Name }),
   Schema.Struct({ kind: Schema.Literal("offsetCount"), offset: Name, count: Name, size: Positive }),
   Schema.Struct({ kind: Schema.Literal("pageNumber"), page: Name, first: Schema.Literals([0, 1]) }),
-  Schema.Struct({ kind: Schema.Literal("nextLink"), next: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("nextLink"), next: Schema.String, values: Schema.NonEmptyArray(Schema.NonEmptyString) }),
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Paging = typeof Paging.Type;
 
@@ -63,6 +90,10 @@ export const Operation = Schema.Struct({
   batchElement: Schema.optionalKey(Schema.Boolean),
   cache: Schema.optionalKey(Schema.Struct({ maxAge: Count })),
   invalidates: Schema.optionalKey(Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }))),
+  subject: Schema.optionalKey(Schema.String),
+  outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
+  evidence: Schema.optionalKey(Evidence),
+  rows: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Operation = typeof Operation.Type;
 
@@ -75,7 +106,13 @@ export const Task = Schema.Union([
 ]).pipe(Schema.toTaggedUnion("kind"));
 export type Task = typeof Task.Type;
 
-const Tool = Schema.Struct({ description: Schema.NonEmptyString, task: Task, inputDependent: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)) });
+const Tool = Schema.Struct({
+  description: Schema.NonEmptyString,
+  task: Task,
+  inputDependent: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
+  aliases: Schema.optionalKey(Schema.Record(Name, Schema.String)),
+});
+export type Tool = typeof Tool.Type;
 
 export const resultOperationOf = (task: Task) => (task.kind === "single" ? task.operation : task.kind === "lookupThenRead" ? task.read : undefined);
 
@@ -85,12 +122,20 @@ const Entity = Schema.Struct({
   class: Schema.Literals(["cache", "log"]),
   maxAge: Count,
   core: Schema.optionalKey(CoreType),
+  legacy: Schema.optionalKey(Schema.String),
+  direction: Schema.optionalKey(Schema.Struct({ at: Schema.String, outgoing: Schema.NonEmptyString, incoming: Schema.NonEmptyString })),
+  author: Schema.optionalKey(Schema.String),
 });
+export type Entity = typeof Entity.Type;
+
+const Derived = Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }));
+export type Derived = typeof Derived.Type;
 
 const Auth = Schema.Struct({
   kind: Schema.Literal("browserSession"),
   probe: Name,
-  derived: Schema.optionalKey(Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }))),
+  derived: Schema.optionalKey(Derived),
+  origins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ probe: Name, derived: Schema.optionalKey(Derived) }))),
   errors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged"]) })),
   ),
@@ -137,9 +182,15 @@ export interface Hint {
   readonly text: string;
 }
 
+export interface AuthOrigin {
+  readonly probe: string;
+  readonly derived: Derived;
+}
+
 export interface CompiledRecipe {
   readonly document: RecipeDocument;
   readonly operations: ReadonlyMap<string, CompiledOperation>;
+  readonly origins: ReadonlyMap<string, AuthOrigin>;
   readonly hints: ReadonlyArray<Hint>;
 }
 
@@ -161,6 +212,36 @@ export const rolesOf = (task: Task): ReadonlyArray<readonly [RoleName, string]> 
     case "tokenThenWrite":
       return [["live", task.live], ["token", task.token], ["write", task.write]];
   }
+};
+
+const isFound = <A>(result: Result.Result<A, unknown>) => Result.getOrUndefined(result);
+
+export const translateInput = (tool: Tool, input: Json): Result.Result<Json, "InputInvalid"> => {
+  if (!isObject(input)) return Result.succeed(input);
+  const aliases = tool.aliases ?? {};
+  const names = Object.keys(input).map((name) => own(aliases, name) ?? name);
+  if (new Set(names).size !== names.length) return Result.fail("InputInvalid");
+  return Result.succeed(Object.fromEntries(Object.entries(input).map(([name, value]) => [own(aliases, name) ?? name, value])));
+};
+
+export interface Authorship {
+  readonly direction: "outgoing" | "incoming" | null;
+  readonly author: string | null;
+  readonly isSelf: boolean | null;
+}
+
+export const authorshipOf = (entity: Entity, row: Json, subject: string): Authorship => {
+  const body = { value: row, duplicates: new Set<string>(), lossy: new Set<string>() };
+  const valueAt = (fragment: string | undefined) => {
+    const selector = fragment === undefined ? undefined : isFound(compileSelector(fragment));
+    return selector === undefined ? undefined : isFound(select(body, selector));
+  };
+  const reported = valueAt(entity.direction?.at);
+  const direction = reported === undefined ? null : reported === entity.direction?.outgoing ? "outgoing" : reported === entity.direction?.incoming ? "incoming" : null;
+  const id = valueAt(entity.author);
+  const author = typeof id === "string" ? id : direction === "outgoing" ? subject : null;
+  const isSelf = direction === "outgoing" || id === subject ? true : direction === "incoming" ? false : null;
+  return { direction, author, isSelf };
 };
 
 export const normalizeOrigin = (origin: string): string | undefined => {
@@ -242,6 +323,17 @@ const resolved = (schema: Json | undefined, definitions: JsonObject): Json | und
 const slotValue = "slot";
 const placeholders = (template: string) => [...template.matchAll(/\{([^{}]*)\}/gu)].map(([, name = ""]) => name);
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
+const canonicalIndex = /^(?:0|[1-9]\d*)$/u;
+
+const schemaAt = (schema: Json, path: ReadonlyArray<string>, definitions: JsonObject): Json | undefined =>
+  resolved(
+    path.reduce<Json | undefined>((node, token) => {
+      const current = resolved(node, definitions);
+      if (!isObject(current)) return undefined;
+      return current["type"] === "array" ? (canonicalIndex.test(token) ? current["items"] : undefined) : own(propertiesOf(current), token);
+    }, schema),
+    definitions,
+  );
 
 const pagingSlots = (paging: Paging | undefined): ReadonlyArray<string> => {
   switch (paging?.kind) {
@@ -292,6 +384,14 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const keySchema = own(fields, entity.key);
     if (keySchema === undefined || !requiredOf(entity.schema).includes(entity.key)) refuse(at("key"), `the key ${entity.key} is a required field of the entity schema`);
     else if (imported !== undefined) entityKeys.set(name, contractOf(keySchema, definitionsOf(entity.schema)));
+    if (entity.legacy !== undefined && (entity.legacy === entity.key || !Object.hasOwn(fields, entity.legacy))) refuse(at("legacy"), `the legacy key ${entity.legacy} is a field of the entity schema apart from its key`);
+    const rowField = (path: Path, fragment: string) => {
+      const selector = selectorAt(path, fragment);
+      if (selector !== undefined && schemaAt(entity.schema, selector.path, definitionsOf(entity.schema)) === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
+    };
+    if (entity.direction !== undefined) rowField(at("direction", "at"), entity.direction.at);
+    if (entity.direction !== undefined && entity.direction.outgoing === entity.direction.incoming) refuse(at("direction"), "the outgoing and incoming values differ");
+    if (entity.author !== undefined) rowField(at("author"), entity.author);
     if (entity.core !== undefined) continue;
     for (const core of resemblingCoreTypes(Object.keys(fields))) {
       hints.push({ declaration: `entities.${name}`, pointer: pointerOf(at()), core, text: `The entity resembles ${coreVersion} ${core}. Map it with "core": "${core}" to share the type.` });
@@ -299,6 +399,19 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   }
 
   const probeOrigin = normalizeOrigin(own(document.operations, document.auth.probe)?.origin ?? "");
+  const origins = new Map<string, AuthOrigin>(probeOrigin === undefined ? [] : [[probeOrigin, { probe: document.auth.probe, derived }]]);
+  for (const [key, declared] of Object.entries(document.auth.origins ?? {})) {
+    const at: Path = ["auth", "origins", key];
+    const origin = normalizeOrigin(key);
+    const probe = own(document.operations, declared.probe);
+    if (origin === undefined) refuse(at, "the origin is an https origin, or an http origin on a loopback host, with no path, query or credentials");
+    else if (origins.has(origin)) refuse(at, `auth declares the origin ${origin} twice`);
+    else origins.set(origin, { probe: declared.probe, derived: declared.derived ?? {} });
+    if (probe === undefined) refuse([...at, "probe"], `operations declares no ${declared.probe}`);
+    else if (probe.effect !== "read") refuse([...at, "probe"], "the probe is a read");
+    else if (origin !== undefined && normalizeOrigin(probe.origin) !== origin) refuse([...at, "probe"], `the probe of ${origin} is an operation on that origin`);
+  }
+  const probes = new Set([...origins.values()].map(({ probe }) => probe));
   for (const [id, operation] of Object.entries(document.operations)) {
     const at = (...rest: Path): Path => ["operations", id, ...rest];
     const origin = normalizeOrigin(operation.origin);
@@ -343,13 +456,23 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     for (const [name, slot] of Object.entries(slots)) {
       if (!placed.has(name)) refuse(at("request", "slots", name), `the slot ${name} stands in no template`);
       if (slot.from === "input" && !Object.hasOwn(inputFields, slot.field)) refuse(at("request", "slots", name, "field"), `the input declares no field ${slot.field}`);
-      if (slot.from === "auth" && !Object.hasOwn(derived, slot.value)) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
-      if (slot.from === "auth" && origin !== undefined && probeOrigin !== undefined && origin !== probeOrigin) {
-        refuse(at("request", "slots", name), `the slot ${name} carries a cookie value and goes only to ${probeOrigin}, the origin of the auth probe`);
+      if (slot.from === "auth") {
+        const declaring = [...origins].filter(([, declared]) => Object.hasOwn(declared.derived, slot.value)).map(([declared]) => declared);
+        if (declaring.length === 0) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
+        else if (origin !== undefined && !declaring.includes(origin)) refuse(at("request", "slots", name), `the slot ${name} carries a cookie value and goes only to ${declaring.join(", ")}, the origins that declare it`);
       }
+      if (slot.from === "binding" && probes.has(id)) refuse(at("request", "slots", name), "the probe establishes the subject and checks none");
     }
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
+    if (operation.paging?.kind === "nextLink") {
+      operation.paging.values.forEach((value, index, values) => {
+        if (values.indexOf(value) !== index) refuse(at("paging", "values", index), `the paging value ${value} repeats an earlier name`);
+        if ((operation.request?.query ?? []).some(({ name }) => name === value)) refuse(at("paging", "values", index), `the paging value ${value} is not a fixed query argument`);
+      });
+    }
+    if (operation.subject !== undefined) selectorAt(at("subject"), operation.subject);
+    if (operation.subject !== undefined && probes.has(id)) refuse(at("subject"), "the probe establishes the subject and checks none");
 
     const projection = ((): Projection | undefined => {
       if (typeof operation.projection === "string") {
@@ -390,6 +513,47 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (!Object.hasOwn(entities, target.entity)) refuse(at("invalidates", index, "entity"), `entities declares no ${target.entity}`);
       if (!Object.hasOwn(inputFields, target.key)) refuse(at("invalidates", index, "key"), `the input declares no field ${target.key}`);
     });
+    if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
+    const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
+    (operation.outcomes ?? []).forEach((predicate, index, predicates) => {
+      const statuses = statusesOf(predicate.status);
+      const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}));
+      if (twin !== undefined) refuse(at("outcomes", index), `the predicate repeats the status and comparisons of an earlier ${twin.outcome} predicate with another outcome`);
+      if (predicate.outcome === "committed" && statuses.some((status) => status < 200 || status > 299)) refuse(at("outcomes", index, "status"), "a committed outcome has a 2xx status");
+      const comparisons = Object.entries(predicate.equal ?? {});
+      for (const [pointer, operand] of comparisons) {
+        selectorAt(at("outcomes", index, "equal", pointer), pointer);
+        if (operand.from === "input" && !Object.hasOwn(inputFields, operand.field)) refuse(at("outcomes", index, "equal", pointer, "field"), `the input declares no field ${operand.field}`);
+      }
+      if (predicate.outcome !== "unknown" && comparisons.every(([, operand]) => operand.from === "const")) {
+        refuse(at("outcomes", index, "equal"), `a ${predicate.outcome} outcome compares the reply with the binding subject, the input or a role output`);
+      }
+    });
+    const evidence = operation.evidence;
+    if (evidence !== undefined) {
+      const schema = operation.output.schema;
+      const row = isObject(schema) && schema["type"] === "array" ? resolved(schema["items"], definitionsOf(schema)) : undefined;
+      if (operation.paging === undefined) refuse(at("evidence"), "read evidence belongs to a paged list");
+      if (!isObject(row)) refuse(at("evidence"), "a list with read evidence returns an array of rows");
+      else {
+        if (!Object.hasOwn(propertiesOf(row), evidence.identity) || !requiredOf(row).includes(evidence.identity)) refuse(at("evidence", "identity"), `the identity ${evidence.identity} is a required field of each row`);
+        evidence.covered.forEach((field, index) => {
+          if (!Object.hasOwn(propertiesOf(row), field)) refuse(at("evidence", "covered", index), `the rows declare no field ${field}`);
+        });
+      }
+      evidence.filter.forEach((field, index) => {
+        if (!Object.hasOwn(inputFields, field)) refuse(at("evidence", "filter", index), `the input declares no field ${field}`);
+      });
+      if (evidence.scope === "thread" && evidence.filter.length === 0) refuse(at("evidence", "filter"), "a thread scope names its thread in the filter");
+      if (evidence.epoch !== undefined) selectorAt(at("evidence", "epoch"), evidence.epoch);
+      selectorAt(at("evidence", "end"), evidence.end);
+    }
+    if (operation.paging !== undefined && operation.cache !== undefined) refuse(at("cache"), "a paged list is never cached");
+    (operation.rows ?? []).forEach((fragment, index) => {
+      const selector = selectorAt(at("rows", index), fragment);
+      const target = selector === undefined ? undefined : schemaAt(operation.output.schema, selector.path, definitionsOf(operation.output.schema));
+      if (selector !== undefined && !(isObject(target) && target["type"] === "array")) refuse(at("rows", index), `the output schema declares no array at ${fragment}`);
+    });
     if (origin !== undefined && input !== undefined && output !== undefined && projection !== undefined) compiled.set(id, { id, origin, declaration: operation, input, output, projection });
   }
 
@@ -401,8 +565,15 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
-  for (const [tool, { task, inputDependent = [] }] of Object.entries(document.tools)) {
+  for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
     const roles = rolesOf(task);
+    const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
+    for (const [alias, field] of Object.entries(aliases)) {
+      const at: Path = ["tools", tool, "aliases", alias];
+      if (reservedInputNames.includes(alias)) refuse(at, `${alias} is a write control that the engine reserves`);
+      else if (fields.has(alias)) refuse(at, `the alias ${alias} is already an input field of the task`);
+      if (!fields.has(field)) refuse(at, `no role of the task declares the input field ${field}`);
+    }
     const result = own(document.operations, resultOperationOf(task) ?? "");
     inputDependent.forEach((field, index) => {
       const at: Path = ["tools", tool, "inputDependent", index];
@@ -421,12 +592,16 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (task.kind === "listThenDetail" && role === "list" && !(isObject(schema) && schema["type"] === "array" && isObject(schema["items"]) && schema["items"]["type"] === "object")) {
         refuse(at, "the list of listThenDetail returns an array of objects");
       }
-      for (const [name, slot] of Object.entries(operation.request?.slots ?? {})) {
-        if (slot.from !== "role") continue;
-        const source = roles.slice(0, position).find(([earlier]) => earlier === slot.role);
+      const references = [
+        ...Object.entries(operation.request?.slots ?? {}).map(([name, slot]) => [`the slot ${name}`, slot] as const),
+        ...(operation.outcomes ?? []).flatMap(({ equal = {} }) => Object.entries(equal).map(([pointer, operand]) => [`the comparison at ${pointer}`, operand] as const)),
+      ];
+      for (const [name, reference] of references) {
+        if (reference.from !== "role") continue;
+        const source = roles.slice(0, position).find(([earlier]) => earlier === reference.role);
         const sourceOperation = source && own(document.operations, source[1]);
-        if (sourceOperation === undefined) refuse(at, `the slot ${name} of ${id} reads the role ${slot.role}, which does not precede ${role}`);
-        else if (!Object.hasOwn(outputFieldsOf(sourceOperation, slot.role, task), slot.field)) refuse(at, `the slot ${name} of ${id} reads ${slot.field}, which the role ${slot.role} does not return`);
+        if (sourceOperation === undefined) refuse(at, `${name} of ${id} reads the role ${reference.role}, which does not precede ${role}`);
+        else if (!Object.hasOwn(outputFieldsOf(sourceOperation, reference.role, task), reference.field)) refuse(at, `${name} of ${id} reads ${reference.field}, which the role ${reference.role} does not return`);
       }
       if (!compiled.has(id)) return;
       for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) inputs.set(field, [...(inputs.get(field) ?? []), { at, schema: fieldSchema, definitions: definitionsOf(operation.input) }]);
@@ -462,7 +637,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   }
 
   const [first, ...rest] = refusals;
-  return first === undefined ? Result.succeed({ document, operations: compiled, hints }) : Result.fail([first, ...rest]);
+  return first === undefined ? Result.succeed({ document, operations: compiled, origins, hints }) : Result.fail([first, ...rest]);
 };
 
 const decodeDocument = Schema.decodeUnknownResult(RecipeDocument);

@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
 import { validateRecipe } from "./document.ts";
-import { summarizeTool } from "./summary.ts";
+import { spentClasses, summarizeTool } from "./summary.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -59,7 +59,7 @@ describe("summarizeTool", () => {
       effect: "write",
       sends: 3,
       mutations: 1,
-      cost: { classes: { read: 1, message: 2 }, routes: { api: 3 }, day: 3 },
+      cost: { classes: { read: 2, message: 2 }, routes: { api: 3 }, day: 3 },
     });
   });
 
@@ -92,7 +92,7 @@ describe("summarizeTool", () => {
       }
     });
     const summary = Result.getOrThrow(summarizeTool(named, "send_message", { transportRetries: {} }));
-    expect(summary.cost).toEqual({ classes: { constructor: 1, toString: 2 }, routes: { constructor: 2, toString: 1 }, day: 3 });
+    expect(summary.cost).toEqual({ classes: { constructor: 2, toString: 2 }, routes: { constructor: 2, toString: 1 }, day: 3 });
     expect(Result.getOrThrow(summarizeTool(named, "whoami", { transportRetries: { toString: 1 } })).maxOriginRequests).toBe(1);
   });
 
@@ -105,5 +105,54 @@ describe("summarizeTool", () => {
       routeTemplates: ["/api/conversations/search", "/api/conversations/{id}"],
       effect: "read",
     });
+  });
+
+  test("reserves the class weight of every role, so the write costs the weight-2 vector 2, 3, 3 beside its two reads", () => {
+    const { cost } = summaryOf("send_message");
+    expect({ message: cost.classes["message"], route: cost.routes["api"], day: cost.day, read: cost.classes["read"] }).toEqual({ message: 2, route: 3, day: 3, read: 2 });
+  });
+
+  test("reserves D detail weights for the cap D, for caps 1, 2 and 3, and refuses the cap 0", () => {
+    const reserved = [1, 2, 3].map((cap) => Result.map(summarizeTool(withCap(cap), "list_conversation_details"), ({ cost }) => cost));
+    expect(reserved).toEqual([
+      Result.succeed({ classes: { read: 2 }, routes: { api: 2 }, day: 2 }),
+      Result.succeed({ classes: { read: 3 }, routes: { api: 3 }, day: 3 }),
+      Result.succeed({ classes: { read: 4 }, routes: { api: 4 }, day: 4 }),
+    ]);
+    const document = JSON.parse(source.toString()) as Node;
+    nodeAt(document, "tools", "list_conversation_details", "task").cap = 0;
+    expect(Result.isFailure(validateRecipe(new TextEncoder().encode(JSON.stringify(document))))).toBe(true);
+  });
+
+  test("returns the unspent detail units: under the cap 3, details read 0, 1, 2 and 3 spend 1, 2, 3 and 4 read units", () => {
+    const summary = Result.getOrThrow(summarizeTool(withCap(3), "list_conversation_details"));
+    expect([0, 1, 2, 3].map((details) => spentClasses(summary, new Map([["list", 1], ["detail", details]])))).toEqual([{ read: 1 }, { read: 2 }, { read: 3 }, { read: 4 }]);
+    expect(spentClasses(summary, new Map([["detail", 9]]))).toEqual({ read: 3 });
+  });
+
+  test("spends 3 detail weights for a cap of 20 that read 3 details", () => {
+    const apart = variant((document) => {
+      nodeAt(document, "limits", "classes").detail = { window: "utcDay", recommended: 100, maximum: 200 };
+      Object.assign(nodeAt(document, "operations", "conversationDetail"), { class: "detail", weight: 1 });
+      nodeAt(document, "tools", "list_conversation_details", "task").cap = 20;
+    });
+    const summary = Result.getOrThrow(summarizeTool(apart, "list_conversation_details"));
+    expect({ reserved: summary.cost.classes, spent: spentClasses(summary, new Map([["list", 1], ["detail", 3]])) }).toEqual({ reserved: { read: 1, detail: 20 }, spent: { read: 1, detail: 3 } });
+  });
+
+  test("charges each logical role execution, so one operation bound in two roles costs two units", () => {
+    const twice = variant((document) => void Object.assign(nodeAt(document, "tools", "read_conversation", "task"), { lookup: "findConversation", read: "findConversation" }));
+    const summary = Result.getOrThrow(summarizeTool(twice, "read_conversation"));
+    expect({ operations: summary.operations, classes: summary.cost.classes, sends: summary.maxOriginRequests }).toEqual({ operations: ["findConversation"], classes: { read: 2 }, sends: 2 });
+  });
+
+  test("charges no class units for dispatcher or transport retries, only route and day units", () => {
+    const plain = summaryOf("list_conversation_details");
+    const retried = summaryOf("list_conversation_details", { retries: { list: 1, detail: 2 }, transportRetries: { api: 1 } });
+    expect({ plain: plain.cost, retried: retried.cost }).toEqual({
+      plain: { classes: { read: 3 }, routes: { api: 3 }, day: 3 },
+      retried: { classes: { read: 3 }, routes: { api: 16 }, day: 16 },
+    });
+    expect(spentClasses(retried, new Map([["list", 1], ["detail", 2]]))).toEqual({ read: 3 });
   });
 });

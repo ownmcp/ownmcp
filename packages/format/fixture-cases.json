@@ -47,14 +47,14 @@
       "id": "first-page",
       "tool": "list_conversations",
       "input": { "limit": 2 },
-      "expect": { "result": { "items": [{ "id": "c1" }, { "id": "c2" }], "continuation": "listConversations:p2" } },
+      "expect": { "result": { "items": [{ "id": "c1" }, { "id": "c2" }], "continuation": "listConversations:1:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D" } },
       "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2" }, "reply": { "status": 200, "json": { "items": [{ "id": "c1" }, { "id": "c2" }], "next": "p2" } } }]
     },
     {
       "id": "second-page",
       "tool": "list_conversations",
       "input": { "limit": 2 },
-      "continuation": "listConversations:p2",
+      "continuation": "listConversations:1:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D",
       "expect": { "result": { "items": [{ "id": "c3" }] } },
       "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations?limit=2&cursor=p2" }, "reply": { "status": 200, "json": { "items": [{ "id": "c3" }] } } }]
     },
@@ -74,13 +74,13 @@
       "tool": "send_message",
       "input": { "conversation": "c1", "text": "hello" },
       "cookies": { "csrf": "\"tok\"" },
-      "expect": { "result": { "id": "m1" } },
+      "expect": { "result": { "id": "m1" }, "write": "committed" },
       "exchanges": [
         { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c1" }, "reply": { "status": 200, "json": { "conversation": { "id": "c1", "title": "Ada" } } } },
         { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose" }, "reply": { "status": 200, "json": { "token": "t1" } } },
         {
           "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c1/messages", "headers": { "x-csrf": "tok" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t1" } } },
-          "reply": { "status": 200, "json": { "id": "m1" } }
+          "reply": { "status": 200, "json": { "id": "m1", "token": "t1" } }
         }
       ]
     }

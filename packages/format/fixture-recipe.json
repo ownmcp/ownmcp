@@ -119,7 +119,8 @@
       "class": "message",
       "weight": 2,
       "route": "api",
-      "invalidates": [{ "entity": "conversation", "key": "conversation" }]
+      "invalidates": [{ "entity": "conversation", "key": "conversation" }],
+      "outcomes": [{ "status": 200, "equal": { "#/token": { "from": "role", "role": "token", "field": "token" } }, "outcome": "committed" }]
     }
   },
   "tools": {

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
-import { type CompiledRecipe, validateRecipe } from "./document.ts";
-import { boundLength, type CaseVerdict, runCase, runCases } from "./replay.ts";
+import { type CompiledOperation, type CompiledRecipe, validateRecipe } from "./document.ts";
+import { boundLength, type CaseVerdict, continuationOf, runCase, runCases } from "./replay.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -28,6 +28,7 @@ const compiled = (edit: (document: Node) => void) => {
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
 };
 const observed = (verdict: CaseVerdict) => ({ attempts: verdict.attempts, outcome: verdict.outcome });
+const cursorAt = (cursor: string, input: Node = { limit: 2 }) => continuationOf("listConversations", JSON.stringify({ account: "", device: "", generation: 0, input, cursor }));
 const segmentedAt = (path: string) =>
   compiled((document) => {
     at(document, "operations").segmentRead = {
@@ -86,7 +87,7 @@ describe("runCase", () => {
 
   test("pulls no cursor page until a call asks for it, and the later call is a case of its own", async () => {
     const first = await run(caseOf("first-page"));
-    expect({ attempts: first.attempts, continuation: first.outcome }).toEqual({ attempts: 1, continuation: { _tag: "result", value: { items: [{ id: "c1" }, { id: "c2" }], continuation: "listConversations:p2" } } });
+    expect({ attempts: first.attempts, continuation: first.outcome }).toEqual({ attempts: 1, continuation: { _tag: "result", value: { items: [{ id: "c1" }, { id: "c2" }], continuation: cursorAt("p2") } } });
     const withNextPage = caseOf("first-page", (replayCase) => {
       const exchanges = at(replayCase, "exchanges") as unknown as Array<unknown>;
       exchanges.push(at(caseOf("second-page") as unknown as Node, "exchanges", 0));
@@ -163,6 +164,7 @@ describe("runCase", () => {
       input: { type: "object", properties: { conversation: { type: "string" } }, required: ["conversation"] },
       request: { body: { kind: "json", value: [{ op: "read", id: "{conversation}" }] }, slots: { conversation: { from: "input", field: "conversation" } } },
       projection: { done: "#/0/done" },
+      outcomes: [{ status: 200, equal: { "#/0/id": { from: "input", field: "conversation" } }, outcome: "committed" }],
       output: { schema: { type: "object", properties: { done: { type: "boolean" } }, required: ["done"] } },
       effect: "write",
       class: "message",
@@ -177,7 +179,7 @@ describe("runCase", () => {
       tool: "mark_read",
       input: { conversation: "c1" },
       expect: { result: { done: true } },
-      exchanges: [{ request: { method: "POST", url: "http://127.0.0.1:8787/api/batch", body: { kind: "json", value: [{ op: "read", id }] } }, reply: { status: 200, json: [{ done: true }] } }],
+      exchanges: [{ request: { method: "POST", url: "http://127.0.0.1:8787/api/batch", body: { kind: "json", value: [{ op: "read", id }] } }, reply: { status: 200, json: [{ done: true, id: "c1" }] } }],
     });
     expect(summary(await run(element("c1"), batched))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
     expect(summary(await run(element("c2"), batched))).toEqual({ passed: false, attempts: 1, claims: 0, failures: ["mismatch"] });
@@ -255,7 +257,7 @@ describe("runCase", () => {
   });
 
   test("returns InputInvalid for a malformed continuation and runs the following case", async () => {
-    const malformed = ["listConversations:%", "listConversations:%C3%28"].map((continuation) => caseOf("second-page", (replayCase) => void (replayCase.continuation = continuation)));
+    const malformed = ["listConversations:1:%", "listConversations:1:%C3%28"].map((continuation) => caseOf("second-page", (replayCase) => void (replayCase.continuation = continuation)));
     const verdicts = await Effect.runPromise(runCases(recipe, [...malformed, caseOf("second-page")]));
     expect(verdicts.map((verdict) => ({ passed: verdict.passed, ...observed(verdict) }))).toEqual([
       { passed: false, attempts: 0, outcome: { _tag: "error", error: "InputInvalid" } },
@@ -294,7 +296,7 @@ describe("runCase", () => {
       { _tag: "result", value: { items } },
       { _tag: "error", error: "UpstreamChanged" },
       { _tag: "error", error: "UpstreamChanged" },
-      { _tag: "result", value: { items, continuation: "listConversations:p2" } },
+      { _tag: "result", value: { items, continuation: cursorAt("p2") } },
     ]);
   });
 
@@ -317,5 +319,434 @@ describe("runCase", () => {
     const long = "x".repeat(4 * boundLength);
     const verdict = await run(caseOf("signed-in", (replayCase) => void (replayCase.expect = { result: { id: long } })));
     expect(verdict.failures.map((failure) => (failure.kind === "outcome" ? [failure.expected.length, failure.observed.length] : []))).toEqual([[boundLength, JSON.stringify({ result: { id: "me" } }).length]]);
+  });
+});
+
+const origin = "http://127.0.0.1:8787";
+const withMechanisms = (document: Node) => {
+  const operations = at(document, "operations");
+  at(document, "auth").errors = [{ status: 401, error: "SignedOut" }, { status: 429, error: "RateLimited" }];
+  at(operations, "readConversation").subject = "#/account";
+  at(operations, "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+  at(operations, "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
+  at(operations, "sendMessage").outcomes = [
+    { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/conversationId": { from: "input", field: "conversation" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
+    { status: 202, outcome: "unknown" },
+    { status: [409, 429], equal: { "#/applied": { from: "const", value: false }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "zeroEffect" },
+  ];
+  at(operations, "listConversations", "output", "schema", "items", "properties").title = { type: "string" };
+  at(operations, "listConversations").evidence = { scope: "account", filter: [], order: "newestFirst", epoch: "#/epoch", identity: "id", covered: ["id", "title"], end: "#/end" };
+  operations["listMessages"] = {
+    origin,
+    method: "GET",
+    path: "/api/conversations/{conversation}/messages",
+    input: { type: "object", properties: { conversation: { type: "string" }, unread: { type: "boolean" } }, required: ["conversation"] },
+    request: { query: [{ name: "unread", value: "{unread}" }], slots: { conversation: { from: "input", field: "conversation" }, unread: { from: "input", field: "unread" } } },
+    paging: { kind: "nextLink", next: "#/next", values: ["after"] },
+    projection: "#/messages",
+    output: { schema: { type: "array", items: { type: "object", properties: { id: { type: "string" }, text: { type: "string" } }, required: ["id"] } } },
+    effect: "read",
+    class: "read",
+    weight: 1,
+    route: "api",
+  };
+  at(document, "tools").list_messages = { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } };
+};
+const mechanisms = compiled(withMechanisms);
+const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
+const replayed = (replayCase: Node) => run(replayCase as unknown as ReplayCase, mechanisms);
+const validatedRun = (replayCase: Node) => {
+  const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] })), mechanisms)).cases;
+  if (validated === undefined) throw new Error("the case file holds one case");
+  return run(validated, mechanisms);
+};
+const calls = (verdict: CaseVerdict): ReadonlyArray<Node> => verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error }), ...(write === undefined ? {} : { write }) }));
+
+describe("runCase with the format mechanisms", () => {
+  const message = (reply: Node | undefined, extra: Node = {}): Node => ({
+    id: "send",
+    tool: "send_message",
+    input: { conversation: "c1", text: "hello" },
+    cookies: { csrf: '"tok"' },
+    binding: { subject: "me" },
+    expect: { result: { id: "m1" }, write: "committed" },
+    exchanges: [
+      exchange("/api/conversations/c1", { conversation: { id: "c1", title: "Ada" } }),
+      exchange("/api/compose", { token: "t1" }),
+      {
+        request: { method: "POST", url: `${origin}/api/conversations/c1/messages`, headers: { "x-csrf": "tok", "x-expected-account": "me" }, body: { kind: "json", value: { text: "hello", token: "t1" } } },
+        ...(reply === undefined ? {} : { reply }),
+      },
+    ],
+    ...extra,
+  });
+  const receipt = (account: string, token: string) => ({ id: "m1", account, conversationId: "c1", token });
+
+  test("types each write outcome by its declared predicate, and an absent or unproven reply as maybe committed", async () => {
+    const replies: ReadonlyArray<Node | undefined> = [
+      { status: 201, json: receipt("me", "t1") },
+      { status: 202 },
+      { status: 409, json: { applied: false, token: "t1" } },
+      { status: 429, headers: { "retry-after": "60" }, json: { applied: false, token: "t1" } },
+      { status: 429, json: { applied: false, token: "t2" } },
+      { status: 429, headers: { "retry-after": "60" } },
+      { status: 500 },
+      { status: 201, json: receipt("you", "t1") },
+      { status: 201, json: receipt("me", "t2") },
+      undefined,
+    ];
+    const verdicts = await Promise.all(replies.map((reply) => replayed(message(reply))));
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 3, calls: [{ result: { id: "m1" }, write: "committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "UpstreamChanged", write: "rejected" }] },
+      { attempts: 3, calls: [{ error: "RateLimited", write: "rejected" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+    ]);
+  });
+
+  test("fails an independent caller expectation when a refused write reads as submitted", async () => {
+    const refusal = message({ status: 409, json: { applied: false, token: "t1" } }, { expect: { error: "UpstreamChanged", write: "rejected" } });
+    expect(summary(await replayed(refusal))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
+    expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged", write: "committed" } }))).toEqual({ passed: false, attempts: 3, claims: 3, failures: ["outcome"] });
+    expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged" } }))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
+  });
+
+  test("keeps a write not sent when the call is refused before the mutation", async () => {
+    const unsent = await Promise.all([
+      replayed(message(undefined, { cookies: {} })),
+      replayed(message(undefined, { binding: {} })),
+      replayed(message(undefined, { input: { conversation: "c1" } })),
+    ]);
+    expect(unsent.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 2, calls: [{ error: "UpstreamChanged", write: "not_sent" }] },
+      { attempts: 2, calls: [{ error: "SignedOut", write: "not_sent" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid", write: "not_sent" }] },
+    ]);
+  });
+
+  test("checks that the live read returns the conversation the write targets before the token or the write", async () => {
+    const elsewhere = caseOf("hello", (replayCase) => void (at(replayCase, "exchanges", 0, "reply", "json", "conversation").id = "c2"));
+    const verdict = await run(elsewhere);
+    expect({ attempts: verdict.attempts, calls: calls(verdict) }).toEqual({ attempts: 1, calls: [{ error: "UpstreamChanged", write: "not_sent" }] });
+  });
+
+  test("returns a read only for the binding subject named in the reply", async () => {
+    const read = (account: string, binding: Node = { subject: "me" }): Node => ({
+      id: "read",
+      tool: "read_conversation",
+      input: { with: "ada" },
+      binding,
+      expect: { result: { id: "c1", title: "Ada" } },
+      exchanges: [
+        { request: { method: "POST", url: `${origin}/api/conversations/search`, body: { kind: "json", value: { with: "ada" } } }, reply: { status: 200, json: { match: { id: "c1" } } } },
+        exchange("/api/conversations/c1", { account, conversation: { id: "c1", title: "Ada" } }),
+      ],
+    });
+    const verdicts = await Promise.all([replayed(read("me")), replayed(read("you")), replayed(read("me", {}))]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 2, calls: [{ result: { id: "c1", title: "Ada" } }] },
+      { attempts: 2, calls: [{ error: "SessionChanged" }] },
+      { attempts: 1, calls: [{ error: "SignedOut" }] },
+    ]);
+  });
+
+  test("marks an absent reply to a read as an unknown outcome", async () => {
+    const verdict = await run(caseOf("signed-in", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
+    expect({ attempts: verdict.attempts, calls: calls(verdict) }).toEqual({ attempts: 1, calls: [{ error: "OutcomeUnknown" }] });
+  });
+
+  describe("a next link", () => {
+    const bound = (values: ReadonlyArray<Node>, input: Node = { conversation: "c1" }, generation = 0) => continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation, input, values }));
+    const first = (next: string | undefined, input: Node = { conversation: "c1" }, extra: Node = {}): Node => ({
+      id: "messages",
+      tool: "list_messages",
+      input,
+      expect: { result: {} },
+      exchanges: [exchange(`/api/conversations/c1/messages${"unread" in input ? "?unread=true" : ""}`, { messages: [{ id: "m1", text: "a" }], ...(next === undefined ? {} : { next }) })],
+      ...extra,
+    });
+
+    test("rebuilds a relative link with an encoded plus once, on the following call", async () => {
+      const continuation = bound([{ name: "after", value: "a+b" }]);
+      const verdict = await replayed(
+        first("messages?after=a%2Bb", { conversationId: "c1" }, {
+          expect: { result: { items: [{ id: "m1", text: "a" }], continuation } },
+          then: [{ follow: true, expect: { result: { items: [{ id: "m2", text: "b" }] } } }],
+          exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1", text: "a" }], next: "messages?after=a%2Bb" }), exchange("/api/conversations/c1/messages?after=a%2Bb", { messages: [{ id: "m2", text: "b" }] })],
+        }),
+      );
+      expect({ ...summary(verdict), calls: verdict.calls.length }).toEqual({ passed: true, attempts: 2, claims: 2, failures: [], calls: 2 });
+    });
+
+    test("refuses a changed fixed filter, an undeclared argument and another operation with UpstreamChanged, and another authority with OriginDenied", async () => {
+      const unread = { conversation: "c1", unread: true };
+      const links: ReadonlyArray<readonly [string, Node]> = [
+        ["messages?unread=false&after=x", unread],
+        ["messages?after=x", unread],
+        ["messages?after=x&debug=1", { conversation: "c1" }],
+        ["messages?after=x&after=y", { conversation: "c1" }],
+        ["/api/conversations?after=x", { conversation: "c1" }],
+        ["https://evil.example/api/conversations/c1/messages?after=x", { conversation: "c1" }],
+        ["//127.0.0.1:8788/api/conversations/c1/messages?after=x", { conversation: "c1" }],
+      ];
+      const verdicts = await Promise.all(links.map(([link, input]) => replayed(first(link, input))));
+      expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+        ...[0, 1, 2, 3, 4].map(() => ({ attempts: 1, calls: [{ error: "UpstreamChanged" }] })),
+        ...[0, 1].map(() => ({ attempts: 1, calls: [{ error: "OriginDenied" }] })),
+      ]);
+    });
+
+    test("returns Redirected for a redirected page and sends nothing for a stale generation, a changed input or an invalid cursor", async () => {
+      const continued = (extra: Node, reply?: Node): Node => ({
+        id: "continued",
+        tool: "list_messages",
+        input: { conversation: "c1" },
+        continuation: bound([{ name: "after", value: "x" }]),
+        expect: { result: {} },
+        exchanges: reply === undefined ? [] : [{ request: { method: "GET", url: `${origin}/api/conversations/c1/messages?after=x` }, reply }],
+        ...extra,
+      });
+      const verdicts = await Promise.all([
+        replayed(continued({}, { status: 302, headers: { location: "https://login.example/" } })),
+        replayed(continued({ binding: { generation: 1 } })),
+        replayed(continued({ binding: { account: "b" } })),
+        replayed(continued({ input: { conversation: "c2" } })),
+        replayed(continued({ continuation: "listMessages:1:%7Bbad" })),
+        replayed(continued({ continuation: bound([{ name: "after", value: "x" }]).replace("listMessages", "listConversations") })),
+      ]);
+      expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+        { attempts: 1, calls: [{ error: "Redirected" }] },
+        { attempts: 0, calls: [{ error: "CursorExpired" }] },
+        { attempts: 0, calls: [{ error: "CursorExpired" }] },
+        { attempts: 0, calls: [{ error: "InputInvalid" }] },
+        { attempts: 0, calls: [{ error: "InputInvalid" }] },
+        { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      ]);
+    });
+
+    test("returns an empty page with its continuation, so an empty page alone ends no traversal", async () => {
+      const verdict = await replayed({ ...first(undefined), exchanges: [exchange("/api/conversations/c1/messages", { messages: [], next: "messages?after=y" })] });
+      expect(calls(verdict)).toEqual([{ result: { items: [], continuation: bound([{ name: "after", value: "y" }]) } }]);
+    });
+
+    test("refuses an alias given beside its field", async () => {
+      const verdict = await replayed(first(undefined, { conversationId: "c1", conversation: "c1" }));
+      expect({ attempts: verdict.attempts, calls: calls(verdict) }).toEqual({ attempts: 0, calls: [{ error: "InputInvalid" }] });
+    });
+  });
+
+  describe("read evidence", () => {
+    const page = (cursor: string | undefined, json: Node) => exchange(`/api/conversations${cursor === undefined ? "" : `?cursor=${cursor}`}`, json);
+    const listing = (pages: ReadonlyArray<Node>, extra: Node = {}): Node => ({
+      id: "listing",
+      tool: "list_conversations",
+      input: {},
+      expect: { result: {} },
+      then: pages.slice(1).map(() => ({ follow: true, expect: { result: {} } })),
+      exchanges: pages.map((json, index) => page(index === 0 ? undefined : `p${index + 1}`, json)),
+      ...extra,
+    });
+    const coverageOf = async (replayCase: Node) => (await replayed(replayCase)).coverage;
+    const rows = (...ids: ReadonlyArray<string>) => ids.map((id) => ({ id, title: id }));
+    const certified = (identities: ReadonlyArray<string>) => [{ operation: "listConversations", scope: "account" as const, filter: {}, order: "newestFirst", account: "", generation: 0, identities }];
+
+    test("certifies the coverage of a full sequence that ends with the end mark, over ordered calls", async () => {
+      const full = listing([
+        { items: rows("c1", "c2"), next: "p2", epoch: 7 },
+        { items: rows("c3"), epoch: 7, end: true },
+      ]);
+      const verdict = await replayed(full);
+      expect({ attempts: verdict.attempts, claims: verdict.claims, coverage: verdict.coverage }).toEqual({ attempts: 2, claims: 2, coverage: certified(["c1", "c2", "c3"]) });
+      expect(await coverageOf(listing([{ items: rows("c1"), epoch: 7, end: true }]))).toEqual(certified(["c1"]));
+      expect(summary(await replayed({ ...full, coverage: certified(["c1", "c2", "c3"]) }))).toMatchObject({ failures: ["outcome", "outcome"] });
+      expect(summary(await replayed({ ...full, coverage: [] }))).toMatchObject({ failures: ["outcome", "outcome", "outcome"] });
+    });
+
+    test("certifies nothing for an end page alone, a repeated identity, a changed or missing epoch, a short page or a row without its covered field", async () => {
+      const cases = [
+        { ...listing([{ items: rows("c3"), epoch: 7, end: true }]), continuation: cursorAt("p2", {}), exchanges: [page("p2", { items: rows("c3"), epoch: 7, end: true })] },
+        listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c2"), epoch: 7, end: true }]),
+        listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c3"), epoch: 8, end: true }]),
+        listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c3"), epoch: 7 }]),
+        listing([{ items: [...rows("c1"), { id: "c2" }], epoch: 7, end: true }]),
+        listing([{ items: rows("c1"), next: "p2" }, { items: rows("c2"), end: true }]),
+        listing([{ items: rows("c1"), next: "p2", epoch: 7 }, { items: rows("c2"), end: true }]),
+        listing([{ items: rows("c1"), end: true }]),
+      ];
+      expect(await Promise.all(cases.map(coverageOf))).toEqual([[], [], [], [], [], [], [], []]);
+    });
+
+    test("follows only a continuation that the previous call returned", async () => {
+      const verdict = await replayed(listing([{ items: rows("c1"), epoch: 7, end: true }], { then: [{ follow: true, expect: { error: "InputInvalid" } }] }));
+      expect({ attempts: verdict.attempts, calls: calls(verdict).map((call) => ("error" in call ? call.error : "result")) }).toEqual({ attempts: 1, calls: ["result", "InputInvalid"] });
+    });
+  });
+
+  test("settles a write unknown unless exactly one outcome matches, also when the write declares no outcomes", async () => {
+    const without = compiled((document) => {
+      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
+      delete at(document, "operations", "sendMessage").outcomes;
+    });
+    const conflicting = compiled((document) => {
+      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
+      at(document, "operations", "sendMessage").outcomes = [
+        { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
+        { status: 201, equal: { "#/token": { from: "role", role: "token", field: "token" } }, outcome: "zeroEffect" },
+      ];
+    });
+    const send = (reply: Node, compiledRecipe: CompiledRecipe) => run(message(reply) as unknown as ReplayCase, compiledRecipe);
+    const verdicts = await Promise.all([send({ status: 202, json: { id: "queued" } }, without), send({ status: 200, json: { id: "m1" } }, without), send({ status: 201, json: receipt("me", "t1") }, conflicting), send({ status: 201, json: receipt("you", "t1") }, conflicting)]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "UpstreamChanged", write: "rejected" }] },
+    ]);
+  });
+
+  test("binds a cursor continuation to account, device, generation and input, and sends nothing for a stale or changed one", async () => {
+    const continued = (continuation: string, extra: Node = {}, url = "/api/conversations?limit=2&cursor=p2"): Node => ({
+      id: "continued",
+      tool: "list_conversations",
+      input: { limit: 2 },
+      continuation,
+      expect: { result: {} },
+      exchanges: [exchange(url, { items: [{ id: "c3", title: "c3" }], end: true })],
+      ...extra,
+    });
+    const verdicts = await Promise.all([
+      replayed(continued(cursorAt("p2"))),
+      replayed(continued(cursorAt("p2"), { binding: { generation: 1 } })),
+      replayed(continued(cursorAt("p2"), { binding: { device: "d2" } })),
+      replayed(continued(cursorAt("p2"), { input: { limit: 3 } }, "/api/conversations?limit=3&cursor=p2")),
+      replayed(continued("listConversations:p2")),
+      replayed(continued(continuationOf("listConversations", JSON.stringify({ account: "", device: "", generation: 0, input: { limit: 2 }, values: [{ name: "cursor", value: "p2" }] })))),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 1, calls: [{ result: { items: [{ id: "c3", title: "c3" }] } }] },
+      { attempts: 0, calls: [{ error: "CursorExpired" }] },
+      { attempts: 0, calls: [{ error: "CursorExpired" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+    ]);
+  });
+
+  test("sends nothing for a supplied next-link continuation whose values are undeclared, repeated, empty or a fixed argument", async () => {
+    const supplied = (values: ReadonlyArray<Node>, query: string, input: Node = { conversation: "c1" }): Node => ({
+      id: "supplied",
+      tool: "list_messages",
+      input,
+      continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input, values })),
+      expect: { result: {} },
+      exchanges: [exchange(`/api/conversations/c1/messages?${query}`, { messages: [{ id: "m2" }] })],
+    });
+    const verdicts = await Promise.all([
+      replayed(supplied([{ name: "after", value: "x" }, { name: "debug", value: "1" }], "after=x&debug=1")),
+      replayed(supplied([{ name: "after", value: "x" }, { name: "after", value: "y" }], "after=x&after=y")),
+      replayed(supplied([], "")),
+      replayed(supplied([{ name: "after", value: "x" }, { name: "unread", value: "false" }], "unread=true&after=x&unread=false", { conversation: "c1", unread: true })),
+      replayed(supplied([{ name: "after", value: "x" }], "after=x")),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      ...[0, 1, 2, 3].map(() => ({ attempts: 0, calls: [{ error: "InputInvalid" }] })),
+      { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
+    ]);
+  });
+
+  test("takes a next-link continuation only with each declared name once, also against a declaration that repeats a name", async () => {
+    const declaring = (values: readonly [string, ...string[]]): CompiledRecipe => {
+      const operation = mechanisms.operations.get("listMessages");
+      if (operation?.declaration.paging?.kind !== "nextLink") throw new Error("listMessages pages by next link");
+      return { ...mechanisms, operations: new Map<string, CompiledOperation>([...mechanisms.operations, ["listMessages", { ...operation, declaration: { ...operation.declaration, paging: { ...operation.declaration.paging, values } } }]]) };
+    };
+    const twoNames = compiled((document) => {
+      withMechanisms(document);
+      at(document, "operations", "listMessages", "paging").values = ["after", "before"];
+    });
+    const supplied = (values: ReadonlyArray<Node>, query: string): ReplayCase =>
+      ({
+        id: "supplied",
+        tool: "list_messages",
+        input: { conversation: "c1", unread: true },
+        continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1", unread: true }, values })),
+        expect: { result: {} },
+        exchanges: [exchange(`/api/conversations/c1/messages?unread=true&${query}`, { messages: [{ id: "m2" }] })],
+      }) as unknown as ReplayCase;
+    const verdicts = await Promise.all([
+      run(supplied([{ name: "after", value: "x" }, { name: "unread", value: "false" }], "after=x&unread=false"), declaring(["after", "after"])),
+      run(supplied([{ name: "after", value: "x" }, { name: "after", value: "y" }], "after=x&after=y"), twoNames),
+      run(supplied([{ name: "after", value: "x" }, { name: "before", value: "y" }], "after=x&before=y"), twoNames),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
+    ]);
+  });
+
+  test("decodes a supplied continuation strictly, so a repeated member, an escaped lone surrogate, a negative generation or the old raw form sends nothing and paging restarts", async () => {
+    const envelope = (members: string) => continuationOf("listConversations", `{"account":"","device":"","input":{"limit":2},${members}}`);
+    const checked = (continuation: string) =>
+      validatedRun({
+        id: "supplied",
+        tool: "list_conversations",
+        input: { limit: 2 },
+        continuation,
+        expect: { error: "InputInvalid" },
+        then: [{ expect: { result: { items: [{ id: "c1", title: "c1" }] } } }],
+        exchanges: [exchange("/api/conversations?limit=2", { items: [{ id: "c1", title: "c1" }], end: true })],
+      });
+    const verdicts = await Promise.all([
+      checked(envelope(`"generation":0,"cursor":"p9","cursor":"p2"`)),
+      checked(envelope(`"generation":0,"cursor":"p2\\uD800"`)),
+      checked(envelope(`"generation":-1,"cursor":"p2"`)),
+      checked("listConversations:p2"),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual(
+      [0, 1, 2, 3].map(() => ({ attempts: 1, calls: [{ error: "InputInvalid" }, { result: { items: [{ id: "c1", title: "c1" }] } }] })),
+    );
+  });
+
+  test("refuses an old raw continuation whose provider cursor reads like an envelope, and takes the new form for the same position", async () => {
+    const position = JSON.stringify({ account: "", device: "", generation: 0, input: { limit: 2 }, cursor: "p2" });
+    const supplied = (continuation: string): Node => ({
+      id: "supplied",
+      tool: "list_conversations",
+      input: { limit: 2 },
+      continuation,
+      expect: { result: {} },
+      exchanges: [exchange("/api/conversations?limit=2&cursor=p2", { items: [{ id: "c3", title: "c3" }], end: true })],
+    });
+    const verdicts = await Promise.all([validatedRun(supplied(`listConversations:${encodeURIComponent(position)}`)), validatedRun(supplied(continuationOf("listConversations", position)))]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "c3", title: "c3" }] } }] },
+    ]);
+  });
+
+  test("issues no continuation its own reader refuses, so a provider cursor or link value with a noncharacter ends UpstreamChanged on the first page", async () => {
+    const listed = (text: string): Node => ({ id: "listed", tool: "list_conversations", input: { limit: 2 }, expect: { result: {} }, exchanges: [{ ...exchange("/api/conversations?limit=2"), reply: { status: 200, text } }] });
+    const messages = (next: string): Node => ({ id: "messages", tool: "list_messages", input: { conversation: "c1" }, expect: { result: {} }, exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1" }], next })] });
+    const verdicts = await Promise.all([
+      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2\\uFDD0"}')),
+      validatedRun(messages("messages?after=x%EF%B7%90")),
+      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2"}')),
+      validatedRun(messages("messages?after=x")),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 1, calls: [{ error: "UpstreamChanged" }] },
+      { attempts: 1, calls: [{ error: "UpstreamChanged" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "c1" }], continuation: cursorAt("p2") } }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "m1" }], continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1" }, values: [{ name: "after", value: "x" }] })) } }] },
+    ]);
   });
 });

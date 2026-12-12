@@ -28,4 +28,25 @@ describe("the emitted JSON Schema documents", () => {
     const withReply = (reply: object) => ({ ...cases, cases: [{ ...cases.cases[0], exchanges: [{ ...cases.cases[0].exchanges[0], reply }] }] });
     expect([{ status: 200, json: {}, text: "{}" }, { status: 204 }, { status: 200, json: null }, { status: 200, text: "{}" }].map((reply) => validateCases(withReply(reply)))).toEqual([false, true, true, true]);
   });
+
+  test("let an independent reader accept each format mechanism and refuse an undeclared write outcome", () => {
+    const extended = structuredClone(recipe);
+    extended.auth.origins = { "http://127.0.0.1:8788": { probe: "session", derived: { csrf: { cookie: "csrf", transform: "raw" } } } };
+    extended.operations.readConversation.subject = "#/account";
+    extended.operations.readConversation.rows = ["#/messages"];
+    extended.operations.sendMessage.request.slots.subject = { from: "binding", value: "subject" };
+    extended.operations.sendMessage.outcomes = [{ status: [409, 429], equal: { "#/applied": { from: "const", value: false }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "zeroEffect" }];
+    extended.operations.listConversations.evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
+    extended.operations.listConversations.paging = { kind: "nextLink", next: "#/next", values: ["after"] };
+    extended.tools.list_conversations.aliases = { size: "limit" };
+    Object.assign(extended.entities.message, { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" });
+    const unknown = structuredClone(extended);
+    unknown.operations.sendMessage.outcomes[0].outcome = "applied";
+    const linkless = structuredClone(extended);
+    delete linkless.operations.listConversations.paging.values;
+    expect([validateRecipe(extended), validateRecipe(unknown), validateRecipe(linkless)]).toEqual([true, false, false]);
+    const [first] = cases.cases;
+    const continued = { ...first, binding: { account: "a", device: "d", generation: 1, subject: "me" }, expect: { result: { id: "me" }, write: "committed" }, then: [{ follow: true, expect: { error: "InputInvalid" } }], coverage: [], exchanges: [{ request: first.exchanges[0].request }] };
+    expect([validateCases({ ...cases, cases: [continued] }), validateCases({ ...cases, cases: [{ ...continued, expect: { result: 1, write: "sent" } }] })]).toEqual([true, false]);
+  });
 });
