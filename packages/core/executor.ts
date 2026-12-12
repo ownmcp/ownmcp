@@ -50,7 +50,7 @@ export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acq
 
 export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
 
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged"]) }) {}
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied"]) }) {}
 
 export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>()("CommittedUnreadable", { operation: Schema.String }) {}
 
