@@ -128,6 +128,18 @@ describe("checkBoundaries", () => {
     ]);
   });
 
+  test("fails an author-facing package that imports the view build", async () => {
+    expect(
+      await check({
+        "LICENSE.md": listing([...baseDirectories, "packages/views"]),
+        "packages/views/LICENSE": apache,
+        "packages/views/package.json": manifest("@fixture/views"),
+        "packages/views/index.ts": "export const view = 1;\n",
+        "packages/format/index.ts": 'export { view } from "../views/index.ts";\n',
+      }),
+    ).toEqual([{ kind: "executing-import", file: "packages/format/index.ts", specifier: "../views/index.ts", target: "packages/views" }]);
+  });
+
   test("fails a namespace re-export from an executing directory", async () => {
     expect(await check({ "packages/format/index.ts": 'export * as core from "../core/index.ts";\n' })).toEqual([
       { kind: "executing-import", file: "packages/format/index.ts", specifier: "../core/index.ts", target: "packages/core" },
