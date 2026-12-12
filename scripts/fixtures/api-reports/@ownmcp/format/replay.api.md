@@ -65,7 +65,7 @@ export interface CaseVerdict {
 }
 
 // @public (undocumented)
-export const continuationOf: (operation: string, cursor: string) => string;
+export const continuationOf: (operation: string, envelope: string) => string;
 
 // @public (undocumented)
 export type Outcome = {
