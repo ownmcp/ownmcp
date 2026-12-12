@@ -1,4 +1,4 @@
-import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
 import { buildRequest, sameJson } from "@ownmcp/format/request";
 import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
@@ -18,7 +18,8 @@ export interface RecipeContext {
 export type CompileFailure =
   | SummaryFailure
   | { readonly _tag: "OriginsMixed"; readonly tool: string; readonly origins: ReadonlyArray<string> }
-  | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName };
+  | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName }
+  | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] };
 
 export interface CompiledTools {
   readonly bindings: { readonly [tool: string]: Binding };
@@ -57,7 +58,7 @@ const decodeLinkState = Schema.decodeUnknownResult(Schema.fromJsonString(LinkSta
 
 export const continuationOf = (operation: string, state: typeof LinkState.Type) => `${operation}:${encodeURIComponent(JSON.stringify(state))}`;
 
-export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
+export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
   const { document } = recipe;
 
   const operationOf = (id: string): CompiledOperation => {
@@ -344,4 +345,11 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
       accountPerDay: document.limits.accountPerDay,
     },
   }));
+};
+
+export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
+  const [first, ...rest] = Object.entries(recipe.document.operations).flatMap(([id, operation]) =>
+    operation.effect === "write" && operation.condition === undefined ? [pointerOf(["operations", id, "condition"])] : [],
+  );
+  return first === undefined ? compileTools(recipe, context, policy) : Result.fail({ _tag: "ConditionMissing", pointers: [first, ...rest] });
 };
