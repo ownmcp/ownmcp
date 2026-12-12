@@ -131,6 +131,9 @@ export type Entity = typeof Entity.Type;
 const Derived = Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }));
 export type Derived = typeof Derived.Type;
 
+const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String })]);
+export type CheckpointMarker = typeof CheckpointMarker.Type;
+
 const Auth = Schema.Struct({
   kind: Schema.Literal("browserSession"),
   probe: Name,
@@ -139,6 +142,7 @@ const Auth = Schema.Struct({
   errors: Schema.optionalKey(
     Schema.Array(Schema.Struct({ status: HttpStatus, error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]) })),
   ),
+  checkpoint: Schema.optionalKey(Schema.NonEmptyArray(CheckpointMarker)),
 });
 
 const Limits = Schema.Struct({
@@ -559,6 +563,10 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   for (const [name, limit] of Object.entries(document.limits.classes)) {
     if (limit.recommended > limit.maximum) refuse(["limits", "classes", name, "recommended"], "the recommended value exceeds the maximum");
   }
+
+  (document.auth.checkpoint ?? []).forEach((marker, index) => {
+    if ("selector" in marker) selectorAt(["auth", "checkpoint", index, "selector"], marker.selector);
+  });
 
   const probe = own(document.operations, document.auth.probe);
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);

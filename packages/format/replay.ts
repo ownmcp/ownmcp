@@ -267,6 +267,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             }
             write = "committed";
           } else {
+            if ((document.auth.checkpoint ?? []).some((marker) => ("text" in marker ? text.includes(marker.text) : selected(body, marker.selector) !== undefined))) return yield* refused("AccountCheckpoint");
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
             if (mapped !== undefined) return yield* refused(mapped.error);

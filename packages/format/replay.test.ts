@@ -677,7 +677,7 @@ describe("runCase with the format mechanisms", () => {
   });
 });
 
-describe("a denial by the site", () => {
+describe("a denial and a checkpoint by the site", () => {
   const replying = (id: string, reply: Node, outcome: Node) =>
     caseOf(id, (replayCase) => {
       at(replayCase, "exchanges", 0).reply = reply;
@@ -695,6 +695,39 @@ describe("a denial by the site", () => {
     expect(verdictsOf(verdicts)).toEqual([
       { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
       { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
+    ]);
+  });
+
+  const guarded = compiled((document) => void (at(document, "auth").checkpoint = [{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }]));
+  const page = '<form action="/checkpoint/challenge">';
+
+  test("settles a probe reply that matches a checkpoint marker as AccountCheckpoint, never SignedOut, with no retry", async () => {
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 200, text: page }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 401, text: page }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 200, json: { challenge: { id: "c" } } }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 200, json: { id: "me", name: "Fixture" } }, { result: { id: "me" } }), guarded),
+      run(replying("signed-in", { status: 401, text: "<form>" }, { error: "SignedOut" }), guarded),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "result", value: { id: "me" } } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "SignedOut" } },
+    ]);
+  });
+
+  test("settles a read reply that matches a checkpoint marker as AccountCheckpoint before projection, never UpstreamChanged, with no retry", async () => {
+    const verdicts = await Promise.all([
+      run(replying("first-page", { status: 200, text: page }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("first-page", { status: 200, json: { challenge: { id: "c" } } }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("first-page", { status: 200, text: page }, { error: "UpstreamChanged" })),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
       { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
     ]);
   });
