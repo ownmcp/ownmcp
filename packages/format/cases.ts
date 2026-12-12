@@ -43,10 +43,12 @@ export const Expectation = Schema.Union([
 ]);
 export type Expectation = typeof Expectation.Type;
 
+export const Generation = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
 export const Binding = Schema.Struct({
   account: Schema.optionalKey(Schema.String),
   device: Schema.optionalKey(Schema.String),
-  generation: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }))),
+  generation: Schema.optionalKey(Generation),
   subject: Schema.optionalKey(Schema.String),
 });
 export type Binding = typeof Binding.Type;

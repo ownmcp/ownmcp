@@ -253,15 +253,17 @@ const semantic = ["legacy", "direction", "author"] as const;
 
 const entityChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> => {
   const [before, after] = [released.document.entities ?? {}, candidate.document.entities ?? {}];
+  const reached = new Set([...released.operations.values()].flatMap(({ declaration }) => declaration.output.entity ?? []));
   return Object.keys(before)
-    .filter((name) => Object.hasOwn(after, name))
     .toSorted()
-    .flatMap((name) =>
-      semantic.flatMap((key): ReadonlyArray<Change> => {
+    .flatMap((name): ReadonlyArray<Change> => {
+      const path = `/entities/${JsonPointer.escapeToken(name)}`;
+      if (!Object.hasOwn(after, name)) return reached.has(name) || semantic.some((key) => before[name]?.[key] !== undefined) ? [{ level: "major", direction: "entity", path, reason: "the candidate removes an entity that an operation returns or that declares legacy, direction or author" }] : [];
+      return semantic.flatMap((key): ReadonlyArray<Change> => {
         const [was, is] = [before[name]?.[key], after[name]?.[key]];
-        return sameJson(was ?? null, is ?? null) ? [] : [{ level: "major", direction: "entity", path: `/entities/${JsonPointer.escapeToken(name)}/${key}`, reason: `the candidate changes the ${key} of the entity` }];
-      }),
-    );
+        return sameJson(was ?? null, is ?? null) ? [] : [{ level: "major", direction: "entity", path: `${path}/${key}`, reason: `the candidate changes the ${key} of the entity` }];
+      });
+    });
 };
 
 const effectChange = (at: string, subject: string, before: "read" | "write", after: "read" | "write"): ReadonlyArray<Change> =>

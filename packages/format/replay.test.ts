@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
-import { type CompiledRecipe, validateRecipe } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, validateRecipe } from "./document.ts";
 import { boundLength, type CaseVerdict, continuationOf, runCase, runCases } from "./replay.ts";
 
 type Node = { [name: string]: unknown };
@@ -323,7 +323,7 @@ describe("runCase", () => {
 });
 
 const origin = "http://127.0.0.1:8787";
-const mechanisms = compiled((document) => {
+const withMechanisms = (document: Node) => {
   const operations = at(document, "operations");
   at(document, "auth").errors = [{ status: 401, error: "SignedOut" }, { status: 429, error: "RateLimited" }];
   at(operations, "readConversation").subject = "#/account";
@@ -351,7 +351,8 @@ const mechanisms = compiled((document) => {
     route: "api",
   };
   at(document, "tools").list_messages = { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } };
-});
+};
+const mechanisms = compiled(withMechanisms);
 const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
 const replayed = (replayCase: Node) => run(replayCase as unknown as ReplayCase, mechanisms);
 const calls = (verdict: CaseVerdict): ReadonlyArray<Node> => verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error }), ...(write === undefined ? {} : { write }) }));
@@ -654,5 +655,63 @@ describe("runCase with the format mechanisms", () => {
       ...[0, 1, 2, 3].map(() => ({ attempts: 0, calls: [{ error: "InputInvalid" }] })),
       { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
     ]);
+  });
+
+  test("takes a next-link continuation only with each declared name once, also against a declaration that repeats a name", async () => {
+    const declaring = (values: readonly [string, ...string[]]): CompiledRecipe => {
+      const operation = mechanisms.operations.get("listMessages");
+      if (operation?.declaration.paging?.kind !== "nextLink") throw new Error("listMessages pages by next link");
+      return { ...mechanisms, operations: new Map<string, CompiledOperation>([...mechanisms.operations, ["listMessages", { ...operation, declaration: { ...operation.declaration, paging: { ...operation.declaration.paging, values } } }]]) };
+    };
+    const twoNames = compiled((document) => {
+      withMechanisms(document);
+      at(document, "operations", "listMessages", "paging").values = ["after", "before"];
+    });
+    const supplied = (values: ReadonlyArray<Node>, query: string): ReplayCase =>
+      ({
+        id: "supplied",
+        tool: "list_messages",
+        input: { conversation: "c1", unread: true },
+        continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1", unread: true }, values })),
+        expect: { result: {} },
+        exchanges: [exchange(`/api/conversations/c1/messages?unread=true&${query}`, { messages: [{ id: "m2" }] })],
+      }) as unknown as ReplayCase;
+    const verdicts = await Promise.all([
+      run(supplied([{ name: "after", value: "x" }, { name: "unread", value: "false" }], "after=x&unread=false"), declaring(["after", "after"])),
+      run(supplied([{ name: "after", value: "x" }, { name: "after", value: "y" }], "after=x&after=y"), twoNames),
+      run(supplied([{ name: "after", value: "x" }, { name: "before", value: "y" }], "after=x&before=y"), twoNames),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
+    ]);
+  });
+
+  test("decodes a supplied continuation strictly, so a repeated member, an escaped lone surrogate, a negative generation or the old raw form sends nothing and paging restarts", async () => {
+    const envelope = (members: string) => `listConversations:${encodeURIComponent(`{"account":"","device":"","input":{"limit":2},${members}}`)}`;
+    const checked = async (continuation: string) => {
+      const replayCase = {
+        id: "supplied",
+        tool: "list_conversations",
+        input: { limit: 2 },
+        continuation,
+        expect: { error: "InputInvalid" },
+        then: [{ expect: { result: { items: [{ id: "c1", title: "c1" }] } } }],
+        exchanges: [exchange("/api/conversations?limit=2", { items: [{ id: "c1", title: "c1" }], end: true })],
+      };
+      const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] })), mechanisms)).cases;
+      if (validated === undefined) throw new Error("the case file holds one case");
+      return run(validated, mechanisms);
+    };
+    const verdicts = await Promise.all([
+      checked(envelope(`"generation":0,"cursor":"p9","cursor":"p2"`)),
+      checked(envelope(`"generation":0,"cursor":"p2\\uD800"`)),
+      checked(envelope(`"generation":-1,"cursor":"p2"`)),
+      checked("listConversations:p2"),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual(
+      [0, 1, 2, 3].map(() => ({ attempts: 1, calls: [{ error: "InputInvalid" }, { result: { items: [{ id: "c1", title: "c1" }] } }] })),
+    );
   });
 });

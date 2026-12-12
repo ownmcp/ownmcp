@@ -543,4 +543,24 @@ describe("the encoded projection of a native codec", () => {
       { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/author" }] },
     ]);
   });
+
+  test("requires a major for a removed entity that an operation returns or that declares legacy, direction or author", () => {
+    const without = (name: string) => (document: Node) => {
+      delete at(document, "entities")[name];
+      delete at(document, "views")[name];
+      for (const operation of Object.values(at(document, "operations")) as Array<Node>) {
+        const output = at(operation, "output");
+        if (output["entity"] === name) delete output["entity"];
+        if ((operation["invalidates"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["invalidates"];
+      }
+    };
+    const removal = (released: (document: Node) => void, name: string) => compare(released, without(name), none).changes.filter(({ direction }) => direction === "entity").map(shown);
+    const legacy = (document: Node) => void (at(document, "entities", "message").legacy = "sentAt");
+    const returned = (document: Node) => void (at(document, "operations", "readConversation", "output").entity = "message");
+    expect([removal(legacy, "message"), removal(returned, "message"), removal(unchanged, "message")]).toEqual([
+      [{ level: "major", direction: "entity", path: "/entities/message" }],
+      [{ level: "major", direction: "entity", path: "/entities/message" }],
+      [],
+    ]);
+  });
 });

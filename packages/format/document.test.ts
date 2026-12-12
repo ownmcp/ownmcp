@@ -353,8 +353,10 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "listConversations", "cache"], { maxAge: 60 }])).toEqual(["/operations/listConversations/cache"]);
   });
 
-  test("take only declared paging values from a next link, apart from the fixed query arguments", () => {
+  test("take only declared paging values from a next link, each name once, apart from the fixed query arguments", () => {
     expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["unread"]])).toEqual(["/operations/listMessages/paging/values/0"]);
+    expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["after", "after"]])).toEqual(["/operations/listMessages/paging/values/1"]);
+    expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["after", "before"]])).toEqual([]);
     expect(withMechanisms([["operations", "listMessages", "paging", "next"], "next"])).toEqual(["/operations/listMessages/paging/next"]);
   });
 

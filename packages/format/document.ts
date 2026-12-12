@@ -466,7 +466,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
     if (operation.paging?.kind === "nextLink") {
-      operation.paging.values.forEach((value, index) => {
+      operation.paging.values.forEach((value, index, values) => {
+        if (values.indexOf(value) !== index) refuse(at("paging", "values", index), `the paging value ${value} repeats an earlier name`);
         if ((operation.request?.query ?? []).some(({ name }) => name === value)) refuse(at("paging", "values", index), `the paging value ${value} is not a fixed query argument`);
       });
     }

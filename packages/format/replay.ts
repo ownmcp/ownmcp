@@ -1,10 +1,10 @@
 import { Effect, Ref, Result, Schema } from "effect";
-import type { Binding, Call, Coverage, ErrorClass, RecordedReply, ReplayCase, WriteState } from "./cases.ts";
+import { type Binding, type Call, type Coverage, type ErrorClass, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, translateInput } from "./document.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
-import type { Json } from "./source.ts";
+import { checkSource, type Json } from "./source.ts";
 
 type ErrorTag = typeof ErrorClass.Type;
 export type Outcome = { readonly _tag: "result"; readonly value: Json } | { readonly _tag: "error"; readonly error: ErrorTag };
@@ -109,7 +109,7 @@ const cursorOf = (operation: string, continuation: string | undefined) => {
 const LinkState = Schema.Struct({
   account: Schema.String,
   device: Schema.String,
-  generation: Schema.Int,
+  generation: Generation,
   input: Schema.Json,
   cursor: Schema.optionalKey(Schema.String),
   values: Schema.optionalKey(Schema.Array(Schema.Struct({ name: Schema.String, value: Schema.String }))),
@@ -117,16 +117,18 @@ const LinkState = Schema.Struct({
 type LinkState = typeof LinkState.Type;
 const decodeLinkState = Schema.decodeUnknownResult(LinkState);
 
-const linkStateOf = (cursor: string): Result.Result<LinkState, "InputInvalid"> => {
-  try {
-    return Result.mapError(decodeLinkState(JSON.parse(cursor), { onExcessProperty: "error" }), () => "InputInvalid" as const);
-  } catch {
-    return Result.fail("InputInvalid");
-  }
-};
+const linkStateOf = (cursor: string): Result.Result<LinkState, "InputInvalid"> =>
+  cursor.isWellFormed()
+    ? Result.mapError(
+        Result.flatMap(checkSource(new TextEncoder().encode(cursor)), (json) => decodeLinkState(json, { onExcessProperty: "error" })),
+        () => "InputInvalid" as const,
+      )
+    : Result.fail("InputInvalid");
 
-const declaredValues = (declared: ReadonlyArray<string>, values: Values) =>
-  values.length === declared.length && declared.every((name) => values.filter((value) => value.name === name).length === 1);
+const declaredValues = (declared: ReadonlyArray<string>, values: Values) => {
+  const names = new Set(values.map(({ name }) => name));
+  return names.size === values.length && new Set(declared).size === declared.length && names.size === declared.length && declared.every((name) => names.has(name));
+};
 
 const shapedFor = (paging: Extract<Paging, { readonly kind: "cursor" | "nextLink" }>, state: LinkState) =>
   paging.kind === "cursor" ? state.cursor !== undefined && state.values === undefined : state.cursor === undefined && state.values !== undefined && declaredValues(paging.values, state.values);
