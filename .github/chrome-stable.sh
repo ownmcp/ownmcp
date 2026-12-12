@@ -28,6 +28,7 @@ case "$RUNNER_OS" in
       curl -fsSL --retry 3 -o "$msi" https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi
       powershell.exe -NoProfile -NonInteractive -Command "\$install = Start-Process msiexec.exe -ArgumentList @('/i', '\"$(cygpath -w "$msi")\"', '/qn', '/norestart') -Wait -PassThru; if (\$install.ExitCode -notin 0, 3010) { exit \$install.ExitCode }"
     fi
+    powershell.exe -NoProfile -NonInteractive -Command "\$ErrorActionPreference = 'Stop'; Update-MpSignature; Set-MpPreference -SignatureUpdateInterval 0 -SignatureScheduleDay 8 -SignatureUpdateCatchupInterval 0; Stop-Service -Name StorSvc, wuauserv -Force; Set-Service -Name StorSvc -StartupType Disabled; Set-Service -Name wuauserv -StartupType Disabled"
     ;;
 esac
 echo "Google Chrome $(version)"
