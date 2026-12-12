@@ -70,8 +70,8 @@ const stdout = (): Write => {
   return (process.platform === "win32" ? stdoutPipe() : undefined) ?? streamWrite;
 };
 
-const forwardInput = async (duplex: Duplex, profile: string | undefined) => {
-  await duplex.write(preface("mcp", profile));
+const forwardInput = async (duplex: Duplex, profile: string | undefined, installation: string | undefined) => {
+  await duplex.write(preface("mcp", profile, installation));
   for await (const chunk of process.stdin) await duplex.write(chunk);
   await duplex.write(Uint8Array.of(endMarker));
 };
@@ -89,9 +89,9 @@ export const forwardOutput = async (readable: ReadableStream<Uint8Array>, write:
   return "lost";
 };
 
-export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string) {
+export const stdio = Effect.fnUntraced(function* (grace: number, profile?: string, installation?: string) {
   const { target, duplex } = yield* Effect.acquireRelease(start(endpoint, profile), (reached) => Effect.sync(reached.duplex.destroy));
-  forwardInput(duplex, profile).catch(() => undefined);
+  forwardInput(duplex, profile, installation).catch(() => undefined);
   const sleep = sleepOn(yield* Effect.context<never>());
   const forwarded = yield* Effect.promise(() => forwardOutput(duplex.readable, stdout(), grace, sleep));
   if (forwarded === "lost") return yield* new EndpointUnavailable({ endpoint: target.path, reason: "the engine closed the connection before the session ended" });

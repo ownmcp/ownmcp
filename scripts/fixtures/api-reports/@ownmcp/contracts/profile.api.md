@@ -10,6 +10,9 @@ import { Schema } from 'effect';
 export const defaultProfile = "default";
 
 // @public (undocumented)
+export const InstallationId: Schema.String;
+
+// @public (undocumented)
 export const ProfileId: Schema.String;
 
 // (No @packageDocumentation comment for this package)
