@@ -1,6 +1,15 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Grant, Level, Principal } from "@ownmcp/contracts/grant";
+import type { Grant, Level, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import type { ProfileId } from "@ownmcp/contracts/profile";
 import { Result } from "effect";
+
+export type Principal = { readonly _tag: "owner" } | { readonly _tag: "profile"; readonly profile: typeof ProfileId.Type };
+
+export const owner: Principal = { _tag: "owner" };
+
+export const ownerScope = "local-user/local";
+
+export const scopeOf = (principal: Principal): string => (principal._tag === "owner" ? ownerScope : principal.profile);
 
 export type Account = { readonly account: string; readonly integration: string };
 
@@ -18,7 +27,7 @@ const authorized = Symbol("ownmcp/core/Authority");
 
 export type Authority<E extends Effect = Effect> = {
   readonly [authorized]: E;
-  readonly principal: Principal;
+  readonly principal: GrantPrincipal;
   readonly account: string;
   readonly integration: string;
   readonly tool: string;
