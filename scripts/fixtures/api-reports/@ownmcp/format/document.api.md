@@ -409,6 +409,8 @@ export const RecipeDocument: Schema.Struct<{
             readonly text: Schema.NonEmptyString;
         }>, Schema.Struct<{
             readonly selector: Schema.String;
+        }>, Schema.Struct<{
+            readonly location: Schema.String;
         }>]>>>;
     }>;
     readonly limits: Schema.Struct<{

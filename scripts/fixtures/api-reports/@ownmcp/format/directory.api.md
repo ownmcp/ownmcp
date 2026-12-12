@@ -56,17 +56,20 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
+                    readonly redirect?: string;
                 } | {
                     readonly text: string;
                     readonly status: number;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
+                    readonly redirect?: string;
                 } | {
                     readonly status: number;
                     readonly headers?: {
                         readonly [x: string]: string;
                     };
+                    readonly redirect?: string;
                 };
             }[];
             readonly binding?: {

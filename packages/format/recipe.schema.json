@@ -1249,6 +1249,18 @@
                         "selector"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "location": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "location"
+                      ],
+                      "additionalProperties": false
                     }
                   ]
                 }
@@ -1278,6 +1290,18 @@
                     },
                     "required": [
                       "selector"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "location": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "location"
                     ],
                     "additionalProperties": false
                   }

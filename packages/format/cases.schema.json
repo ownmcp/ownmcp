@@ -429,6 +429,9 @@
                                 "type": "string"
                               }
                             },
+                            "redirect": {
+                              "type": "string"
+                            },
                             "json": {}
                           },
                           "required": [
@@ -460,6 +463,9 @@
                               "additionalProperties": {
                                 "type": "string"
                               }
+                            },
+                            "redirect": {
+                              "type": "string"
                             },
                             "text": {
                               "type": "string"
@@ -494,6 +500,9 @@
                               "additionalProperties": {
                                 "type": "string"
                               }
+                            },
+                            "redirect": {
+                              "type": "string"
                             }
                           },
                           "required": [
