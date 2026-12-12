@@ -1,0 +1,38 @@
+import { Schema } from "effect";
+
+const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
+export const UnknownBytes = Schema.Struct({ unknown: Schema.Literals(["unreadable", "notReported", "storeClosed", "engineStopped"]) });
+
+export const Bytes = Schema.Union([Count, UnknownBytes]);
+
+export type Bytes = typeof Bytes.Type;
+
+export const DestinationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{22}$/u)).annotate({ identifier: "DestinationId" });
+
+export const SelectionId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/u)).annotate({ identifier: "SelectionId" });
+
+export const StorageCategory = Schema.Literals(["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media"]);
+
+export const CategoryBytes = Schema.Struct({ category: StorageCategory, files: Count, apparent: Bytes, allocated: Bytes, payload: Bytes, reusable: Bytes });
+
+export const DestinationBytes = Schema.Struct({ id: DestinationId, available: Bytes, quota: Bytes, apparent: Bytes, allocated: Bytes, categories: Schema.Array(CategoryBytes) });
+
+export const ReclaimSelection = Schema.Struct({ id: SelectionId, destination: DestinationId, releases: Bytes, exclusive: Schema.Literals(["known", "unknown"]) });
+
+export const StorageShown = Schema.Struct({ destinations: Schema.Array(DestinationBytes), selections: Schema.Array(ReclaimSelection) });
+
+export type StorageShown = typeof StorageShown.Type;
+
+export const StorageReclaim = Schema.Struct({ selections: Schema.Array(SelectionId).check(Schema.isMinLength(1)) });
+
+export type StorageReclaim = typeof StorageReclaim.Type;
+
+export const ReclaimReceipt = Schema.Struct({
+  completed: Schema.Array(SelectionId),
+  remaining: Schema.Array(SelectionId),
+  skipped: Schema.Array(Schema.Struct({ id: SelectionId, reason: Schema.Literals(["Leased", "Unverifiable", "Replaced", "Unknown"]) })),
+  capacity: Schema.Struct({ destination: Schema.NullOr(DestinationId), available: Bytes }),
+});
+
+export type ReclaimReceipt = typeof ReclaimReceipt.Type;

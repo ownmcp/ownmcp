@@ -13,10 +13,8 @@ import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
-import { borrowedPages, selectedFrom } from "@ownmcp/mirror/storage";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
-import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
 import { open, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
@@ -25,6 +23,7 @@ import type { Reactivity } from "effect/reactivity";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { actingAs, Principal, Profiles } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
+import { makeStorage, type Storage } from "./storage.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
 import type { Toolbox } from "./tools.ts";
 import { SupervisorChannel } from "./supervised.ts";
@@ -43,7 +42,7 @@ export interface MirrorPlace {
 export type MirrorState =
   | { readonly _tag: "Absent" }
   | { readonly _tag: "Unavailable"; readonly detail: string }
-  | { readonly _tag: "Started"; readonly handles: Handles; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+  | { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
 export class Mirror extends Context.Service<Mirror, MirrorState>()("ownmcp/engine/Mirror") {}
 
@@ -66,29 +65,21 @@ export const openFence = (installation: string, generation: "fresh" | "retained"
     return makeFence(yield* open({ path: mirrorLayout(installation).fence, key, identity: "fence", generation, migrations: fenceMigrations }));
   });
 
-const reclaimSecret = Effect.map(keyFor(fenceRef, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
+export const reclaimSecret = Effect.map(keyFor(fenceRef, "retained"), (key) => new Uint8Array(createHmac("sha256", key).update("ownmcp reclaim ids").digest()));
 
-const recovered = (handles: Handles, fence: Fence, growth: Growth, installation: string) =>
+export const storageAt = (handles: Handles, fence: Fence, installation: string) =>
+  Effect.map(reclaimSecret, (secret) => makeStorage({ handles, fence, installation, layout: mirrorLayout(installation), secret }));
+
+const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Storage, installation: string) =>
   Effect.gen(function* () {
-    const { root, ledger, directoryOf, fileOf } = mirrorLayout(installation);
+    const { directoryOf, fileOf } = mirrorLayout(installation);
     const removeCredential = removedWith(yield* Credentials);
     for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
       const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
       yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential }).recovered);
     }
     yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential }).recovered);
-    const pages = borrowedPages(handles, fileOf);
-    const reclaimer = makeReclaimer({
-      root: { kind: "mirror", path: root, storeName },
-      secret: yield* reclaimSecret,
-      ledger,
-      installation,
-      lease: handles,
-      owners: fence,
-      selected: selectedFrom(directoryOf, fence.lifetimes),
-      usable: (account, generation) => Effect.map(pages(account, generation), (read) => read !== undefined),
-    });
-    yield* Effect.exit(reclaimer.recovered);
+    yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });
 
@@ -102,7 +93,8 @@ const started = (place: MirrorPlace) =>
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
         const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(place.installation).fileOf, process.platform, mirrorMigrations, growth) });
-        return { _tag: "Started", handles, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, place.installation) } satisfies MirrorState;
+        const storage = yield* storageAt(handles, fence, place.installation);
+        return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies MirrorState;
       }),
       services,
     );

@@ -14,7 +14,8 @@
     "./profile": "./profile.ts",
     "./result": "./result.ts",
     "./schedule": "./schedule.ts",
-    "./settings": "./settings.ts"
+    "./settings": "./settings.ts",
+    "./storage": "./storage.ts"
   },
   "dependencies": {
     "effect": "4.2.0"

@@ -4,7 +4,7 @@ import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { keyFor } from "../credential.ts";
 import { makeMirror, mirrorMigrations } from "../mirror.ts";
-import { makeReclaimer } from "../storage-reclaim.ts";
+import { makeReclaimer, ownerAdmits } from "../storage-reclaim.ts";
 import { open } from "../store.ts";
 import { handlesAt, makeLog, observation, openFence, runLifetime, storeFile, vaultOf } from "./lifetime-support.ts";
 import { installed, migrationCopyOf, mirrorRootOf, refs, secret, selectedIn } from "./storage-support.ts";
@@ -65,10 +65,10 @@ await runLifetime(
           const selection = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy");
           if (selection === undefined) return yield* say("no migration copy");
           yield* say(`id ${selection.id}`);
-          yield* reclaimer.reclaim([selection.id]);
+          yield* reclaimer.reclaim([selection.id], ownerAdmits);
           return;
         }
-        yield* say(JSON.stringify(step === "recover" ? yield* reclaimer.recovered : yield* reclaimer.reclaim([chosen ?? ""])));
+        yield* say(JSON.stringify(step === "recover" ? yield* reclaimer.recovered : yield* reclaimer.reclaim([chosen ?? ""], ownerAdmits)));
       }),
     );
   }),
