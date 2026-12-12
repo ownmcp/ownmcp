@@ -179,6 +179,25 @@ const tenStops = async (beforeStop: (layout: Layout) => Effect.Effect<void> = ()
   return stops;
 };
 
+const portIn = (file: string) => {
+  try {
+    return /^(\d+)\r?\n/.exec(readFileSync(file, "utf8"))?.[1];
+  } catch (error) {
+    if (error instanceof Error && "code" in error && (error.code === "ENOENT" || error.code === "EBUSY" || error.code === "EPERM")) return undefined;
+    throw error;
+  }
+};
+
+const devToolsPort = async (file: string) => {
+  const deadline = Date.now() + 30_000;
+  for (;;) {
+    const port = portIn(file);
+    if (port !== undefined) return port;
+    if (Date.now() >= deadline) throw new Error(`no DevTools port in ${file} within 30 s`);
+    await Bun.sleep(200);
+  }
+};
+
 const unrelatedChrome = async (directory: string) => {
   const profile = path.join(directory, "unrelated");
   const chrome = Bun.spawn([executable, `--user-data-dir=${profile}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--no-startup-window"], {
@@ -188,9 +207,7 @@ const unrelatedChrome = async (directory: string) => {
     detached: process.platform !== "win32",
   });
   const portFile = path.join(profile, "DevToolsActivePort");
-  const deadline = Date.now() + 30_000;
-  while (!existsSync(portFile) && Date.now() < deadline) await Bun.sleep(200);
-  const port = readFileSync(portFile, "utf8").split("\n")[0];
+  const port = await devToolsPort(portFile);
   const answers = async () => {
     try {
       const reply = (await (await fetch(`http://127.0.0.1:${port}/json/version`, { signal: AbortSignal.timeout(5000) })).json()) as { readonly Browser?: string };
