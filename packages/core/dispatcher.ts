@@ -1,11 +1,13 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { Clock, DateTime, Duration, Effect, Option, Result, Schema } from "effect";
+import { Clock, DateTime, Deferred, Duration, Effect, Option, Result, Schema } from "effect";
 import type { Digest } from "effect/crypto";
 import {
   CeilingReached,
   type Executor,
   type ExecutorFailure,
+  ExecutorLease,
+  type LeaseFailure,
   listPaged,
   listThenDetail,
   lookupThenRead,
@@ -203,6 +205,8 @@ const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "
 
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
+const leaseLost = (failure: LeaseFailure): ToolResultError => catalogErrorOf(failure);
+
 const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultError> =>
   claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
 
@@ -224,9 +228,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       budgets.set(binding, zonedBudget(zones, session.zone, { classLimit: classLimit.limit, classPeriod: classLimit.window, routeLimit: route.perMinute, dayLimit: limits.accountPerDay }));
     }
     yield* bind(journal, session);
-    const context = yield* Effect.context<SessionExecutor | Digest.Digest>();
+    const context = yield* Effect.context<ExecutorLease | Digest.Digest>();
+    const lease = yield* ExecutorLease;
     const answers = yield* Effect.serviceOption(MirrorAnswers);
-    const held = new Set<string>();
+    const held = new Map<string, Deferred.Deferred<void>>();
 
     const budgetOf = (binding: Binding) => {
       const budget = budgets.get(binding);
@@ -267,10 +272,17 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const kept = (claim: string) => Effect.orDie(journal.account(claim, "outcomeUnknown"));
 
-    const gateOf = (claim: string, allowance: Allowance) =>
-      Effect.gen(function* () {
-        return gated(yield* SessionExecutor, allowance, Effect.orDie(journal.spend(claim)));
-      });
+    const released = (claim: string, failure: LeaseFailure) =>
+      Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(leaseLost(failure)));
+
+    const leased = <A, R>(binding: Binding, claim: string, use: (gate: Executor) => Effect.Effect<A, ToolResultError, R>) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          const acquired = yield* Effect.result(lease.acquire(binding.origin).pipe(Effect.onInterrupt(() => Effect.ignore(journal.release(claim, "sessionLost", "as_is")))));
+          if (Result.isFailure(acquired)) return yield* released(claim, acquired.failure);
+          return yield* use(gated(acquired.success, binding.allowance, Effect.orDie(journal.spend(claim))));
+        }),
+      );
 
     const mirrored = (rule: MirrorRule, input: Json) =>
       Option.map(answers, (store) => {
@@ -299,26 +311,28 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const admitted = yield* sorted(journal.admit(budgetOf(binding), admissionOf(binding, "read"), opened(binding)));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
-        const gate = yield* gateOf(claim, binding.allowance);
-        const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
-        const end = yield* Clock.currentTimeMillis;
-        if (Result.isSuccess(ran)) {
-          yield* settled(claim, { outcome: "committed" }, "succeeded");
-          if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
-            const { rule, store, key } = cached.value;
-            yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
-          }
-          return yield* fitted(ran.success);
-        }
-        if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
-        yield* settled(claim, { outcome: "rejected" }, historyOf(ran.failure));
-        return yield* Effect.fail(toolErrorOf(ran.failure));
+        return yield* leased(binding, claim, (gate) =>
+          Effect.gen(function* () {
+            const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
+            const end = yield* Clock.currentTimeMillis;
+            if (Result.isSuccess(ran)) {
+              yield* settled(claim, { outcome: "committed" }, "succeeded");
+              if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
+                const { rule, store, key } = cached.value;
+                yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
+              }
+              return yield* fitted(ran.success);
+            }
+            if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
+            yield* settled(claim, { outcome: "rejected" }, historyOf(ran.failure));
+            return yield* Effect.fail(toolErrorOf(ran.failure));
+          }),
+        );
       });
 
-    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject) =>
+    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor) =>
       Effect.gen(function* () {
         const { live, token, write: send, target } = binding.task;
-        const gate = yield* gateOf(claim, binding.allowance);
         const marker = { set: false };
         const handoff = <A, E, R>(sending: Effect.Effect<A, E, R>) =>
           journal.handoff(
@@ -372,13 +386,22 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           const replenished = yield* sorted(journal.resume(claim.id, budgetOf(binding), binding.allowance.invocation, opened(binding)));
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
-        return yield* dispatched(binding, claim.id, content);
+        return yield* leased(binding, claim.id, (gate) => dispatched(binding, claim.id, content, gate));
+      });
+
+    const recorded = (claim: Claim | undefined) =>
+      Effect.gen(function* () {
+        if (claim === undefined) return yield* Effect.fail(outcomeUnknown);
+        const attempt = yield* Effect.orDie(journal.attemptOf(claim.id));
+        if (Option.isSome(attempt) && attempt.value.state === "incomplete") return yield* Effect.fail(outcomeUnknown);
+        return yield* receiptOf(claim);
       });
 
     const write = (tool: string, binding: WriteBinding, input: Json) =>
       Effect.gen(function* () {
         const split = splitControls(input);
         if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
+        const done = yield* Deferred.make<void>();
         const { content, controls } = split.success;
         const { live, token } = binding.task;
         if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
@@ -391,11 +414,21 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         };
         const admitted = yield* sorted(journal.admit(budgetOf(binding), admission, opened(binding)));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
-        if (admitted.success._tag === "Duplicate") return yield* receiptOf(admitted.success.claim);
         const { _tag, claim } = admitted.success;
-        if (held.has(claim.id)) return yield* Effect.fail(outcomeUnknown);
-        held.add(claim.id);
-        return yield* Effect.ensuring(resumed(tool, binding, claim, _tag === "Resumed", content), Effect.sync(() => held.delete(claim.id)));
+        const running = held.get(claim.id);
+        if (running !== undefined) {
+          yield* Deferred.await(running);
+          return yield* Effect.flatMap(Effect.orDie(journal.find(claim.id)), recorded);
+        }
+        if (_tag === "Duplicate") return yield* recorded(claim);
+        held.set(claim.id, done);
+        return yield* Effect.ensuring(
+          resumed(tool, binding, claim, _tag === "Resumed", content),
+          Effect.andThen(
+            Effect.sync(() => held.delete(claim.id)),
+            Deferred.succeed(done, undefined),
+          ),
+        );
       });
 
     const bound: ReadonlyMap<string, Binding | undefined> = new Map(Object.entries(bindings));

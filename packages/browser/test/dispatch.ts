@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
 import { makeDispatcher, type ReadBinding, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { SessionExecutor, type SessionRequest } from "@ownmcp/core/executor";
+import { ExecutorLease, fixedLease, type SessionRequest } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import type { FixtureSite } from "@ownmcp/fixture-site";
@@ -112,7 +112,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, string>>, extr
               stream_show: mirroredRead(site.origin, "stream.show", "/api/stream"),
             },
             session,
-          ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+          ).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
           return yield* use({
             site,
             page,

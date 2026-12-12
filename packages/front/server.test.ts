@@ -12,7 +12,7 @@ import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/t
 import { Clock, Effect, Fiber, Layer, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
-import { SessionExecutor } from "../core/executor.ts";
+import { ExecutorLease, fixedLease } from "../core/executor.ts";
 import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, send, session, site, writeBinding } from "../core/test/dispatch.ts";
 import { withJournal } from "../core/test/journal-store.ts";
@@ -287,7 +287,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
           Effect.gen(function* () {
             const origin = makeOrigin(site());
             const dispatcher = yield* makeDispatcher<typeof send>(journal, limitsOf(), always, { message_send: writeBinding }, session).pipe(
-              Effect.provideService(SessionExecutor, origin.executor),
+              Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
               Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
             );
             const catalog = yield* makeCatalog({ tools: [send], resources: [] });

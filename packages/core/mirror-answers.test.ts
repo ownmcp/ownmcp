@@ -5,7 +5,7 @@ import path from "node:path";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
-import { type Executor, SessionExecutor } from "./executor.ts";
+import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
 import { answerOf, type EntityRef, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
@@ -117,7 +117,7 @@ const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>, p
                 always,
                 { conversation_show: showBinding, message_send: { ...writeBinding, invalidates } },
                 session,
-              ).pipe(Effect.provideService(SessionExecutor, paused(origin.executor, pauses)), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+              ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               return yield* use(call, () => reads);
             }),
