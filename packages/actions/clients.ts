@@ -1,3 +1,4 @@
+import { ProfileId } from "@ownmcp/contracts/profile";
 import { Schema } from "effect";
 
 export const systems = ["darwin", "linux", "win32"] as const;
@@ -38,7 +39,9 @@ export type Format = { readonly format: "json"; readonly key: readonly ["mcpServ
 
 export type Launch = { readonly command: string; readonly args: ReadonlyArray<string> };
 
-export const launchOf = (command: string, profile: string): Launch => ({ command, args: ["stdio", "--client-profile", profile] });
+export const launchOf = (command: string, profile: string, installation: string): Launch => ({ command, args: ["stdio", "--client-profile", profile, "--installation", installation] });
+
+export const httpRouteOf = (address: string, installation: string) => `${address.replace(/\/+$/u, "")}/installations/${installation}/mcp`;
 
 type Entry = { readonly [name: string]: Schema.Json };
 
@@ -279,6 +282,8 @@ const unobserved = Schema.optionalKey(Observation);
 
 const Observations = Schema.Struct({
   configuration: unobserved,
+  creation: unobserved,
+  removal: unobserved,
   attach: unobserved,
   oauthIdentity: unobserved,
   firstMethod: unobserved,
@@ -304,6 +309,7 @@ export const EvidenceRow = Schema.Struct({
   observedOn: Day,
   build: Schema.optionalKey(Schema.String),
   system: Schema.optionalKey(Schema.Literals(systems)),
+  filesystem: Schema.optionalKey(Schema.String),
   surface: Schema.optionalKey(Schema.String),
   channel: Schema.optionalKey(Schema.String),
   route: Schema.optionalKey(Schema.Literals(["localStdio", "deviceHttp", "relayHttp", "privateNetwork", "hosted"])),
@@ -329,3 +335,55 @@ export const verdictOf = (rows: ReadonlyArray<EvidenceRow>): Verdict => {
   if (revisions.includes(protocolRevision)) return "observed";
   return revisions.some((revision) => revision === "earlier" || (revision !== undefined && revision < protocolRevision)) ? "notSupported" : "unverified";
 };
+
+export type FileOperation = "creation" | "removal";
+
+export const fileOperationPassed = (rows: ReadonlyArray<EvidenceRow>, client: string, operation: FileOperation, system: System, filesystem: string) =>
+  rows.some((row) => row.class === "observed" && row.client === client && row.system === system && row.filesystem === filesystem && row.observations[operation]?.outcome === "passed");
+
+export const ConnectRequest = Schema.Struct({ client: LocalClientId, profile: Schema.optionalKey(ProfileId) });
+
+export const UndoRequest = Schema.Struct({ client: LocalClientId });
+
+export const Step = Schema.Struct({
+  kind: Schema.Literals(["add", "remove"]),
+  key: Schema.String,
+  entry: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.Array(Schema.String)),
+  after: Schema.String,
+});
+
+export type Step = typeof Step.Type;
+
+export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
+
+export type ObservedKind = (typeof observedKinds)[number];
+
+export const managedReasons = ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"] as const;
+
+export type ManagedReason = (typeof managedReasons)[number];
+
+const Unresolved = Schema.Struct({ state: Schema.Literal("unresolved"), operation: Schema.String, destination: Schema.String, observed: Schema.Literals(observedKinds), step: Step });
+
+const Managed = { state: Schema.Literal("client_managed"), destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step };
+
+const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
+
+export const Connected = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("applied"), ...Registered }),
+  Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered }),
+  Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String }),
+  Schema.Struct(Managed),
+  Unresolved,
+]);
+
+export type Connected = typeof Connected.Type;
+
+export const Undone = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("removed"), receipt: Schema.String, destination: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ ...Managed, receipt: Schema.optionalKey(Schema.String) }),
+  Unresolved,
+]);
+
+export type Undone = typeof Undone.Type;

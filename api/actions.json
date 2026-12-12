@@ -683,6 +683,461 @@
         "additionalProperties": false
       }
     },
+    "client connect": {
+      "effect": "write",
+      "mcp": "none",
+      "input": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "enum": [
+              "claude-desktop",
+              "claude-code",
+              "grok-build",
+              "codex-cli",
+              "codex-desktop",
+              "grok-terminal"
+            ]
+          },
+          "profile": {
+            "type": "string",
+            "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "applied"
+                ]
+              },
+              "receipt": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              },
+              "readiness": {
+                "type": "string",
+                "enum": [
+                  "unverified"
+                ]
+              },
+              "next": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "receipt",
+              "destination",
+              "readiness",
+              "next"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "already_registered"
+                ]
+              },
+              "receipt": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              },
+              "readiness": {
+                "type": "string",
+                "enum": [
+                  "unverified"
+                ]
+              },
+              "next": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "receipt",
+              "destination",
+              "readiness",
+              "next"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "already_configured"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "destination"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "client_managed"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "existing_file",
+                  "missing_directory",
+                  "no_qualified_operation",
+                  "shared_file",
+                  "replacement"
+                ]
+              },
+              "step": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "remove"
+                    ]
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "entry": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "after"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "state",
+              "destination",
+              "reason",
+              "step"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unresolved"
+                ]
+              },
+              "operation": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              },
+              "observed": {
+                "type": "string",
+                "enum": [
+                  "absent",
+                  "own_fingerprint",
+                  "foreign_entry"
+                ]
+              },
+              "step": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "remove"
+                    ]
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "entry": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "after"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "state",
+              "operation",
+              "destination",
+              "observed",
+              "step"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
+    "client undo": {
+      "effect": "write",
+      "mcp": "none",
+      "input": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "string",
+            "enum": [
+              "claude-desktop",
+              "claude-code",
+              "grok-build",
+              "codex-cli",
+              "codex-desktop",
+              "grok-terminal"
+            ]
+          }
+        },
+        "required": [
+          "client"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "removed"
+                ]
+              },
+              "receipt": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "receipt",
+              "destination"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "already_absent"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              },
+              "receipt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "destination"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "client_managed"
+                ]
+              },
+              "destination": {
+                "type": "string"
+              },
+              "reason": {
+                "type": "string",
+                "enum": [
+                  "existing_file",
+                  "missing_directory",
+                  "no_qualified_operation",
+                  "shared_file",
+                  "replacement"
+                ]
+              },
+              "step": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "remove"
+                    ]
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "entry": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "after"
+                ],
+                "additionalProperties": false
+              },
+              "receipt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "destination",
+              "reason",
+              "step"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "unresolved"
+                ]
+              },
+              "operation": {
+                "type": "string"
+              },
+              "destination": {
+                "type": "string"
+              },
+              "observed": {
+                "type": "string",
+                "enum": [
+                  "absent",
+                  "own_fingerprint",
+                  "foreign_entry"
+                ]
+              },
+              "step": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "add",
+                      "remove"
+                    ]
+                  },
+                  "key": {
+                    "type": "string"
+                  },
+                  "entry": {
+                    "type": "string"
+                  },
+                  "command": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "after": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "key",
+                  "after"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "state",
+              "operation",
+              "destination",
+              "observed",
+              "step"
+            ],
+            "additionalProperties": false
+          }
+        ]
+      }
+    },
     "attempt show": {
       "effect": "read",
       "mcp": "client",

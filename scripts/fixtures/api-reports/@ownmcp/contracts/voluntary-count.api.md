@@ -21,7 +21,7 @@ readonly request: number;
 readonly response: number;
 };
 readonly status: {
-readonly outcome: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable" | "ok";
+readonly outcome: "RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable" | "ok";
 readonly calls: number;
 };
 readonly client: string;

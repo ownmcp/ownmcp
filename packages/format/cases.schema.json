@@ -90,7 +90,14 @@
                           "SessionUnavailable",
                           "UnicodeUnavailable",
                           "CarrierUnavailable",
-                          "StoreRefused"
+                          "StoreRefused",
+                          "NameInUse",
+                          "InvalidConfig",
+                          "ConfigUnreadable",
+                          "ReadOnly",
+                          "InstalledCommandMissing",
+                          "ClientRegistrationChanged",
+                          "ClientRegistrationBusy"
                         ]
                       }
                     },

@@ -81,6 +81,35 @@
         }
       },
       "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-12-09",
+      "build": "0.172.0",
+      "system": "linux",
+      "filesystem": "ext4",
+      "route": "localStdio",
+      "settings": "CODEX_HOME in a fresh home, P3.5 at ownmcp-spikes 4169ec3",
+      "observations": {
+        "configuration": {
+          "outcome": "passed",
+          "detail": "the vacant config.toml published by link loaded"
+        },
+        "creation": {
+          "outcome": "passed",
+          "detail": "20 races and three SIGKILL cuts kept one complete file at mode 0600"
+        },
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize"
+        },
+        "fixtureRead": {
+          "outcome": "passed",
+          "detail": "mcpServer/tool/call returned the marker of each home"
+        }
+      },
+      "features": {}
     }
   ]
 }

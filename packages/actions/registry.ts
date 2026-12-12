@@ -5,7 +5,7 @@ import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
-import { Detected } from "./clients.ts";
+import { ConnectRequest, Connected, Detected, Undone, UndoRequest } from "./clients.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -199,6 +199,26 @@ export const clientDetect = action("client detect", {
   error: CatalogError,
 });
 
+export const clientConnect = action("client connect", {
+  description:
+    "Registers ownmcp in the personal configuration of one assistant program on this device under the name ownmcp, with the installed command and a client profile. It creates a missing file only where a dated result qualifies that operation, keeps every other entry, and otherwise returns the documented step. A retry addresses the original file and returns its receipt.",
+  effect: "write",
+  mcp: "none",
+  payload: ConnectRequest,
+  success: Connected,
+  error: CatalogError,
+});
+
+export const clientUndo = action("client undo", {
+  description:
+    "Removes the registration that client connect made for one assistant program, by its receipt, only while the entry still matches the receipt and only where a dated result qualifies the removal. Otherwise it returns the documented step and leaves the file as it is.",
+  effect: "write",
+  mcp: "none",
+  payload: UndoRequest,
+  success: Undone,
+  error: CatalogError,
+});
+
 export const attemptShow = action("attempt show", {
   description: "Returns the state of an earlier write by its intent id. The caller needs its current write grant for that tool and account, and the read sends nothing to a platform.",
   effect: "read",
@@ -240,7 +260,7 @@ export const limitSet = action("limit set", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, clientDetect, attemptShow, scheduleSet, scheduleOff, limitSet);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, clientDetect, clientConnect, clientUndo, attemptShow, scheduleSet, scheduleOff, limitSet);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

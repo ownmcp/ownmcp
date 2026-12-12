@@ -1,14 +1,16 @@
 import { actionCommands } from "@ownmcp/actions/cli";
-import { ProfileId } from "@ownmcp/contracts/profile";
+import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
 import { actions } from "@ownmcp/actions/registry";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { layerFor } from "@ownmcp/mirror/credential";
 import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
-import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime, type Scope } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { layerActions } from "./actions.ts";
+import { ClientConfigurator } from "./clients/configurator.ts";
+import { layerClientConfigurator } from "./clients/layer.ts";
 import { type AdmissionServices, layerNoAccounts } from "./admission.ts";
 import { callEngine } from "./cli.ts";
 import { daemon, layerMirror, type MirrorPlace } from "./daemon.ts";
@@ -80,7 +82,7 @@ const daemonServices = (daemonLayer: Layer.Layer<never>) =>
   Layer.unwrap(
     Effect.gen(function* () {
       const mirror = layerMirror(installedMirror(yield* dataDirectory));
-      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions.pipe(Layer.provideMerge(layerNoAccounts))).pipe(Layer.provideMerge(mirror));
+      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions.pipe(Layer.provideMerge(layerNoAccounts))).pipe(Layer.provideMerge(mirror), Layer.provideMerge(layerClientConfigurator));
     }),
   );
 
@@ -93,19 +95,23 @@ const fenced = Effect.gen(function* () {
   if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
 });
 
+const reconciled = <E>(fence: Effect.Effect<void, E, Scope.Scope>) => Effect.andThen(fence, Effect.flatMap(ClientConfigurator, Option.match({ onNone: () => Effect.void, onSome: (configurator) => configurator.reconcile })));
+
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
         Effect.provide(
           supervised
-            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox, undefined, fenced).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
-            : daemon(toolbox, undefined, fenced),
+            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox, undefined, reconciled(fenced)).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
+            : daemon(toolbox, undefined, reconciled(fenced)),
           daemonServices(daemonLayer),
         ),
       ),
-      Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
-        Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
+      Command.make(
+        "stdio",
+        { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional), installation: Flag.String("installation").pipe(Flag.withSchema(InstallationId), Flag.optional) },
+        ({ profile, installation }) => Effect.scoped(stdio(grace, Option.getOrUndefined(profile), Option.getOrUndefined(installation))),
       ),
       doctor,
       ...(probing() ? [probe] : []),

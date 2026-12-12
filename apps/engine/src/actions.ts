@@ -2,11 +2,13 @@ import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import { grantDenied, isWrite } from "@ownmcp/core/grant";
 import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptShow, clientDetect, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, attemptShow, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, type FileSystem, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { type LocalDefinition, localClients } from "@ownmcp/actions/clients";
 import { readAttempt } from "@ownmcp/core/attempt";
+import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
@@ -26,6 +28,22 @@ const describe = (name: string) => {
   const rpc = actions.requests.get(name);
   if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: ["/action"] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
+};
+
+const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, CatalogError, Principal>) =>
+  Effect.gen(function* () {
+    const principal = yield* Principal;
+    if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
+    const configurator = yield* ClientConfigurator;
+    if (Option.isNone(configurator)) return yield* Effect.fail<CatalogError>({ _tag: "StoreRefused" });
+    return yield* use(configurator.value);
+  });
+
+const definitionOf = (client: LocalDefinition["id"]) => {
+  const definition = localClients.find(({ id }) => id === client);
+  return definition === undefined
+    ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No assistant program with local setup has this id." }, { origin: "caller", text: client }], paths: ["/client"] })
+    : Effect.succeed(definition);
 };
 
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal | FileSystem.FileSystem> };
@@ -77,6 +95,20 @@ const handlers = {
       if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
       return yield* installedClients;
     }),
+  "client connect": ({ client, profile }) =>
+    configured((configurator) =>
+      Effect.gen(function* () {
+        const definition = yield* definitionOf(client);
+        const id = profile ?? defaultProfile;
+        const profiles = yield* Profiles;
+        if (Option.isNone(yield* profiles.find(id))) {
+          return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/profile"] });
+        }
+        return yield* configurator.connect({ client: definition, profile: id });
+      }),
+    ),
+  "client undo": ({ client }) =>
+    configured((configurator) => Effect.flatMap(definitionOf(client), (definition) => configurator.undo({ client: definition }))),
   "attempt show": (request) =>
     Effect.gen(function* () {
       const current = yield* callerAuthorities;
@@ -139,6 +171,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client grant": toolOf(clientGrant, handlers["client grant"]),
   "client detect": toolOf(clientDetect, () => Effect.provide(handlers["client detect"](), BunFileSystem.layer)),
+  "client connect": toolOf(clientConnect, handlers["client connect"]),
+  "client undo": toolOf(clientUndo, handlers["client undo"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),

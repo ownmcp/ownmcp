@@ -1,0 +1,94 @@
+import fs from "node:fs";
+import path from "node:path";
+import { type LocalClient, localClients, type System } from "@ownmcp/actions/clients";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { Effect, Result } from "effect";
+import { type Configurator, makeConfigurator, type Point } from "../src/clients/configurator.ts";
+import { installationIn } from "../src/clients/installation.ts";
+import { journalIn, osUserOf } from "../src/clients/layer.ts";
+import { openJournal } from "../src/clients/journal.ts";
+import { destinationOf, type Surroundings } from "../src/clients/places.ts";
+import { system } from "../src/system.ts";
+import { scratch } from "./harness.ts";
+
+export type Variables = { readonly CODEX_HOME?: string; readonly GROK_HOME?: string; readonly CLAUDE_CONFIG_DIR?: string };
+
+export type Root = { readonly root: string; readonly moved: Variables; readonly data: string; readonly surroundings: Surroundings; readonly command: string };
+
+const made = (directory: string) => {
+  fs.mkdirSync(directory, { recursive: true });
+  return directory;
+};
+
+export const privateOnWindows = (directory: string) => {
+  if (process.platform !== "win32") return;
+  const user = process.env["USERNAME"] ?? "";
+  const result = Bun.spawnSync(["icacls", directory, "/inheritance:r", "/grant:r", `${user}:(OI)(CI)F`, "/grant:r", "SYSTEM:(OI)(CI)F", "/grant:r", "Administrators:(OI)(CI)F"]);
+  if (result.exitCode !== 0) throw new Error(`icacls failed: ${result.stderr.toString()}`);
+};
+
+export const rootAt = (root: string, moved: Variables): Root => {
+  const roots =
+    system === "win32"
+      ? { home: made(path.join(root, "home")), localAppData: made(path.join(root, "local")), appData: made(path.join(root, "roaming")), programFiles: made(path.join(root, "program files")) }
+      : { home: made(path.join(root, "home")), root: made(path.join(root, "root")) };
+  for (const directory of Object.values(moved)) made(directory);
+  const command = path.join(made(path.join(root, "Own MCP", "bin")), system === "win32" ? "ownmcp.exe" : "ownmcp");
+  return { root, moved, data: made(path.join(root, "data")), surroundings: { roots, loginPath: [], variables: moved }, command };
+};
+
+export const rootIn = (label: string, variables: (root: string) => Variables = () => ({})) => {
+  const root = scratch(label);
+  privateOnWindows(root);
+  return rootAt(root, variables(root));
+};
+
+export const destinationIn = (where: Root, client: LocalClient) => {
+  const destination = destinationOf(client, system, where.surroundings);
+  if (destination === undefined) throw new Error(`No destination for ${client.id}.`);
+  return destination;
+};
+
+export const definition = (id: LocalClient["id"]) => {
+  const found = localClients.find((client) => client.id === id);
+  if (found === undefined) throw new Error(`No program ${id}.`);
+  return found;
+};
+
+export const prepareDirectory = (where: Root, client: LocalClient) => made(path.dirname(destinationIn(where, client)));
+
+export type Options = { readonly qualified?: boolean; readonly reached?: (point: Point) => Effect.Effect<void>; readonly on?: System };
+
+export const configuratorIn = (where: Root, options: Options = {}) =>
+  Effect.gen(function* () {
+    const installation = yield* installationIn(where.data);
+    const osUser = osUserOf(system);
+    const journal = yield* openJournal(journalIn(where.data), osUser);
+    return makeConfigurator({
+      journal,
+      system: options.on ?? system,
+      surroundings: where.surroundings,
+      osUser,
+      installation,
+      command: where.command,
+      qualifies: () => options.qualified ?? true,
+      ...(options.reached === undefined ? {} : { reached: options.reached }),
+    });
+  });
+
+export const using = <A>(where: Root, use: (configurator: Configurator) => Effect.Effect<A, CatalogError>, options: Options = {}) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(configuratorIn(where, options), (configurator) => Effect.result(use(configurator)))));
+
+export type Outcome = { readonly ok: unknown } | { readonly error: CatalogError };
+
+export const outcomeOf = <A>(result: Result.Result<A, CatalogError>): Outcome => (Result.isSuccess(result) ? { ok: result.success } : { error: result.failure });
+
+export const connectIn = async (where: Root, id: LocalClient["id"], options: Options = {}) => outcomeOf(await using(where, (configurator) => configurator.connect({ client: definition(id), profile: "default" }), options));
+
+export const undoIn = async (where: Root, id: LocalClient["id"], options: Options = {}) => outcomeOf(await using(where, (configurator) => configurator.undo({ client: definition(id) }), options));
+
+export const reconcileIn = (where: Root) => using(where, (configurator) => configurator.reconcile);
+
+export const installationOf = (where: Root) => Effect.runSync(installationIn(where.data));
+
+export const bytesOf = (file: string) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : undefined);

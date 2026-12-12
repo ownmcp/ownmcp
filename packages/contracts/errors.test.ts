@@ -49,6 +49,13 @@ describe("the error catalog", () => {
       UnicodeUnavailable: "unicode_unavailable",
       CarrierUnavailable: "carrier_unavailable",
       StoreRefused: "store_refused",
+      NameInUse: "name_in_use",
+      InvalidConfig: "invalid_config",
+      ConfigUnreadable: "config_unreadable",
+      ReadOnly: "read_only",
+      InstalledCommandMissing: "installed_command_missing",
+      ClientRegistrationChanged: "client_registration_changed",
+      ClientRegistrationBusy: "client_registration_busy",
     });
   });
 });
@@ -175,7 +182,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(34 * 34);
+    expect(pairs).toHaveLength(41 * 41);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -190,6 +197,16 @@ describe("the error metadata", () => {
       withoutDetails: false,
       paths: [true, true, false, false, false],
     });
+  });
+});
+
+describe("the client registration classes", () => {
+  test.each<[ToolResultError, string[]]>([
+    [{ _tag: "ClientRegistrationChanged", receipt: "op-1" }, ["ClientRegistrationChanged (client_registration_changed): The registration no longer matches its receipt, so ownmcp leaves it as it is and runs nothing from it.", 'Engine diagnostic: "The receipt is op-1."', "Engine advice: Ask the user to act at the device, then call again."]],
+    [{ _tag: "ClientRegistrationBusy", operation: "op-2" }, ["ClientRegistrationBusy (client_registration_busy): Another operation of this engine holds this registration.", 'Engine diagnostic: "The operation is op-2."', "Engine advice: Check the outcome of this attempt through its journal entry or receipt. Do not send the call again while its outcome is unknown."]],
+    [{ _tag: "InvalidConfig", reason: "duplicate_key" }, ["InvalidConfig (invalid_config): The configuration file of this program cannot be read as its format, so ownmcp leaves it untouched.", 'Engine diagnostic: "The file names one key twice."', "Engine advice: Ask the user to act at the device, then call again."]],
+  ])("names the receipt, the operation or the reason of %o", (error, expected) => {
+    expect(lines(error)).toEqual(expected);
   });
 });
 

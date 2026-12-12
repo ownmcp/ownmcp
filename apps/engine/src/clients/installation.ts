@@ -1,0 +1,42 @@
+import fs from "node:fs";
+import path from "node:path";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { InstallationId } from "@ownmcp/contracts/profile";
+import { Effect, Schema } from "effect";
+
+const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
+
+export const freshInstallation = () => Array.from(crypto.getRandomValues(new Uint8Array(26)), (byte) => alphabet.charAt(byte & 31)).join("");
+
+const isInstallation = Schema.is(InstallationId);
+
+export const installationFile = (directory: string) => path.join(directory, "installation");
+
+const refused: CatalogError = { _tag: "StoreRefused" };
+
+export const installationIn = (directory: string): Effect.Effect<string, CatalogError> =>
+  Effect.try({
+    try: () => {
+      fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+      const file = installationFile(directory);
+      if (!fs.existsSync(file)) {
+        const staged = `${file}.${crypto.randomUUID()}`;
+        const descriptor = fs.openSync(staged, "wx", 0o600);
+        try {
+          fs.writeSync(descriptor, `${freshInstallation()}\n`);
+          fs.fsyncSync(descriptor);
+        } finally {
+          fs.closeSync(descriptor);
+        }
+        try {
+          fs.linkSync(staged, file);
+        } catch (error) {
+          if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
+        } finally {
+          fs.rmSync(staged, { force: true });
+        }
+      }
+      return fs.readFileSync(file, "utf8").trim();
+    },
+    catch: () => refused,
+  }).pipe(Effect.filterOrFail(isInstallation, () => refused));

@@ -4,7 +4,9 @@
 
 `client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.
 
-`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id and `<address>` for the server address. No row below claims a connection result.
+`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.
+
+`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, system and filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.
 
 ## Claude, Desktop app
 
@@ -32,7 +34,9 @@ Local stdio entry:
       "args": [
         "stdio",
         "--client-profile",
-        "<profile>"
+        "<profile>",
+        "--installation",
+        "<installation>"
       ]
     }
   }
@@ -53,9 +57,9 @@ Read on For coding: observed on 2026-07-28 in at least one row. This makes no se
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
-| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-27 | observed | 2.1.331 | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-27 | observed | 2.1.331 | not recorded | not recorded | For coding | not recorded | not recorded | not recorded | Agent SDK | not recorded | firstMethod, 2026-07-28 | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -76,7 +80,9 @@ Local stdio entry:
       "args": [
         "stdio",
         "--client-profile",
-        "<profile>"
+        "<profile>",
+        "--installation",
+        "<installation>"
       ]
     }
   }
@@ -90,14 +96,14 @@ HTTP entry:
   "mcpServers": {
     "ownmcp": {
       "type": "http",
-      "url": "<address>"
+      "url": "<address>/installations/<installation>/mcp"
     }
   }
 }
 ```
 
-- Add for local stdio: `claude mcp add --transport stdio --scope user ownmcp -- <ownmcp> stdio --client-profile <profile>`
-- Add for HTTP: `claude mcp add --transport http --scope user ownmcp <address>`
+- Add for local stdio: `claude mcp add --transport stdio --scope user ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for HTTP: `claude mcp add --transport http --scope user ownmcp <address>/installations/<installation>/mcp`
 - Remove: `claude mcp remove ownmcp --scope user`
 
 After a write: Start a new Claude Code session, then run /mcp to see OwnMCP.
@@ -113,9 +119,9 @@ Read on Cursor CLI: not supported until it updates. An observed row opened on an
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
-| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-27 | observed | 2026.11.19 | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, earlier | none |
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-27 | observed | 2026.11.19 | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, earlier | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -135,7 +141,9 @@ Local stdio entry:
       "args": [
         "stdio",
         "--client-profile",
-        "<profile>"
+        "<profile>",
+        "--installation",
+        "<installation>"
       ]
     }
   }
@@ -148,7 +156,7 @@ HTTP entry:
 {
   "mcpServers": {
     "ownmcp": {
-      "url": "<address>"
+      "url": "<address>/installations/<installation>/mcp"
     }
   }
 }
@@ -168,11 +176,12 @@ Read on Terminal: not supported until it updates. An observed row opened on an e
 
 Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.
 
-| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | localStdio | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
-| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | deviceHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
-| 2026-11-28 | observed | 0.172.0 | not recorded | Terminal | stable | relayHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize | none |
+| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | localStdio | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
+| 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | deviceHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize<br>list, failed, zero tools | none |
+| 2026-11-28 | observed | 0.172.0 | not recorded | not recorded | Terminal | stable | relayHttp | not recorded | not recorded | stock | firstMethod, 2025-06-18, initialize | none |
+| 2026-12-09 | observed | 0.172.0 | Linux | ext4 | Terminal | not recorded | localStdio | not recorded | not recorded | CODEX_HOME in a fresh home, P3.5 at ownmcp-spikes 4169ec3 | configuration, passed, the vacant config.toml published by link loaded<br>creation, passed, 20 races and three SIGKILL cuts kept one complete file at mode 0600<br>firstMethod, 2025-06-18, initialize<br>fixtureRead, passed, mcpServer/tool/call returned the marker of each home | none |
 
 The entry is `mcp_servers.ownmcp` in TOML.
 
@@ -187,18 +196,18 @@ Local stdio entry:
 ```toml
 [mcp_servers.ownmcp]
 command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>"]
+args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
 
 ```toml
 [mcp_servers.ownmcp]
-url = "<address>"
+url = "<address>/installations/<installation>/mcp"
 ```
 
-- Add for local stdio: `codex mcp add ownmcp -- <ownmcp> stdio --client-profile <profile>`
-- Add for HTTP: `codex mcp add ownmcp --url <address>`
+- Add for local stdio: `codex mcp add ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for HTTP: `codex mcp add ownmcp --url <address>/installations/<installation>/mcp`
 - Remove: `codex mcp remove ownmcp`
 
 After a write: Start a new Codex session.
@@ -224,14 +233,14 @@ Local stdio entry:
 ```toml
 [mcp_servers.ownmcp]
 command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>"]
+args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
 
 ```toml
 [mcp_servers.ownmcp]
-url = "<address>"
+url = "<address>/installations/<installation>/mcp"
 ```
 
 The vendor documents no command that adds or removes the entry.
@@ -259,18 +268,18 @@ Local stdio entry:
 ```toml
 [mcp_servers.ownmcp]
 command = "<ownmcp>"
-args = ["stdio", "--client-profile", "<profile>"]
+args = ["stdio", "--client-profile", "<profile>", "--installation", "<installation>"]
 ```
 
 HTTP entry:
 
 ```toml
 [mcp_servers.ownmcp]
-url = "<address>"
+url = "<address>/installations/<installation>/mcp"
 ```
 
-- Add for local stdio: `grok mcp add ownmcp -- <ownmcp> stdio --client-profile <profile>`
-- Add for HTTP: `grok mcp add --transport http ownmcp <address>`
+- Add for local stdio: `grok mcp add ownmcp -- <ownmcp> stdio --client-profile <profile> --installation <installation>`
+- Add for HTTP: `grok mcp add --transport http ownmcp <address>/installations/<installation>/mcp`
 - Remove: `grok mcp remove ownmcp`
 
 After a write: In grok, open /mcps and press r.

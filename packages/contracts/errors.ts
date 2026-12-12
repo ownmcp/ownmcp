@@ -72,6 +72,13 @@ export const CatalogError = Schema.Union([
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: {},
+    NameInUse: {},
+    InvalidConfig: { reason: Schema.Literals(["malformed", "duplicate_key", "unsupported_syntax"]) },
+    ConfigUnreadable: {},
+    ReadOnly: {},
+    InstalledCommandMissing: {},
+    ClientRegistrationChanged: { receipt: Schema.String },
+    ClientRegistrationBusy: { operation: Schema.String },
   }),
 ]);
 
@@ -111,6 +118,12 @@ const storageLimits: { readonly [L in Member<"StorageFull">["limit"]]: (store: s
   quota: (store) => `The disk quota that covers ${store} is reached. Free space under that quota or raise it; storage show lists the bytes of each store.`,
   pageCeiling: (store) => `${store} reached its configured page ceiling, and its volume may still have space. The store cannot grow past that ceiling; storage show lists its reusable bytes.`,
   cannotGrow: (store) => `${store} could not grow. Free space at its destination; storage show lists the space of each destination.`,
+};
+
+const configReasons: { readonly [R in Member<"InvalidConfig">["reason"]]: string } = {
+  malformed: "The file is malformed.",
+  duplicate_key: "The file names one key twice.",
+  unsupported_syntax: "The file uses syntax that ownmcp does not edit, such as comments or trailing commas in JSON.",
 };
 
 type Entries = { readonly [C in ErrorClass]: Entry<C> };
@@ -165,6 +178,23 @@ export const catalog = {
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   StoreRefused: { code: "store_refused", summary: "A local store does not fit this version of ownmcp, so it stays closed.", next: askTheUser },
+  NameInUse: { code: "name_in_use", summary: "Another entry already uses the name ownmcp in the configuration of this program, and it stays as it is.", next: askTheUser },
+  InvalidConfig: { code: "invalid_config", summary: "The configuration file of this program cannot be read as its format, so ownmcp leaves it untouched.", details: (error) => engineText(configReasons[error.reason]), next: askTheUser },
+  ConfigUnreadable: { code: "config_unreadable", summary: "The configuration file of this program cannot be read.", next: askTheUser },
+  ReadOnly: { code: "read_only", summary: "The folder of this program's configuration file refuses new files.", next: askTheUser },
+  InstalledCommandMissing: { code: "installed_command_missing", summary: "This engine runs outside an installed copy, so no client entry can name its command.", next: askTheUser },
+  ClientRegistrationChanged: {
+    code: "client_registration_changed",
+    summary: "The registration no longer matches its receipt, so ownmcp leaves it as it is and runs nothing from it.",
+    details: (error) => engineText(`The receipt is ${error.receipt}.`),
+    next: askTheUser,
+  },
+  ClientRegistrationBusy: {
+    code: "client_registration_busy",
+    summary: "Another operation of this engine holds this registration.",
+    details: (error) => engineText(`The operation is ${error.operation}.`),
+    next: checkOutcome,
+  },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;

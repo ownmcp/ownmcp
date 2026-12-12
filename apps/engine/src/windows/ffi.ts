@@ -27,8 +27,11 @@ const open = () => {
     OpenProcessToken: { args: [u64, u32, ptr], returns: i32 },
     GetTokenInformation: { args: [u64, i32, ptr, u32, ptr], returns: i32 },
     ConvertSidToStringSidW: { args: [u64, ptr], returns: i32 },
+    ConvertStringSidToSidW: { args: [ptr, ptr], returns: i32 },
     GetSecurityInfo: { args: [u64, i32, u32, ptr, ptr, ptr, ptr, ptr], returns: u32 },
     ConvertStringSecurityDescriptorToSecurityDescriptorW: { args: [ptr, u32, ptr, ptr], returns: i32 },
+    GetNamedSecurityInfoW: { args: [ptr, u32, u32, ptr, ptr, ptr, ptr, ptr], returns: u32 },
+    ConvertSecurityDescriptorToStringSecurityDescriptorW: { args: [u64, u32, u32, ptr, ptr], returns: i32 },
   });
   return { ...kernel32.symbols, ...advapi32.symbols };
 };
@@ -53,6 +56,7 @@ export const flags = {
   tokenUser: 1,
   fileObject: 1,
   ownerSecurityInformation: 1,
+  daclSecurityInformation: 4,
   sddlRevision1: 1,
   stdOutputHandle: 0xffff_fff5,
   pipeNowait: 0x0000_0001,

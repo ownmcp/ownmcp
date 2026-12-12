@@ -200,7 +200,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client grant", "client detect", "attempt show", "schedule set", "schedule off", "limit set"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client grant", "client detect", "client connect", "client undo", "attempt show", "schedule set", "schedule off", "limit set"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],

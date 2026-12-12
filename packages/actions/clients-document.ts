@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { type Base, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, launchOf, type LocalClient, type Place, protocolRevision, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
+import { type Base, clients, type Destination, type Entries, Evidence, type EvidenceRow, type Group, httpRouteOf, launchOf, type LocalClient, type Place, protocolRevision, type Signal, type SignalKind, type System, systems, type Verdict, verdictOf } from "./clients.ts";
 
 export const clientsDocumentFile = new URL("../../docs/clients.md", import.meta.url);
 
@@ -33,9 +33,9 @@ const signalText = (system: System, signal: Signal) => {
   return `${signalNames[signal.kind]} ${where}, ${signal.qualified ?? "unverified"}`;
 };
 
-const example = launchOf("<ownmcp>", "<profile>");
+const example = launchOf("<ownmcp>", "<profile>", "<installation>");
 
-const exampleUrl = "<address>";
+const exampleUrl = httpRouteOf("<address>", "<installation>");
 
 const tomlValue = (value: unknown): string => (Array.isArray(value) ? `[${value.map(tomlValue).join(", ")}]` : JSON.stringify(value));
 
@@ -91,11 +91,11 @@ const evidenceLines = (client: { readonly id: string; readonly surface: string }
       : [
           "Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row establishes no read. An observation or feature without an entry reads unverified.",
           "",
-          "| Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
-          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+          "| Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |",
+          "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |",
           ...rows.map(
             (row: EvidenceRow) =>
-              `| ${row.observedOn} | ${row.class} | ${notRecorded(row.build)} | ${row.system === undefined ? "not recorded" : systemNames[row.system]} | ${row.surface ?? client.surface} | ${notRecorded(row.channel)} | ${notRecorded(row.route)} | ${notRecorded(row.tier)} | ${notRecorded(row.runtime)} | ${notRecorded(row.settings)} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
+              `| ${row.observedOn} | ${row.class} | ${notRecorded(row.build)} | ${row.system === undefined ? "not recorded" : systemNames[row.system]} | ${notRecorded(row.filesystem)} | ${row.surface ?? client.surface} | ${notRecorded(row.channel)} | ${notRecorded(row.route)} | ${notRecorded(row.tier)} | ${notRecorded(row.runtime)} | ${notRecorded(row.settings)} | ${recorded(row.observations)} | ${recorded(row.features)} |`,
           ),
           "",
         ]),
@@ -135,7 +135,9 @@ export const renderClientsDocument = (evidence: Evidence) =>
     "",
     "`client detect` reports a program as found only through a signal that names a passing P3.8 result for that system. It checks that a path exists, reads no file content, starts no program and sends nothing. A configuration file or directory alone never counts as installed.",
     "",
-    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id and `<address>` for the server address. No row below claims a connection result.",
+    "`<ownmcp>` stands for the absolute path of the installed `ownmcp` command, `<profile>` for a client profile id, `<installation>` for the id of this installation and `<address>` for the server address. No row below claims a connection result.",
+    "",
+    "`client connect` creates a missing personal file only where an observed row records a passing `creation` for that program, system and filesystem, and `client undo` removes its own file only where one records a passing `removal`. Everywhere else both return the documented step for the user.",
     "",
     ...clients.flatMap((client) =>
       client.setup === "local"
