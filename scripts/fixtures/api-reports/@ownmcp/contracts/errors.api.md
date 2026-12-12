@@ -235,7 +235,7 @@ export const catalog: {
     };
     readonly SessionChanged: {
         readonly code: "session_changed";
-        readonly summary: "The browser session of this call was lost before the write was sent.";
+        readonly summary: "The browser session no longer matches this call.";
         readonly next: () => NextAction;
     };
     readonly SessionUnavailable: {

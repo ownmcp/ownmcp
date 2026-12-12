@@ -162,7 +162,7 @@ export const catalog = {
   NetworkUnavailable: { code: "network_unavailable", summary: "A connection this call needs failed.", next: askTheUser },
   SettingsConflict: { code: "settings_conflict", summary: "The edit names a revision that is no longer current or belongs to another target.", next: readCurrentSettings },
   SettingHistoryUnavailable: { code: "setting_history_unavailable", summary: "No earlier value of this setting is kept for the restore.", next: readCurrentSettings },
-  SessionChanged: { code: "session_changed", summary: "The browser session of this call was lost before the write was sent.", next: askTheUser },
+  SessionChanged: { code: "session_changed", summary: "The browser session no longer matches this call.", next: askTheUser },
   SessionUnavailable: { code: "session_unavailable", summary: "No browser session of this account can be reached.", next: askTheUser },
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
