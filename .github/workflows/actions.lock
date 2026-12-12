@@ -23,6 +23,9 @@ workflows:
     '.github/workflows/metadata.yml':
         - 'stickerdaniel/post-no-bills@440399ebbd4e79b12b0c18716549dfb75ed5b4a8'
         - 'stickerdaniel/pr-guardrails@d8c30b6f093bdb71cccb7b9b5356c665f961f21d'
+    '.github/workflows/probe-browser.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6'
     '.github/workflows/release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'

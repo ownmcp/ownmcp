@@ -1,0 +1,31 @@
+name: browser supervisor probe
+
+on:
+  push:
+    branches: [probe/bsf-flake]
+
+permissions:
+  contents: read
+
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bash .github/chrome-stable.sh
+      - name: Measure how early timers fire
+        run: cp .github/probe-timer.ts probe-timer.ts && perl -e 'alarm shift; exec @ARGV' 300 bun probe-timer.ts
+      - name: Log the call time of the stall row
+        run: python3 .github/probe-log.py
+      - name: Run the stall row ten times
+        run: perl -e 'alarm shift; exec @ARGV' 1200 bun test --timeout 120000 --rerun-each 10 -t "suspended past the per-call limit" ./packages/browser/test/installed.ts
