@@ -75,6 +75,7 @@ const namedReferences = new Map([
   ["apos", "'"],
   ["nbsp", " "],
 ]);
+const controlCharacter = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u;
 const reference = /&(?:([a-z]+)|#([0-9]{1,7})|#x([0-9a-f]{1,6}));/iy;
 const tagName = /<(\/?)([a-z][a-z0-9]*)/iy;
 const attributeName = /[^\s"'<>/=]+/y;
@@ -83,8 +84,9 @@ const unescapedBinding = /\{\{\s*[{&]/y;
 
 const scalarValue = (decimal: string | undefined, hexadecimal: string | undefined) => {
   const codePoint = decimal === undefined ? Number.parseInt(hexadecimal ?? "", 16) : Number.parseInt(decimal, 10);
-  const valid = codePoint > 0 && codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff);
-  return valid ? String.fromCodePoint(codePoint) : undefined;
+  const valid = codePoint <= 0x10ffff && (codePoint < 0xd800 || codePoint > 0xdfff);
+  const character = valid ? String.fromCodePoint(codePoint) : undefined;
+  return character === undefined || controlCharacter.test(character) ? undefined : character;
 };
 
 const decodeReferences = (text: string, where: string) => {
@@ -122,7 +124,7 @@ const addressRejection = (element: string, name: string, value: string): ViewRej
   const address = [...value].filter((character) => character.charCodeAt(0) > 0x20).join("").toLowerCase();
   if (address.startsWith("javascript:") || address.startsWith("vbscript:")) return "javascript-address";
   if (!addressAttributes.has(name)) return undefined;
-  if (element === "img" && name === "src" && rasterImage.test(address)) return undefined;
+  if (element === "img" && name === "src" && rasterImage.test(value)) return undefined;
   return address.startsWith("data:") ? "data-address" : "external-reference";
 };
 
@@ -168,6 +170,7 @@ export type CompiledTemplate = { readonly html: string; readonly fields: readonl
 const boundField = (field: string) => `<bdi data-field="${field}" lang="" dir="auto"></bdi>`;
 
 export const compileTemplate = (template: string): CompiledTemplate => {
+  if (controlCharacter.test(template)) reject("markup", "a template holds no control character other than tab, line feed and carriage return");
   let html = "";
   const fields: string[] = [];
   const open: string[] = [];
