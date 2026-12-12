@@ -79,6 +79,9 @@ export const Expectation: Schema.Union<readonly [Schema.Struct<{
 export type Expectation = typeof Expectation.Type;
 
 // @public (undocumented)
+export const Generation: Schema.Int;
+
+// @public (undocumented)
 export const RecordedBody: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"json">;
     readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
