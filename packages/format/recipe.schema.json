@@ -791,6 +791,35 @@
                     "additionalProperties": false
                   }
                 },
+                "condition": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mismatch": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 599
+                        },
+                        {
+                          "type": "number",
+                          "enum": [
+                            999
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "mismatch"
+                  ],
+                  "additionalProperties": false
+                },
                 "evidence": {
                   "type": "object",
                   "properties": {

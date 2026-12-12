@@ -200,6 +200,10 @@ export const Operation: Schema.Struct<{
         }>]>>>;
         readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
     }>>>;
+    readonly condition: Schema.optionalKey<Schema.Struct<{
+        readonly provider: Schema.NonEmptyString;
+        readonly mismatch: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+    }>>;
     readonly evidence: Schema.optionalKey<Schema.Struct<{
         readonly scope: Schema.Literals<readonly ["account", "thread"]>;
         readonly filter: Schema.$Array<Schema.String>;
@@ -336,6 +340,10 @@ export const RecipeDocument: Schema.Struct<{
             }>]>>>;
             readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
         }>>>;
+        readonly condition: Schema.optionalKey<Schema.Struct<{
+            readonly provider: Schema.NonEmptyString;
+            readonly mismatch: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+        }>>;
         readonly evidence: Schema.optionalKey<Schema.Struct<{
             readonly scope: Schema.Literals<readonly ["account", "thread"]>;
             readonly filter: Schema.$Array<Schema.String>;
