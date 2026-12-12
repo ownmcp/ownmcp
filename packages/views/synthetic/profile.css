@@ -1,0 +1,6 @@
+.profile { font-family: var(--font-sans, system-ui, sans-serif); color: var(--color-text-primary, rgb(17, 24, 39)); background: var(--color-background-primary, rgb(255, 255, 255)); padding: 16px; border-radius: var(--border-radius-lg, 12px); }
+.name { font-size: var(--font-heading-md-size, 20px); margin: 0; }
+.headline { color: var(--color-text-secondary, rgb(75, 85, 99)); margin: 4px 0 12px; }
+.row { display: grid; grid-template-columns: 24ch 8ch auto; align-items: baseline; }
+.count { font-weight: var(--font-weight-semibold, 600); }
+@media (max-width: 360px) { .row { grid-template-columns: 1fr auto auto; } }

@@ -20,6 +20,7 @@ const authorFacing = new Set([
   "packages/protocol",
   "packages/bridge-sdk",
   "packages/app-format",
+  "packages/views",
   "fixtures",
   "skills",
 ]);
