@@ -95,27 +95,31 @@ const describeLeftovers = async (pids: ReadonlyArray<number>) => {
   return described.map((entry) => ({ ...entry, listedAfter10s: later.has(entry.pid) }));
 };
 
-const suspend = (pid: number) => {
+const controlled = (pid: number, control: "NtSuspendProcess" | "NtResumeProcess") => {
   const kernel = dlopen("kernel32.dll", { OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr }, CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
-  const { NtSuspendProcess } = dlopen("ntdll.dll", { NtSuspendProcess: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
+  const ntdll = dlopen("ntdll.dll", { NtSuspendProcess: { args: [FFIType.ptr], returns: FFIType.i32 }, NtResumeProcess: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
   const handle = kernel.OpenProcess(0x0800, 0, pid);
   if (!handle) throw new Error(`OpenProcess failed for ${pid}`);
   try {
-    if (NtSuspendProcess(handle) !== 0) throw new Error(`NtSuspendProcess failed for ${pid}`);
+    if (ntdll[control](handle) !== 0) throw new Error(`${control} failed for ${pid}`);
   } finally {
     kernel.CloseHandle(handle);
   }
 };
 
+const suspend = (pid: number) => controlled(pid, "NtSuspendProcess");
+
 const stopped = (pid: number) =>
   Effect.acquireRelease(
     Effect.sync(() => {
-      process.kill(pid, "SIGSTOP");
+      if (process.platform === "win32") suspend(pid);
+      else process.kill(pid, "SIGSTOP");
       let running = false;
       return Effect.sync(() => {
         if (running) return;
         running = true;
-        process.kill(pid, "SIGCONT");
+        if (process.platform === "win32") controlled(pid, "NtResumeProcess");
+        else process.kill(pid, "SIGCONT");
       });
     }),
     (resume) => resume,
@@ -440,7 +444,7 @@ describe("the installed Google Chrome Stable", () => {
     });
   }, 120_000);
 
-  test.skipIf(process.platform === "win32")("a Chrome suspended past the per-call limit fails the call with NoAnswer, and the request reaches Chrome once", async () => {
+  test("a Chrome suspended past the per-call limit fails the call with NoAnswer, and the request reaches Chrome once", async () => {
     await withData(async (_data, layout) => {
       const observed = await run(
         Effect.scoped(
