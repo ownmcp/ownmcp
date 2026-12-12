@@ -474,8 +474,15 @@ describe("diffRecipes", () => {
     const text = marked([{ text: "/checkpoint/challenge" }]);
     const major = { level: "major", changes: [{ level: "major", direction: "document", path: "/auth/checkpoint", reason: "the candidate changes the markers that settle a reply as AccountCheckpoint" }] } as const;
     expect(
-      [compare(unchanged, text, none), compare(text, marked([{ selector: "#/challenge" }]), none), compare(text, (document) => void delete at(document, "auth")["checkpoint"], none), compare(text, unchanged, none)].map(classified),
-    ).toEqual([major, major, major, { level: "none", changes: [] } as const]);
+      [
+        compare(unchanged, text, none),
+        compare(text, marked([{ selector: "#/challenge" }]), none),
+        compare(text, (document) => void delete at(document, "auth")["checkpoint"], none),
+        compare(text, marked([{ text: "/checkpoint/challenge" }, { location: "/checkpoint/" }]), none),
+        compare(marked([{ location: "/checkpoint/" }]), marked([{ location: "/checkpoint/challenge/" }]), none),
+        compare(text, unchanged, none),
+      ].map(classified),
+    ).toEqual([major, major, major, major, major, { level: "none", changes: [] } as const]);
   });
 });
 
