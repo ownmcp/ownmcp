@@ -28,6 +28,7 @@ const compiled = (edit: (document: Node) => void) => {
   return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
 };
 const observed = (verdict: CaseVerdict) => ({ attempts: verdict.attempts, outcome: verdict.outcome });
+const cursorAt = (cursor: string, input: Node = { limit: 2 }) => continuationOf("listConversations", JSON.stringify({ account: "", device: "", generation: 0, input, cursor }));
 const segmentedAt = (path: string) =>
   compiled((document) => {
     at(document, "operations").segmentRead = {
@@ -86,7 +87,7 @@ describe("runCase", () => {
 
   test("pulls no cursor page until a call asks for it, and the later call is a case of its own", async () => {
     const first = await run(caseOf("first-page"));
-    expect({ attempts: first.attempts, continuation: first.outcome }).toEqual({ attempts: 1, continuation: { _tag: "result", value: { items: [{ id: "c1" }, { id: "c2" }], continuation: "listConversations:p2" } } });
+    expect({ attempts: first.attempts, continuation: first.outcome }).toEqual({ attempts: 1, continuation: { _tag: "result", value: { items: [{ id: "c1" }, { id: "c2" }], continuation: cursorAt("p2") } } });
     const withNextPage = caseOf("first-page", (replayCase) => {
       const exchanges = at(replayCase, "exchanges") as unknown as Array<unknown>;
       exchanges.push(at(caseOf("second-page") as unknown as Node, "exchanges", 0));
@@ -163,6 +164,7 @@ describe("runCase", () => {
       input: { type: "object", properties: { conversation: { type: "string" } }, required: ["conversation"] },
       request: { body: { kind: "json", value: [{ op: "read", id: "{conversation}" }] }, slots: { conversation: { from: "input", field: "conversation" } } },
       projection: { done: "#/0/done" },
+      outcomes: [{ status: 200, equal: { "#/0/id": { from: "input", field: "conversation" } }, outcome: "committed" }],
       output: { schema: { type: "object", properties: { done: { type: "boolean" } }, required: ["done"] } },
       effect: "write",
       class: "message",
@@ -177,7 +179,7 @@ describe("runCase", () => {
       tool: "mark_read",
       input: { conversation: "c1" },
       expect: { result: { done: true } },
-      exchanges: [{ request: { method: "POST", url: "http://127.0.0.1:8787/api/batch", body: { kind: "json", value: [{ op: "read", id }] } }, reply: { status: 200, json: [{ done: true }] } }],
+      exchanges: [{ request: { method: "POST", url: "http://127.0.0.1:8787/api/batch", body: { kind: "json", value: [{ op: "read", id }] } }, reply: { status: 200, json: [{ done: true, id: "c1" }] } }],
     });
     expect(summary(await run(element("c1"), batched))).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
     expect(summary(await run(element("c2"), batched))).toEqual({ passed: false, attempts: 1, claims: 0, failures: ["mismatch"] });
@@ -294,7 +296,7 @@ describe("runCase", () => {
       { _tag: "result", value: { items } },
       { _tag: "error", error: "UpstreamChanged" },
       { _tag: "error", error: "UpstreamChanged" },
-      { _tag: "result", value: { items, continuation: "listConversations:p2" } },
+      { _tag: "result", value: { items, continuation: cursorAt("p2") } },
     ]);
   });
 
@@ -560,20 +562,97 @@ describe("runCase with the format mechanisms", () => {
       expect(summary(await replayed({ ...full, coverage: [] }))).toMatchObject({ failures: ["outcome", "outcome", "outcome"] });
     });
 
-    test("certifies nothing for an end page alone, a repeated identity, a changed epoch, a short page or a row without its covered field", async () => {
+    test("certifies nothing for an end page alone, a repeated identity, a changed or missing epoch, a short page or a row without its covered field", async () => {
       const cases = [
-        { ...listing([{ items: rows("c3"), epoch: 7, end: true }]), continuation: "listConversations:p2", exchanges: [page("p2", { items: rows("c3"), epoch: 7, end: true })] },
+        { ...listing([{ items: rows("c3"), epoch: 7, end: true }]), continuation: cursorAt("p2", {}), exchanges: [page("p2", { items: rows("c3"), epoch: 7, end: true })] },
         listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c2"), epoch: 7, end: true }]),
         listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c3"), epoch: 8, end: true }]),
         listing([{ items: rows("c1", "c2"), next: "p2", epoch: 7 }, { items: rows("c3"), epoch: 7 }]),
         listing([{ items: [...rows("c1"), { id: "c2" }], epoch: 7, end: true }]),
+        listing([{ items: rows("c1"), next: "p2" }, { items: rows("c2"), end: true }]),
+        listing([{ items: rows("c1"), next: "p2", epoch: 7 }, { items: rows("c2"), end: true }]),
+        listing([{ items: rows("c1"), end: true }]),
       ];
-      expect(await Promise.all(cases.map(coverageOf))).toEqual([[], [], [], [], []]);
+      expect(await Promise.all(cases.map(coverageOf))).toEqual([[], [], [], [], [], [], [], []]);
     });
 
     test("follows only a continuation that the previous call returned", async () => {
       const verdict = await replayed(listing([{ items: rows("c1"), epoch: 7, end: true }], { then: [{ follow: true, expect: { error: "InputInvalid" } }] }));
       expect({ attempts: verdict.attempts, calls: calls(verdict).map((call) => ("error" in call ? call.error : "result")) }).toEqual({ attempts: 1, calls: ["result", "InputInvalid"] });
     });
+  });
+
+  test("settles a write unknown unless exactly one outcome matches, also when the write declares no outcomes", async () => {
+    const without = compiled((document) => {
+      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
+      delete at(document, "operations", "sendMessage").outcomes;
+    });
+    const conflicting = compiled((document) => {
+      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
+      at(document, "operations", "sendMessage").outcomes = [
+        { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
+        { status: 201, equal: { "#/token": { from: "role", role: "token", field: "token" } }, outcome: "zeroEffect" },
+      ];
+    });
+    const send = (reply: Node, compiledRecipe: CompiledRecipe) => run(message(reply) as unknown as ReplayCase, compiledRecipe);
+    const verdicts = await Promise.all([send({ status: 202, json: { id: "queued" } }, without), send({ status: 200, json: { id: "m1" } }, without), send({ status: 201, json: receipt("me", "t1") }, conflicting), send({ status: 201, json: receipt("you", "t1") }, conflicting)]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "UpstreamChanged", write: "rejected" }] },
+    ]);
+  });
+
+  test("binds a cursor continuation to account, device, generation and input, and sends nothing for a stale or changed one", async () => {
+    const continued = (continuation: string, extra: Node = {}, url = "/api/conversations?limit=2&cursor=p2"): Node => ({
+      id: "continued",
+      tool: "list_conversations",
+      input: { limit: 2 },
+      continuation,
+      expect: { result: {} },
+      exchanges: [exchange(url, { items: [{ id: "c3", title: "c3" }], end: true })],
+      ...extra,
+    });
+    const verdicts = await Promise.all([
+      replayed(continued(cursorAt("p2"))),
+      replayed(continued(cursorAt("p2"), { binding: { generation: 1 } })),
+      replayed(continued(cursorAt("p2"), { binding: { device: "d2" } })),
+      replayed(continued(cursorAt("p2"), { input: { limit: 3 } }, "/api/conversations?limit=3&cursor=p2")),
+      replayed(continued("listConversations:p2")),
+      replayed(continued(continuationOf("listConversations", JSON.stringify({ account: "", device: "", generation: 0, input: { limit: 2 }, values: [{ name: "cursor", value: "p2" }] })))),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 1, calls: [{ result: { items: [{ id: "c3", title: "c3" }] } }] },
+      { attempts: 0, calls: [{ error: "CursorExpired" }] },
+      { attempts: 0, calls: [{ error: "CursorExpired" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+      { attempts: 0, calls: [{ error: "InputInvalid" }] },
+    ]);
+  });
+
+  test("sends nothing for a supplied next-link continuation whose values are undeclared, repeated, empty or a fixed argument", async () => {
+    const supplied = (values: ReadonlyArray<Node>, query: string, input: Node = { conversation: "c1" }): Node => ({
+      id: "supplied",
+      tool: "list_messages",
+      input,
+      continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input, values })),
+      expect: { result: {} },
+      exchanges: [exchange(`/api/conversations/c1/messages?${query}`, { messages: [{ id: "m2" }] })],
+    });
+    const verdicts = await Promise.all([
+      replayed(supplied([{ name: "after", value: "x" }, { name: "debug", value: "1" }], "after=x&debug=1")),
+      replayed(supplied([{ name: "after", value: "x" }, { name: "after", value: "y" }], "after=x&after=y")),
+      replayed(supplied([], "")),
+      replayed(supplied([{ name: "after", value: "x" }, { name: "unread", value: "false" }], "unread=true&after=x&unread=false", { conversation: "c1", unread: true })),
+      replayed(supplied([{ name: "after", value: "x" }], "after=x")),
+    ]);
+    expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      ...[0, 1, 2, 3].map(() => ({ attempts: 0, calls: [{ error: "InputInvalid" }] })),
+      { attempts: 1, calls: [{ result: { items: [{ id: "m2" }] } }] },
+    ]);
   });
 });

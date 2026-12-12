@@ -117,7 +117,7 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
   const seen = new Set<string>();
   const typedWrite = (tool: string) => {
     const task = Object.hasOwn(recipe.document.tools, tool) ? recipe.document.tools[tool]?.task : undefined;
-    return task !== undefined && rolesOf(task).some(([, id]) => recipe.operations.get(id)?.declaration.outcomes !== undefined);
+    return task !== undefined && rolesOf(task).some(([, id]) => recipe.operations.get(id)?.declaration.effect === "write");
   };
   decoded.success.cases.forEach((replayCase, index) => {
     if (!Object.hasOwn(recipe.document.tools, replayCase.tool)) refusals.push(refusalAt(["cases", index, "tool"], `the recipe declares no tool ${replayCase.tool}`));

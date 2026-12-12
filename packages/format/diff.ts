@@ -10,7 +10,7 @@ import { summarizeTool, type ToolSummary } from "./summary.ts";
 type JsonObject = { readonly [name: string]: Json };
 
 export type Level = "major" | "minor" | "patch";
-export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "document";
+export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "entity" | "document";
 export type CodecCheck = "confirmed" | "refuted" | "unavailable";
 
 export interface Change {
@@ -249,6 +249,21 @@ const checkChanges = (at: string, left: CompiledOperation, right: CompiledOperat
     return sameJson(before ?? null, after ?? null) ? [] : [{ level: "major", direction: "operation", path: `${at}/${key}`, reason: `the candidate changes the declared ${key} of the operation` }];
   });
 
+const semantic = ["legacy", "direction", "author"] as const;
+
+const entityChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> => {
+  const [before, after] = [released.document.entities ?? {}, candidate.document.entities ?? {}];
+  return Object.keys(before)
+    .filter((name) => Object.hasOwn(after, name))
+    .toSorted()
+    .flatMap((name) =>
+      semantic.flatMap((key): ReadonlyArray<Change> => {
+        const [was, is] = [before[name]?.[key], after[name]?.[key]];
+        return sameJson(was ?? null, is ?? null) ? [] : [{ level: "major", direction: "entity", path: `/entities/${JsonPointer.escapeToken(name)}/${key}`, reason: `the candidate changes the ${key} of the entity` }];
+      }),
+    );
+};
+
 const effectChange = (at: string, subject: string, before: "read" | "write", after: "read" | "write"): ReadonlyArray<Change> =>
   before === after ? [] : [{ level: after === "write" ? "major" : "minor", direction: "effect", path: at, reason: after === "write" ? `the ${subject} now writes` : `the ${subject} no longer writes` }];
 
@@ -365,7 +380,7 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];

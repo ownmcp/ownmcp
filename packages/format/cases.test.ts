@@ -24,8 +24,8 @@ const pointersOf = (cases: ReadonlyArray<Node>) =>
   Result.match(validateCases(encode({ ...fixture, cases }), typed), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer }) => pointer) });
 
 describe("validateCases", () => {
-  test("requires a typed write outcome from each call of a tool whose write declares outcomes", () => {
-    expect(pointersOf([hello])).toEqual(["/cases/0/expect/write"]);
+  test("requires a typed write outcome from each call of a tool with a write", () => {
+    expect(pointersOf([{ ...hello, expect: { result: { id: "m1" } } }])).toEqual(["/cases/0/expect/write"]);
     expect(pointersOf([{ ...hello, expect: { result: { id: "m1" }, write: "committed" } }])).toEqual([]);
     expect(pointersOf([{ ...firstPage, then: [{ tool: "send_message", expect: { result: { id: "m1" } } }] }])).toEqual(["/cases/0/then/0/expect/write"]);
   });

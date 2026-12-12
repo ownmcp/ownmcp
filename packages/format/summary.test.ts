@@ -140,6 +140,12 @@ describe("summarizeTool", () => {
     expect({ reserved: summary.cost.classes, spent: spentClasses(summary, new Map([["list", 1], ["detail", 3]])) }).toEqual({ reserved: { read: 1, detail: 20 }, spent: { read: 1, detail: 3 } });
   });
 
+  test("charges each logical role execution, so one operation bound in two roles costs two units", () => {
+    const twice = variant((document) => void Object.assign(nodeAt(document, "tools", "read_conversation", "task"), { lookup: "findConversation", read: "findConversation" }));
+    const summary = Result.getOrThrow(summarizeTool(twice, "read_conversation"));
+    expect({ operations: summary.operations, classes: summary.cost.classes, sends: summary.maxOriginRequests }).toEqual({ operations: ["findConversation"], classes: { read: 2 }, sends: 2 });
+  });
+
   test("charges no class units for dispatcher or transport retries, only route and day units", () => {
     const plain = summaryOf("list_conversation_details");
     const retried = summaryOf("list_conversation_details", { retries: { list: 1, detail: 2 }, transportRetries: { api: 1 } });

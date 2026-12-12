@@ -114,6 +114,7 @@ describe("validateRecipe", () => {
     expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", live: "liveConversation", token: "sendMessage", write: "composeToken" }]))).toEqual([
       "/tools/send_message/task/token",
       "/tools/send_message/task/token",
+      "/tools/send_message/task/token",
       "/tools/send_message/task/write",
       "/tools/send_message/task/live",
     ]);
@@ -334,6 +335,9 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "#/token"], { from: "role", role: "token", field: "secret" }])).toEqual(["/tools/send_message/task/write"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "equal", "account"], { from: "binding", value: "subject" }])).toEqual(["/operations/sendMessage/outcomes/0/equal/account"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "1", "outcome"], "applied"])).toEqual(["/operations/sendMessage/outcomes/1/outcome"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], outcome: "zeroEffect" }])).toEqual(["/operations/sendMessage/outcomes/3"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[2], status: [429, 409, 429], outcome: "unknown" }])).toEqual(["/operations/sendMessage/outcomes/3"]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], status: 200, outcome: "zeroEffect" }])).toEqual([]);
   });
 
   test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {

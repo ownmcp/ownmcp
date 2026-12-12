@@ -3,6 +3,7 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -512,8 +513,11 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (!Object.hasOwn(inputFields, target.key)) refuse(at("invalidates", index, "key"), `the input declares no field ${target.key}`);
     });
     if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
-    (operation.outcomes ?? []).forEach((predicate, index) => {
-      const statuses = typeof predicate.status === "number" ? [predicate.status] : predicate.status;
+    const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
+    (operation.outcomes ?? []).forEach((predicate, index, predicates) => {
+      const statuses = statusesOf(predicate.status);
+      const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}));
+      if (twin !== undefined) refuse(at("outcomes", index), `the predicate repeats the status and comparisons of an earlier ${twin.outcome} predicate with another outcome`);
       if (predicate.outcome === "committed" && statuses.some((status) => status < 200 || status > 299)) refuse(at("outcomes", index, "status"), "a committed outcome has a 2xx status");
       const comparisons = Object.entries(predicate.equal ?? {});
       for (const [pointer, operand] of comparisons) {

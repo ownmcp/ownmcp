@@ -229,7 +229,7 @@ describe("diffRecipes", () => {
       changes: [
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "first-page" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
-        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:p2" },
+        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D" },
         { level: "minor", direction: "operation", path: "/operations/listConversationsV2" },
       ],
     });
@@ -297,6 +297,7 @@ describe("diffRecipes", () => {
       changes: [
         { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
         { level: "minor", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: null }, codecs: "confirmed" },
+        { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
       ],
     });
   });
@@ -523,6 +524,23 @@ describe("the encoded projection of a native codec", () => {
       { path: "/tools/send_message", reason: "the tool no longer sends http://127.0.0.1:8787 cookie csrf" },
       { path: "/operations/sendMessage", reason: "the operation newly sends http://127.0.0.1:8788 cookie transport_csrf" },
       { path: "/operations/sendMessage", reason: "the operation no longer sends http://127.0.0.1:8787 cookie csrf" },
+    ]);
+  });
+
+  test("requires a major for a changed legacy key, direction or author of an entity", () => {
+    const message = (entity: Node) => (document: Node) => {
+      Object.assign(at(document, "entities", "message", "schema", "properties"), { direction: { type: "string" }, author: { type: "object", properties: { id: { type: "string" } } } });
+      Object.assign(at(document, "entities", "message"), { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" }, entity);
+    };
+    const released = message({});
+    const changed = (entity: Node) => {
+      const diff = compare(released, message(entity), none);
+      return { level: diff.level, changes: diff.changes.filter(({ direction }) => direction === "entity").map(shown) };
+    };
+    expect([changed({ legacy: "text" }), changed({ direction: { at: "#/direction", outgoing: "in", incoming: "out" } }), changed({ author: "#/sentAt" })]).toEqual([
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/legacy" }] },
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/direction" }] },
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/author" }] },
     ]);
   });
 });
