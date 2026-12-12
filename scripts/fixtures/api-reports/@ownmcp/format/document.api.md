@@ -85,6 +85,9 @@ export interface Hint {
 }
 
 // @public (undocumented)
+export const HttpStatus: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+
+// @public (undocumented)
 export const normalizeOrigin: (origin: string) => string | undefined;
 
 // @public (undocumented)
@@ -177,7 +180,7 @@ export const Operation: Schema.Struct<{
     }>>>;
     readonly subject: Schema.optionalKey<Schema.String>;
     readonly outcomes: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
-        readonly status: Schema.Union<readonly [Schema.Int, Schema.NonEmptyArray<Schema.Int>]>;
+        readonly status: Schema.Union<readonly [Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>, Schema.NonEmptyArray<Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>>]>;
         readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
             readonly from: Schema.Literal<"input">;
             readonly field: Schema.String;
@@ -313,7 +316,7 @@ export const RecipeDocument: Schema.Struct<{
         }>>>;
         readonly subject: Schema.optionalKey<Schema.String>;
         readonly outcomes: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
-            readonly status: Schema.Union<readonly [Schema.Int, Schema.NonEmptyArray<Schema.Int>]>;
+            readonly status: Schema.Union<readonly [Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>, Schema.NonEmptyArray<Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>>]>;
             readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
                 readonly from: Schema.Literal<"input">;
                 readonly field: Schema.String;
@@ -396,8 +399,8 @@ export const RecipeDocument: Schema.Struct<{
             }>>>;
         }>>>;
         readonly errors: Schema.optionalKey<Schema.$Array<Schema.Struct<{
-            readonly status: Schema.Int;
-            readonly error: Schema.Literals<readonly ["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged"]>;
+            readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+            readonly error: Schema.Literals<readonly ["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]>;
         }>>>;
     }>;
     readonly limits: Schema.Struct<{

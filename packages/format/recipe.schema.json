@@ -465,19 +465,45 @@
                               "maximum": 599
                             },
                             {
+                              "type": "number",
+                              "enum": [
+                                999
+                              ]
+                            },
+                            {
                               "type": "array",
                               "prefixItems": [
                                 {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
                                 }
                               ],
                               "minItems": 1,
                               "items": {
-                                "type": "integer",
-                                "minimum": 100,
-                                "maximum": 599
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  {
+                                    "type": "number",
+                                    "enum": [
+                                      999
+                                    ]
+                                  }
+                                ]
                               }
                             }
                           ]
@@ -608,19 +634,45 @@
                             "maximum": 599
                           },
                           {
+                            "type": "number",
+                            "enum": [
+                              999
+                            ]
+                          },
+                          {
                             "type": "array",
                             "prefixItems": [
                               {
-                                "type": "integer",
-                                "minimum": 100,
-                                "maximum": 599
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  {
+                                    "type": "number",
+                                    "enum": [
+                                      999
+                                    ]
+                                  }
+                                ]
                               }
                             ],
                             "minItems": 1,
                             "items": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
                             }
                           }
                         ]
@@ -1136,9 +1188,19 @@
                 "type": "object",
                 "properties": {
                   "status": {
-                    "type": "integer",
-                    "minimum": 100,
-                    "maximum": 599
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 100,
+                        "maximum": 599
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          999
+                        ]
+                      }
+                    ]
                   },
                   "error": {
                     "type": "string",
@@ -1146,7 +1208,8 @@
                       "SignedOut",
                       "RateLimited",
                       "Cooldown",
-                      "UpstreamChanged"
+                      "UpstreamChanged",
+                      "RequestDenied"
                     ]
                   }
                 },
