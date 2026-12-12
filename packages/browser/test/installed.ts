@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Exit } from "effect";
+import { Duration, Effect, Exit, Fiber } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
@@ -425,6 +425,31 @@ describe("the installed Google Chrome Stable", () => {
       expect({ leftBehind: process.platform === "win32" ? "job" : leftBehind, ...next, left: await holders(layout) }).toEqual({ leftBehind: process.platform === "win32" ? "job" : true, oldAlive: false, newHolds: true, left: [] });
     });
   }, 120_000);
+
+  test.skipIf(process.platform === "win32")("a Chrome suspended past the per-call limit fails the call with NoAnswer, and the request reaches Chrome once", async () => {
+    await withData(async (_data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const started = yield* generation({ executable, layout, admission: Effect.void });
+            process.kill(started.pid, "SIGSTOP");
+            const resumed = yield* Effect.forkChild(Effect.andThen(Effect.sleep(Duration.seconds(16)), Effect.sync(() => process.kill(started.pid, "SIGCONT"))));
+            const began = Date.now();
+            const failure = yield* Effect.flip(started.call("Target.createTarget", { url: "about:blank", background: true }));
+            const callMs = Date.now() - began;
+            yield* Fiber.join(resumed);
+            const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
+            return {
+              failure: failure._tag === "NoAnswer" ? { _tag: failure._tag, method: failure.method } : { _tag: failure._tag },
+              atTheLimit: callMs >= 15_000 && callMs < 16_000,
+              pages: targets.targetInfos.filter((target) => target.type === "page").length,
+            };
+          }),
+        ),
+      );
+      expect(observed).toEqual({ failure: { _tag: "NoAnswer", method: "Target.createTarget" }, atTheLimit: true, pages: 1 });
+    });
+  }, 60_000);
 
   test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
