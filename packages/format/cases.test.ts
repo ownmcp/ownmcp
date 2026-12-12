@@ -37,6 +37,15 @@ describe("validateCases", () => {
     expect(pointersOf([{ ...absent, expect: { error: "OutcomeUnknown", write: "sent" } }])).not.toEqual([]);
   });
 
+  test("admits a recorded reply with status 999 beside 100 to 599, and no other status", () => {
+    const replying = (status: number) => ({
+      ...hello,
+      expect: { result: { id: "m1" }, write: "committed" },
+      exchanges: (hello["exchanges"] as Array<Node>).map((exchange, index) => (index === 0 ? { ...exchange, reply: { ...(exchange["reply"] as Node), status } } : exchange)),
+    });
+    expect([99, 100, 599, 600, 998, 999, 1000].map((status) => pointersOf([replying(status)]).length === 0)).toEqual([false, true, true, false, false, true, false]);
+  });
+
   test("refuses a later call that names an undeclared tool or both follows and names a continuation", () => {
     expect(pointersOf([{ ...firstPage, then: [{ tool: "missing", expect: { result: {} } }] }])).toEqual(["/cases/0/then/0/tool"]);
     expect(pointersOf([{ ...firstPage, then: [{ follow: true, continuation: "listConversations:p2", expect: { result: {} } }] }])).toEqual(["/cases/0/then/0/follow"]);

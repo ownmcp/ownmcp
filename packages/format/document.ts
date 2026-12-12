@@ -31,13 +31,13 @@ const Slot = Schema.Union([InputValue, Schema.Struct({ from: Schema.Literal("aut
 export const Operand = Schema.Union([InputValue, RoleValue, BindingValue, Schema.Struct({ from: Schema.Literal("const"), value: Schema.Json })]).pipe(Schema.toTaggedUnion("from"));
 export type Operand = typeof Operand.Type;
 
-const Status = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }));
+export const HttpStatus = Schema.Union([Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), Schema.Literal(999)]);
 
 export const WriteOutcome = Schema.Literals(["committed", "unknown", "zeroEffect"]);
 export type WriteOutcome = typeof WriteOutcome.Type;
 
 const Predicate = Schema.Struct({
-  status: Schema.Union([Status, Schema.NonEmptyArray(Status)]),
+  status: Schema.Union([HttpStatus, Schema.NonEmptyArray(HttpStatus)]),
   equal: Schema.optionalKey(Schema.Record(Schema.String, Operand)),
   outcome: WriteOutcome,
 });
@@ -137,7 +137,7 @@ const Auth = Schema.Struct({
   derived: Schema.optionalKey(Derived),
   origins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ probe: Name, derived: Schema.optionalKey(Derived) }))),
   errors: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged"]) })),
+    Schema.Array(Schema.Struct({ status: HttpStatus, error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]) })),
   ),
 });
 
