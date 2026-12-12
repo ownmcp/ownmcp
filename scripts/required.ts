@@ -43,7 +43,24 @@ export const headOf = (event: unknown): string => {
 
 type Run = { readonly id: number; readonly status: string; readonly event: string; readonly url: string; readonly branch: unknown; readonly repository: unknown };
 
-const latestRun = async (get: Get, repo: string, head: string, { workflow }: Check): Promise<Run | undefined> => {
+const jobsOf = async (get: Get, repo: string, run: Run): Promise<readonly Job[]> =>
+  (await pages(get, `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Job => {
+    const name = field(job, "name");
+    const conclusion = field(job, "conclusion");
+    if (typeof name !== "string" || (typeof conclusion !== "string" && conclusion !== null)) throw new GitHubError(`GitHub returned a job of run ${run.id} without a name or conclusion.`);
+    return { name, conclusion };
+  });
+
+type Latest = { readonly run: Run; readonly jobs?: readonly Job[] };
+
+const worked = async (get: Get, repo: string, [run, ...older]: readonly Run[]): Promise<Latest | undefined> => {
+  if (run === undefined) return undefined;
+  if (run.status !== "completed") return { run };
+  const jobs = await jobsOf(get, repo, run);
+  return jobs.length > 0 && jobs.every((job) => job.conclusion === "skipped") ? worked(get, repo, older) : { run, jobs };
+};
+
+const latestRun = async (get: Get, repo: string, head: string, { workflow }: Check): Promise<Latest | undefined> => {
   const file = workflow.slice(workflow.lastIndexOf("/") + 1);
   const runs = (await pages(get, `repos/${repo}/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`, (body) => field(body, "workflow_runs"))).flatMap((run) => {
     const id = field(run, "id");
@@ -54,18 +71,13 @@ const latestRun = async (get: Get, repo: string, head: string, { workflow }: Che
     const repository = field(field(run, "head_repository"), "full_name");
     return typeof id === "number" && typeof status === "string" && typeof event === "string" && typeof url === "string" && field(run, "path") === workflow && field(run, "head_sha") === head ? [{ id, status, event, url, branch, repository }] : [];
   });
-  return runs.toSorted((a, b) => b.id - a.id)[0];
+  return worked(get, repo, runs.toSorted((a, b) => b.id - a.id));
 };
 
-const evaluateRun = async (get: Get, repo: string, check: Check, run: Run | undefined): Promise<Verdict> => {
-  if (run === undefined) return { state: "pending", summary: `${check.workflow} has no run on this commit yet.` };
-  if (run.status !== "completed") return { state: "pending", summary: `${check.workflow} run ${run.id} is ${run.status}.`, url: run.url };
-  const jobs = (await pages(get, `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Job => {
-    const name = field(job, "name");
-    const conclusion = field(job, "conclusion");
-    if (typeof name !== "string" || (typeof conclusion !== "string" && conclusion !== null)) throw new GitHubError(`GitHub returned a job of run ${run.id} without a name or conclusion.`);
-    return { name, conclusion };
-  });
+const evaluateRun = (check: Check, latest: Latest | undefined): Verdict => {
+  if (latest === undefined) return { state: "pending", summary: `${check.workflow} has no run on this commit yet.` };
+  const { run, jobs } = latest;
+  if (jobs === undefined) return { state: "pending", summary: `${check.workflow} run ${run.id} is ${run.status}.`, url: run.url };
   return { ...verdict(check, jobs), url: run.url };
 };
 
@@ -91,11 +103,12 @@ const landed = async (get: Get, repo: string, head: string, branch: string): Pro
 };
 
 export const evaluateHead = async ({ get, repo, head, defaultBranch }: { readonly get: Get; readonly repo: string; readonly head: string; readonly defaultBranch: string }): Promise<Verdict> => {
-  const ciRun = await latestRun(get, repo, head, ci);
+  const ciLatest = await latestRun(get, repo, head, ci);
+  const ciRun = ciLatest?.run;
   const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo && (await landed(get, repo, head, defaultBranch));
-  const ciVerdict = await evaluateRun(get, repo, pushed ? await committed(get, repo, ci, head) : ci, ciRun);
+  const ciVerdict = evaluateRun(pushed ? await committed(get, repo, ci, head) : ci, ciLatest);
   if (ciVerdict.state !== "success" || ciRun?.event !== "pull_request") return ciVerdict;
-  const review = await evaluateRun(get, repo, dependencyReview, await latestRun(get, repo, head, dependencyReview));
+  const review = evaluateRun(dependencyReview, await latestRun(get, repo, head, dependencyReview));
   return review.state === "success" ? { ...ciVerdict, summary: `${ci.workflow} and ${dependencyReview.workflow} succeeded.` } : review;
 };
 
