@@ -72,6 +72,8 @@ export const CatalogError = Schema.Union([
     UnicodeUnavailable: {},
     CarrierUnavailable: {},
     StoreRefused: {},
+    AccountCheckpoint: {},
+    RequestDenied: {},
   }),
 ]);
 
@@ -165,6 +167,8 @@ export const catalog = {
   UnicodeUnavailable: { code: "unicode_unavailable", summary: "The text library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   CarrierUnavailable: { code: "carrier_unavailable", summary: "The storage library of ownmcp is missing or unusable. Reinstall or update ownmcp.", next: askTheUser },
   StoreRefused: { code: "store_refused", summary: "A local store does not fit this version of ownmcp, so it stays closed.", next: askTheUser },
+  AccountCheckpoint: { code: "account_checkpoint", summary: "The site holds the account at a security check that the user passes at the device.", next: askTheUser },
+  RequestDenied: { code: "request_denied", summary: "The site denied the request.", next: askTheUser },
 } as const satisfies Entries;
 
 const entries: Entries = catalog;

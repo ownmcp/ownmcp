@@ -49,6 +49,8 @@ describe("the error catalog", () => {
       UnicodeUnavailable: "unicode_unavailable",
       CarrierUnavailable: "carrier_unavailable",
       StoreRefused: "store_refused",
+      AccountCheckpoint: "account_checkpoint",
+      RequestDenied: "request_denied",
     });
   });
 });
@@ -175,7 +177,7 @@ describe("the error metadata", () => {
   const accepted = (meta: unknown) => Exit.isSuccess(Schema.decodeUnknownExit(ErrorMeta)(meta));
 
   test("accepts each class with its own code and refuses every other pair", () => {
-    expect(pairs).toHaveLength(34 * 34);
+    expect(pairs).toHaveLength(36 * 36);
     expect(pairs.filter(accepted).map((meta) => [meta.class, meta.code])).toEqual(
       Object.entries(catalog)
         .filter(([errorClass]) => errorClass !== "DesktopAppNotRunning")
@@ -257,6 +259,21 @@ describe("the storage, network, session and settings classes", () => {
       ],
       distinct: 4,
     });
+  });
+});
+
+describe("a checkpoint and a denial by the site", () => {
+  const advice = "Engine advice: Ask the user to act at the device, then call again.";
+
+  test("send the caller to the user, never to a sign-in, a retry or a repair", () => {
+    const shown = ([{ _tag: "AccountCheckpoint" }, { _tag: "RequestDenied" }] as const).map((error) => ({ meta: toToolResult(error)._meta[errorMeta], text: lines(error) }));
+    expect(shown).toEqual([
+      {
+        meta: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } },
+        text: ["AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.", advice],
+      },
+      { meta: { class: "RequestDenied", code: "request_denied", nextAction: { kind: "ask_the_user" } }, text: ["RequestDenied (request_denied): The site denied the request.", advice] },
+    ]);
   });
 });
 
