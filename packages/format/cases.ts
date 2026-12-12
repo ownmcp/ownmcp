@@ -1,6 +1,6 @@
 import { catalog, pointerOf } from "@ownmcp/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
-import type { CompiledRecipe, Refusals } from "./document.ts";
+import { type CompiledRecipe, type Refusals, rolesOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";
 import type { Refusal } from "./profile.ts";
 import { sameJson } from "./request.ts";
@@ -34,8 +34,45 @@ export type RecordedReply = typeof RecordedReply.Type;
 
 export const ErrorClass = Schema.Literals(Record.keys(catalog));
 
-export const Expectation = Schema.Union([Schema.Struct({ result: Schema.Json }), Schema.Struct({ error: ErrorClass })]);
+export const WriteState = Schema.Literals(["committed", "rejected", "not_sent", "maybe_committed"]);
+export type WriteState = typeof WriteState.Type;
+
+export const Expectation = Schema.Union([
+  Schema.Struct({ result: Schema.Json, write: Schema.optionalKey(WriteState) }),
+  Schema.Struct({ error: ErrorClass, write: Schema.optionalKey(WriteState) }),
+]);
 export type Expectation = typeof Expectation.Type;
+
+export const Generation = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
+
+export const Binding = Schema.Struct({
+  account: Schema.optionalKey(Schema.String),
+  device: Schema.optionalKey(Schema.String),
+  generation: Schema.optionalKey(Generation),
+  subject: Schema.optionalKey(Schema.String),
+});
+export type Binding = typeof Binding.Type;
+
+export const Coverage = Schema.Struct({
+  operation: Schema.String,
+  scope: Schema.Literals(["account", "thread"]),
+  filter: Schema.Record(Schema.String, Schema.Json),
+  order: Schema.String,
+  account: Schema.String,
+  generation: Schema.Int,
+  identities: Schema.Array(Schema.Json),
+});
+export type Coverage = typeof Coverage.Type;
+
+export const Call = Schema.Struct({
+  tool: Schema.optionalKey(Schema.String),
+  input: Schema.optionalKey(Schema.Json),
+  continuation: Schema.optionalKey(Schema.String),
+  follow: Schema.optionalKey(Schema.Literal(true)),
+  binding: Schema.optionalKey(Binding),
+  expect: Expectation,
+});
+export type Call = typeof Call.Type;
 
 export const ReplayCase = Schema.Struct({
   id: Schema.String.check(Schema.isPattern(/^[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/u)),
@@ -43,8 +80,11 @@ export const ReplayCase = Schema.Struct({
   input: Schema.Json,
   continuation: Schema.optionalKey(Schema.String),
   cookies: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  binding: Schema.optionalKey(Binding),
   expect: Expectation,
-  exchanges: Schema.Array(Schema.Struct({ request: RecordedRequest, reply: RecordedReply })),
+  then: Schema.optionalKey(Schema.Array(Call)),
+  coverage: Schema.optionalKey(Schema.Array(Coverage)),
+  exchanges: Schema.Array(Schema.Struct({ request: RecordedRequest, reply: Schema.optionalKey(RecordedReply) })),
 });
 export type ReplayCase = typeof ReplayCase.Type;
 
@@ -77,15 +117,27 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
   if (Result.isFailure(decoded)) return failed(located(decoded.failure.issue).issues.map(({ path = [], message }) => refusalAt(path.map((key) => String(typeof key === "object" ? key.key : key)), message)));
   const refusals: Refusal[] = [];
   const seen = new Set<string>();
+  const typedWrite = (tool: string) => {
+    const task = Object.hasOwn(recipe.document.tools, tool) ? recipe.document.tools[tool]?.task : undefined;
+    return task !== undefined && rolesOf(task).some(([, id]) => recipe.operations.get(id)?.declaration.effect === "write");
+  };
   decoded.success.cases.forEach((replayCase, index) => {
     if (!Object.hasOwn(recipe.document.tools, replayCase.tool)) refusals.push(refusalAt(["cases", index, "tool"], `the recipe declares no tool ${replayCase.tool}`));
+    if (typedWrite(replayCase.tool) && replayCase.expect.write === undefined) refusals.push(refusalAt(["cases", index, "expect", "write"], `a case of ${replayCase.tool} states its write outcome`));
+    (replayCase.then ?? []).forEach((call, position) => {
+      const tool = call.tool ?? replayCase.tool;
+      if (!Object.hasOwn(recipe.document.tools, tool)) refusals.push(refusalAt(["cases", index, "then", position, "tool"], `the recipe declares no tool ${tool}`));
+      if (call.follow === true && call.continuation !== undefined) refusals.push(refusalAt(["cases", index, "then", position, "follow"], "a call follows the previous continuation or names one, not both"));
+      if (typedWrite(tool) && call.expect.write === undefined) refusals.push(refusalAt(["cases", index, "then", position, "expect", "write"], `a call of ${tool} states its write outcome`));
+    });
     const key = `${replayCase.tool}/${replayCase.id}`;
     if (seen.has(key)) refusals.push(refusalAt(["cases", index, "id"], `the id ${replayCase.id} appears twice for the tool ${replayCase.tool}`));
     seen.add(key);
   });
-  for (const [tool, { task, inputDependent = [] }] of Object.entries(recipe.document.tools)) {
+  for (const [tool, declared] of Object.entries(recipe.document.tools)) {
+    const { task, inputDependent = [] } = declared;
     const results = decoded.success.cases.flatMap((replayCase) => {
-      const input = toolInputOf(recipe, task, replayCase.input);
+      const input = Result.flatMap(translateInput(declared, replayCase.input), (translated) => toolInputOf(recipe, task, translated));
       return replayCase.tool === tool && "result" in replayCase.expect && Result.isSuccess(input) ? [{ input: input.success, result: replayCase.expect.result }] : [];
     });
     for (const field of inputDependent) {

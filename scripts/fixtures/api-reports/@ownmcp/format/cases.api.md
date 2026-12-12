@@ -9,10 +9,59 @@ import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const Binding: Schema.Struct<{
+    readonly account: Schema.optionalKey<Schema.String>;
+    readonly device: Schema.optionalKey<Schema.String>;
+    readonly generation: Schema.optionalKey<Schema.Int>;
+    readonly subject: Schema.optionalKey<Schema.String>;
+}>;
+
+// @public (undocumented)
+export type Binding = typeof Binding.Type;
+
+// @public (undocumented)
+export const Call: Schema.Struct<{
+    readonly tool: Schema.optionalKey<Schema.String>;
+    readonly input: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+    readonly continuation: Schema.optionalKey<Schema.String>;
+    readonly follow: Schema.optionalKey<Schema.Literal<true>>;
+    readonly binding: Schema.optionalKey<Schema.Struct<{
+        readonly account: Schema.optionalKey<Schema.String>;
+        readonly device: Schema.optionalKey<Schema.String>;
+        readonly generation: Schema.optionalKey<Schema.Int>;
+        readonly subject: Schema.optionalKey<Schema.String>;
+    }>>;
+    readonly expect: Schema.Union<readonly [Schema.Struct<{
+        readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+        readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+    }>, Schema.Struct<{
+        readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+        readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+    }>]>;
+}>;
+
+// @public (undocumented)
+export type Call = typeof Call.Type;
+
+// @public (undocumented)
 export const casesFormat = "ownmcp.cases";
 
 // @public (undocumented)
 export const casesVersion = 1;
+
+// @public (undocumented)
+export const Coverage: Schema.Struct<{
+    readonly operation: Schema.String;
+    readonly scope: Schema.Literals<readonly ["account", "thread"]>;
+    readonly filter: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+    readonly order: Schema.String;
+    readonly account: Schema.String;
+    readonly generation: Schema.Int;
+    readonly identities: Schema.$Array<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+}>;
+
+// @public (undocumented)
+export type Coverage = typeof Coverage.Type;
 
 // @public (undocumented)
 export const ErrorClass: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
@@ -20,12 +69,17 @@ export const ErrorClass: Schema.Literals<("RateLimited" | "OutsideSchedule" | "S
 // @public (undocumented)
 export const Expectation: Schema.Union<readonly [Schema.Struct<{
     readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+    readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
 }>, Schema.Struct<{
     readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+    readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
 }>]>;
 
 // @public (undocumented)
 export type Expectation = typeof Expectation.Type;
+
+// @public (undocumented)
+export const Generation: Schema.Int;
 
 // @public (undocumented)
 export const RecordedBody: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -86,11 +140,47 @@ export const ReplayCase: Schema.Struct<{
     readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly continuation: Schema.optionalKey<Schema.String>;
     readonly cookies: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+    readonly binding: Schema.optionalKey<Schema.Struct<{
+        readonly account: Schema.optionalKey<Schema.String>;
+        readonly device: Schema.optionalKey<Schema.String>;
+        readonly generation: Schema.optionalKey<Schema.Int>;
+        readonly subject: Schema.optionalKey<Schema.String>;
+    }>>;
     readonly expect: Schema.Union<readonly [Schema.Struct<{
         readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+        readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
     }>, Schema.Struct<{
         readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+        readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
     }>]>;
+    readonly then: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly tool: Schema.optionalKey<Schema.String>;
+        readonly input: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+        readonly continuation: Schema.optionalKey<Schema.String>;
+        readonly follow: Schema.optionalKey<Schema.Literal<true>>;
+        readonly binding: Schema.optionalKey<Schema.Struct<{
+            readonly account: Schema.optionalKey<Schema.String>;
+            readonly device: Schema.optionalKey<Schema.String>;
+            readonly generation: Schema.optionalKey<Schema.Int>;
+            readonly subject: Schema.optionalKey<Schema.String>;
+        }>>;
+        readonly expect: Schema.Union<readonly [Schema.Struct<{
+            readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+            readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+        }>, Schema.Struct<{
+            readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+            readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+        }>]>;
+    }>>>;
+    readonly coverage: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly operation: Schema.String;
+        readonly scope: Schema.Literals<readonly ["account", "thread"]>;
+        readonly filter: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+        readonly order: Schema.String;
+        readonly account: Schema.String;
+        readonly generation: Schema.Int;
+        readonly identities: Schema.$Array<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+    }>>>;
     readonly exchanges: Schema.$Array<Schema.Struct<{
         readonly request: Schema.Struct<{
             readonly method: Schema.Literals<readonly ["GET", "POST", "PUT", "PATCH", "DELETE"]>;
@@ -107,7 +197,7 @@ export const ReplayCase: Schema.Struct<{
                 }>>;
             }>]>>;
         }>;
-        readonly reply: Schema.Union<readonly [Schema.Struct<{
+        readonly reply: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
             readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
             readonly status: Schema.Int;
             readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
@@ -118,7 +208,7 @@ export const ReplayCase: Schema.Struct<{
         }>, Schema.Struct<{
             status: Schema.Int;
             headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
-        }>]>;
+        }>]>>;
     }>>;
 }>;
 
@@ -135,11 +225,47 @@ export const ReplayCases: Schema.Struct<{
         readonly input: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         readonly continuation: Schema.optionalKey<Schema.String>;
         readonly cookies: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+        readonly binding: Schema.optionalKey<Schema.Struct<{
+            readonly account: Schema.optionalKey<Schema.String>;
+            readonly device: Schema.optionalKey<Schema.String>;
+            readonly generation: Schema.optionalKey<Schema.Int>;
+            readonly subject: Schema.optionalKey<Schema.String>;
+        }>>;
         readonly expect: Schema.Union<readonly [Schema.Struct<{
             readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+            readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
         }>, Schema.Struct<{
             readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+            readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
         }>]>;
+        readonly then: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly tool: Schema.optionalKey<Schema.String>;
+            readonly input: Schema.optionalKey<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+            readonly continuation: Schema.optionalKey<Schema.String>;
+            readonly follow: Schema.optionalKey<Schema.Literal<true>>;
+            readonly binding: Schema.optionalKey<Schema.Struct<{
+                readonly account: Schema.optionalKey<Schema.String>;
+                readonly device: Schema.optionalKey<Schema.String>;
+                readonly generation: Schema.optionalKey<Schema.Int>;
+                readonly subject: Schema.optionalKey<Schema.String>;
+            }>>;
+            readonly expect: Schema.Union<readonly [Schema.Struct<{
+                readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+                readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+            }>, Schema.Struct<{
+                readonly error: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
+                readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
+            }>]>;
+        }>>>;
+        readonly coverage: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly operation: Schema.String;
+            readonly scope: Schema.Literals<readonly ["account", "thread"]>;
+            readonly filter: Schema.$Record<Schema.String, Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+            readonly order: Schema.String;
+            readonly account: Schema.String;
+            readonly generation: Schema.Int;
+            readonly identities: Schema.$Array<Schema.Codec<Schema.Json, Schema.Json, never, never>>;
+        }>>>;
         readonly exchanges: Schema.$Array<Schema.Struct<{
             readonly request: Schema.Struct<{
                 readonly method: Schema.Literals<readonly ["GET", "POST", "PUT", "PATCH", "DELETE"]>;
@@ -156,7 +282,7 @@ export const ReplayCases: Schema.Struct<{
                     }>>;
                 }>]>>;
             }>;
-            readonly reply: Schema.Union<readonly [Schema.Struct<{
+            readonly reply: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
                 readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
                 readonly status: Schema.Int;
                 readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
@@ -167,7 +293,7 @@ export const ReplayCases: Schema.Struct<{
             }>, Schema.Struct<{
                 status: Schema.Int;
                 headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
-            }>]>;
+            }>]>>;
         }>>;
     }>>;
 }>;
@@ -177,6 +303,12 @@ export type ReplayCases = typeof ReplayCases.Type;
 
 // @public (undocumented)
 export const validateCases: (bytes: Uint8Array, recipe: CompiledRecipe) => Result.Result<ReplayCases, Refusals>;
+
+// @public (undocumented)
+export const WriteState: Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>;
+
+// @public (undocumented)
+export type WriteState = typeof WriteState.Type;
 
 // (No @packageDocumentation comment for this package)
 

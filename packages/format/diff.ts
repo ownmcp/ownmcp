@@ -10,7 +10,7 @@ import { summarizeTool, type ToolSummary } from "./summary.ts";
 type JsonObject = { readonly [name: string]: Json };
 
 export type Level = "major" | "minor" | "patch";
-export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "document";
+export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "entity" | "document";
 export type CodecCheck = "confirmed" | "refuted" | "unavailable";
 
 export interface Change {
@@ -224,7 +224,7 @@ const contractChanges = (budget: GapBudget, tool: string, released: Contract, ca
 };
 
 const grantsOf = (recipe: CompiledRecipe, { origin, declaration }: CompiledOperation): ReadonlyArray<string> => {
-  const derived = recipe.document.auth.derived ?? {};
+  const derived = recipe.origins.get(origin)?.derived ?? {};
   return Object.values(declaration.request?.slots ?? {}).flatMap((slot) => {
     const cookie = slot.from === "auth" && Object.hasOwn(derived, slot.value) ? derived[slot.value]?.cookie : undefined;
     return cookie === undefined ? [] : [`${origin} cookie ${cookie}`];
@@ -235,6 +235,36 @@ const delta = (direction: Direction, at: string, before: ReadonlySet<string>, af
   ...[...after].filter((entry) => !before.has(entry)).map((entry): Change => ({ level: "major", direction, path: at, reason: `${gained} ${entry}` })),
   ...[...before].filter((entry) => !after.has(entry)).map((entry): Change => ({ level: "minor", direction, path: at, reason: `${lost} ${entry}` })),
 ];
+
+const aliasChanges = (at: string, before: ReadonlyMap<string, string>, after: ReadonlyMap<string, string>): ReadonlyArray<Change> => [
+  ...[...before].filter(([alias, field]) => after.get(alias) !== field).map(([alias, field]): Change => ({ level: "major", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate no longer reads the argument ${alias} as ${field}` })),
+  ...[...after].filter(([alias, field]) => before.get(alias) !== field).map(([alias, field]): Change => ({ level: "minor", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate reads the argument ${alias} as ${field}` })),
+];
+
+const checked = ["subject", "outcomes", "evidence", "rows", "paging"] as const;
+
+const checkChanges = (at: string, left: CompiledOperation, right: CompiledOperation): ReadonlyArray<Change> =>
+  checked.flatMap((key): ReadonlyArray<Change> => {
+    const [before, after] = [left.declaration[key], right.declaration[key]];
+    return sameJson(before ?? null, after ?? null) ? [] : [{ level: "major", direction: "operation", path: `${at}/${key}`, reason: `the candidate changes the declared ${key} of the operation` }];
+  });
+
+const semantic = ["legacy", "direction", "author"] as const;
+
+const entityChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> => {
+  const [before, after] = [released.document.entities ?? {}, candidate.document.entities ?? {}];
+  const reached = new Set([...released.operations.values()].flatMap(({ declaration }) => declaration.output.entity ?? []));
+  return Object.keys(before)
+    .toSorted()
+    .flatMap((name): ReadonlyArray<Change> => {
+      const path = `/entities/${JsonPointer.escapeToken(name)}`;
+      if (!Object.hasOwn(after, name)) return reached.has(name) || semantic.some((key) => before[name]?.[key] !== undefined) ? [{ level: "major", direction: "entity", path, reason: "the candidate removes an entity that an operation returns or that declares legacy, direction or author" }] : [];
+      return semantic.flatMap((key): ReadonlyArray<Change> => {
+        const [was, is] = [before[name]?.[key], after[name]?.[key]];
+        return sameJson(was ?? null, is ?? null) ? [] : [{ level: "major", direction: "entity", path: `${path}/${key}`, reason: `the candidate changes the ${key} of the entity` }];
+      });
+    });
+};
 
 const effectChange = (at: string, subject: string, before: "read" | "write", after: "read" | "write"): ReadonlyArray<Change> =>
   before === after ? [] : [{ level: after === "write" ? "major" : "minor", direction: "effect", path: at, reason: after === "write" ? `the ${subject} now writes` : `the ${subject} no longer writes` }];
@@ -297,7 +327,7 @@ const callerObservations = (tool: string, released: CompiledRecipe, candidate: C
       return [{ _tag: "Change", change: { level: "major", direction: "caller", path: at, reason: `the released case ${replayCase.id} fails on the candidate: ${observed}`, witness: replayCase.id } }];
     });
 
-const continuationWitness = (id: string, cases: ReadonlyArray<ReplayCase>) => cases.find(({ continuation }) => continuation?.startsWith(`${id}:`) === true)?.continuation ?? continuationOf(id, "next");
+const continuationWitness = (id: string, cases: ReadonlyArray<ReplayCase>) => cases.find(({ continuation }) => continuation?.startsWith(continuationOf(id, "")) === true)?.continuation ?? continuationOf(id, "next");
 
 const pagingChanges = (tool: string, leftTask: Task, rightTask: Task, cases: ReadonlyArray<ReplayCase>): ReadonlyArray<Change> => {
   if (leftTask.kind !== "listPaged" || (rightTask.kind === "listPaged" && rightTask.list === leftTask.list)) return [];
@@ -324,6 +354,7 @@ const operationChanges = (budget: GapBudget, released: CompiledRecipe, candidate
       ...origin,
       ...effectChange(at, "operation", left.declaration.effect, right.declaration.effect),
       ...delta("grant", at, new Set(grantsOf(released, left)), new Set(grantsOf(candidate, right)), "the operation newly sends", "the operation no longer sends"),
+      ...checkChanges(at, left, right),
       ...(sameSides(leftSides, rightSides) ? [] : sideChanges(budget, at, leftSides, rightSides, "output")),
     ];
   });
@@ -343,11 +374,15 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
       return changed([{ level: "minor", direction: "tool", path: at, reason: `the candidate adds the tool${reach}` }]);
     }
     const [leftTask, rightTask] = [released.document.tools[tool]?.task, candidate.document.tools[tool]?.task];
-    const tasks = leftTask === undefined || rightTask === undefined ? [] : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask)];
+    const aliasesOf = (recipe: CompiledRecipe) => new Map(Object.entries(recipe.document.tools[tool]?.aliases ?? {}));
+    const tasks =
+      leftTask === undefined || rightTask === undefined
+        ? []
+        : [...pagingChanges(tool, leftTask, rightTask, cases), ...summaryChanges(tool, released, candidate, leftTask, rightTask), ...aliasChanges(at, aliasesOf(released), aliasesOf(candidate))];
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];

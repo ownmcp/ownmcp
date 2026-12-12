@@ -212,6 +212,28 @@
                                 "field"
                               ],
                               "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "binding"
+                                  ]
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "enum": [
+                                    "subject"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "value"
+                              ],
+                              "additionalProperties": false
                             }
                           ]
                         }
@@ -317,11 +339,26 @@
                         },
                         "next": {
                           "type": "string"
+                        },
+                        "values": {
+                          "type": "array",
+                          "prefixItems": [
+                            {
+                              "type": "string",
+                              "minLength": 1
+                            }
+                          ],
+                          "minItems": 1,
+                          "items": {
+                            "type": "string",
+                            "minLength": 1
+                          }
                         }
                       },
                       "required": [
                         "kind",
-                        "next"
+                        "next",
+                        "values"
                       ],
                       "additionalProperties": false
                     }
@@ -409,6 +446,349 @@
                       "key"
                     ],
                     "additionalProperties": false
+                  }
+                },
+                "subject": {
+                  "type": "string"
+                },
+                "outcomes": {
+                  "type": "array",
+                  "prefixItems": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "status": {
+                          "anyOf": [
+                            {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            },
+                            {
+                              "type": "array",
+                              "prefixItems": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                }
+                              ],
+                              "minItems": 1,
+                              "items": {
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 599
+                              }
+                            }
+                          ]
+                        },
+                        "equal": {
+                          "type": "object",
+                          "additionalProperties": {
+                            "anyOf": [
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
+                                      "input"
+                                    ]
+                                  },
+                                  "field": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "field"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
+                                      "role"
+                                    ]
+                                  },
+                                  "role": {
+                                    "type": "string",
+                                    "enum": [
+                                      "operation",
+                                      "lookup",
+                                      "read",
+                                      "list",
+                                      "detail",
+                                      "live",
+                                      "token",
+                                      "write"
+                                    ]
+                                  },
+                                  "field": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "role",
+                                  "field"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
+                                      "binding"
+                                    ]
+                                  },
+                                  "value": {
+                                    "type": "string",
+                                    "enum": [
+                                      "subject"
+                                    ]
+                                  }
+                                },
+                                "required": [
+                                  "from",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              },
+                              {
+                                "type": "object",
+                                "properties": {
+                                  "from": {
+                                    "type": "string",
+                                    "enum": [
+                                      "const"
+                                    ]
+                                  },
+                                  "value": {}
+                                },
+                                "required": [
+                                  "from",
+                                  "value"
+                                ],
+                                "additionalProperties": false
+                              }
+                            ]
+                          }
+                        },
+                        "outcome": {
+                          "type": "string",
+                          "enum": [
+                            "committed",
+                            "unknown",
+                            "zeroEffect"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "status",
+                        "outcome"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ],
+                  "minItems": 1,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "status": {
+                        "anyOf": [
+                          {
+                            "type": "integer",
+                            "minimum": 100,
+                            "maximum": 599
+                          },
+                          {
+                            "type": "array",
+                            "prefixItems": [
+                              {
+                                "type": "integer",
+                                "minimum": 100,
+                                "maximum": 599
+                              }
+                            ],
+                            "minItems": 1,
+                            "items": {
+                              "type": "integer",
+                              "minimum": 100,
+                              "maximum": 599
+                            }
+                          }
+                        ]
+                      },
+                      "equal": {
+                        "type": "object",
+                        "additionalProperties": {
+                          "anyOf": [
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "input"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "role"
+                                  ]
+                                },
+                                "role": {
+                                  "type": "string",
+                                  "enum": [
+                                    "operation",
+                                    "lookup",
+                                    "read",
+                                    "list",
+                                    "detail",
+                                    "live",
+                                    "token",
+                                    "write"
+                                  ]
+                                },
+                                "field": {
+                                  "type": "string"
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "role",
+                                "field"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "binding"
+                                  ]
+                                },
+                                "value": {
+                                  "type": "string",
+                                  "enum": [
+                                    "subject"
+                                  ]
+                                }
+                              },
+                              "required": [
+                                "from",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            },
+                            {
+                              "type": "object",
+                              "properties": {
+                                "from": {
+                                  "type": "string",
+                                  "enum": [
+                                    "const"
+                                  ]
+                                },
+                                "value": {}
+                              },
+                              "required": [
+                                "from",
+                                "value"
+                              ],
+                              "additionalProperties": false
+                            }
+                          ]
+                        }
+                      },
+                      "outcome": {
+                        "type": "string",
+                        "enum": [
+                          "committed",
+                          "unknown",
+                          "zeroEffect"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "status",
+                      "outcome"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "evidence": {
+                  "type": "object",
+                  "properties": {
+                    "scope": {
+                      "type": "string",
+                      "enum": [
+                        "account",
+                        "thread"
+                      ]
+                    },
+                    "filter": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "order": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "epoch": {
+                      "type": "string"
+                    },
+                    "identity": {
+                      "type": "string"
+                    },
+                    "covered": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "end": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "scope",
+                    "filter",
+                    "order",
+                    "identity",
+                    "covered",
+                    "end"
+                  ],
+                  "additionalProperties": false
+                },
+                "rows": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
                   }
                 }
               },
@@ -575,6 +955,15 @@
                     "type": "string",
                     "minLength": 1
                   }
+                },
+                "aliases": {
+                  "type": "object",
+                  "patternProperties": {
+                    "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                      "type": "string"
+                    }
+                  },
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -617,6 +1006,34 @@
                     "Attachment",
                     "Post"
                   ]
+                },
+                "legacy": {
+                  "type": "string"
+                },
+                "direction": {
+                  "type": "object",
+                  "properties": {
+                    "at": {
+                      "type": "string"
+                    },
+                    "outgoing": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "incoming": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "at",
+                    "outgoing",
+                    "incoming"
+                  ],
+                  "additionalProperties": false
+                },
+                "author": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -669,6 +1086,49 @@
                 }
               },
               "additionalProperties": false
+            },
+            "origins": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "object",
+                "properties": {
+                  "probe": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                  },
+                  "derived": {
+                    "type": "object",
+                    "patternProperties": {
+                      "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
+                        "type": "object",
+                        "properties": {
+                          "cookie": {
+                            "type": "string",
+                            "minLength": 1
+                          },
+                          "transform": {
+                            "type": "string",
+                            "enum": [
+                              "raw",
+                              "unquote"
+                            ]
+                          }
+                        },
+                        "required": [
+                          "cookie",
+                          "transform"
+                        ],
+                        "additionalProperties": false
+                      }
+                    },
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "probe"
+                ],
+                "additionalProperties": false
+              }
             },
             "errors": {
               "type": "array",

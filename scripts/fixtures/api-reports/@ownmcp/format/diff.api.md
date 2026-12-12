@@ -33,7 +33,7 @@ export type CodecCheck = "confirmed" | "refuted" | "unavailable";
 export const diffRecipes: (released: CompiledRecipe, candidate: CompiledRecipe, cases?: ReadonlyArray<ReplayCase>) => RecipeDiff;
 
 // @public (undocumented)
-export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "document";
+export type Direction = "input" | "result" | "tool" | "operation" | "caller" | "authority" | "grant" | "effect" | "cost" | "operations" | "entity" | "document";
 
 // @public (undocumented)
 export type Level = "major" | "minor" | "patch";

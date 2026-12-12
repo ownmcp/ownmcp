@@ -9,6 +9,27 @@ import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export interface AuthOrigin {
+    // (undocumented)
+    readonly derived: Derived;
+    // (undocumented)
+    readonly probe: string;
+}
+
+// @public (undocumented)
+export interface Authorship {
+    // (undocumented)
+    readonly author: string | null;
+    // (undocumented)
+    readonly direction: "outgoing" | "incoming" | null;
+    // (undocumented)
+    readonly isSelf: boolean | null;
+}
+
+// @public (undocumented)
+export const authorshipOf: (entity: Entity, row: Json, subject: string) => Authorship;
+
+// @public (undocumented)
 export interface CompiledOperation {
     // (undocumented)
     readonly declaration: Operation;
@@ -32,7 +53,18 @@ export interface CompiledRecipe {
     readonly hints: ReadonlyArray<Hint>;
     // (undocumented)
     readonly operations: ReadonlyMap<string, CompiledOperation>;
+    // (undocumented)
+    readonly origins: ReadonlyMap<string, AuthOrigin>;
 }
+
+// @public (undocumented)
+export type Derived = typeof Derived_2.Type;
+
+// @public (undocumented)
+export type Entity = typeof Entity_2.Type;
+
+// @public (undocumented)
+export type Evidence = typeof Evidence_2.Type;
 
 // @public (undocumented)
 export const formatName = "ownmcp.recipe";
@@ -54,6 +86,25 @@ export interface Hint {
 
 // @public (undocumented)
 export const normalizeOrigin: (origin: string) => string | undefined;
+
+// @public (undocumented)
+export const Operand: Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
+    readonly from: Schema.Literal<"input">;
+    readonly field: Schema.String;
+}>, Schema.Struct<{
+    readonly from: Schema.Literal<"role">;
+    readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
+    readonly field: Schema.String;
+}>, Schema.Struct<{
+    readonly from: Schema.Literal<"binding">;
+    readonly value: Schema.Literal<"subject">;
+}>, Schema.Struct<{
+    readonly from: Schema.Literal<"const">;
+    readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+}>]>;
+
+// @public (undocumented)
+export type Operand = typeof Operand.Type;
 
 // @public (undocumented)
 export const Operation: Schema.Struct<{
@@ -84,6 +135,9 @@ export const Operation: Schema.Struct<{
             readonly from: Schema.Literal<"role">;
             readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
             readonly field: Schema.String;
+        }>, Schema.Struct<{
+            readonly from: Schema.Literal<"binding">;
+            readonly value: Schema.Literal<"subject">;
         }>]>>>;
     }>>;
     readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -102,6 +156,7 @@ export const Operation: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"nextLink">;
         readonly next: Schema.String;
+        readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
     }>]>>;
     readonly projection: Schema.Union<readonly [Schema.String, Schema.$Record<Schema.String, Schema.String>]>;
     readonly output: Schema.Struct<{
@@ -120,6 +175,35 @@ export const Operation: Schema.Struct<{
         readonly entity: Schema.String;
         readonly key: Schema.String;
     }>>>;
+    readonly subject: Schema.optionalKey<Schema.String>;
+    readonly outcomes: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+        readonly status: Schema.Union<readonly [Schema.Int, Schema.NonEmptyArray<Schema.Int>]>;
+        readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
+            readonly from: Schema.Literal<"input">;
+            readonly field: Schema.String;
+        }>, Schema.Struct<{
+            readonly from: Schema.Literal<"role">;
+            readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
+            readonly field: Schema.String;
+        }>, Schema.Struct<{
+            readonly from: Schema.Literal<"binding">;
+            readonly value: Schema.Literal<"subject">;
+        }>, Schema.Struct<{
+            readonly from: Schema.Literal<"const">;
+            readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+        }>]>>>;
+        readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+    }>>>;
+    readonly evidence: Schema.optionalKey<Schema.Struct<{
+        readonly scope: Schema.Literals<readonly ["account", "thread"]>;
+        readonly filter: Schema.$Array<Schema.String>;
+        readonly order: Schema.NonEmptyString;
+        readonly epoch: Schema.optionalKey<Schema.String>;
+        readonly identity: Schema.String;
+        readonly covered: Schema.$Array<Schema.String>;
+        readonly end: Schema.String;
+    }>>;
+    readonly rows: Schema.optionalKey<Schema.$Array<Schema.String>>;
 }>;
 
 // @public (undocumented)
@@ -142,10 +226,14 @@ export const Paging: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"nextLink">;
     readonly next: Schema.String;
+    readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
 }>]>;
 
 // @public (undocumented)
 export type Paging = typeof Paging.Type;
+
+// @public (undocumented)
+export type Predicate = typeof Predicate_2.Type;
 
 // @public (undocumented)
 export const RecipeDocument: Schema.Struct<{
@@ -183,6 +271,9 @@ export const RecipeDocument: Schema.Struct<{
                 readonly from: Schema.Literal<"role">;
                 readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
                 readonly field: Schema.String;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"binding">;
+                readonly value: Schema.Literal<"subject">;
             }>]>>>;
         }>>;
         readonly paging: Schema.optionalKey<Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
@@ -201,6 +292,7 @@ export const RecipeDocument: Schema.Struct<{
         }>, Schema.Struct<{
             readonly kind: Schema.Literal<"nextLink">;
             readonly next: Schema.String;
+            readonly values: Schema.NonEmptyArray<Schema.NonEmptyString>;
         }>]>>;
         readonly projection: Schema.Union<readonly [Schema.String, Schema.$Record<Schema.String, Schema.String>]>;
         readonly output: Schema.Struct<{
@@ -219,6 +311,35 @@ export const RecipeDocument: Schema.Struct<{
             readonly entity: Schema.String;
             readonly key: Schema.String;
         }>>>;
+        readonly subject: Schema.optionalKey<Schema.String>;
+        readonly outcomes: Schema.optionalKey<Schema.NonEmptyArray<Schema.Struct<{
+            readonly status: Schema.Union<readonly [Schema.Int, Schema.NonEmptyArray<Schema.Int>]>;
+            readonly equal: Schema.optionalKey<Schema.$Record<Schema.String, Schema.toTaggedUnion<"from", readonly [Schema.Struct<{
+                readonly from: Schema.Literal<"input">;
+                readonly field: Schema.String;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"role">;
+                readonly role: Schema.Literals<readonly ["operation", "lookup", "read", "list", "detail", "live", "token", "write"]>;
+                readonly field: Schema.String;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"binding">;
+                readonly value: Schema.Literal<"subject">;
+            }>, Schema.Struct<{
+                readonly from: Schema.Literal<"const">;
+                readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+            }>]>>>;
+            readonly outcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+        }>>>;
+        readonly evidence: Schema.optionalKey<Schema.Struct<{
+            readonly scope: Schema.Literals<readonly ["account", "thread"]>;
+            readonly filter: Schema.$Array<Schema.String>;
+            readonly order: Schema.NonEmptyString;
+            readonly epoch: Schema.optionalKey<Schema.String>;
+            readonly identity: Schema.String;
+            readonly covered: Schema.$Array<Schema.String>;
+            readonly end: Schema.String;
+        }>>;
+        readonly rows: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>>;
     readonly tools: Schema.$Record<Schema.String, Schema.Struct<{
         readonly description: Schema.NonEmptyString;
@@ -244,6 +365,7 @@ export const RecipeDocument: Schema.Struct<{
             readonly write: Schema.String;
         }>]>;
         readonly inputDependent: Schema.optionalKey<Schema.$Array<Schema.NonEmptyString>>;
+        readonly aliases: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
     }>>;
     readonly entities: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
         readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
@@ -251,6 +373,13 @@ export const RecipeDocument: Schema.Struct<{
         readonly class: Schema.Literals<readonly ["cache", "log"]>;
         readonly maxAge: Schema.Int;
         readonly core: Schema.optionalKey<Schema.Literals<("Person" | "Attachment" | "Conversation" | "Message" | "Post")[]>>;
+        readonly legacy: Schema.optionalKey<Schema.String>;
+        readonly direction: Schema.optionalKey<Schema.Struct<{
+            readonly at: Schema.String;
+            readonly outgoing: Schema.NonEmptyString;
+            readonly incoming: Schema.NonEmptyString;
+        }>>;
+        readonly author: Schema.optionalKey<Schema.String>;
     }>>>;
     readonly auth: Schema.Struct<{
         readonly kind: Schema.Literal<"browserSession">;
@@ -258,6 +387,13 @@ export const RecipeDocument: Schema.Struct<{
         readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
             readonly cookie: Schema.NonEmptyString;
             readonly transform: Schema.Literals<readonly ["raw", "unquote"]>;
+        }>>>;
+        readonly origins: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+            readonly probe: Schema.String;
+            readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                readonly cookie: Schema.NonEmptyString;
+                readonly transform: Schema.Literals<readonly ["raw", "unquote"]>;
+            }>>>;
         }>>>;
         readonly errors: Schema.optionalKey<Schema.$Array<Schema.Struct<{
             readonly status: Schema.Int;
@@ -331,7 +467,19 @@ export const Task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
 export type Task = typeof Task.Type;
 
 // @public (undocumented)
+export type Tool = typeof Tool_2.Type;
+
+// @public (undocumented)
+export const translateInput: (tool: Tool, input: Json) => Result.Result<Json, "InputInvalid">;
+
+// @public (undocumented)
 export const validateRecipe: (bytes: Uint8Array) => Result.Result<CompiledRecipe, Refusals>;
+
+// @public (undocumented)
+export const WriteOutcome: Schema.Literals<readonly ["committed", "unknown", "zeroEffect"]>;
+
+// @public (undocumented)
+export type WriteOutcome = typeof WriteOutcome.Type;
 
 // (No @packageDocumentation comment for this package)
 

@@ -229,7 +229,7 @@ describe("diffRecipes", () => {
       changes: [
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "first-page" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
-        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:p2" },
+        { level: "major", direction: "operation", path: "/operations/listConversations", witness: "listConversations:1:%7B%22account%22%3A%22%22%2C%22device%22%3A%22%22%2C%22generation%22%3A0%2C%22input%22%3A%7B%22limit%22%3A2%7D%2C%22cursor%22%3A%22p2%22%7D" },
         { level: "minor", direction: "operation", path: "/operations/listConversationsV2" },
       ],
     });
@@ -297,6 +297,7 @@ describe("diffRecipes", () => {
       changes: [
         { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
         { level: "minor", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: null }, codecs: "confirmed" },
+        { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
       ],
     });
   });
@@ -372,7 +373,7 @@ describe("diffRecipes", () => {
     const switched = compare(copy, (document) => void (at(document, "tools", "list_conversations", "task").list = "listConversationsV2"), none);
     expect({ level: switched.level, changes: switched.changes.filter(({ direction }) => direction === "tool").map(shown) }).toEqual({
       level: "major",
-      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:next" }],
+      changes: [{ level: "major", direction: "tool", path: "/tools/list_conversations/task/list", witness: "listConversations:1:next" }],
     });
   });
 
@@ -491,5 +492,75 @@ describe("the encoded projection of a native codec", () => {
       keys: ["children", "display_name"],
       child: reference,
     });
+  });
+
+  test("reports a removed alias as breaking, an added alias as minor, and a changed outcome, subject or evidence declaration as major", () => {
+    const aliased = (aliases: Node) => (document: Node) => void (at(document, "tools", "list_conversations").aliases = aliases);
+    const removed = compare(aliased({ size: "limit" }), aliased({}), none);
+    const added = compare(unchanged, aliased({ size: "limit" }), none);
+    const aliasChanges = (diff: RecipeDiff) => diff.changes.filter(({ path }) => path.includes("/aliases/")).map(shown);
+    expect({ removed: aliasChanges(removed), added: aliasChanges(added), levels: [removed.level, added.level] }).toEqual({
+      removed: [{ level: "major", direction: "input", path: "/tools/list_conversations/aliases/size" }],
+      added: [{ level: "minor", direction: "input", path: "/tools/list_conversations/aliases/size" }],
+      levels: ["major", "minor"],
+    });
+    const outcome = (status: number) => (document: Node) => void (at(document, "operations", "sendMessage").outcomes = [{ status, equal: { "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" }]);
+    const declared = (diff: RecipeDiff) => diff.changes.filter(({ direction }) => direction === "operation").map(shown);
+    expect(declared(compare(outcome(200), outcome(201), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/sendMessage/outcomes" }]);
+    expect(declared(compare(unchanged, (document) => void (at(document, "operations", "readConversation").subject = "#/account"), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/readConversation/subject" }]);
+    const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
+    expect(declared(compare(unchanged, (document) => void (at(document, "operations", "listConversations").evidence = evidence), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/listConversations/evidence" }]);
+  });
+
+  test("names a cookie grant by the origin that declares the derived value", () => {
+    const transport = "http://127.0.0.1:8788";
+    const origins = (document: Node) => {
+      at(document, "auth").origins = { [transport]: { probe: "transportSession", derived: { csrf: { cookie: "transport_csrf", transform: "raw" } } } };
+      at(document, "operations").transportSession = { ...structuredClone(at(document, "operations", "session")), origin: transport };
+    };
+    const moved = compare(origins, (document) => void (at(document, "operations", "sendMessage").origin = transport), none);
+    expect(moved.changes.filter(({ direction }) => direction === "grant").map(({ path, reason }) => ({ path, reason }))).toEqual([
+      { path: "/tools/send_message", reason: "the tool newly sends http://127.0.0.1:8788 cookie transport_csrf" },
+      { path: "/tools/send_message", reason: "the tool no longer sends http://127.0.0.1:8787 cookie csrf" },
+      { path: "/operations/sendMessage", reason: "the operation newly sends http://127.0.0.1:8788 cookie transport_csrf" },
+      { path: "/operations/sendMessage", reason: "the operation no longer sends http://127.0.0.1:8787 cookie csrf" },
+    ]);
+  });
+
+  test("requires a major for a changed legacy key, direction or author of an entity", () => {
+    const message = (entity: Node) => (document: Node) => {
+      Object.assign(at(document, "entities", "message", "schema", "properties"), { direction: { type: "string" }, author: { type: "object", properties: { id: { type: "string" } } } });
+      Object.assign(at(document, "entities", "message"), { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" }, entity);
+    };
+    const released = message({});
+    const changed = (entity: Node) => {
+      const diff = compare(released, message(entity), none);
+      return { level: diff.level, changes: diff.changes.filter(({ direction }) => direction === "entity").map(shown) };
+    };
+    expect([changed({ legacy: "text" }), changed({ direction: { at: "#/direction", outgoing: "in", incoming: "out" } }), changed({ author: "#/sentAt" })]).toEqual([
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/legacy" }] },
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/direction" }] },
+      { level: "major", changes: [{ level: "major", direction: "entity", path: "/entities/message/author" }] },
+    ]);
+  });
+
+  test("requires a major for a removed entity that an operation returns or that declares legacy, direction or author", () => {
+    const without = (name: string) => (document: Node) => {
+      delete at(document, "entities")[name];
+      delete at(document, "views")[name];
+      for (const operation of Object.values(at(document, "operations")) as Array<Node>) {
+        const output = at(operation, "output");
+        if (output["entity"] === name) delete output["entity"];
+        if ((operation["invalidates"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["invalidates"];
+      }
+    };
+    const removal = (released: (document: Node) => void, name: string) => compare(released, without(name), none).changes.filter(({ direction }) => direction === "entity").map(shown);
+    const legacy = (document: Node) => void (at(document, "entities", "message").legacy = "sentAt");
+    const returned = (document: Node) => void (at(document, "operations", "readConversation", "output").entity = "message");
+    expect([removal(legacy, "message"), removal(returned, "message"), removal(unchanged, "message")]).toEqual([
+      [{ level: "major", direction: "entity", path: "/entities/message" }],
+      [{ level: "major", direction: "entity", path: "/entities/message" }],
+      [],
+    ]);
   });
 });
