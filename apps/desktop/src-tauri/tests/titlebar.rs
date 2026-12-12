@@ -562,6 +562,11 @@ fn click(at: CGPoint) {
     post(CGEventType::LeftMouseUp, at);
 }
 
+fn press(window: &Window, button: usize) {
+    click(window.point(window.buttons[button].centre()));
+    post(CGEventType::MouseMoved, window.point((window.width / 2.0, window.height / 2.0)));
+}
+
 fn drag(from: CGPoint, by: (f64, f64)) {
     post(CGEventType::MouseMoved, from);
     post(CGEventType::LeftMouseDown, from);
@@ -599,7 +604,7 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
     }
 
     let (window, _) = shell.poised(frame, "the window before a click on close", |_| true);
-    click(window.point(window.buttons[0].centre()));
+    press(&window, 0);
     shell.until("a hidden window after a click on close", |window| !window.visible);
     assert!(shell.alive(), "the click on close ended the process");
     shell.send("show");
@@ -607,14 +612,14 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
     shell.regate(frame);
 
     let (window, _) = shell.poised(frame, "the window before a click on minimize", |_| true);
-    click(window.point(window.buttons[1].centre()));
+    press(&window, 1);
     shell.until("a minimized window after a click on minimize", |window| window.miniaturized);
     shell.reset(frame);
     shell.send("focus");
     shell.regate(frame);
 
     let (window, _) = shell.poised(frame, "the window before a click on zoom", |_| true);
-    shell.zoom_and_restore(|_| click(window.point(window.buttons[2].centre())));
+    shell.zoom_and_restore(|_| press(&window, 2));
     shell.send("focus");
     shell.regate(frame);
 
