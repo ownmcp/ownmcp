@@ -1,11 +1,13 @@
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import { grantDenied, isWrite } from "@ownmcp/core/grant";
+import * as BunFileSystem from "@effect/platform-bun/BunFileSystem";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
-import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
+import { type ActionName, actions, admittedWrite, attemptShow, clientDetect, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow } from "@ownmcp/actions/registry";
+import { Context, Effect, Fiber, type FileSystem, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
+import { installedClients } from "./clients/detect.ts";
 import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
@@ -26,7 +28,7 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
+type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal | FileSystem.FileSystem> };
 
 const handlers = {
   schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
@@ -69,6 +71,12 @@ const handlers = {
       const profiles = yield* Profiles;
       return yield* profiles.setGrant(grant).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
     }),
+  "client detect": () =>
+    Effect.gen(function* () {
+      const principal = yield* Principal;
+      if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
+      return yield* installedClients;
+    }),
   "attempt show": (request) =>
     Effect.gen(function* () {
       const current = yield* callerAuthorities;
@@ -79,7 +87,7 @@ const handlers = {
   "limit set": setLimit,
 } satisfies Handlers;
 
-export const layerActionsFor = (caller: Caller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
+export const layerActionsFor = (caller: Caller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide([Layer.succeed(Principal)(caller), BunFileSystem.layer]));
 
 export const layerActions = layerActionsFor(owner);
 
@@ -130,6 +138,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client grant": toolOf(clientGrant, handlers["client grant"]),
+  "client detect": toolOf(clientDetect, () => Effect.provide(handlers["client detect"](), BunFileSystem.layer)),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),

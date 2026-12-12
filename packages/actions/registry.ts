@@ -5,6 +5,7 @@ import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
+import { Detected } from "./clients.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -189,6 +190,15 @@ export const clientGrant = action("client grant", {
   error: CatalogError,
 });
 
+export const clientDetect = action("client detect", {
+  description: "Says for each assistant program with local setup whether it is installed on this device, with the kind of signal that found it. It checks that files exist, reads no file content, starts no program and sends nothing.",
+  effect: "read",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ clients: Schema.Array(Detected) }),
+  error: CatalogError,
+});
+
 export const attemptShow = action("attempt show", {
   description: "Returns the state of an earlier write by its intent id. The caller needs its current write grant for that tool and account, and the read sends nothing to a platform.",
   effect: "read",
@@ -230,7 +240,7 @@ export const limitSet = action("limit set", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, clientDetect, attemptShow, scheduleSet, scheduleOff, limitSet);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

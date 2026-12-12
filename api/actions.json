@@ -594,6 +594,95 @@
         "additionalProperties": false
       }
     },
+    "client detect": {
+      "effect": "read",
+      "mcp": "none",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "clients": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string",
+                      "enum": [
+                        "claude-desktop",
+                        "claude-code",
+                        "grok-build",
+                        "codex-cli",
+                        "codex-desktop",
+                        "grok-terminal"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "found"
+                      ]
+                    },
+                    "signal": {
+                      "type": "string",
+                      "enum": [
+                        "bundle",
+                        "package",
+                        "executable",
+                        "loginPath"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "status",
+                    "signal"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "client": {
+                      "type": "string",
+                      "enum": [
+                        "claude-desktop",
+                        "claude-code",
+                        "grok-build",
+                        "codex-cli",
+                        "codex-desktop",
+                        "grok-terminal"
+                      ]
+                    },
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "not found"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "client",
+                    "status"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "clients"
+        ],
+        "additionalProperties": false
+      }
+    },
     "attempt show": {
       "effect": "read",
       "mcp": "client",

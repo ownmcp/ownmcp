@@ -64,6 +64,7 @@ const engine = Effect.gen(function* () {
     "client list": () => Effect.succeed({ profiles: [] }),
     "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
     "client grant": (grant) => Effect.succeed(grant),
+    "client detect": () => Effect.succeed({ clients: [] }),
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
     "schedule set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
