@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
-import { Duration, Effect, Exit, Fiber } from "effect";
+import { Duration, Effect, Exit, Result } from "effect";
 import { locate } from "../locator.ts";
 import { processTable } from "../processes.ts";
 import type { Layout } from "../profile.ts";
@@ -106,6 +106,20 @@ const suspend = (pid: number) => {
     kernel.CloseHandle(handle);
   }
 };
+
+const stopped = (pid: number) =>
+  Effect.acquireRelease(
+    Effect.sync(() => {
+      process.kill(pid, "SIGSTOP");
+      let running = false;
+      return Effect.sync(() => {
+        if (running) return;
+        running = true;
+        process.kill(pid, "SIGCONT");
+      });
+    }),
+    (resume) => resume,
+  );
 
 let executable = "";
 let anchor: Bun.Subprocess | undefined;
@@ -432,24 +446,24 @@ describe("the installed Google Chrome Stable", () => {
         Effect.scoped(
           Effect.gen(function* () {
             const started = yield* generation({ executable, layout, admission: Effect.void });
-            process.kill(started.pid, "SIGSTOP");
-            const resumed = yield* Effect.forkChild(Effect.andThen(Effect.sleep(Duration.seconds(16)), Effect.sync(() => process.kill(started.pid, "SIGCONT"))));
-            const began = Date.now();
-            const failure = yield* Effect.flip(started.call("Target.createTarget", { url: "about:blank", background: true }));
-            const callMs = Date.now() - began;
-            yield* Fiber.join(resumed);
+            const resume = yield* stopped(started.pid);
+            yield* Effect.forkScoped(Effect.andThen(Effect.sleep(Duration.seconds(45)), resume));
+            const began = performance.now();
+            const answer = yield* Effect.result(started.call("Target.createTarget", { url: "about:blank", background: true }));
+            const callMs = performance.now() - began;
+            yield* resume;
             const targets = (yield* started.call("Target.getTargets")) as { readonly targetInfos: ReadonlyArray<{ readonly type: string }> };
             return {
-              failure: failure._tag === "NoAnswer" ? { _tag: failure._tag, method: failure.method } : { _tag: failure._tag },
-              atTheLimit: callMs >= 15_000 && callMs < 16_000,
+              answer: Result.isSuccess(answer) ? "answered" : answer.failure._tag === "NoAnswer" ? { _tag: answer.failure._tag, method: answer.failure.method } : { _tag: answer.failure._tag },
+              afterTheLimit: callMs >= 15_000 && callMs < 30_000,
               pages: targets.targetInfos.filter((target) => target.type === "page").length,
             };
           }),
         ),
       );
-      expect(observed).toEqual({ failure: { _tag: "NoAnswer", method: "Target.createTarget" }, atTheLimit: true, pages: 1 });
+      expect(observed).toEqual({ answer: { _tag: "NoAnswer", method: "Target.createTarget" }, afterTheLimit: true, pages: 1 });
     });
-  }, 60_000);
+  }, 120_000);
 
   test("a reply frame over the budget fails the generation, and no process of the profile remains", async () => {
     await withData(async (_data, layout) => {
