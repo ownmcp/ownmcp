@@ -126,7 +126,9 @@
         "SessionUnavailable",
         "UnicodeUnavailable",
         "CarrierUnavailable",
-        "StoreRefused"
+        "StoreRefused",
+        "AccountCheckpoint",
+        "RequestDenied"
       ]
     },
     "Calls": {
