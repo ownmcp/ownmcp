@@ -30,5 +30,5 @@
     ]
   },
   "include": ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.cts"],
-  "exclude": ["node_modules", "apps/desktop"]
+  "exclude": ["node_modules", "apps/desktop", "packages/views/index.ts"]
 }

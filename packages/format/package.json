@@ -17,7 +17,8 @@
     "./schema": "./schema.ts",
     "./selector": "./selector.ts",
     "./source": "./source.ts",
-    "./summary": "./summary.ts"
+    "./summary": "./summary.ts",
+    "./view": "./view.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",

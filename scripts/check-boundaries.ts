@@ -23,7 +23,7 @@ const authorFacing = new Set([
   "fixtures",
   "skills",
 ]);
-const executingPackages = new Set(["packages/core", "packages/actions", "packages/front", "packages/mirror", "packages/browser"]);
+const executingPackages = new Set(["packages/core", "packages/actions", "packages/front", "packages/mirror", "packages/browser", "packages/views"]);
 const packageRoots = new Set(["apps", "packages"]);
 const dependencyFields = ["dependencies", "peerDependencies", "optionalDependencies"];
 const moduleModules = new Set(["node:module", "module"]);

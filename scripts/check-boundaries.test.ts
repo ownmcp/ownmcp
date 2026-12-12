@@ -28,7 +28,7 @@ const listing = (directories: readonly string[]) =>
 
 const lines = (...rows: readonly string[]) => `${rows.join("\n")}\n`;
 
-const baseDirectories = ["docs", "packages/core", "packages/format", "packages/views"];
+const baseDirectories = ["docs", "packages/core", "packages/format", "packages/kit"];
 
 const base = {
   ".gitignore": "node_modules/\n",
@@ -42,9 +42,9 @@ const base = {
   "packages/format/LICENSE": apache,
   "packages/format/package.json": manifest("@fixture/format"),
   "packages/format/index.ts": "export const format = 1;\n",
-  "packages/views/LICENSE": apache,
-  "packages/views/package.json": manifest("@fixture/views"),
-  "packages/views/index.ts": "export const view = 1;\n",
+  "packages/kit/LICENSE": apache,
+  "packages/kit/package.json": manifest("@fixture/kit"),
+  "packages/kit/index.ts": "export const view = 1;\n",
 };
 
 type Files = Record<string, string | undefined>;
@@ -126,6 +126,18 @@ describe("checkBoundaries", () => {
     expect(await check({ "packages/format/src/read.ts": 'export * from "../../core/index.ts";\n' })).toEqual([
       { kind: "executing-import", file: "packages/format/src/read.ts", specifier: "../../core/index.ts", target: "packages/core" },
     ]);
+  });
+
+  test("fails an author-facing package that imports the view build", async () => {
+    expect(
+      await check({
+        "LICENSE.md": listing([...baseDirectories, "packages/views"]),
+        "packages/views/LICENSE": apache,
+        "packages/views/package.json": manifest("@fixture/views"),
+        "packages/views/index.ts": "export const view = 1;\n",
+        "packages/format/index.ts": 'export { view } from "../views/index.ts";\n',
+      }),
+    ).toEqual([{ kind: "executing-import", file: "packages/format/index.ts", specifier: "../views/index.ts", target: "packages/views" }]);
   });
 
   test("fails a namespace re-export from an executing directory", async () => {
@@ -472,11 +484,28 @@ describe("checkBoundaries", () => {
   test("fails an import of the MCP SDK outside a test file, and passes one in a test file and in a test directory", async () => {
     expect(
       await check({
-        "packages/views/index.ts": 'import type { Tool } from "@modelcontextprotocol/server";\nexport type View = Tool;\n',
-        "packages/views/index.test.ts": 'import { Client } from "@modelcontextprotocol/client";\nexport const client = Client;\n',
-        "packages/views/test/peer.ts": 'export { Client } from "@modelcontextprotocol/client";\n',
+        "packages/kit/index.ts": 'import type { Tool } from "@modelcontextprotocol/server";\nexport type View = Tool;\n',
+        "packages/kit/index.test.ts": 'import { Client } from "@modelcontextprotocol/client";\nexport const client = Client;\n',
+        "packages/kit/test/peer.ts": 'export { Client } from "@modelcontextprotocol/client";\n',
       }),
-    ).toEqual([{ kind: "sdk-import", file: "packages/views/index.ts", specifier: "@modelcontextprotocol/server" }]);
+    ).toEqual([{ kind: "sdk-import", file: "packages/kit/index.ts", specifier: "@modelcontextprotocol/server" }]);
+  });
+
+  test("fails a server SDK import at the view endpoint and a browser SDK import in the front", async () => {
+    expect(
+      await check({
+        "LICENSE.md": listing([...baseDirectories, "packages/front", "packages/views"]),
+        "packages/front/LICENSE": apache,
+        "packages/front/package.json": manifest("@fixture/front"),
+        "packages/front/server.ts": 'import { App } from "@modelcontextprotocol/ext-apps";\nexport const view = App;\n',
+        "packages/views/LICENSE": apache,
+        "packages/views/package.json": manifest("@fixture/views"),
+        "packages/views/index.ts": 'import { McpServer } from "@modelcontextprotocol/server";\nexport const server = McpServer;\n',
+      }),
+    ).toEqual([
+      { kind: "sdk-import", file: "packages/front/server.ts", specifier: "@modelcontextprotocol/ext-apps" },
+      { kind: "sdk-import", file: "packages/views/index.ts", specifier: "@modelcontextprotocol/server" },
+    ]);
   });
 
   test("fails every load that reaches a module of effect/devtools outside the development entry and its allowlist, whatever its spelling", async () => {
@@ -491,9 +520,9 @@ describe("checkBoundaries", () => {
           "apps/engine/src/development.ts": 'import { DevTools } from "effect/devtools";\nexport const tracer = DevTools.layer;\n',
           "apps/engine/src/development-allowlist.ts": 'import { make } from "effect/devtools/DevToolsClient";\nexport const client = make;\n',
           "packages/core/index.ts": 'export { DevTools } from "effect/devtools";\n',
-          "packages/views/index.ts": 'export const view = 1;\nexport const client = await import("effect/devtools/DevToolsClient");\n',
-          "packages/views/load.ts": 'const part = "devtools";\nexport const load = () => import(`effect/${part}`);\n',
-          "packages/views/effect.ts": 'export { succeed } from "effect/Effect";\n',
+          "packages/kit/index.ts": 'export const view = 1;\nexport const client = await import("effect/devtools/DevToolsClient");\n',
+          "packages/kit/load.ts": 'const part = "devtools";\nexport const load = () => import(`effect/${part}`);\n',
+          "packages/kit/effect.ts": 'export { succeed } from "effect/Effect";\n',
           "docs/trace.ts": 'import { DevTools } from "effect/devtools";\nexport const tracer = DevTools.layer;\n',
         },
         installedEffect,
@@ -503,8 +532,8 @@ describe("checkBoundaries", () => {
       { kind: "devtools-import", file: "apps/engine/src/relative.ts", specifier: "../../../node_modules/effect/dist/devtools/DevTools.js" },
       { kind: "devtools-import", file: "docs/trace.ts", specifier: "effect/devtools" },
       { kind: "devtools-import", file: "packages/core/index.ts", specifier: "effect/devtools" },
-      { kind: "devtools-import", file: "packages/views/index.ts", specifier: "effect/devtools/DevToolsClient" },
-      { kind: "opaque-loader", file: "packages/views/load.ts", line: 2 },
+      { kind: "devtools-import", file: "packages/kit/index.ts", specifier: "effect/devtools/DevToolsClient" },
+      { kind: "opaque-loader", file: "packages/kit/load.ts", line: 2 },
     ]);
   });
 
@@ -699,15 +728,15 @@ describe("checkBoundaries", () => {
   });
 
   test("fails an author-facing package whose sibling that is not author-facing does not install", async () => {
-    expect(await check({ "packages/format/package.json": manifest("@fixture/format", { dependencies: { "@fixture/views": "0.0.0" } }) })).toEqual([
-      { kind: "install-failed", unit: "packages/format", output: expect.stringContaining("@fixture/views") },
+    expect(await check({ "packages/format/package.json": manifest("@fixture/format", { dependencies: { "@fixture/kit": "0.0.0" } }) })).toEqual([
+      { kind: "install-failed", unit: "packages/format", output: expect.stringContaining("@fixture/kit") },
     ]);
   });
 
   test("kills an install that outlasts its time limit", async () => {
     const stalled = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data: () => undefined } });
     try {
-      const root = await repository({ "packages/format/package.json": manifest("@fixture/format", { dependencies: { "@fixture/views": "0.0.0" } }) });
+      const root = await repository({ "packages/format/package.json": manifest("@fixture/format", { dependencies: { "@fixture/kit": "0.0.0" } }) });
       expect(await checkBoundaries(root, { registry: `http://127.0.0.1:${stalled.port}/`, timeoutMs: 1_000 })).toEqual([
         { kind: "install-failed", unit: "packages/format", output: expect.stringContaining("ran longer than 1000 ms and was killed") },
       ]);
@@ -733,23 +762,23 @@ describe("checkBoundaries", () => {
   });
 
   test("fails a manifest without an SPDX id", async () => {
-    expect(await check({ "packages/views/package.json": JSON.stringify({ name: "@fixture/views" }) })).toEqual([
-      { kind: "spdx-missing", unit: "packages/views" },
+    expect(await check({ "packages/kit/package.json": JSON.stringify({ name: "@fixture/kit" }) })).toEqual([
+      { kind: "spdx-missing", unit: "packages/kit" },
     ]);
   });
 
   test("fails a package directory without a manifest", async () => {
-    expect(await check({ "packages/views/package.json": undefined })).toEqual([{ kind: "spdx-missing", unit: "packages/views" }]);
+    expect(await check({ "packages/kit/package.json": undefined })).toEqual([{ kind: "spdx-missing", unit: "packages/kit" }]);
   });
 
   test("fails a manifest whose SPDX id differs from its LICENSE", async () => {
-    expect(await check({ "packages/views/package.json": manifest("@fixture/views", { license: "Elastic-2.0" }) })).toEqual([
-      { kind: "spdx-mismatch", unit: "packages/views", declared: "Elastic-2.0", licence: "Apache-2.0" },
+    expect(await check({ "packages/kit/package.json": manifest("@fixture/kit", { license: "Elastic-2.0" }) })).toEqual([
+      { kind: "spdx-mismatch", unit: "packages/kit", declared: "Elastic-2.0", licence: "Apache-2.0" },
     ]);
   });
 
   test("fails a licensed directory that the root listing leaves out", async () => {
-    expect(await check({ "LICENSE.md": listing(["packages/core", "packages/format", "packages/views"]) })).toEqual([
+    expect(await check({ "LICENSE.md": listing(["packages/core", "packages/format", "packages/kit"]) })).toEqual([
       { kind: "listing-mismatch", unit: "docs", listed: undefined, licence: "Apache-2.0" },
     ]);
   });

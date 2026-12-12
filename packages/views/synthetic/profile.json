@@ -1,0 +1,10 @@
+{
+  "content": [{ "type": "text", "text": "Ada Example, Synthetic Systems engineer, 512 connections." }],
+  "structuredContent": {
+    "displayName": { "text": "Ada Example", "lang": "en", "dir": "ltr" },
+    "headline": "Synthetic Systems engineer <img src=x onerror=alert(1)>",
+    "location": { "text": "القاهرة", "lang": "ar", "dir": "rtl" },
+    "connections": 512,
+    "about": { "text": "Builds test fixtures.", "lang": "not a tag!", "dir": "sideways" }
+  }
+}

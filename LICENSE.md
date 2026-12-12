@@ -19,10 +19,11 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `packages/mirror/` | Elastic-2.0 |
 | `packages/protocol/` | Apache-2.0 |
 | `packages/sqlcipher/` | Elastic-2.0 |
+| `packages/views/` | Elastic-2.0 |
 | `release/` | Apache-2.0 |
 | `scripts/` | Apache-2.0 |
 | `telemetry/` | Apache-2.0 |
 
 The desktop app, the engine and the project's own integrations are under the Elastic License 2.0 (`Elastic-2.0`). Protocols, SDKs, file formats and templates are under the Apache License 2.0 (`Apache-2.0`). The files at the root of the repository are under Apache-2.0, with the text in `scripts/LICENSE`.
 
-The directories that authors build against (`packages/format`, `packages/contracts`, `packages/protocol`, `packages/bridge-sdk`, `packages/app-format`, `fixtures/` and `skills/`) import no directory that executes (`apps/*`, `packages/core`, `packages/actions`, `packages/front`, `packages/mirror` and `packages/browser`). `bun run check:boundaries` fails when this rule breaks, when an author-facing package does not install on its own once packed, and when a directory, its `LICENSE` file, its manifest and this table disagree. In author-facing source, a file loads code through `import` with a literal path or through `require` with one string literal. No binding or property access there is named `require`, and no file there loads `node:module`.
+The directories that authors build against (`packages/format`, `packages/contracts`, `packages/protocol`, `packages/bridge-sdk`, `packages/app-format`, `fixtures/` and `skills/`) import no directory that executes (`apps/*`, `packages/core`, `packages/actions`, `packages/front`, `packages/mirror`, `packages/browser` and `packages/views`). `bun run check:boundaries` fails when this rule breaks, when an author-facing package does not install on its own once packed, and when a directory, its `LICENSE` file, its manifest and this table disagree. In author-facing source, a file loads code through `import` with a literal path or through `require` with one string literal. No binding or property access there is named `require`, and no file there loads `node:module`.

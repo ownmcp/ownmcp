@@ -157,6 +157,13 @@
       "name": "@ownmcp/sqlcipher",
       "version": "0.0.0",
     },
+    "packages/views": {
+      "name": "@ownmcp/views",
+      "version": "0.0.0",
+      "dependencies": {
+        "@ownmcp/format": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@cacheable/memory": ["@cacheable/memory@2.2.0", "", { "dependencies": { "@cacheable/utils": "^2.5.0", "@keyv/bigmap": "^1.3.1", "hookified": "^1.15.1", "keyv": "^5.6.0" } }, "sha512-CTLKqLItRCEixEAewD3/j9DB3/o96gpTPD4eJ1v+DGOlxZRZncRQkGYqqnAGCscYd6RNeXfGeiuCphsPtqyIfQ=="],
@@ -292,6 +299,8 @@
     "@ownmcp/protocol": ["@ownmcp/protocol@workspace:packages/protocol"],
 
     "@ownmcp/sqlcipher": ["@ownmcp/sqlcipher@workspace:packages/sqlcipher"],
+
+    "@ownmcp/views": ["@ownmcp/views@workspace:packages/views"],
 
     "@oxc-project/types": ["@oxc-project/types@0.156.0", "", {}, "sha512-1Duyg48TdJNdyhEB8Xn1L36bT9Pv6GUtlKjHxOys8xkaF/rQq3XJE+bAurSK/AgIz5mGFsb77cn9Pb20+WCScw=="],
 

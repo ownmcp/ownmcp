@@ -14,8 +14,10 @@
     "check:platform": "bun run typecheck && bun run check:boundaries && bun run test",
     "build:engine": "bun apps/engine/build.ts",
     "build:engine:development": "bun apps/engine/build.ts development",
-    "check:api": "bun scripts/check-boundaries-api.ts",
+    "build:views": "bun packages/views/build.ts",
+    "check:api": "bun scripts/check-boundaries-api.ts && bun run check:style-keys",
     "check:boundaries": "bun scripts/check-boundaries.ts",
+    "check:style-keys": "bun packages/views/generate-style-keys.ts --check",
     "e2e:browser": "bun test --timeout 300000 ./packages/browser/test/installed.ts",
     "e2e:command": "bun apps/engine/test/installed-command.ts",
     "e2e:development": "bun apps/engine/test/development.ts",
@@ -24,12 +26,13 @@
     "e2e:local-boundary": "bun apps/engine/test/local-boundary.ts",
     "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
     "guardrails:verify": "bun scripts/guardrails-verify.ts",
+    "generate:style-keys": "bun packages/views/generate-style-keys.ts",
     "generate:telemetry-schema": "bun scripts/telemetry-schema.ts",
     "lint": "bun --bun eslint .",
     "release:verify": "bun release/verify.ts",
     "test": "bun test --timeout 60000",
     "test:telemetry-schema": "bun run test telemetry",
-    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit"
+    "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json"
   },
   "devDependencies": {
     "@effect/tsgo": "0.74.1",

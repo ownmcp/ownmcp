@@ -1,0 +1,14 @@
+{
+  "name": "@ownmcp/views",
+  "version": "0.0.0",
+  "private": true,
+  "license": "Elastic-2.0",
+  "type": "module",
+  "exports": {
+    "./build": "./build.ts",
+    "./style": "./style.ts"
+  },
+  "dependencies": {
+    "@ownmcp/format": "workspace:*"
+  }
+}
