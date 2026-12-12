@@ -88,10 +88,15 @@ export const askedForA = {
   subject: { provider: "the site answers only for the account the request names", mismatch: 409 },
 } as const satisfies Partial<SessionRequest>;
 
+const writtenForA = {
+  headers: { [accountHeader]: "a" },
+  subject: { provider: "the site applies a write only for the account the request names", mismatch: 412 },
+} as const satisfies Partial<SessionRequest>;
+
 export const get = (operation: string, url: string, extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation, method: "GET", url, subject: subjectInReply, ...extra });
 
 export const post = (operation: string, url: string, body: unknown, extra: Partial<SessionRequest> = {}): SessionRequest =>
-  get(operation, url, { method: "POST", body: JSON.stringify(body), ...askedForA, ...extra });
+  get(operation, url, { method: "POST", body: JSON.stringify(body), ...writtenForA, ...extra });
 
 type Outcome = { readonly status: number } | { readonly failure: string; readonly derived?: string };
 

@@ -127,7 +127,7 @@ const write = (state: State, operation: WriteOperation, input: WriteInput) =>
   Effect.gen(function* () {
     const session = yield* state.session(input.cookies[sessionCookie]);
     if (Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
-    if (input.account !== undefined && input.account !== session.value.account) return { response: failure(409, "account-mismatch"), applied: false };
+    if (input.account !== undefined && input.account !== session.value.account) return { response: failure(412, "account-mismatch"), applied: false };
     if (input.csrf !== session.value.csrf) return { response: failure(403, "csrf"), applied: false };
     const conversation = yield* state.conversation(session.value.account, input.conversationId);
     if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };

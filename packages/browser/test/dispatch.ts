@@ -264,11 +264,11 @@ describe("the dispatcher over the Chrome executor", () => {
     });
   }, 60_000);
 
-  test("a write whose reply is a bare server error is not settled as committed", async () => {
+  test.each(["bare-error", "refusal"] as const)("a write whose reply is a %s is neither settled as committed nor read as a session change", async (reply) => {
     const observed = await run(
       dispatching({ "x-csrf-token": "csrf" }, {}, ({ site, call, claims }) =>
         Effect.gen(function* () {
-          yield* site.reply("send", ["bare-error"]);
+          yield* site.reply("send", [reply]);
           return { result: yield* call("message_send", { text: "hello" }), claims: yield* claims };
         }),
       ),
