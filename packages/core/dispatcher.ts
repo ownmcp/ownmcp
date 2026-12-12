@@ -4,6 +4,7 @@ import { Clock, DateTime, Deferred, Duration, Effect, Option, Result, Schema } f
 import type { Digest } from "effect/crypto";
 import {
   CeilingReached,
+  type CommittedUnreadable,
   type DecodeFailure,
   type Executor,
   type ExecutorFailure,
@@ -106,7 +107,7 @@ const bind = (journal: Journal, session: Session) => {
   );
 };
 
-type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | TargetMismatch | NotDispatchable | OutsideSchedule;
+type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -126,6 +127,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "OriginDenied",
   "Redirected",
   "Rejected",
+  "CommittedUnreadable",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -140,6 +142,7 @@ const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
+  if (failure._tag === "CommittedUnreadable") return { _tag: "UpstreamChanged" };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
@@ -438,6 +441,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
           if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
           return yield* own ? Effect.fail(toolErrorOf(failure)) : Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
+        }
+        if (failure._tag === "CommittedUnreadable") {
+          yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+          return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {
           yield* coolDown(binding, failure.until);

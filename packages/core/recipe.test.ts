@@ -154,6 +154,15 @@ describe("the core replay of the fixture recipe", () => {
     });
   });
 
+  test("a write whose committed predicate matches but whose reply misses the projected id settles committed and answers UpstreamChanged", async () => {
+    const hello = caseOf("hello");
+    const unreadable: ReplayCase = {
+      ...hello,
+      exchanges: hello.exchanges.map((exchange, index) => (index === 2 && exchange.reply !== undefined ? { ...exchange, reply: { status: 200, json: { token: "t1" } } } : exchange)),
+    };
+    expect(await replayed(unreadable)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 3, claims: ["settled committed"] });
+  });
+
   test("a write whose committed predicate does not match its 2xx reply ends unknown", async () => {
     const hello = caseOf("hello");
     const changed: ReplayCase = {

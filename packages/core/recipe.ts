@@ -6,7 +6,7 @@ import type { Json } from "@ownmcp/format/source";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
 import { Clock, Effect, Result, Schema } from "effect";
 import { type Binding, type Limits, type ReadBinding, retryFallback, type WriteBinding } from "./dispatcher.ts";
-import { type DecodeFailure, OriginDenied, Redirected, Rejected, type Role, SessionChanged, type SessionReply, type SessionRequest, Throttled, UpstreamChanged } from "./executor.ts";
+import { CommittedUnreadable, type DecodeFailure, OriginDenied, Redirected, Rejected, type Role, SessionChanged, type SessionReply, type SessionRequest, Throttled, UpstreamChanged } from "./executor.ts";
 
 export interface RecipeContext {
   readonly account: string;
@@ -177,7 +177,7 @@ export const compileRecipe = (recipe: CompiledRecipe, context: RecipeContext, po
       const [only] = outcomes;
       if (outcomes.size !== 1 || only === undefined || only === "unknown") return yield* unchanged(operation);
       if (only === "zeroEffect") return yield* mappedError(operation, reply.status, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
-      return yield* projected(operation, reply);
+      return yield* Effect.mapError(projected(operation, reply), () => new CommittedUnreadable({ operation: operation.id }));
     });
 
   const inputOf = (tool: Tool, operations: ReadonlyArray<CompiledOperation>, raw: Json): Result.Result<JsonObject, "InputInvalid"> =>

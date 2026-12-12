@@ -52,7 +52,9 @@ export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ a
 
 export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged"]) }) {}
 
-export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | SessionChanged | SessionUnavailable | Throttled | Rejected;
+export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>()("CommittedUnreadable", { operation: Schema.String }) {}
+
+export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | SessionChanged | SessionUnavailable | Throttled | Rejected | CommittedUnreadable;
 
 export interface Role<I, O> {
   request(input: I): SessionRequest;
