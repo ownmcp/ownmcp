@@ -2,9 +2,10 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect, Exit } from "effect";
-import type { Journal, Step } from "./journal.ts";
-import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, writeOf } from "./test/journal-store.ts";
+import { Effect, Exit, Option, Result } from "effect";
+import { owner, scopeOf } from "./grant.ts";
+import { type Journal, journalMigrations, type Step } from "./journal.ts";
+import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
 
 const scratch = async <A>(use: (file: string) => Promise<A>) => {
   const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-journal-test-"));
@@ -521,6 +522,163 @@ describe("request history", () => {
             { account: "account-a", operation: "conversation.read", requests: 1, at: now, result: "sessionLost" },
           ]);
           expect(yield* withJournal(file, (journal) => journal.extract("account-b"))).toEqual([{ account: "account-b", operation: "message.send", requests: 1, at: now, result: "cooldown" }]);
+        }),
+      ),
+    );
+  });
+});
+
+describe("the attempt record", () => {
+  test("follows each transition in the claim row and survives a reopen with recovery", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const budget = budgetOf();
+          const stateOf = (journal: Journal, intent: string) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.getOrUndefined);
+          const before = yield* withJournal(
+            file,
+            (journal) =>
+              Effect.gen(function* () {
+                const admitted = yield* journal.admit(budget, writeOf({ intent: "c", identity: "c" }));
+                const claimed = yield* stateOf(journal, "c");
+                yield* sent(journal, admitted.claim.id);
+                const marked = yield* stateOf(journal, "c");
+                yield* journal.settle(admitted.claim.id, { outcome: "committed", value: { id: "m-1" } }, "succeeded");
+                const released = yield* journal.admit(budget, writeOf({ intent: "r", identity: "r" }));
+                yield* journal.release(released.claim.id, "sessionLost", "never");
+                const rejected = yield* journal.admit(budget, writeOf({ intent: "z", identity: "z" }));
+                yield* sent(journal, rejected.claim.id);
+                yield* journal.settle(rejected.claim.id, { outcome: "rejected", retry: "as_is" }, "cooldown");
+                const unknown = yield* journal.admit(budget, writeOf({ intent: "u", identity: "u" }));
+                yield* sent(journal, unknown.claim.id);
+                yield* journal.settle(unknown.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
+                const lost = yield* journal.admit(budget, writeOf({ intent: "l", identity: "l" }));
+                yield* sent(journal, lost.claim.id);
+                yield* journal.admit(budget, writeOf({ intent: "e", identity: "e" }));
+                return { claimed, marked, receipt: admitted.claim.id };
+              }),
+            fresh,
+          );
+          const after = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              return yield* Effect.forEach(["c", "r", "z", "u", "l", "e", "never-used"], (intent) => stateOf(journal, intent));
+            }),
+          );
+          expect({ claimed: before.claimed, marked: before.marked, after }).toEqual({
+            claimed: { state: "pending" },
+            marked: { state: "pending" },
+            after: [
+              { state: "committed", receipt: before.receipt, value: { id: "m-1" }, continuation: null },
+              { state: "not_sent", retry: "never" },
+              { state: "rejected", retry: "as_is" },
+              { state: "maybe_committed", retry: "check_first" },
+              { state: "maybe_committed", retry: "check_first" },
+              { state: "not_sent", retry: "as_is" },
+              undefined,
+            ],
+          });
+        }),
+      ),
+    );
+  });
+
+  test("an owner attempt resolves only in the owner scope, and profiles named local, local-user and default find nothing under its intent", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const scopes = [owner, ...["local", "local-user", "default"].map((profile) => ({ _tag: "profile", profile }) as const)].map(scopeOf);
+              yield* journal.admit(budget, writeOf({ scope: scopeOf(owner), intent: "k1" }));
+              const found = yield* Effect.forEach(scopes, (scope) => Effect.map(journal.attemptByIntent("account-a", scope, "k1"), Option.isSome));
+              const tags = yield* Effect.forEach(scopes.slice(1), (scope) => Effect.map(journal.admit(budget, writeOf({ scope, intent: "k1" })), ({ _tag }) => _tag));
+              expect({ scopes, found, tags }).toEqual({
+                scopes: ["local-user/local", "local", "local-user", "default"],
+                found: [true, false, false, false],
+                tags: ["Claimed", "Claimed", "Claimed"],
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("an intent under another operation conflicts like changed content", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              yield* journal.admit(budget, writeOf({ intent: "k1" }));
+              expect(yield* Effect.flip(journal.admit(budget, writeOf({ intent: "k1", operation: "message.post" })))).toMatchObject({ _tag: "IntentConflict" });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+});
+
+describe("the attempt migration", () => {
+  const legacy = { "1_journal": journalMigrations["1_journal"], "2_spent": journalMigrations["2_spent"] };
+  const seeded = (file: string) =>
+    withSql(
+      file,
+      legacy,
+      (sql) =>
+        Effect.forEach(
+          [
+            ["c", "settled", "committed", 0],
+            ["k", "claimed", null, 1],
+            ["r", "released", "not_sent", 0],
+            ["m", "dispatched", null, 1],
+          ] as const,
+          ([intent, state, outcome, held]) =>
+            sql`INSERT INTO claim (id, account, scope, operation, effect, identity, intent, origin, class, route, weight, requests, held, class_start, day_start, state, outcome, created_at, settled_at)
+              VALUES (${`claim-${intent}`}, 'account-a', 'profile-1', 'message.send', 'write', ${intent}, ${intent}, 'https://fixture.test', 'message', 'send', 1, 1, ${held}, ${start}, ${start - (start % day)}, ${state}, ${outcome}, ${start}, ${state === "settled" ? start : null})`,
+          { discard: true },
+        ),
+      "fresh",
+    );
+  const cut = { ...journalMigrations, "4_cut": Effect.die(new Error("cut after the attempt migration ran")) };
+
+  test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          yield* seeded(file);
+          const interrupted = yield* Effect.exit(withSql(file, cut, () => Effect.void));
+          const columns = yield* withSql(file, legacy, (sql) => sql<{ readonly name: string }>`SELECT name FROM pragma_table_info('claim') WHERE name = 'attempt'`);
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* journal.recover;
+              const budget = budgetOf();
+              const states = yield* Effect.forEach(["c", "k", "r", "m", "never-used"], (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.getOrUndefined));
+              const again = yield* Effect.forEach(["c", "m"], (intent) => Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ _tag, claim }) => [_tag, claim.id]));
+              const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.map(Effect.result(effect), (result) => (Result.isFailure(result) ? result.failure._tag : "Sent"));
+              const resumed = yield* tagOf(journal.resume("claim-k", budget, 1));
+              const dispatched = yield* tagOf(sent(journal, "claim-m"));
+              return { states, again, resumed, dispatched, claims: (yield* journal.claims).length };
+            }),
+          );
+          expect({ interrupted: Exit.isFailure(interrupted), columns, ...observed }).toEqual({
+            interrupted: true,
+            columns: [],
+            states: [{ state: "incomplete" }, { state: "incomplete" }, { state: "incomplete" }, { state: "incomplete" }, undefined],
+            again: [
+              ["Duplicate", "claim-c"],
+              ["Duplicate", "claim-m"],
+            ],
+            resumed: "NotDispatchable",
+            dispatched: "NotDispatchable",
+            claims: 4,
+          });
         }),
       ),
     );

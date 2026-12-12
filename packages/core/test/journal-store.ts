@@ -1,8 +1,9 @@
 import { Carrier, carrierAt } from "../../mirror/carrier.ts";
-import { open } from "../../mirror/store.ts";
+import { type Migrations, open } from "../../mirror/store.ts";
 import { addonFile } from "../../sqlcipher/build.ts";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
+import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Admission, type Budget, type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
 
@@ -57,6 +58,7 @@ export const readOf = (overrides: Partial<Admission> = {}): Admission => ({
 
 export interface Session {
   readonly generation?: "fresh" | "retained";
+  readonly migrations?: Migrations;
   readonly key?: Uint8Array;
   readonly options?: JournalOptions;
 }
@@ -64,10 +66,13 @@ export interface Session {
 export const withJournal = <A, E, R>(file: string, use: (journal: Journal) => Effect.Effect<A, E, R>, session: Session = {}) =>
   Effect.scoped(
     Effect.gen(function* () {
-      const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: journalMigrations });
+      const sql = yield* open({ path: file, key: session.key ?? journalKey, identity: "dispatch", generation: session.generation ?? "retained", migrations: session.migrations ?? journalMigrations });
       return yield* use(makeJournal(sql, session.options));
     }),
   ).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
+
+export const withSql = <A, E, R>(file: string, migrations: Migrations, use: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>, generation: "fresh" | "retained" = "retained") =>
+  Effect.scoped(Effect.flatMap(open({ path: file, key: journalKey, identity: "dispatch", generation, migrations }), use)).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer));
 
 export const runAt = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.andThen(TestClock.setTime(start), program).pipe(Effect.provide(TestClock.layer())));
 
