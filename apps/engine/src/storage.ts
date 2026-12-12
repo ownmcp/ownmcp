@@ -1,5 +1,6 @@
 import { createHmac } from "node:crypto";
-import type { Bytes, StorageShown } from "@ownmcp/contracts/storage";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Bytes, ReclaimReceipt, StorageShown } from "@ownmcp/contracts/storage";
 import type { Fence } from "@ownmcp/mirror/fence";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { borrowedPages, inventory, isKnown, type Item, selectedFrom } from "@ownmcp/mirror/storage";
@@ -37,6 +38,12 @@ const categoriesOf = (items: ReadonlyArray<Item>) =>
     };
   });
 
+const mixedDestinations: CatalogError = {
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: "The selections lie on more than one destination. Reclaim the selections of one destination per call." }],
+  paths: ["/selections"],
+};
+
 export const makeStorage = ({ handles, fence, installation, layout, secret }: StorageOptions) => {
   const pages = borrowedPages(handles, layout.fileOf);
   const selected = selectedFrom(layout.directoryOf, fence.lifetimes);
@@ -68,7 +75,16 @@ export const makeStorage = ({ handles, fence, installation, layout, secret }: St
     } satisfies StorageShown;
   });
 
-  return { show, recovered: reclaimer.recovered };
+  const reclaim = (selections: ReadonlyArray<string>) =>
+    reclaimer.reclaim(selections).pipe(
+      Effect.catchTag("ReclaimRefused", () => Effect.fail(mixedDestinations)),
+      Effect.map(
+        ({ completed, remaining, skipped, capacity }) =>
+          ({ completed, remaining, skipped, capacity: { destination: capacity.destination === undefined ? null : destinationOf(capacity.destination), available: capacity.available } }) satisfies ReclaimReceipt,
+      ),
+    );
+
+  return { show, reclaim, recovered: reclaimer.recovered };
 };
 
 export type Storage = ReturnType<typeof makeStorage>;

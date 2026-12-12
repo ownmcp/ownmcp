@@ -69,6 +69,7 @@ const engine = Effect.gen(function* () {
     "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "limit set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "storage show": () => Effect.succeed({ destinations: [], selections: [] }),
+    "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),
   });
   return { handlers: Layer.merge(handlers, layerRunningWrites), asked: () => asked, writes: Ref.get(writes), settings: Ref.get(settings), writing: Deferred.await(writing), release: Deferred.succeed(release, undefined) };
 });

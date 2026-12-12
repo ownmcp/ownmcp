@@ -3,7 +3,7 @@ import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
-import { StorageShown } from "@ownmcp/contracts/storage";
+import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
 
@@ -240,7 +240,16 @@ export const storageShow = action("storage show", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet, storageShow);
+export const storageReclaim = action("storage reclaim", {
+  description: "Removes temporary copies that OwnMCP rebuilds or fetches again, by the selection ids of one destination that storage show returns.",
+  effect: "write",
+  mcp: "none",
+  payload: StorageReclaim,
+  success: ReclaimReceipt,
+  error: CatalogError,
+});
+
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { statSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,7 +9,7 @@ import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { servicesAt } from "../test/mirror-start.ts";
+import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence, storageAt } from "./daemon.ts";
@@ -115,5 +115,55 @@ describe("storage show", () => {
       selections: [[true, true]],
       leaked: [],
     });
+  });
+});
+
+const held = process.platform === "darwin";
+
+const shown = (root: string) => served(root, (client) => client["storage show"]({}));
+
+const copiesOf = (root: string, account: string) => {
+  const copy = migrationCopy(root, account);
+  return [copy, `${copy}-wal`, `${copy}-shm`];
+};
+
+describe("storage reclaim", () => {
+  test.skipIf(held)("returns a receipt with the completed selection, the selection whose intent cannot be written as remaining, an unknown id as skipped, and the available bytes of the destination that storage show names", async () => {
+    const root = await withCopy("a");
+    const [first] = (await shown(root)).selections;
+    expect((await prepared(root, "copy", "b", "copy")).stdout).toContain("killed-after-copy");
+    const after = await shown(root);
+    const second = after.selections.find(({ id }) => id !== first?.id);
+    const [slot] = (second?.id ?? "").split(".");
+    mkdirSync(path.join(mirrorLayout(root).ledger, `${slot}.json.staged`), { recursive: true });
+    const unknown = `${"A".repeat(22)}.${"A".repeat(22)}`;
+    const receipt = await served(root, (client) => client["storage reclaim"]({ selections: [first?.id ?? "", second?.id ?? "", unknown] }));
+    expect({ ...receipt, capacity: { destination: receipt.capacity.destination, available: typeof receipt.capacity.available } }).toEqual({
+      completed: [first?.id ?? ""],
+      remaining: [second?.id ?? ""],
+      skipped: [{ id: unknown, reason: "Unknown" }],
+      capacity: { destination: after.destinations[0]?.id ?? "", available: "number" },
+    });
+    expect({ a: copiesOf(root, "a").filter((file) => existsSync(file)).length, b: copiesOf(root, "b").filter((file) => existsSync(file)).length }).toEqual({ a: 0, b: 3 });
+  });
+
+  test.skipIf(held)("retried after a reclaim killed after its first unlink, removes only the recorded files, keeps a repopulated path, a file added after the intent and the selected store", async () => {
+    const root = await withCopy("a");
+    const [selection] = (await shown(root)).selections;
+    const id = selection?.id ?? "";
+    expect((await prepared(root, "reclaim", "a", "unlink", id)).stdout).toContain("killed-after-unlink");
+    const copies = copiesOf(root, "a");
+    const removed = copies.filter((file) => !existsSync(file));
+    expect(removed.length).toBe(1);
+    for (const file of removed) writeFileSync(file, "repopulated");
+    const added = `${migrationCopy(root, "a")}-journal`;
+    writeFileSync(added, "added after the intent");
+    const receipt = await served(root, (client) => client["storage reclaim"]({ selections: [id] }));
+    expect({
+      receipt: { completed: receipt.completed, remaining: receipt.remaining, skipped: receipt.skipped },
+      left: [...copies, added].filter((file) => existsSync(file)).map((file) => readFileSync(file, "utf8")),
+      intents: readdirSync(mirrorLayout(root).ledger),
+    }).toEqual({ receipt: { completed: [id], remaining: [], skipped: [] }, left: ["repopulated", "added after the intent"], intents: [] });
+    expect(await Effect.runPromise(storedMarker(root, "a", "g1"))).toBe(markerBody("a"));
   });
 });

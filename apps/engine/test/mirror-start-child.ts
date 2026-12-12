@@ -14,13 +14,13 @@ import { makeReclaimer } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
 import { Effect } from "effect";
 import { SqlClient } from "effect/sql";
-import { mirrorLayout, openFence } from "../src/daemon.ts";
+import { mirrorLayout, openFence, reclaimSecret } from "../src/daemon.ts";
 import { marker, markerIn, migrationCopy, servicesAt, systemServices } from "./mirror-start.ts";
 
-const [root, step, account = "a", halt = "none"] = Bun.argv.slice(2);
+const [root, step, account = "a", halt = "none", chosen] = Bun.argv.slice(2);
 const steps = ["seed", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
-  process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step]\n`);
+  process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step] [selection id]\n`);
   process.exit(2);
 }
 
@@ -101,7 +101,7 @@ const interrupted = Effect.gen(function* () {
   if (step === "reclaim") {
     const reclaimer = makeReclaimer({
       root: { kind: "mirror", path: layout.root, storeName },
-      secret: new Uint8Array(32),
+      secret: yield* reclaimSecret,
       ledger: layout.ledger,
       installation: root,
       lease: handles,
@@ -110,8 +110,8 @@ const interrupted = Effect.gen(function* () {
       usable: () => Effect.succeed(true),
       at: () => killed,
     });
-    const selection = (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy" && entry.account === account);
-    if (selection !== undefined) yield* reclaimer.reclaim([selection.id]);
+    const selection = chosen ?? (yield* reclaimer.selections).find((entry) => entry.kind === "migrationCopy" && entry.account === account)?.id;
+    if (selection !== undefined) yield* reclaimer.reclaim([selection]);
   }
   if (step === "erase") {
     const eraser = makeEraser({ handles, fence, storeOf: layout.fileOf, directoryOf: layout.directoryOf, removeCredential, afterIntent: () => killed });
