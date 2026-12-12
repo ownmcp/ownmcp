@@ -43,11 +43,17 @@ export const Item = Schema.Struct({ label: Label, context: Schema.optionalKey(Co
 
 export type Item = typeof Item.Type;
 
-export type Received = { readonly via: "formatter" | "paste"; readonly text: string };
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(1));
+
+export const Limit = Schema.Struct({ bytes: Count, characters: Schema.optionalKey(Count) });
+
+export type Limit = typeof Limit.Type;
+
+export class FormattedLine {
+  constructor(readonly text: string) {}
+}
 
 export type Reading = { readonly provenance: "formatter"; readonly item: Item; readonly cut: boolean } | { readonly provenance: "unknown"; readonly text: string };
-
-export type Limit = { readonly bytes: number; readonly characters?: number };
 
 const mark = "\u2026";
 
@@ -63,7 +69,19 @@ const encode = (item: Item, cut: boolean) => {
   return `${item.label}: ${json(Object.fromEntries(order.flatMap((key) => (fields[key] === undefined ? [] : [[key, fields[key]]]))))}`;
 };
 
-export const formatLine = (item: Item): string => encode(item, false);
+const issued = new WeakSet<FormattedLine>();
+
+const issue = (text: string) => {
+  const line = Object.freeze(new FormattedLine(text));
+  issued.add(line);
+  return line;
+};
+
+const strict = { onExcessProperty: "error" } as const;
+
+const valid = (item: Item) => Schema.decodeUnknownOption(Item)(item, strict);
+
+export const formatLine = (item: Item): Option.Option<FormattedLine> => Option.map(valid(item), (checked) => issue(encode(checked, false)));
 
 const utf8 = new TextEncoder();
 
@@ -71,13 +89,12 @@ const bytesOf = (text: string) => utf8.encode(text).byteLength;
 
 const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
-export const excerptLine = (item: Item, limit: Limit): Option.Option<string> => {
+const clip = (item: Item, { bytes, characters = Number.POSITIVE_INFINITY }: Limit): Option.Option<string> => {
   const graphemes = Array.from(segmenter.segment(item.text), ({ segment }) => segment);
-  const characters = limit.characters ?? Number.POSITIVE_INFINITY;
   const whole = encode(item, false);
-  if (graphemes.length <= characters && bytesOf(whole) <= limit.bytes) return Option.some(whole);
+  if (graphemes.length <= characters && bytesOf(whole) <= bytes) return Option.some(whole);
   const clipped = (kept: number) => encode({ ...item, text: graphemes.slice(0, kept).join("") + mark }, true);
-  const fits = (kept: number) => bytesOf(clipped(kept)) <= limit.bytes;
+  const fits = (kept: number) => bytesOf(clipped(kept)) <= bytes;
   let low = 0;
   let high = Math.min(graphemes.length - 1, characters - 1);
   while (low < high) {
@@ -88,11 +105,16 @@ export const excerptLine = (item: Item, limit: Limit): Option.Option<string> => 
   return low >= 1 && fits(low) ? Option.some(clipped(low)) : Option.none();
 };
 
+export const excerptLine = (item: Item, limit: Limit): Option.Option<FormattedLine> =>
+  Option.gen(function* () {
+    const checked = yield* valid(item);
+    const bounds = yield* Schema.decodeUnknownOption(Limit)(limit, strict);
+    return issue(yield* clip(checked, bounds));
+  });
+
 const Wire = Schema.fromJsonString(Schema.Union([Schema.String, Schema.Record(Schema.String, Schema.String)]));
 
 const Envelope = Schema.Struct({ cut: Schema.optionalKey(Schema.Literal("end")), text: Schema.String });
-
-const strict = { onExcessProperty: "error" } as const;
 
 const parse = (line: string): Option.Option<{ readonly item: Item; readonly cut: boolean }> => {
   const separator = line.indexOf(": ");
@@ -109,10 +131,11 @@ const parse = (line: string): Option.Option<{ readonly item: Item; readonly cut:
   }).pipe(Option.filter(({ item, cut }) => encode(item, cut) === line));
 };
 
-export const readLine = (received: Received): Reading =>
-  received.via === "formatter"
-    ? Option.match(parse(received.text), {
-        onNone: () => ({ provenance: "unknown", text: received.text }),
-        onSome: ({ item, cut }) => ({ provenance: "formatter", item, cut }),
-      })
-    : { provenance: "unknown", text: received.text };
+export const readLine = (line: FormattedLine | string): Reading => {
+  const text = typeof line === "string" ? line : line.text;
+  if (typeof line === "string" || !issued.has(line)) return { provenance: "unknown", text };
+  return Option.match(parse(text), {
+    onNone: () => ({ provenance: "unknown", text }),
+    onSome: ({ item, cut }) => ({ provenance: "formatter", item, cut }),
+  });
+};

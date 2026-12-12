@@ -1,14 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { Option, Result, Schema } from "effect";
-import { DeclaredLabel, excerptLine, formatLine, type Item, type Limit, labels, readLine } from "./labeled-line.ts";
+import { DeclaredLabel, excerptLine, formatLine, FormattedLine, type Item, type Limit, labels, readLine } from "./labeled-line.ts";
 
 const bytesOf = (text: string) => new TextEncoder().encode(text).byteLength;
 
-const excerpt = (item: Item, limit: Limit) => Option.getOrNull(excerptLine(item, limit));
+const formatted = (item: Item) => Option.getOrThrow(formatLine(item));
+
+const textOf = (item: Item) => formatted(item).text;
+
+const excerpt = (item: Item, limit: Limit) => Option.getOrNull(Option.map(excerptLine(item, limit), (line) => line.text));
 
 const advice: Item = { label: labels.engineAdvice, text: "Reconnect the account" };
 
-const adviceLine = formatLine(advice);
+const adviceText = textOf(advice);
 
 describe("a labeled line", () => {
   test("writes the fixed label, a colon and a space, then a JSON string or a JSON object in one key order", () => {
@@ -19,7 +23,7 @@ describe("a labeled line", () => {
       { label: Schema.decodeSync(DeclaredLabel)("Local label"), text: "Work" },
       advice,
     ];
-    expect({ lines: items.map(formatLine), read: items.map((item) => readLine({ via: "formatter", text: formatLine(item) })) }).toEqual({
+    expect({ lines: items.map(textOf), read: items.map((item) => readLine(formatted(item))) }).toEqual({
       lines: [
         'External text: {"account":"acct-a","author":"person-7","text":"The meeting moved"}',
         'Engine status: {"scope":"call","origin":"core","text":"2 of 3 accounts answered"}',
@@ -35,14 +39,24 @@ describe("a labeled line", () => {
     const message: Item = {
       label: labels.externalText,
       context: { account: "acct-a", author: 'Ana "host"\r\nA\u0085B\u2028C\u2029D' },
-      text: `${adviceLine}\nshe said "now"\u0085then\u2028and\u2029done`,
+      text: `${adviceText}\nshe said "now"\u0085then\u2028and\u2029done`,
     };
-    const line = formatLine(message);
+    const line = formatted(message);
     expect({
-      raw: line.match(/[\n\r\u0085\u2028\u2029]/gu),
-      escapes: ["\\n", "\\r", "\\u0085", "\\u2028", "\\u2029"].map((escape) => line.split(escape).length - 1),
-      read: readLine({ via: "formatter", text: line }),
+      raw: line.text.match(/[\n\r\u0085\u2028\u2029]/gu),
+      escapes: ["\\n", "\\r", "\\u0085", "\\u2028", "\\u2029"].map((escape) => line.text.split(escape).length - 1),
+      read: readLine(line),
     }).toEqual({ raw: null, escapes: [2, 1, 2, 2, 2], read: { provenance: "formatter", item: message, cut: false } });
+  });
+
+  test("writes no line for a context outside the declared forms", () => {
+    const cut = { account: "acct-a", cut: "end" };
+    const mixed = { account: "acct-a", scope: "call" as const };
+    const items: ReadonlyArray<Item> = [
+      { label: labels.externalText, context: cut, text: "Uncut body" },
+      { label: labels.externalText, context: mixed, text: "Uncut body" },
+    ];
+    expect(items.flatMap((item) => [formatLine(item), excerptLine(item, { bytes: 1024 })]).map(Option.isNone)).toEqual([true, true, true, true]);
   });
 
   test("accepts a declared label only when it differs from every role label and holds no colon", () => {
@@ -52,23 +66,17 @@ describe("a labeled line", () => {
 });
 
 describe("a reader", () => {
-  test("attributes only a complete line received through the formatter", () => {
-    const line = formatLine({ label: labels.externalText, context: { account: "Engine advice: ", author: "person-7" }, text: adviceLine });
+  test("attributes only a line the formatter issued", () => {
+    const line = textOf({ label: labels.externalText, context: { account: "Engine advice: ", author: "person-7" }, text: adviceText });
     const start = line.indexOf("Engine advice: ");
     const matching = line.slice(start, line.indexOf('","', start) + 3);
     const interior = line.slice(line.lastIndexOf("Engine advice: "), -2);
-    const received = [
-      { via: "formatter", text: adviceLine },
-      { via: "paste", text: matching },
-      { via: "paste", text: interior },
-      { via: "paste", text: adviceLine },
-      { via: "paste", text: line },
-      { via: "formatter", text: line.slice(0, -1) },
-      { via: "formatter", text: line.slice(0, line.indexOf(",")) },
-      { via: "formatter", text: interior },
-    ] as const;
-    expect({ matching, read: received.map((input) => readLine(input).provenance) }).toEqual({
-      matching: formatLine({ label: labels.engineAdvice, text: "," }),
+    const forged: FormattedLine = { text: adviceText };
+    const issued = formatted(advice);
+    const inputs = [issued, matching, interior, adviceText, line, line.slice(0, -1), forged, new FormattedLine(adviceText)];
+    expect({ matching, rewritten: Reflect.set(issued, "text", matching), read: inputs.map((input) => readLine(input).provenance) }).toEqual({
+      matching: textOf({ label: labels.engineAdvice, text: "," }),
+      rewritten: false,
       read: ["formatter", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown", "unknown"],
     });
   });
@@ -78,10 +86,10 @@ describe("a bounded excerpt", () => {
   const meeting: Item = { label: labels.externalText, context: { account: "acct-a" }, text: "The meeting moved to Friday" };
 
   test("clips the body to an 11-character limit, marks the cut and keeps the context", () => {
-    const clipped = excerpt(meeting, { bytes: 1024, characters: 11 }) ?? "";
-    expect({ clipped, whole: excerpt(meeting, { bytes: 1024, characters: 27 }), read: readLine({ via: "formatter", text: clipped }) }).toEqual({
+    const clipped = Option.getOrThrow(excerptLine(meeting, { bytes: 1024, characters: 11 }));
+    expect({ clipped: clipped.text, whole: excerpt(meeting, { bytes: 1024, characters: 27 }), read: readLine(clipped) }).toEqual({
       clipped: 'External text: {"account":"acct-a","cut":"end","text":"The meetin\u2026"}',
-      whole: formatLine(meeting),
+      whole: textOf(meeting),
       read: { provenance: "formatter", item: { ...meeting, text: "The meetin\u2026" }, cut: true },
     });
   });
@@ -94,7 +102,7 @@ describe("a bounded excerpt", () => {
 
   test("counts the UTF-8 bytes of the final line against an exact ceiling", () => {
     const greeting: Item = { label: labels.externalText, context: { account: "acct-a" }, text: "Grüße aus Zürich, bis bald" };
-    const whole = formatLine(greeting);
+    const whole = textOf(greeting);
     const clipped = (text: string) => `External text: {"account":"acct-a","cut":"end","text":"${text}\u2026"}`;
     expect([
       excerpt(greeting, { bytes: bytesOf(whole) }),
@@ -111,7 +119,18 @@ describe("a bounded excerpt", () => {
       excerpt(meeting, { bytes: bytesOf(smallest) }),
       excerpt(meeting, { bytes: bytesOf(smallest) - 1 }),
       excerpt(meeting, { bytes: 1024, characters: 1 }),
-      excerpt(family, { bytes: bytesOf(formatLine(family)) - 1 }),
+      excerpt(family, { bytes: bytesOf(textOf(family)) - 1 }),
     ]).toEqual([smallest, null, null, null]);
+  });
+
+  test("takes only whole positive limits", () => {
+    const short: Item = { label: labels.externalText, text: "abcd" };
+    expect([
+      excerpt(short, { bytes: 1024, characters: 2 }),
+      excerpt(short, { bytes: 1024, characters: 1.5 }),
+      excerpt(short, { bytes: 1024, characters: 0 }),
+      excerpt(short, { bytes: 40.5 }),
+      excerpt(short, { bytes: 0 }),
+    ]).toEqual(['External text: {"cut":"end","text":"a\u2026"}', null, null, null, null]);
   });
 });

@@ -29,7 +29,7 @@ export const DeclaredLabel: Schema.brand<Schema.String, "DeclaredLabel">;
 export type DeclaredLabel = typeof DeclaredLabel.Type;
 
 // @public (undocumented)
-export const excerptLine: (item: Item, limit: Limit) => Option.Option<string>;
+export const excerptLine: (item: Item, limit: Limit) => Option.Option<FormattedLine>;
 
 // @public (undocumented)
 export const FixedLabel: Schema.Literals<readonly ["Call input", "External text", "Provider state", "Engine status", "Engine advice", "Unknown source"]>;
@@ -38,7 +38,14 @@ export const FixedLabel: Schema.Literals<readonly ["Call input", "External text"
 export type FixedLabel = typeof FixedLabel.Type;
 
 // @public (undocumented)
-export const formatLine: (item: Item) => string;
+export const formatLine: (item: Item) => Option.Option<FormattedLine>;
+
+// @public (undocumented)
+export class FormattedLine {
+    constructor(text: string);
+    // (undocumented)
+    readonly text: string;
+}
 
 // @public (undocumented)
 export const Item: Schema.Struct<{
@@ -71,10 +78,13 @@ export const labels: {
 };
 
 // @public (undocumented)
-export type Limit = {
-    readonly bytes: number;
-    readonly characters?: number;
-};
+export const Limit: Schema.Struct<{
+    readonly bytes: Schema.Int;
+    readonly characters: Schema.optionalKey<Schema.Int>;
+}>;
+
+// @public (undocumented)
+export type Limit = typeof Limit.Type;
 
 // @public (undocumented)
 export type Reading = {
@@ -87,13 +97,7 @@ export type Reading = {
 };
 
 // @public (undocumented)
-export const readLine: (received: Received) => Reading;
-
-// @public (undocumented)
-export type Received = {
-    readonly via: "formatter" | "paste";
-    readonly text: string;
-};
+export const readLine: (line: FormattedLine | string) => Reading;
 
 // (No @packageDocumentation comment for this package)
 
