@@ -340,6 +340,13 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], status: 200, outcome: "zeroEffect" }])).toEqual([]);
   });
 
+  test("admit status 999 beside 100 to 599 in auth errors and write outcomes, and no other status", () => {
+    const statuses = [99, 100, 599, 600, 998, 999, 1000];
+    expect(statuses.map((status) => withMechanisms([["auth", "errors"], [{ status, error: "RequestDenied" }]]).length === 0)).toEqual([false, true, true, false, false, true, false]);
+    expect(statuses.map((status) => withMechanisms([["operations", "sendMessage", "outcomes", "2", "status"], [409, status]]).length === 0)).toEqual([false, true, true, false, false, true, false]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "status"], 999])).toEqual(["/operations/sendMessage/outcomes/0/status"]);
+  });
+
   test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {
     const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);
