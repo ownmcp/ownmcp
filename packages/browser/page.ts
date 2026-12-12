@@ -9,6 +9,7 @@ export type PageRequest = {
   readonly headers: Readonly<Record<string, string>>;
   readonly cookieHeaders: Readonly<Record<string, string>>;
   readonly ceiling: number;
+  readonly timeLimit: number;
   readonly send: boolean;
 };
 
@@ -17,7 +18,8 @@ export type PageOutcome =
   | { readonly kind: "originDenied" }
   | { readonly kind: "redirected" }
   | { readonly kind: "ceiling" }
-  | { readonly kind: "cookie"; readonly name: string }
+  | { readonly kind: "cookie"; readonly name: string; readonly header: string }
+  | { readonly kind: "timeout" }
   | { readonly kind: "ready" }
   | { readonly kind: "stale" }
   | { readonly kind: "failed"; readonly message: string };
@@ -30,29 +32,35 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   const jar = document.cookie.split(";").map((pair) => pair.trim());
   for (const [header, cookie] of Object.entries(request.cookieHeaders)) {
     const pair = jar.find((entry) => entry.startsWith(`${cookie}=`));
-    if (pair === undefined) return { kind: "cookie", name: cookie };
+    if (pair === undefined) return { kind: "cookie", name: cookie, header };
     headers.set(header, decodeURIComponent(pair.slice(cookie.length + 1)));
   }
   if (!request.send) return { kind: "ready" };
+  const signal = AbortSignal.timeout(request.timeLimit);
+  const lost = (error: unknown): PageOutcome => (signal.aborted ? { kind: "timeout" } : { kind: "failed", message: String(error) });
   let response: Response;
   try {
-    response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store" });
+    response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store", signal });
   } catch (error) {
-    return { kind: "failed", message: String(error) };
+    return lost(error);
   }
   if (response.type === "opaqueredirect") return { kind: "redirected" };
   const chunks: Uint8Array[] = [];
   let size = 0;
   const reader = response.body?.getReader();
-  for (;;) {
-    const read = await reader?.read();
-    if (read === undefined || read.done) break;
-    size += read.value.byteLength;
-    if (size > request.ceiling) {
-      await reader?.cancel();
-      return { kind: "ceiling" };
+  try {
+    for (;;) {
+      const read = await reader?.read();
+      if (read === undefined || read.done) break;
+      size += read.value.byteLength;
+      if (size > request.ceiling) {
+        await reader?.cancel();
+        return { kind: "ceiling" };
+      }
+      chunks.push(read.value);
     }
-    chunks.push(read.value);
+  } catch (error) {
+    return lost(error);
   }
   const whole = new Uint8Array(size);
   let offset = 0;

@@ -36,7 +36,7 @@ export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
 
 export type Dispatcher = { readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError> };
 
-export const ceilings = { bodyBytes: 786_432, rows: 5_000, resultBytes: 1_044_480 } as const;
+export const ceilings = { bodyBytes: 786_432, rows: 5_000, resultBytes: 1_044_480, timeMs: 60_000 } as const;
 
 export const retryFallback = 60_000;
 
@@ -127,7 +127,7 @@ const sorted = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect
 const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
-  return failure._tag === "UpstreamChanged" || failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
+  return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
 const historyOf = (failure: Failure): HistoryResult => {

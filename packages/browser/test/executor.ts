@@ -3,7 +3,7 @@ import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
-import { bound, data, get, opened, outcome, run, signedIn, signedInAt, signIn, started, tagOf, waitFor } from "./chrome.ts";
+import { account, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -55,7 +55,7 @@ describe("the Chrome executor against the fixture site", () => {
         return { result, now, sessions: (yield* site.count("session")).requests };
       }),
     );
-    expect(observed).toEqual({ result: { failure: "SessionChanged" }, now: "b", sessions: 5 });
+    expect(observed).toEqual({ result: { failure: "SessionChanged" }, now: "b", sessions: 4 });
   }, 60_000);
 
   test("a new browser generation gives SessionChanged, no generation gives SessionUnavailable, and neither sends the read", async () => {
@@ -100,13 +100,50 @@ describe("the Chrome executor against the fixture site", () => {
         const sessions = (yield* site.count("session")).requests;
         const hidden = yield* outcome(executor.read(get("session", "/session", { cookieHeaders: { "x-session": "sid" } })));
         const after = (yield* site.count("session")).requests;
-        const sent = yield* outcome(
-          executor.write(get("message.send", "/api/conversations/a-1/messages", { method: "POST", body: JSON.stringify({ text: "hello" }), cookieHeaders: { "x-csrf-token": "csrf" } })),
-        );
+        const sent = yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": "csrf" } })));
         return { hidden, proofsOnly: after - sessions, sent, effects: (yield* site.count("send")).effects };
       }),
     );
-    expect(observed).toEqual({ hidden: { failure: "UpstreamChanged" }, proofsOnly: 1, sent: { status: 201 }, effects: 1 });
+    expect(observed).toEqual({ hidden: { failure: "UpstreamChanged", derived: "x-session" }, proofsOnly: 1, sent: { status: 201 }, effects: 1 });
+  }, 60_000);
+
+  test("a write needs a provider condition and a read needs it or a subject in the reply, else nothing is sent", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedIn;
+        const sessions = (yield* site.count("session")).requests;
+        const message = { text: "hello" };
+        const csrf = { cookieHeaders: { "x-csrf-token": "csrf" } };
+        const refused = {
+          bareRead: yield* outcome(executor.read({ account, operation: "conversation.list", method: "GET", url: "/api/conversations" })),
+          replyWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", message, { ...csrf, subject: subjectInReply }))),
+          replyPrepare: tagOf(yield* Effect.exit(executor.prepare(post("message.send", "/api/conversations/a-1/messages", message, { ...csrf, subject: subjectInReply })))),
+        };
+        const refusedReads = (yield* site.count("conversations")).requests;
+        const refusedSends = (yield* site.count("send")).requests;
+        const refusedProofs = (yield* site.count("session")).requests - sessions;
+        return {
+          refused,
+          refusedReads,
+          refusedSends,
+          refusedProofs,
+          providerRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { subject: { provider: "the list belongs to the signed-in account" } }))),
+          replyRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
+          providerWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", message, csrf))),
+          sends: (yield* site.count("send")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({
+      refused: { bareRead: { failure: "UpstreamChanged" }, replyWrite: { failure: "UpstreamChanged" }, replyPrepare: "UpstreamChanged" },
+      refusedReads: 0,
+      refusedSends: 0,
+      refusedProofs: 0,
+      providerRead: { status: 200 },
+      replyRead: { status: 200 },
+      providerWrite: { status: 201 },
+      sends: 1,
+    });
   }, 60_000);
 
   test("a relative and an absolute read after the tab moved to the second origin fail, and neither origin sees the read", async () => {
@@ -124,7 +161,7 @@ describe("the Chrome executor against the fixture site", () => {
         };
       }),
     );
-    expect(observed).toEqual({ moved: true, relative: { failure: "SessionChanged" }, absolute: { failure: "SessionChanged" }, second: [], reads: 0 });
+    expect(observed).toEqual({ moved: true, relative: { failure: "OriginDenied" }, absolute: { failure: "OriginDenied" }, second: [], reads: 0 });
   }, 60_000);
 
   test("a reload while a read is in flight returns SessionChanged, and the reply never reaches the cache", async () => {

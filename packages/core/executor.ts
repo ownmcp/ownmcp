@@ -4,6 +4,8 @@ import type { Admitted } from "./journal.ts";
 export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
 export type TaskKind = typeof TaskKind.Type;
 
+export type SubjectCheck = { readonly provider: string } | { readonly reply: ReadonlyArray<string> };
+
 export interface SessionRequest {
   readonly account: string;
   readonly operation: string;
@@ -12,6 +14,7 @@ export interface SessionRequest {
   readonly body?: string;
   readonly headers?: Readonly<Record<string, string>>;
   readonly cookieHeaders?: Readonly<Record<string, string>>;
+  readonly subject?: SubjectCheck;
 }
 
 export interface SessionReply {
@@ -23,7 +26,7 @@ export interface SessionReply {
 export class SessionChanged extends Schema.TaggedError<SessionChanged>()("SessionChanged", { account: Schema.String }) {}
 export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
-export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String }) {}
+export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String) }) {}
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
 export class Redirected extends Schema.TaggedError<Redirected>()("Redirected", { operation: Schema.String }) {}
 export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("TargetMismatch", { operation: Schema.String }) {}

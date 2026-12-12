@@ -44,7 +44,7 @@ export const CatalogError = Schema.Union([
     InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead) },
     Cooldown: Deadline,
     OriginDenied: {},
-    UpstreamChanged: {},
+    UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
     OutcomeUnknown: {},
     DeviceOffline: {},
     RecordingOff: {},
