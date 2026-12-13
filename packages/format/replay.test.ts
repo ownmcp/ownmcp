@@ -568,6 +568,34 @@ describe("runCase with the format mechanisms", () => {
       expect(summary(await replayed({ ...full, coverage: [] }))).toMatchObject({ failures: ["outcome", "outcome", "outcome"] });
     });
 
+    test("a reissued cursor carries only the evidence from its latest page", async () => {
+      const continuation = cursorAt("p2", {});
+      const replay = async (end: boolean, cursor = "p2") => {
+        const first = rows("c1");
+        const middle = rows("c2");
+        const last = rows("c3");
+        const verdict = await replayed({
+          id: "reissued",
+          tool: "list_conversations",
+          input: {},
+          expect: { result: { items: first, continuation } },
+          then: [
+            { continuation: cursorAt(cursor, {}), expect: { result: { items: middle, continuation } } },
+            { follow: true, expect: { result: { items: last } } },
+          ],
+          exchanges: [
+            page(undefined, { items: first, next: "p2", epoch: 7 }),
+            page(cursor, { items: middle, next: "p2", epoch: 7, end }),
+            page("p2", { items: last, epoch: 7, end: true }),
+          ],
+        });
+        expect(summary(verdict)).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
+        return verdict.coverage;
+      };
+      expect(await replay(false)).toEqual(certified(["c1", "c2", "c3"]));
+      expect([await replay(true), await replay(false, "unknown")]).toEqual([[], []]);
+    });
+
     test("withholds coverage when a later page repeats an object identity in another key order", async () => {
       const composite = compiled((document) => {
         at(document, "operations").listConversations = structuredClone(mechanisms.document.operations["listConversations"]);

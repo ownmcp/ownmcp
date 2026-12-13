@@ -286,6 +286,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         });
 
       const page = (id: string, operation: CompiledOperation, called: Called, issued: string | undefined, anchor: Anchor) => {
+        if (issued !== undefined) sequences.delete(issued);
         const evidence = operation.declaration.evidence;
         if (evidence === undefined || anchor === "unanchored") return;
         const base = anchor === "start" ? undefined : anchor;
