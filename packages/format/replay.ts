@@ -2,6 +2,7 @@ import { Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, translateInput } from "./document.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
+import { canonicalJson } from "./json.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -292,10 +293,11 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const epoch = evidence.epoch === undefined ? undefined : selected(called.body, evidence.epoch);
         const rows = Array.isArray(called.value) ? called.value : [];
         const identities = rows.map((row) => (isObject(row) ? own(row, evidence.identity) : undefined));
-        const known = new Set((base?.identities ?? []).map((identity) => JSON.stringify(identity)));
+        const known = new Set(base?.identities.map(canonicalJson));
         const fresh = identities.every((identity) => {
-          const key = JSON.stringify(identity ?? null);
-          if (identity === undefined || identity === null || known.has(key)) return false;
+          if (identity === undefined || identity === null) return false;
+          const key = canonicalJson(identity);
+          if (known.has(key)) return false;
           known.add(key);
           return true;
         });

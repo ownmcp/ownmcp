@@ -1,6 +1,7 @@
 import { Result } from "effect";
 import type { RecordedBody, RecordedRequest } from "./cases.ts";
 import type { Operation } from "./document.ts";
+import { canonicalJson } from "./json.ts";
 import { type RouteRefused, routeOf } from "./route.ts";
 import type { Json } from "./source.ts";
 
@@ -75,15 +76,6 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
     if (error instanceof Missing) return Result.fail({ _tag: "MissingSlot", slot: error.slot });
     throw error;
   }
-};
-
-const canonicalJson = (value: Json): string => {
-  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
-  if (typeof value !== "object" || value === null) return JSON.stringify(value);
-  return `{${Object.entries(value)
-    .toSorted(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([name, item]) => `${JSON.stringify(name)}:${canonicalJson(item)}`)
-    .join(",")}}`;
 };
 
 export const sameJson = (left: Json, right: Json) => canonicalJson(left) === canonicalJson(right);

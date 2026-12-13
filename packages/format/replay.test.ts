@@ -354,7 +354,7 @@ const withMechanisms = (document: Node) => {
 };
 const mechanisms = compiled(withMechanisms);
 const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
-const replayed = (replayCase: Node) => run(replayCase as unknown as ReplayCase, mechanisms);
+const replayed = (replayCase: Node, compiledRecipe = mechanisms) => run(replayCase as unknown as ReplayCase, compiledRecipe);
 const validatedRun = (replayCase: Node) => {
   const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [replayCase] })), mechanisms)).cases;
   if (validated === undefined) throw new Error("the case file holds one case");
@@ -566,6 +566,26 @@ describe("runCase with the format mechanisms", () => {
       expect(await coverageOf(listing([{ items: rows("c1"), epoch: 7, end: true }]))).toEqual(certified(["c1"]));
       expect(summary(await replayed({ ...full, coverage: certified(["c1", "c2", "c3"]) }))).toMatchObject({ failures: ["outcome", "outcome"] });
       expect(summary(await replayed({ ...full, coverage: [] }))).toMatchObject({ failures: ["outcome", "outcome", "outcome"] });
+    });
+
+    test("withholds coverage when a later page repeats an object identity in another key order", async () => {
+      const composite = compiled((document) => {
+        withMechanisms(document);
+        at(document, "operations", "listConversations", "output", "schema", "items", "properties").id = { type: "object", additionalProperties: { type: "string" } };
+      });
+      const first = { project: "a", item: "1" };
+      const reordered = { item: "1", project: "a" };
+      const coverage = async (left: typeof first, right: typeof first) => {
+        const pages = listing([
+          { items: [{ id: left, title: "First" }], next: "p2", epoch: 7 },
+          { items: [{ id: right, title: "Second" }], end: true, epoch: 7 },
+        ]);
+        return (await replayed(pages, composite)).coverage;
+      };
+      expect(await coverage(first, reordered)).toEqual([]);
+      expect(await coverage(reordered, first)).toEqual([]);
+      const distinct = { item: "2", project: "a" };
+      expect(await coverage(first, distinct)).toMatchObject([{ identities: [first, distinct] }]);
     });
 
     test("certifies nothing for an end page alone, a repeated identity, a changed or missing epoch, a short page or a row without its covered field", async () => {
