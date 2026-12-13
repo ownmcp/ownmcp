@@ -570,7 +570,7 @@ describe("runCase with the format mechanisms", () => {
 
     test("withholds coverage when a later page repeats an object identity in another key order", async () => {
       const composite = compiled((document) => {
-        withMechanisms(document);
+        at(document, "operations").listConversations = structuredClone(mechanisms.document.operations["listConversations"]);
         at(document, "operations", "listConversations", "output", "schema", "items", "properties").id = { type: "object", additionalProperties: { type: "string" } };
       });
       const first = { project: "a", item: "1" };
