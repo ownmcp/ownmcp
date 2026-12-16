@@ -5,6 +5,7 @@ import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
 import { appById, installedApps } from "./apps.ts";
+import { renderCommits } from "./commits.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
@@ -49,27 +50,22 @@ const page = () => document.querySelector<HTMLElement>("[data-location]")?.datas
 
 const rendered = () => page()?.["location"] ?? "";
 
-const renderedVisit = () => Number(page()?.["visit"] ?? -1);
-
 const report = () => shown(rendered());
 
-const settledAt = (path: string, after: number, waited = 0): Promise<void> =>
-  (rendered() === path && renderedVisit() > after) || waited >= 2_000
-    ? Promise.resolve()
-    : new Promise((resolve) => setTimeout(() => resolve(settledAt(path, after, waited + 10)), 10));
-
 const links = Stream.callback<typeof AppMessage.Type>((queue) => {
-  let target = "";
-  let from = -1;
+  const commits = renderCommits(
+    () => ({ location: rendered(), visit: Number(page()?.["visit"] ?? -1), heading: document.querySelector("h1")?.textContent ?? "" }),
+    (next) => setTimeout(next, 10),
+  );
   return Effect.promise(() =>
     followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
       path: (url) => Option.getOrUndefined(Option.map(Option.fromUndefinedOr(linkTarget(url)), AppRoute.print)),
-      go: (path, replace) => {
-        target = path;
-        from = renderedVisit();
-        Option.map(AppRoute.parse(path), (route) => Queue.offerUnsafe(queue, AppMessage.FollowedLink({ route, replace })));
-      },
-      committed: () => settledAt(target, from),
+      go: (path, replace) =>
+        Option.map(AppRoute.parse(path), (route) => {
+          commits.go(path, titleOf(route));
+          Queue.offerUnsafe(queue, AppMessage.FollowedLink({ route, replace }));
+        }),
+      committed: commits.committed,
       applied: linksApplied,
       report,
       pause: (resume) => setTimeout(resume, pace),
