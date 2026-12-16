@@ -60,7 +60,8 @@ type Violation =
   | { readonly kind: "layer-unknown"; readonly unit: string }
   | { readonly kind: "lock-unlisted"; readonly unit: string; readonly chain: readonly string[] }
   | { readonly kind: "lock-unresolved"; readonly unit: string; readonly chain: readonly string[] }
-  | { readonly kind: "lock-patched"; readonly id: string }
+  | { readonly kind: "lock-patched"; readonly source: "bun.lock" | "package.json"; readonly id: string }
+  | { readonly kind: "lock-unpatched"; readonly id: string; readonly pinned: string }
   | { readonly kind: "lock-pin"; readonly unit: string; readonly name: string; readonly listed: string; readonly locked: string | undefined }
   | { readonly kind: "import-undeclared"; readonly unit: string; readonly specifier: string }
   | { readonly kind: "import-unlisted"; readonly file: string; readonly specifier: string }
@@ -833,10 +834,18 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
   for (const unit of Object.keys(layers)) if (!below.includes(unit)) violations.push({ kind: "layer-unknown", unit });
 
   const inventory = new Set(files);
-  for (const [id, file] of lock.patched) {
-    const patch = patches[id];
-    const reviewed = patch !== undefined && file === patch.file && inventory.has(patch.file) && digestOf(readFileSync(path.join(root, patch.file), "utf8")) === patch.sha256;
-    if (!reviewed) violations.push({ kind: "lock-patched", id });
+  const declared = entriesOf(entriesOf(JSON.parse(await Bun.file(path.join(root, "package.json")).text())).get("patchedDependencies"));
+  for (const [source, patched] of [["bun.lock", lock.patched], ["package.json", declared]] as const) {
+    for (const [id, file] of patched) {
+      const patch = patches[id];
+      const reviewed = patch !== undefined && file === patch.file && inventory.has(patch.file) && digestOf(readFileSync(path.join(root, patch.file), "utf8")) === patch.sha256;
+      if (!reviewed) violations.push({ kind: "lock-patched", source, id });
+    }
+  }
+  const pinnedByName = new Map(Object.keys(patches).map((id) => [splitId(id).name, id]));
+  for (const id of new Set([...lock.packages.values()].map((entry) => entry.id))) {
+    const pinned = pinnedByName.get(splitId(id).name);
+    if (pinned !== undefined && pinned !== id) violations.push({ kind: "lock-unpatched", id, pinned });
   }
   const readable = (file: string) => inventory.has(file) && (sourceFile.test(file) || file.endsWith(".json"));
   const nameOf = (unit: string) => lock.workspaces.get(unit)?.id;
@@ -1018,7 +1027,9 @@ export const describeViolation = (violation: Violation): string => {
     case "lock-unresolved":
       return `${violation.unit}: bun.lock resolves no package for ${violation.chain.join(" > ")}`;
     case "lock-patched":
-      return `bun.lock patches ${violation.id}, and line.patches in scripts/check-boundaries.ts pins no patch with this package, file and SHA-256`;
+      return `${violation.source} patches ${violation.id}, and line.patches in scripts/check-boundaries.ts pins no patch with this package, file and SHA-256`;
+    case "lock-unpatched":
+      return `bun.lock resolves ${violation.id}, and line.patches in scripts/check-boundaries.ts pins the reviewed patch of this package to ${violation.pinned}`;
     case "lock-pin":
       return `${violation.unit}: the layer pins ${violation.name} at ${violation.listed}, bun.lock resolves ${violation.locked ?? "nothing"}`;
     case "import-undeclared":

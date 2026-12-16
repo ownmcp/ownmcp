@@ -1072,21 +1072,27 @@ describe("checkNamedDependencies", () => {
     const sha256 = new Bun.CryptoHasher("sha256").update(text).digest("hex");
     const pinned: Line = { ...layerLine, patches: { "deep@2.0.0": { file: "patches/deep.patch", sha256 } } };
     const patching = (patches: Record<string, string>) => JSON.stringify({ ...JSON.parse(lockWith()), patchedDependencies: patches });
-    const patched = (id: string) => [{ kind: "lock-patched" as const, id }];
+    const patched = (id: string, source: "bun.lock" | "package.json" = "bun.lock") => [{ kind: "lock-patched" as const, source, id }];
     const deep = patching({ "deep@2.0.0": "patches/deep.patch" });
     expect(await layered({ "bun.lock": deep, "patches/deep.patch": text }, pinned)).toEqual([]);
     expect(await layered({ "bun.lock": deep, "patches/deep.patch": "planted\n" }, pinned)).toEqual(patched("deep@2.0.0"));
     expect(await layered({ "bun.lock": patching({ "deep@2.0.0": "patches/other.patch" }), "patches/deep.patch": text, "patches/other.patch": "planted\n" }, pinned)).toEqual(patched("deep@2.0.0"));
-    expect(await layered({ "bun.lock": deep, "patches/deep.patch": text }, { ...layerLine, patches: { "deep@1.9.0": { file: "patches/deep.patch", sha256 } } })).toEqual(
-      patched("deep@2.0.0"),
-    );
+    expect(await layered({ "bun.lock": deep, "patches/deep.patch": text }, { ...layerLine, patches: { "deep@1.9.0": { file: "patches/deep.patch", sha256 } } })).toEqual([
+      ...patched("deep@2.0.0"),
+      { kind: "lock-unpatched", id: "deep@2.0.0", pinned: "deep@1.9.0" },
+    ]);
     expect(await layered({ "bun.lock": patching({ "runtime@1.0.0": "patches/deep.patch" }), "patches/deep.patch": text }, pinned)).toEqual(patched("runtime@1.0.0"));
     expect(await layered({ "bun.lock": patching({ "tool@4.0.0": "patches/deep.patch" }), "patches/deep.patch": text }, pinned)).toEqual(patched("tool@4.0.0"));
+    const declaring = JSON.stringify({ ...JSON.parse(base["package.json"]), patchedDependencies: { "deep@2.0.0": "patches/other.patch" } });
+    expect(await layered({ "bun.lock": deep, "patches/deep.patch": text, "patches/other.patch": "planted\n" }, pinned, { "package.json": declaring })).toEqual(patched("deep@2.0.0", "package.json"));
+    expect(await layered({ "bun.lock": JSON.stringify({ ...JSON.parse(lockWith({}, { "planted/deep": entry("deep@2.1.0") })), patchedDependencies: { "deep@2.0.0": "patches/deep.patch" } }), "patches/deep.patch": text }, pinned)).toEqual([
+      { kind: "lock-unpatched", id: "deep@2.1.0", pinned: "deep@2.0.0" },
+    ]);
   });
 
   test("fails a patched package in the lock closure and a listed import whose lock entry is an alias", async () => {
     const patched = JSON.stringify({ ...JSON.parse(lockWith()), patchedDependencies: { "deep@2.0.0": "patches/deep.patch" } });
-    expect(await layered({ "bun.lock": patched })).toEqual([{ kind: "lock-patched", id: "deep@2.0.0" }]);
+    expect(await layered({ "bun.lock": patched })).toEqual([{ kind: "lock-patched", source: "bun.lock", id: "deep@2.0.0" }]);
     expect(await layered({ "bun.lock": lockWith({}, { runtime: entry("planted@1.0.0") }) })).toEqual([
       { kind: "lock-pin", unit: "packages/core", name: "runtime", listed: "1.0.0", locked: undefined },
       { kind: "lock-unlisted", unit: "packages/core", chain: ["planted@1.0.0"] },
