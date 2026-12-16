@@ -58,6 +58,7 @@ enum Step {
     Click(Target),
     Header,
     Clicks,
+    Drags,
     Hit(i32, i32),
     Burst(u32, u64),
     State,
@@ -106,6 +107,7 @@ fn step(line: &[u8]) -> Option<Step> {
         b"click sidebar" => Some(Step::Click(Target::Sidebar)),
         b"header" => Some(Step::Header),
         b"clicks" => Some(Step::Clicks),
+        b"drags" => Some(Step::Drags),
         b"state" => Some(Step::State),
         b"press close" => Some(Step::Press(Button::Close)),
         b"press minimize" => Some(Step::Press(Button::Minimize)),
@@ -181,6 +183,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Click(target) => page(app, &format!("document.querySelector('{}')?.click()", target.selector())),
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
         Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
+        Step::Drags => evaluate(app, "drags", "JSON.stringify(window.__OWNMCP_PROBE__.drags())"),
         Step::Hit(x, y) => evaluate(app, "hit", &format!("JSON.stringify(window.__OWNMCP_PROBE__.hit({x}, {y}))")),
         Step::Burst(count, gap) => {
             for number in 1..=count {

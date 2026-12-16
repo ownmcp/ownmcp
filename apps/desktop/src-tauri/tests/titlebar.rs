@@ -381,6 +381,22 @@ impl Shell {
         self.answer("clicks", "clicks")
     }
 
+    fn drags(&mut self) -> u32 {
+        self.answer("drags", "drags")
+    }
+
+    fn grab(&mut self, window: &Window, at: CGPoint, what: &str) {
+        let started = self.drags();
+        hold(at);
+        let deadline = Instant::now() + WITHIN;
+        while self.drags() == started {
+            assert!(Instant::now() < deadline, "{what} started no window drag from {at:?} within {WITHIN:?}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let held = self.state();
+        assert_eq!(held.frame(), window.frame(), "{what} moved the window before the pointer moved");
+    }
+
     fn hit(&mut self, (x, y): (f64, f64)) -> Hit {
         self.answer(&format!("hit {x:.0} {y:.0}"), "hit")
     }
@@ -567,9 +583,12 @@ fn press(window: &Window, button: usize) {
     post(CGEventType::MouseMoved, window.point((window.width / 2.0, window.height / 2.0)));
 }
 
-fn drag(from: CGPoint, by: (f64, f64)) {
-    post(CGEventType::MouseMoved, from);
-    post(CGEventType::LeftMouseDown, from);
+fn hold(at: CGPoint) {
+    post(CGEventType::MouseMoved, at);
+    post(CGEventType::LeftMouseDown, at);
+}
+
+fn pull(from: CGPoint, by: (f64, f64)) {
     for step in 1..=10 {
         let fraction = f64::from(step) / 10.0;
         post(CGEventType::LeftMouseDragged, CGPoint::new(from.x + by.0 * fraction, from.y + by.1 * fraction));
@@ -577,9 +596,16 @@ fn drag(from: CGPoint, by: (f64, f64)) {
     post(CGEventType::LeftMouseUp, CGPoint::new(from.x + by.0, from.y + by.1));
 }
 
+fn drag(from: CGPoint, by: (f64, f64)) {
+    hold(from);
+    pull(from, by);
+}
+
 fn moved(shell: &mut Shell, frame: Rect, from: (f64, f64), what: &str) {
     let before = shell.state();
-    drag(before.point(from), DRAG);
+    let at = before.point(from);
+    shell.grab(&before, at, what);
+    pull(at, DRAG);
     let (x, y) = (before.x + DRAG.0, before.y + DRAG.1);
     shell.until(&format!("{what} that moves the window from {before:?} to x {x} y {y}"), |window| {
         (window.x - x).abs() <= 2.0 && (window.y - y).abs() <= 2.0
