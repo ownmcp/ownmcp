@@ -28,8 +28,9 @@ const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, payload: { listener?: { onmessage: (message: unknown) => void } }, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
     const invoke = internals.invoke;
+    let number = 0;
     internals.invoke = (command, payload, ...rest) => {
-      if (command === "links") (window as Shell).deliver = (entry) => payload.listener?.onmessage([1, [[1, entry]]]);
+      if (command === "links") (window as Shell).deliver = (entry) => payload.listener?.onmessage([1, [[++number, entry]]]);
       return invoke(command, payload, ...rest);
     };
   });
@@ -40,12 +41,16 @@ const deliver = async (page: Page, entry: string | { place: string }, location: 
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", location);
 };
 
+const load = async (page: Page, path: string) => {
+  await page.goto(path);
+  await expect(page.locator("h1")).toBeFocused();
+};
+
 const test = base.extend<object, { ipc: string }>({
   ipc: [async ({}, use) => use(await mockedShell()), { scope: "worker" }],
   page: async ({ page, ipc }, use) => {
     await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
-    await page.goto("/");
-    await expect(page.locator("[data-location]")).toBeVisible();
+    await load(page, "/");
     await page.evaluate((state) => window.ownmcpShell.phase(state), running);
     await use(page);
   },
@@ -101,7 +106,7 @@ test("apps open in the main window from the launcher and the sidebar", async ({ 
 });
 
 test("a collapsed sidebar takes no keyboard focus", async ({ page }) => {
-  await page.goto("/app/board");
+  await load(page, "/app/board");
   await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed");
   await page.locator('[data-sidebar="trigger"]').focus();
   await page.keyboard.press("Shift+Tab");
@@ -122,7 +127,7 @@ test("a reopened message far down the list is rendered and takes the keyboard fo
   await page.keyboard.press("End");
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
-  await page.goto("/");
+  await load(page, "/");
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
   const row = page.locator('[role="option"][data-id="m0500"]');
   await expect(row).toBeInViewport();
@@ -155,7 +160,7 @@ for (const linked of ["m0003", "m0500"]) {
     await page.locator('[role="option"][data-id="m0001"]').click();
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0001");
     await page.addInitScript((id) => (window.ownmcpShell.links = [[1, `ownmcp://inbox/${id}`]]), linked);
-    await page.goto("/");
+    await load(page, "/");
     await expect(page.locator("[data-location]")).toHaveAttribute("data-location", `/inbox/${linked}`);
     await expect(page.locator('[role="option"][tabindex="0"]')).toHaveAttribute("data-id", linked);
   });
@@ -163,7 +168,7 @@ for (const linked of ["m0003", "m0500"]) {
 
 test("a deep link after a keyboard move selects and renders the linked message", async ({ page }) => {
   await listenForLinks(page);
-  await page.goto("/inbox/m0001");
+  await load(page, "/inbox/m0001");
   await page.locator('[role="option"][data-id="m0001"]').focus();
   await page.keyboard.press("ArrowDown");
   await expect(page.locator('[role="option"][data-id="m0002"]')).toBeFocused();
@@ -172,11 +177,70 @@ test("a deep link after a keyboard move selects and renders the linked message",
   await expect(page.locator('[role="option"][tabindex="0"]')).toHaveAttribute("data-id", "m0500");
 });
 
+test("a deep link back to an earlier message selects it again after a keyboard move", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/inbox/m0001");
+  await page.locator('[role="option"][data-id="m0001"]').focus();
+  await page.keyboard.press("End");
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeFocused();
+  await deliver(page, "ownmcp://inbox/m0003", "/inbox/m0003");
+  await deliver(page, "ownmcp://inbox/m0001", "/inbox/m0001");
+  const row = page.locator('[role="option"][data-id="m0001"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveAttribute("aria-selected", "true");
+  await expect(row).toHaveAttribute("tabindex", "0");
+});
+
+test("a repeated deep link scrolls the list back to the linked message", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/inbox/m0500");
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeInViewport();
+  await page.locator('nav[aria-label="Sections"] a', { hasText: "Inbox" }).click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: 0 }));
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeInViewport();
+  await deliver(page, "ownmcp://inbox/m0500", "/inbox/m0500");
+  const row = page.locator('[role="option"][data-id="m0500"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveAttribute("tabindex", "0");
+});
+
+const openSheet = async (page: Page, location: string) => {
+  await listenForLinks(page);
+  await page.setViewportSize(narrow);
+  await load(page, location);
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+  await page.locator('[data-sidebar="trigger"]').click();
+  await expect(page.locator('[role="dialog"]')).toBeFocused();
+};
+
+test("the narrow sheet stays closed when a shell link returns to the place where it opened", async ({ page }) => {
+  await openSheet(page, "/settings");
+  await deliver(page, "ownmcp://inbox/m0003", "/inbox/m0003");
+  await deliver(page, { place: "settings" }, "/settings");
+  await expect(page.locator('[role="dialog"]')).toBeHidden();
+  await expect(page.locator("h1")).toBeFocused();
+});
+
+test("a shell link to the open place closes the narrow sheet and focuses the page heading", async ({ page }) => {
+  await openSheet(page, "/settings");
+  await deliver(page, { place: "settings" }, "/settings");
+  await expect(page.locator('[role="dialog"]')).toBeHidden();
+  await expect(page.locator("h1")).toBeFocused();
+});
+
+test("choosing the open place in the narrow sheet closes it and returns the focus to the toggle", async ({ page }) => {
+  await openSheet(page, "/settings");
+  await page.locator('[role="dialog"] nav[aria-label="Sections"] a', { hasText: "Settings" }).click();
+  await expect(page.locator('[role="dialog"]')).toBeHidden();
+  await expect(page.locator('[data-sidebar="trigger"]')).toBeFocused();
+});
+
 for (const entry of ["ownmcp://settings", { place: "settings" }]) {
   test(`a shell navigation to ${JSON.stringify(entry)} closes the narrow sheet and focuses the page heading`, async ({ page }) => {
     await listenForLinks(page);
     await page.setViewportSize(narrow);
-    await page.goto("/inbox");
+    await load(page, "/inbox");
     await expect(page.locator('[data-mobile="true"]')).toBeAttached();
     await page.locator('[data-sidebar="trigger"]').click();
     await expect(page.locator('[role="dialog"]')).toBeFocused();
@@ -189,7 +253,7 @@ for (const entry of ["ownmcp://settings", { place: "settings" }]) {
 test("the sidebar toggle stays clear of the macOS window buttons in a narrow window", async ({ browser, ipc }) => {
   const page = await browser.newPage({ viewport: narrow, userAgent: mac });
   await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
-  await page.goto("/settings");
+  await load(page, "/settings");
   await expect(page.locator('[data-mobile="true"]')).toBeAttached();
   const box = await page.locator('[data-sidebar="trigger"]').boundingBox();
   expect(box?.x).toBeGreaterThanOrEqual(80);
@@ -204,15 +268,29 @@ test("the sidebar toggle takes the focus when a resize or the shortcut hides the
   await page.keyboard.press("Enter");
   await expect(page.locator('[role="dialog"]')).toBeFocused();
   await page.setViewportSize({ width: 1120, height: 720 });
+  await expect(page.locator('[data-mobile="true"]')).toHaveCount(0);
   await expect(trigger).toBeFocused();
   await page.locator('nav[aria-label="Sections"] a').first().focus();
   await page.setViewportSize(narrow);
   await expect(trigger).toBeFocused();
   await page.setViewportSize({ width: 1120, height: 720 });
+  await expect(page.locator('[data-mobile="true"]')).toHaveCount(0);
   await page.locator('nav[aria-label="Sections"] a').first().focus();
   await page.keyboard.press("Control+b");
   await expect(trigger).toHaveAttribute("aria-expanded", "false");
   await expect(trigger).toBeFocused();
+});
+
+test("a resize leaves the focus alone after the user clicks outside the sidebar", async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 680 });
+  await load(page, "/settings");
+  await page.locator('nav[aria-label="Sections"] a').first().focus();
+  await page.mouse.click(960, 655);
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+  await page.setViewportSize(narrow);
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+  await page.evaluate(() => new Promise((resolve) => { let frames = 12; const next = () => (--frames > 0 ? requestAnimationFrame(next) : resolve(null)); requestAnimationFrame(next); }));
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
 test("the narrow sidebar sheet takes the focus, keeps the page behind it out of reach and closes on Escape", async ({ page }) => {
@@ -258,7 +336,7 @@ test("a navigation moves the focus to the page heading and announces its title",
 
 test("a reload reopens the saved location, the sidebar of each place and the unconfirmed intent", async ({ page }) => {
   expect(await gate(page, "prepare-reopen")).toMatchObject({ location: "/inbox/m0003", sidebar: "expanded", intent: "Not confirmed: unread" });
-  await page.goto("/");
+  await load(page, "/");
   await expect(page.locator("[data-location]")).toBeVisible();
   expect(await gate(page, "reopened")).toEqual({ location: "/inbox/m0003", sidebar: "expanded", intent: "Not confirmed: unread", app: "collapsed" });
 });

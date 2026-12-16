@@ -51,17 +51,17 @@ const withIntent = (intents: ReadonlyArray<Intent>, next: Intent) => [...intents
 
 export const InboxNoDeps = Html.component({
   name: "Inbox",
-  props: Schema.Struct({ selected: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ selected: Schema.NullOr(Schema.String), visit: Schema.Number }),
   model: Schema.Struct({
     active: Schema.NullOr(Schema.String),
-    activeFor: Schema.NullOr(Schema.String),
+    activeFor: Schema.Number,
     intents: Schema.Array(Intent),
     scrollTo: Schema.NullOr(Schema.Struct({ index: Schema.Number, request: Schema.Number })),
   }),
   message: InboxMessage,
   queries: { inbox: { query: InboxQuery, args: () => ({ account: "fixture" }) } },
 }).make({
-  init: ($) => ({ active: $.props.selected, activeFor: $.props.selected, intents: loadSaved().intents, scrollTo: null }),
+  init: ($) => ({ active: $.props.selected, activeFor: $.props.visit, intents: loadSaved().intents, scrollTo: null }),
   update: ($, message) =>
     InboxMessage.match(message, {
       PressedKey: ({ key, from }) => {
@@ -72,13 +72,13 @@ export const InboxNoDeps = Html.component({
         const target = next === undefined ? undefined : items[next];
         if (target === undefined || next === undefined) return $.model;
         const scrollTo = { index: next, request: ($.model.scrollTo?.request ?? 0) + 1 };
-        return $.evolve({ active: target.id, activeFor: $.props.selected, scrollTo }).run(HtmlCommand.focus(Row.at(target.id), ({ found }) => InboxMessage.Focused({ found, id: target.id, attempt: 1 })));
+        return $.evolve({ active: target.id, activeFor: $.props.visit, scrollTo }).run(HtmlCommand.focus(Row.at(target.id), ({ found }) => InboxMessage.Focused({ found, id: target.id, attempt: 1 })));
       },
       Focused: ({ found, id, attempt }) =>
         found || $.model.active !== id || attempt >= focusAttempts
           ? $.model
           : $.run(HtmlCommand.focus(Row.at(id), (result) => InboxMessage.Focused({ found: result.found, id, attempt: attempt + 1 }))),
-      ClickedRow: ({ id }) => $.evolve({ active: id, activeFor: id }).run(Router.push(AppRoute, AppRoute.Message({ params: { id } })).pipe(Command.asNoop)),
+      ClickedRow: ({ id }) => $.evolve({ active: id }).run(Router.push(AppRoute, AppRoute.Message({ params: { id } })).pipe(Command.asNoop)),
       ToggledRead: ({ id, unread }) => {
         const intents = withIntent($.model.intents, { id, unread, state: "sending" });
         save({ intents });
@@ -102,7 +102,7 @@ export const InboxNoDeps = Html.component({
           const intent = intents.get(item.id);
           return intent === undefined ? item : { ...item, unread: intent.unread };
         });
-        const keyboard = model.activeFor === h.props.selected;
+        const keyboard = model.activeFor === h.props.visit;
         const active = (keyboard ? model.active : h.props.selected) ?? model.active ?? items[0]?.id ?? null;
         const selectedIndex = items.findIndex((item) => item.id === h.props.selected);
         const selected = items[selectedIndex];
@@ -110,7 +110,7 @@ export const InboxNoDeps = Html.component({
           keyboard && model.scrollTo !== null
             ? { target: { _tag: "Index" as const, index: model.scrollTo.index }, align: "nearest" as const, id: model.scrollTo.request }
             : selectedIndex >= 0
-              ? { target: { _tag: "Index" as const, index: selectedIndex }, align: "nearest" as const, id: -1 - selectedIndex }
+              ? { target: { _tag: "Index" as const, index: selectedIndex }, align: "nearest" as const, id: -1 - h.props.visit }
               : undefined;
         const intent = selected === undefined ? undefined : intents.get(selected.id);
         return h.div.class("flex min-h-0 flex-1 gap-6").attrs({ "data-test": "inbox", "data-revision": String(value.revision), "data-reloads": String(value.reloads) }).children(

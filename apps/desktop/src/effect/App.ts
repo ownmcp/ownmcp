@@ -1,6 +1,6 @@
 import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Component, Head, Router, Subscription, UiSchema } from "effect/ui";
-import { Html, HtmlHead } from "effect/ui/html";
+import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
@@ -33,7 +33,10 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute },
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { route: AppRoute, replace: Schema.Boolean },
+  Focused: {},
 });
+
+const Heading = Html.ref("App.heading", "h1");
 
 class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   args: { location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps },
@@ -94,32 +97,38 @@ const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolea
 export const App = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute, sidebar: Schema.Boolean, apps: SavedView.fields.apps }),
-  model: Schema.Struct({ route: AppRoute, sidebar: Schema.Boolean, apps: SavedView.fields.apps }),
+  model: Schema.Struct({ route: AppRoute, sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
   message: AppMessage,
 }).make({
-  init: ($) => ({ route: $.props.route, sidebar: $.props.sidebar, apps: $.props.apps }),
+  init: ($) => ({ route: $.props.route, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 }),
   update: ($, message) => {
     const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
     return AppMessage.match(message, {
       ChangedRoute: ({ route }) => {
         const next = { ...$.model, route };
-        return $.evolve({ route }).run(persist(next));
+        return $.evolve({ route, visit: $.model.visit + 1 }).run(persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
         return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
-      FollowedLink: ({ route, replace }) => $.run((replace ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(Command.asNoop)),
+      FollowedLink: ({ route, replace }) =>
+        $.evolve({ visit: $.model.visit + 1 }).run(
+          AppRoute.print(route) === AppRoute.print($.model.route)
+            ? HtmlCommand.focus(Heading, () => AppMessage.Focused())
+            : (replace ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(Command.asNoop),
+        ),
+      Focused: () => $.model,
     });
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })), Subscription.make("links", links)],
-  head: ({ model }) => [Head.titleTemplate((title) => `${title} · OwnMCP`), Head.title(titleOf(model.route)), HtmlHead.lang("en")],
+  head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route)), HtmlHead.lang("en")],
   view: (h, model) => {
     const section = sectionOf(model.route);
     const location = AppRoute.print(model.route);
     return SidebarProvider(h, {
-      props: { open: sidebarOpen(model), closeOn: location },
+      props: { open: sidebarOpen(model), closeOn: model.visit },
       onEmit: { Changed: ({ open }) => AppMessage.ChangedSidebar({ open }) },
       view: (sidebar) =>
         SidebarWrapper(h, sidebar, { class: "h-svh min-h-0 overflow-hidden" }).children(
@@ -172,14 +181,14 @@ export const App = Html.component({
             h.header.class(mac && (!sidebar.open || sidebar.isMobile) ? "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[88px]" : "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
               SidebarTrigger(h, sidebar),
               Separator(h, { orientation: "vertical", class: "data-vertical:h-4 data-vertical:self-center" }),
-              h.h1.class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "" }).children(titleOf(model.route)),
+              h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "" }).children(titleOf(model.route)),
             ),
             Separator(h),
             h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location }).children(
               AppRoute.match(model.route, {
-                Index: () => Inbox(h, { key: "/inbox", props: { selected: null } }),
-                Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null } }),
-                Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id } }),
+                Index: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
+                Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
+                Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                 Settings: () => Settings(h, { key: "/settings" }),
                 Apps: () => Launcher(h),
                 OpenApp: ({ params }) => {

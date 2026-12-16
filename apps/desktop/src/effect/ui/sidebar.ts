@@ -84,6 +84,9 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
         const onFocusIn = (event: FocusEvent) => {
           held = event.target instanceof Element && event.target.closest("[data-slot=sidebar]") !== null ? event.target : null
         }
+        const onPointerDown = (event: PointerEvent) => {
+          if (!(event.target instanceof Element && event.target.closest("[data-slot=sidebar]") !== null)) held = null
+        }
         const offer = (event: WatchedEvent) => {
           const focused = document.activeElement
           const inside = held !== null && (focused === null || focused === document.body || held === focused)
@@ -100,11 +103,13 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
         media.addEventListener("change", onMedia)
         window.addEventListener("keydown", onKeyDown)
         node.addEventListener("focusin", onFocusIn)
+        node.addEventListener("pointerdown", onPointerDown)
         onMedia()
         return () => {
           media.removeEventListener("change", onMedia)
           window.removeEventListener("keydown", onKeyDown)
           node.removeEventListener("focusin", onFocusIn)
+          node.removeEventListener("pointerdown", onPointerDown)
         }
       }),
       (detach) => Effect.sync(detach)
@@ -117,7 +122,7 @@ const saveState = (open: boolean) => {
   }
 }
 
-const sheetOpen = (model: { readonly openMobile: boolean; readonly openedWith: string | null }, props: { readonly closeOn?: string | undefined }) =>
+const sheetOpen = (model: { readonly openMobile: boolean; readonly openedWith: number | null }, props: { readonly closeOn?: number | undefined }) =>
   model.openMobile && model.openedWith === (props.closeOn ?? null)
 
 export const SidebarProvider = Html.component({
@@ -127,10 +132,10 @@ export const SidebarProvider = Html.component({
     defaultOpen: Schema.optional(Schema.Boolean),
     /** Controls the desktop sidebar: pair it with `Changed`. */
     open: Schema.optional(Schema.Boolean),
-    /** Closes the mobile sheet whenever this value changes, such as the current location. */
-    closeOn: Schema.optional(Schema.String)
+    /** Closes the mobile sheet whenever this value changes, such as a count of navigations. */
+    closeOn: Schema.optional(Schema.Number)
   }),
-  model: Schema.Struct({ open: Schema.Boolean, openMobile: Schema.Boolean, openedWith: Schema.NullOr(Schema.String), mobile: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, openMobile: Schema.Boolean, openedWith: Schema.NullOr(Schema.Number), mobile: Schema.Boolean }),
   message: SidebarMessage,
   events: SidebarEvents
 }).make({
@@ -150,7 +155,7 @@ export const SidebarProvider = Html.component({
       PressedShortcut: toggle,
       ChangedViewport: ({ mobile }) => $.evolve({ mobile, openMobile: mobile ? $.model.openMobile : false }),
       DismissedMobile: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
-      ChoseLink: () => $.evolve({ openMobile: false }),
+      ChoseLink: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
       Focused: () => $.model
     })
   },
