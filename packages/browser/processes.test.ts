@@ -93,7 +93,8 @@ describe("profile holders", () => {
       await exited.exited;
       zombie.kill("SIGKILL");
       Bun.sleepSync(100);
-      expect(held("darwin", darwinRows(listing), profile)).toEqual({ holders: [running.pid], unreadable: [] });
+      const rows = darwinRows(listing);
+      expect({ ...held("darwin", rows, profile), listed: rows.map((row) => row.pid).toSorted((a, b) => a - b) }).toEqual({ holders: [running.pid], unreadable: [], listed: [running.pid, exited.pid, zombie.pid].toSorted((a, b) => a - b) });
     } finally {
       for (const child of [running, exited, zombie]) child.kill("SIGKILL");
       await Promise.all([running.exited, exited.exited, zombie.exited]);
