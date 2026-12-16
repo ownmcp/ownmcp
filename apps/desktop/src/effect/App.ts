@@ -168,7 +168,7 @@ export const App = Html.component({
               ),
             ),
           ),
-          SidebarInset(h, { class: "min-h-0" }).children(
+          SidebarInset(h, { class: "min-h-0" }).attr("inert", sidebar.isMobile && sidebar.openMobile ? "" : undefined).children(
             h.header.class(mac && !sidebar.open ? "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[88px]" : "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
               SidebarTrigger(h, sidebar),
               Separator(h, { orientation: "vertical", class: "data-vertical:h-4 data-vertical:self-center" }),

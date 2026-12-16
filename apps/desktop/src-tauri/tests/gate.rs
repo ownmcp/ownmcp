@@ -150,7 +150,8 @@ fn native_focus(pid: u32, name: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let focus = native::focused(pid);
-        if Instant::now() > deadline || focus.get("name").and_then(Value::as_str).is_some_and(|found| found.contains(name)) {
+        let named = focus.get("name").and_then(Value::as_str).is_some_and(|found| found.contains(name));
+        if Instant::now() > deadline || (named && focus["role"] == native::HEADING) {
             return focus;
         }
         std::thread::sleep(Duration::from_millis(100));
@@ -227,7 +228,7 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     report_line("announce-native", &focus);
     check(
         "announce-native",
-        focus.get("name").and_then(Value::as_str).is_some_and(|name| name.contains("Settings")),
+        focus.get("name").and_then(Value::as_str).is_some_and(|name| name.contains("Settings")) && focus["role"] == native::HEADING,
         &focus,
         &mut failures,
     );
@@ -300,7 +301,7 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
         assert!(kills <= 20, "the supervisor never parked the engine after {kills} kills");
         std::thread::sleep(Duration::from_millis(20));
     };
-    shell.send("size 1120 720");
+    shell.send("size 1000 680");
     shell.gate("settings");
     capture("settings-stopped");
     let recover = shell.gate("recover");
@@ -360,6 +361,8 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
 #[cfg(target_os = "macos")]
 mod native {
     use serde_json::Value;
+
+    pub const HEADING: &str = "AXHeading";
     use std::ffi::c_void;
 
     type Ref = *const c_void;
@@ -448,15 +451,21 @@ mod native {
             self.list("AXChildren").iter().map(|child| child.label(depth - 1)).collect::<Vec<_>>().join("")
         }
 
+        fn retained(&self) -> Option<Owned> {
+            Owned::new(unsafe { CFRetain(self.0) })
+        }
+
         fn focused(&self, depth: usize, budget: &mut usize) -> Option<Owned> {
             if *budget == 0 || depth > 40 {
                 return None;
             }
             *budget -= 1;
-            if self.flag("AXFocused") == Some(true) && self.text("AXRole").as_deref() != Some("AXWindow") {
-                return Owned::new(unsafe { CFRetain(self.0) });
+            if let Some(found) = self.list("AXChildren").iter().find_map(|child| child.focused(depth + 1, budget)) {
+                return Some(found);
             }
-            self.list("AXChildren").iter().find_map(|child| child.focused(depth + 1, budget))
+            (self.flag("AXFocused") == Some(true) && self.text("AXRole").as_deref() != Some("AXWindow"))
+                .then(|| self.retained())
+                .flatten()
         }
     }
 
@@ -465,24 +474,26 @@ mod native {
         let Some(application) = i32::try_from(pid).ok().and_then(|pid| Owned::new(unsafe { AXUIElementCreateApplication(pid) })) else {
             return Value::Null;
         };
-        let (element, via) = match application.attribute("AXFocusedUIElement") {
-            Some(element) => (element, "AXFocusedUIElement"),
-            None => {
-                let windows = application.list("AXWindows");
-                let mut budget = 5_000;
-                let Some(element) = windows.iter().find_map(|window| window.focused(0, &mut budget)) else {
-                    return serde_json::json!({ "error": "no focused element", "windows": windows.len() });
-                };
-                (element, "AXFocused")
-            }
+        let roots = application
+            .attribute("AXFocusedUIElement")
+            .map_or_else(|| application.list("AXWindows"), |element| vec![element]);
+        let mut budget = 5_000;
+        let Some(found) = roots.iter().find_map(|root| root.focused(0, &mut budget).or_else(|| root.retained())) else {
+            return serde_json::json!({ "error": "no focused element", "roots": roots.len() });
         };
-        serde_json::json!({ "role": element.text("AXRole"), "name": element.label(3), "via": via })
+        let element = match found.text("AXRole").as_deref() {
+            Some("AXScrollArea" | "AXWebArea") => found.attribute("AXFocusedUIElement").unwrap_or(found),
+            _ => found,
+        };
+        serde_json::json!({ "role": element.text("AXRole"), "name": element.label(3) })
     }
 }
 
 #[cfg(windows)]
 mod native {
     use serde_json::Value;
+
+    pub const HEADING: &str = "heading";
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx};
     use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation};
 
@@ -496,6 +507,7 @@ mod native {
                 "control": unsafe { element.CurrentControlType() }.map(|kind| kind.0).unwrap_or_default(),
                 "process": unsafe { element.CurrentProcessId() }.unwrap_or_default(),
                 "class": unsafe { element.CurrentClassName() }.map(|name| name.to_string()).unwrap_or_default(),
+                "role": unsafe { element.CurrentAriaRole() }.map(|role| role.to_string()).unwrap_or_default(),
             }),
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         }
@@ -505,6 +517,8 @@ mod native {
 #[cfg(target_os = "linux")]
 mod native {
     use serde_json::Value;
+
+    pub const HEADING: &str = "heading";
     use std::time::Duration;
     use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedObjectPath, OwnedValue};
@@ -512,6 +526,8 @@ mod native {
     type Node = (String, OwnedObjectPath);
 
     const FOCUSED: u64 = 1 << 12;
+
+    const HEADING_ROLE: u32 = 83;
 
     struct Atspi(Connection);
 
@@ -560,7 +576,12 @@ mod native {
         }
 
         fn role(&self, node: &Node) -> String {
-            self.call::<String>(node, "org.a11y.atspi.Accessible", "GetRoleName", &()).unwrap_or_default()
+            let named = self.call::<String>(node, "org.a11y.atspi.Accessible", "GetRoleName", &()).unwrap_or_default();
+            match (named.as_str(), self.call::<u32>(node, "org.a11y.atspi.Accessible", "GetRole", &())) {
+                ("", Some(HEADING_ROLE)) => HEADING.to_owned(),
+                ("", Some(number)) => format!("role {number}"),
+                _ => named,
+            }
         }
 
         fn pid(&self, node: &Node) -> Option<u32> {
@@ -581,10 +602,10 @@ mod native {
                 return None;
             }
             *budget -= 1;
-            if self.states(node) & FOCUSED != 0 && !self.property(node, "Name").is_empty() {
-                return Some(node.clone());
+            if let Some(found) = self.children(node).iter().find_map(|child| self.focused(child, depth + 1, budget)) {
+                return Some(found);
             }
-            self.children(node).iter().find_map(|child| self.focused(child, depth + 1, budget))
+            (self.states(node) & FOCUSED != 0 && !self.property(node, "Name").is_empty()).then(|| node.clone())
         }
     }
 

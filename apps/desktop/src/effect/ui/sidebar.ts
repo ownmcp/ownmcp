@@ -1,6 +1,6 @@
 import { Mount, UiSchema } from "effect/ui"
 import type { Component } from "effect/ui"
-import { Html } from "effect/ui/html"
+import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "./icon.ts"
 import { PanelLeftIcon } from "./icons.ts"
@@ -46,8 +46,13 @@ const SidebarMessage = UiSchema.TaggedEnum({
   ClickedToggle: {},
   PressedShortcut: {},
   ChangedViewport: { mobile: Schema.Boolean },
-  DismissedMobile: {}
+  DismissedMobile: {},
+  ChoseLink: {},
+  Focused: {}
 })
+
+const Sheet = Html.ref("Sidebar.sheet", "div")
+const Trigger = Html.ref("Sidebar.trigger", "button")
 
 const SidebarEvents = UiSchema.TaggedEnum({
   /** The desktop sidebar opened or closed. */
@@ -104,7 +109,10 @@ export const SidebarProvider = Html.component({
   init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, mobile: false }),
   update: ($, message) => {
     const toggle = () => {
-      if ($.model.mobile) return $.evolve({ openMobile: !$.model.openMobile })
+      if ($.model.mobile) {
+        const openMobile = !$.model.openMobile
+        return $.evolve({ openMobile }).run(openMobile ? HtmlCommand.focus(Sheet, () => SidebarMessage.Focused()) : HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
+      }
       const open = !($.props.open ?? $.model.open)
       saveState(open)
       return $.evolve({ open }).emit(SidebarEvents.Changed({ open }))
@@ -113,7 +121,9 @@ export const SidebarProvider = Html.component({
       ClickedToggle: toggle,
       PressedShortcut: toggle,
       ChangedViewport: ({ mobile }) => $.evolve({ mobile, openMobile: mobile ? $.model.openMobile : false }),
-      DismissedMobile: () => $.evolve({ openMobile: false })
+      DismissedMobile: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
+      ChoseLink: () => $.evolve({ openMobile: false }),
+      Focused: () => $.model
     })
   },
   parts: (p, model) => {
@@ -132,14 +142,14 @@ export const SidebarProvider = Html.component({
           )
         )),
       toggle: p.part("button", (b) =>
-        b.attrs({ type: "button", "aria-expanded": (model.mobile ? model.openMobile : open) ? "true" : "false" }).on(
+        b.ref(Trigger).attrs({ type: "button", "aria-expanded": (model.mobile ? model.openMobile : open) ? "true" : "false" }).on(
           "click",
           () => SidebarMessage.ClickedToggle()
         )),
-      link: p.part("a", (b) => b.on("click", () => SidebarMessage.DismissedMobile())),
+      link: p.part("a", (b) => b.on("click", () => SidebarMessage.ChoseLink())),
       backdrop: p.part("div", (b) => b.attr("aria-hidden", "true").on("click", () => SidebarMessage.DismissedMobile())),
       sheet: p.part("div", (b) =>
-        b.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Sidebar" }).on(
+        b.ref(Sheet).attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Sidebar", tabindex: "-1" }).on(
           "keydown",
           ({ key }) => (key === "Escape" ? SidebarMessage.DismissedMobile() : undefined)
         ))

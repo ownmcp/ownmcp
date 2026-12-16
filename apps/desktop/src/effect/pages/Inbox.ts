@@ -17,10 +17,12 @@ const InboxMessage = UiSchema.TaggedEnum({
   ClickedRow: { id: Schema.String },
   ToggledRead: { id: Schema.String, unread: Schema.Boolean },
   AnsweredWrite: { id: Schema.String, unread: Schema.Boolean, outcome: WriteOutcome },
-  Focused: { found: Schema.Boolean, id: Schema.String },
+  Focused: { found: Schema.Boolean, id: Schema.String, attempt: Schema.Number },
 });
 
 const page = 8;
+
+const focusAttempts = 20;
 
 const itemsOf = (result: AsyncResult.AsyncResult<InboxState, unknown>) => (AsyncResult.isSuccess(result) ? result.value.items : []);
 
@@ -50,7 +52,11 @@ const withIntent = (intents: ReadonlyArray<Intent>, next: Intent) => [...intents
 export const InboxNoDeps = Html.component({
   name: "Inbox",
   props: Schema.Struct({ selected: Schema.NullOr(Schema.String) }),
-  model: Schema.Struct({ active: Schema.NullOr(Schema.String), intents: Schema.Array(Intent), scrollTo: Schema.NullOr(Schema.Number) }),
+  model: Schema.Struct({
+    active: Schema.NullOr(Schema.String),
+    intents: Schema.Array(Intent),
+    scrollTo: Schema.NullOr(Schema.Struct({ index: Schema.Number, request: Schema.Number })),
+  }),
   message: InboxMessage,
   queries: { inbox: { query: InboxQuery, args: () => ({ account: "fixture" }) } },
 }).make({
@@ -64,9 +70,13 @@ export const InboxNoDeps = Html.component({
         const next = stepTo(key, at, items.length - 1);
         const target = next === undefined ? undefined : items[next];
         if (target === undefined || next === undefined) return $.model;
-        return $.evolve({ active: target.id, scrollTo: next }).run(HtmlCommand.focus(Row.at(target.id), ({ found }) => InboxMessage.Focused({ found, id: target.id })));
+        const scrollTo = { index: next, request: ($.model.scrollTo?.request ?? 0) + 1 };
+        return $.evolve({ active: target.id, scrollTo }).run(HtmlCommand.focus(Row.at(target.id), ({ found }) => InboxMessage.Focused({ found, id: target.id, attempt: 1 })));
       },
-      Focused: ({ found, id }) => (found || $.model.active !== id ? $.model : $.run(HtmlCommand.focus(Row.at(id), (result) => InboxMessage.Focused({ found: result.found, id })))),
+      Focused: ({ found, id, attempt }) =>
+        found || $.model.active !== id || attempt >= focusAttempts
+          ? $.model
+          : $.run(HtmlCommand.focus(Row.at(id), (result) => InboxMessage.Focused({ found: result.found, id, attempt: attempt + 1 }))),
       ClickedRow: ({ id }) => $.evolve({ active: id }).run(Router.push(AppRoute, AppRoute.Message({ params: { id } })).pipe(Command.asNoop)),
       ToggledRead: ({ id, unread }) => {
         const intents = withIntent($.model.intents, { id, unread, state: "sending" });
@@ -96,7 +106,7 @@ export const InboxNoDeps = Html.component({
         const selected = items[selectedIndex];
         const scrollTo =
           model.scrollTo !== null
-            ? { target: { _tag: "Index" as const, index: model.scrollTo }, align: "nearest" as const, id: model.scrollTo }
+            ? { target: { _tag: "Index" as const, index: model.scrollTo.index }, align: "nearest" as const, id: model.scrollTo.request }
             : selectedIndex >= 0
               ? { target: { _tag: "Index" as const, index: selectedIndex }, align: "nearest" as const, id: -1 }
               : undefined;
@@ -112,7 +122,8 @@ export const InboxNoDeps = Html.component({
               ...(scrollTo === undefined ? {} : { scrollTo }),
             },
             view: (list) => {
-              const entry = list.items.some((index) => items[index]?.id === active) ? active : items[list.items[0] ?? -1]?.id;
+              const rendered = (id: string | null) => id !== null && list.items.some((index) => items[index]?.id === id);
+              const entry = rendered(active) ? active : rendered(h.props.selected) ? h.props.selected : items[list.items[0] ?? -1]?.id;
               return list
                 .viewport(h.div.class("bg-background relative w-80 shrink-0 overflow-y-auto rounded-[10px] border [scrollbar-width:thin]"))
                 .attrs({ "data-slot": "virtual-list-viewport" })

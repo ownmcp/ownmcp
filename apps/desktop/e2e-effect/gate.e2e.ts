@@ -116,6 +116,40 @@ test("a list scrolled away from the active row keeps one row in the tab order", 
   await expect(page.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
 });
 
+test("End reaches the last message again after the user scrolls back to the top", async ({ page }) => {
+  await page.locator('[role="option"]').first().focus();
+  await page.keyboard.press("End");
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
+  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: 0 }));
+  await page.locator('[role="option"][data-id="m0001"]').focus();
+  await page.keyboard.press("End");
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeFocused();
+});
+
+test("a deep link over a saved selection puts the linked message in the tab order", async ({ page }) => {
+  await page.locator('[role="option"][data-id="m0001"]').click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0001");
+  await page.addInitScript(() => (window.ownmcpShell.links = [[1, "ownmcp://inbox/m0500"]]));
+  await page.goto("/");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
+  await expect(page.locator('[role="option"][tabindex="0"]')).toHaveAttribute("data-id", "m0500");
+});
+
+test("the narrow sidebar sheet takes the focus, keeps the page behind it out of reach and closes on Escape", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 480 });
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+  const trigger = page.locator('[data-sidebar="trigger"]');
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[role="dialog"]')).toBeFocused();
+  expect(await page.evaluate(() => document.querySelector('[data-slot="sidebar-inset"]')?.hasAttribute("inert"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
+});
+
 test("a restart counts as recovery only once the restarted engine answers", async ({ page }) => {
   const report = gate(page, "recover");
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(2);
