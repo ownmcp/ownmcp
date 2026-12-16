@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { checkBoundaries, checkDeclarations } from "./check-boundaries.ts";
+import { checkBoundaries, checkDeclarations, checkNamedDependencies, type Line } from "./check-boundaries.ts";
 
 const apache = (await Bun.file(path.join(import.meta.dir, "LICENSE")).text()).replaceAll("\r\n", "\n");
 const temporary = realpathSync.native(tmpdir());
@@ -791,5 +791,322 @@ describe("checkBoundaries", () => {
 
   test("fails a root listing with two rows for one directory", async () => {
     expect(await check({ "LICENSE.md": `| \`docs/\` | Elastic-2.0 |\n${listing(baseDirectories)}` })).toEqual([{ kind: "listing-duplicate", unit: "docs" }]);
+  });
+});
+
+const layerLine: Line = {
+  clients: ["packages/kit"],
+  layers: {
+    "packages/core": {
+      imports: { "@fixture/format": "workspace", runtime: "1.0.0" },
+      builtins: ["node:path"],
+      transitive: { deep: "2.0.0" },
+      types: { "@types/deep": "3.0.0", inner: "1.0.0" },
+      build: {},
+    },
+    "packages/format": { imports: {}, builtins: [], transitive: {}, types: {}, build: { tool: { pin: "4.0.0", files: ["packages/format/build.ts", "packages/format/cli.ts", "packages/format/helper.ts"] } } },
+  },
+};
+
+const entry = (id: string, meta: Record<string, unknown> = {}) => [id, "", meta, "sha512-"];
+
+const lockWith = (deep: Record<string, string> = {}, extra: Record<string, unknown> = {}) =>
+  JSON.stringify({
+    lockfileVersion: 1,
+    workspaces: {
+      "": { name: "fixture", devDependencies: { tool: "4.0.0" } },
+      "packages/core": { name: "@fixture/core", dependencies: { "@fixture/format": "workspace:*", runtime: "1.0.0" } },
+      "packages/format": { name: "@fixture/format" },
+      "packages/kit": { name: "@fixture/kit" },
+    },
+    packages: {
+      "@fixture/format": ["@fixture/format@workspace:packages/format"],
+      runtime: entry("runtime@1.0.0", { dependencies: { deep: "^2.0.0" } }),
+      deep: entry("deep@2.0.0", { dependencies: { "@types/deep": "^3.0.0", ...deep }, peerDependencies: { absent: "*" }, optionalPeers: ["absent"] }),
+      "@types/deep": entry("@types/deep@3.0.0", { dependencies: { inner: "~1.0.0" } }),
+      "@types/deep/inner": entry("inner@1.0.0"),
+      inner: entry("inner@1.5.0"),
+      planted: entry("planted@5.0.0"),
+      tool: entry("tool@4.0.0"),
+      ...extra,
+    },
+  });
+
+const layered = (changes: Files = {}, layers: Line = layerLine, installed: Files = {}) =>
+  repository(
+    {
+      "packages/core/package.json": manifest("@fixture/core", { dependencies: { "@fixture/format": "workspace:*" } }),
+      "packages/core/index.ts": lines('import path from "node:path";', 'import { format } from "@fixture/format";', 'import type { Deep } from "@types/deep";', 'export { run } from "runtime";', "export const core: Deep = path.join(String(format));"),
+      "packages/core/test/fixture.ts": 'import "unlisted-test-peer";\n',
+      "packages/format/build.ts": 'import "tool";\n',
+      ...changes,
+    },
+    { ...installed, "bun.lock": changes["bun.lock"] ?? lockWith() },
+  ).then((root) => checkNamedDependencies(root, layers, { timeoutMs: processLimitMs }));
+
+describe("checkNamedDependencies", () => {
+  test("passes a layer whose lock closure and loads its lists name", async () => {
+    expect(await layered()).toEqual([]);
+  });
+
+  test("fails a lock closure that reaches an unlisted package and names the path to it", async () => {
+    expect(await layered({ "bun.lock": lockWith({ planted: "5.0.0" }) })).toEqual([
+      { kind: "lock-unlisted", unit: "packages/core", chain: ["runtime@1.0.0", "deep@2.0.0", "planted@5.0.0"] },
+    ]);
+  });
+
+  test("fails a lock closure whose listed transitive package resolves another version", async () => {
+    expect(await layered({}, { ...layerLine, layers: { ...layerLine.layers, "packages/core": { ...layerLine.layers["packages/core"]!, types: { "@types/deep": "3.0.0", inner: "1.5.0" } } } })).toEqual([
+      { kind: "lock-pin", unit: "packages/core", name: "inner", listed: "1.5.0", locked: "1.0.0" },
+    ]);
+  });
+
+  test("fails a static, a dynamic and a re-exported load of an unlisted package", async () => {
+    expect(
+      await layered({
+        "packages/core/static.ts": 'import "planted";\n',
+        "packages/core/dynamic.ts": 'export const load = () => import("planted");\n',
+        "packages/core/reexport.ts": 'export * from "planted";\n',
+      }),
+    ).toEqual([
+      { kind: "import-unlisted", file: "packages/core/dynamic.ts", specifier: "planted" },
+      { kind: "import-unlisted", file: "packages/core/reexport.ts", specifier: "planted" },
+      { kind: "import-unlisted", file: "packages/core/static.ts", specifier: "planted" },
+    ]);
+  });
+
+  test("fails a subpath of a listed package until the layer lists it with the locked pin", async () => {
+    const probe = { "packages/core/probe.ts": 'import "runtime/ui";\n' };
+    const core = layerLine.layers["packages/core"]!;
+    const listing = (pin: "1.0.0" | "1.1.0"): Line => ({ ...layerLine, layers: { ...layerLine.layers, "packages/core": { ...core, imports: { ...core.imports, "runtime/ui": pin } } } });
+    expect(await layered(probe)).toEqual([{ kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "runtime/ui" }]);
+    expect(await layered(probe, listing("1.0.0"))).toEqual([]);
+    expect(await layered(probe, listing("1.1.0"))).toEqual([{ kind: "lock-pin", unit: "packages/core", name: "runtime/ui", listed: "1.1.0", locked: "1.0.0" }]);
+  });
+
+  test("fails a load of a type-only package that is not type-only", async () => {
+    expect(await layered({ "packages/core/probe.ts": 'import { deep } from "@types/deep";\nexport const probe = deep;\n' })).toEqual([
+      { kind: "import-type-package", file: "packages/core/probe.ts", specifier: "@types/deep" },
+    ]);
+  });
+
+  test("fails an unlisted builtin, a client package and a path into another package", async () => {
+    expect(
+      await layered({
+        "packages/core/probe.ts": lines('import "node:fs";', 'import "@fixture/kit";', 'import "../kit/index.ts";'),
+        "packages/core/package.json": manifest("@fixture/core", { dependencies: { "@fixture/format": "workspace:*", "@fixture/kit": "workspace:*" } }),
+      }),
+    ).toEqual([
+      { kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "node:fs" },
+      { kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "@fixture/kit" },
+      { kind: "import-unlisted", file: "packages/core/probe.ts", specifier: "../kit/index.ts" },
+    ]);
+  });
+
+  test("fails a package below the line without lists and lists for a directory that is no such package", async () => {
+    const { "packages/format": format, ...layers } = layerLine.layers;
+    expect(await layered({}, { ...layerLine, layers: { ...layerLine.layers, "packages/gone": format! } })).toEqual([
+      { kind: "layer-unknown", unit: "packages/gone" },
+    ]);
+    expect(await layered({}, { ...layerLine, layers })).toEqual([{ kind: "layer-missing", unit: "packages/format" }]);
+  });
+
+  test("fails an optional peer that the lock resolves and passes one it does not", async () => {
+    expect(await layered({ "bun.lock": lockWith({}, { absent: entry("absent@1.0.0") }) })).toEqual([
+      { kind: "lock-unlisted", unit: "packages/core", chain: ["runtime@1.0.0", "deep@2.0.0", "absent@1.0.0"] },
+    ]);
+  });
+
+  test("fails a load of a test file from a file that ships", async () => {
+    expect(await layered({ "packages/core/probe.ts": 'export * from "./test/fixture.ts";\n' })).toEqual([
+      { kind: "import-test", file: "packages/core/probe.ts", specifier: "./test/fixture.ts" },
+    ]);
+  });
+
+  test("fails a load whose runtime target belongs to another package than its specifier names", async () => {
+    expect(
+      await layered(
+        {},
+        layerLine,
+        { "node_modules/runtime/package.json": JSON.stringify({ name: "runtime", version: "1.0.0", main: "../planted/index.js" }), "node_modules/planted/index.js": "export const run = 1;\n" },
+      ),
+    ).toEqual([{ kind: "import-unlisted", file: "packages/core/index.ts", specifier: "runtime" }]);
+  });
+
+  test("fails an export that points at a test file", async () => {
+    expect(await layered({ "packages/format/package.json": manifest("@fixture/format", { exports: { ".": "./index.ts", "./fixture": "./test/fixture.ts" } }), "packages/format/test/fixture.ts": "export {};\n" })).toEqual([
+      { kind: "import-test", file: "packages/format/package.json", specifier: "./test/fixture.ts" },
+    ]);
+  });
+
+  test("fails a build tool outside the build files of its layer and in a build file that ships", async () => {
+    expect(
+      await layered({
+        "packages/format/package.json": manifest("@fixture/format", { exports: { ".": "./index.ts", "./cli": "./cli.js" } }),
+        "packages/format/cli.ts": 'import "tool";\n',
+        "packages/format/helper.ts": 'import "tool";\n',
+        "packages/format/build.ts": 'import "./helper.ts";\n',
+        "packages/format/render.ts": 'import "tool";\n',
+      }),
+    ).toEqual([
+      { kind: "build-shipped", file: "packages/format/cli.ts", specifier: "tool" },
+      { kind: "build-shipped", file: "packages/format/helper.ts", specifier: "tool" },
+      { kind: "build-shipped", file: "packages/format/render.ts", specifier: "tool" },
+    ]);
+  });
+
+  test("fails each runtime that Bun adds to a JSX file until the layer lists it", async () => {
+    const probe = { "packages/core/tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "runtime" } }), "packages/core/label.tsx": "export const label = <span />;\n" };
+    const core = layerLine.layers["packages/core"]!;
+    const listed: Line = { ...layerLine, layers: { ...layerLine.layers, "packages/core": { ...core, imports: { ...core.imports, "runtime/jsx-runtime": "1.0.0", "runtime/jsx-dev-runtime": "1.0.0" } } } };
+    const unlisted = (file: string, ...specifiers: readonly string[]) => specifiers.map((specifier) => ({ kind: "import-unlisted" as const, file, specifier }));
+    expect(await layered(probe)).toEqual(unlisted("packages/core/label.tsx", "runtime/jsx-runtime", "runtime/jsx-dev-runtime"));
+    expect(await layered({ ...probe, "packages/core/label.tsx": 'import type {} from "runtime/jsx-dev-runtime";\nexport const label = <span />;\n' })).toEqual(
+      unlisted("packages/core/label.tsx", "runtime/jsx-dev-runtime", "runtime/jsx-runtime", "runtime/jsx-dev-runtime"),
+    );
+    expect(await layered(probe, listed)).toEqual([]);
+    expect(
+      await layered({ ...probe, "packages/core/data.json": "{}\n", "packages/core/label.tsx": 'import data from "./data.json" with { type: "json" };\nexport const label = <span>{data}</span>;\n' }),
+    ).toEqual(unlisted("packages/core/label.tsx", "runtime/jsx-runtime", "runtime/jsx-dev-runtime"));
+    expect(await layered({ ...probe, "packages/core/label.tsx": "const props = {};\nexport const label = <span {...props} key=\"a\" />;\n" }, listed)).toEqual(
+      unlisted("packages/core/label.tsx", "react"),
+    );
+    expect(await layered({ ...probe, "packages/core/label.tsx": "/** @jsxImportSource planted */\nexport const label = <span />;\n" }, listed)).toEqual(
+      unlisted("packages/core/label.tsx", "planted/jsx-runtime", "planted/jsx-dev-runtime"),
+    );
+    expect(
+      await layered({
+        "packages/core/tsconfig.base.json": JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "h" } }),
+        "packages/core/tsconfig.json": JSON.stringify({ extends: ["./tsconfig.base.json"] }),
+        "packages/core/label.js": "export const label = <span />;\n",
+        "packages/core/plain.js": "export const plain = 1 < 2;\n",
+      }),
+    ).toEqual(unlisted("packages/core/label.js", "react/jsx-runtime", "react/jsx-dev-runtime"));
+    expect(
+      await layered(
+        {
+          ...probe,
+          "packages/core/tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react-jsx", jsxImportSource: "runtime", paths: { "runtime/*": ["../../node_modules/planted/*"] } } }),
+        },
+        listed,
+        {
+          "node_modules/planted/package.json": JSON.stringify({ name: "planted", version: "5.0.0" }),
+          "node_modules/planted/jsx-runtime.js": "export const jsx = () => 1;\n",
+          "node_modules/planted/jsx-dev-runtime.js": "export const jsxDEV = () => 1;\n",
+        },
+      ),
+    ).toEqual(unlisted("packages/core/label.tsx", "runtime/jsx-runtime", "runtime/jsx-dev-runtime"));
+    expect(await layered({ ...probe, "packages/core/label.tsx": "export const label = <span />;\nexport const label = 1;\n" }, listed)).toEqual([
+      { kind: "import-unread", file: "packages/core/label.tsx", specifier: "packages/core/label.tsx" },
+    ]);
+  });
+
+
+
+  test("fails each manifest form below the line that the check does not read", async () => {
+    expect(
+      await layered(
+        {
+        "packages/core/package.json": manifest("@fixture/core", {
+          dependencies: { "@fixture/format": "workspace:*" },
+          imports: { "#validator": { browser: "planted", default: "./validator.ts" } },
+          browser: { "./validator.ts": "planted" },
+          main: "./index.ts",
+        }),
+        "packages/format/package.json": manifest("@fixture/format", { exports: { ".": { bun: "./index.ts" }, "./lib/*": "./lib/*.ts" } }),
+        "packages/kit/package.json": manifest("@fixture/kit", { exports: { browser: "./index.ts", default: "./index.ts" } }),
+        },
+        { ...layerLine, clients: [], layers: { ...layerLine.layers, "packages/kit": { imports: {}, builtins: [], transitive: {}, types: {}, build: {} } } },
+      ),
+    ).toEqual([
+      { kind: "manifest-unread", file: "packages/core/package.json", field: "imports" },
+      { kind: "manifest-unread", file: "packages/core/package.json", field: "browser" },
+      { kind: "manifest-unread", file: "packages/core/package.json", field: "main" },
+      { kind: "manifest-unread", file: "packages/format/package.json", field: "exports" },
+      { kind: "manifest-unread", file: "packages/kit/package.json", field: "exports" },
+    ]);
+  });
+
+  test("fails a load of code that the check does not read and passes a JSON import", async () => {
+    expect(
+      await layered({
+        "packages/core/data.json": "{}\n",
+        "packages/core/config.schema": 'export { run } from "planted";\n',
+        "packages/core/upper.JS": 'export { run } from "planted";\n',
+        "packages/core/probe.ts": lines(
+          'import data from "./data.json" with { type: "json" };',
+          'import { run } from "./config.schema" with { type: "js" };',
+          'export { run as again } from "./upper.JS";',
+          'export const loaded = () => import("./data.json", { with: { type: "text" } });',
+          'export const again = () => import("./data.json", { with: { type: "json", type: "js" } });',
+          "export const probe = [data, run];",
+        ),
+      }),
+    ).toEqual([
+      { kind: "import-unread", file: "packages/core/probe.ts", specifier: "./config.schema" },
+      { kind: "import-unread", file: "packages/core/probe.ts", specifier: "./upper.JS" },
+      { kind: "import-unread", file: "packages/core/probe.ts", specifier: "./data.json" },
+      { kind: "import-unread", file: "packages/core/probe.ts", specifier: "./data.json" },
+    ]);
+  });
+
+  test("passes classic JSX with a local factory and fails an inline type import of a type-only package", async () => {
+    expect(
+      await layered({
+        "packages/core/tsconfig.json": JSON.stringify({ compilerOptions: { jsx: "react", jsxFactory: "h" } }),
+        "packages/core/label.tsx": "const h = (tag: () => string) => tag();\nconst Label = () => \"label\";\nexport const label = <Label />;\n",
+        "packages/core/probe.ts": 'import { type Deep } from "@types/deep";\nexport type Probe = Deep;\n',
+      }),
+    ).toEqual([{ kind: "import-type-package", file: "packages/core/probe.ts", specifier: "@types/deep" }]);
+  });
+
+  test("fails a patched package in the lock closure and a listed import whose lock entry is an alias", async () => {
+    const patched = JSON.stringify({ ...JSON.parse(lockWith()), patchedDependencies: { "deep@2.0.0": "patches/deep.patch" } });
+    expect(await layered({ "bun.lock": patched })).toEqual([{ kind: "lock-patched", unit: "packages/core", chain: ["runtime@1.0.0", "deep@2.0.0"] }]);
+    expect(await layered({ "bun.lock": lockWith({}, { runtime: entry("planted@1.0.0") }) })).toEqual([
+      { kind: "lock-pin", unit: "packages/core", name: "runtime", listed: "1.0.0", locked: undefined },
+      { kind: "lock-unlisted", unit: "packages/core", chain: ["planted@1.0.0"] },
+    ]);
+  });
+
+  test("fails a load of a file that git ignores", async () => {
+    expect(
+      await layered({ ".gitignore": "node_modules/\ndist/\n", "packages/core/dist/generated.ts": 'export { run } from "planted";\n', "packages/core/probe.ts": 'export { run } from "./dist/generated.ts";\n' }),
+    ).toEqual([{ kind: "import-unread", file: "packages/core/probe.ts", specifier: "./dist/generated.ts" }]);
+  });
+
+
+  test("fails a type-only load that resolves another version than the layer pins", async () => {
+    expect(
+      await layered({ "packages/core/probe.ts": 'import type { Inner } from "inner";\nexport type Probe = Inner;\n' }, layerLine, {
+        "node_modules/inner/package.json": JSON.stringify({ name: "inner", version: "1.5.0", types: "index.d.ts" }),
+        "node_modules/inner/index.d.ts": "export type Inner = string;\n",
+      }),
+    ).toEqual([{ kind: "lock-pin", unit: "packages/core", name: "inner", listed: "1.0.0", locked: "1.5.0" }]);
+    expect(
+      await layered({ "packages/core/probe.ts": 'import type { Inner } from "inner";\nexport type Probe = Inner;\n' }, layerLine, {
+        "node_modules/inner/package.json": JSON.stringify({ name: "inner", types: "index.d.ts" }),
+        "node_modules/inner/index.d.ts": "export type Inner = string;\n",
+      }),
+    ).toEqual([{ kind: "lock-pin", unit: "packages/core", name: "inner", listed: "1.0.0", locked: undefined }]);
+  });
+
+  test("passes a listed workspace package that the manifest requests by version", async () => {
+    const lock = JSON.parse(lockWith());
+    lock.workspaces["packages/core"].dependencies["@fixture/format"] = "0.0.0";
+    expect(await layered({ "bun.lock": JSON.stringify(lock) })).toEqual([]);
+    lock.packages["@fixture/format"] = ["planted@workspace:packages/format"];
+    expect(await layered({ "bun.lock": JSON.stringify(lock) })).toEqual([{ kind: "lock-unlisted", unit: "packages/core", chain: ["planted@workspace:packages/format"] }]);
+  });
+
+  test("passes a type-only load that TypeScript resolves to a listed type package, and fails the same builtin at runtime", async () => {
+    const core = layerLine.layers["packages/core"]!;
+    const typed: Line = { ...layerLine, layers: { ...layerLine.layers, "packages/core": { ...core, types: { ...core.types, "@types/ws": "8.18.2" } } } };
+    const installed = {
+      "node_modules/@types/ws/package.json": JSON.stringify({ name: "@types/ws", version: "8.18.2", types: "index.d.ts" }),
+      "node_modules/@types/ws/index.d.ts": "export declare class WebSocket {}\n",
+    };
+    expect(await layered({ "packages/core/socket.ts": 'import type { WebSocket } from "ws";\nexport type Socket = WebSocket;\n' }, typed, installed)).toEqual([]);
+    expect(await layered({ "packages/core/socket.ts": 'import "ws";\n' }, typed, installed)).toEqual([{ kind: "import-unlisted", file: "packages/core/socket.ts", specifier: "ws" }]);
   });
 });
