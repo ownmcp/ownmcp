@@ -917,6 +917,19 @@ describe("a denial and a checkpoint by the site", () => {
     });
   });
 
+  test("matches a declared location recorded in the Location header of a probe redirect", async () => {
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 302, headers: { location: "/checkpoint/challenge" } }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 307, headers: { Location: "/checkpoint/challenge" } }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 302, headers: { location: "https://login.example/checkpoint/challenge" } }, { error: "Redirected" }), guarded),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } },
+    ]);
+  });
+
   test("keeps a probe redirect elsewhere, below another path or to another origin as Redirected", async () => {
     const redirected = (redirect: string | undefined) => run(replying("signed-in", { status: 302, ...(redirect === undefined ? {} : { redirect }) }, { error: "Redirected" }), guarded);
     const verdicts = await Promise.all(["/login", "/feed/checkpoint/challenge", "/checkpoints", "http://elsewhere.invalid/checkpoint/challenge", undefined].map(redirected));

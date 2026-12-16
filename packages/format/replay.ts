@@ -268,7 +268,8 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         const redirected = reply.status >= 300 && reply.status < 400;
         return (document.auth.checkpoint ?? []).some((marker) => {
           if ("location" in marker) {
-            const target = redirected && reply.redirect !== undefined ? URL.parse(reply.redirect, url.href) : null;
+            const location = reply.redirect ?? Object.entries(reply.headers ?? {}).find(([name]) => name.toLowerCase() === "location")?.[1];
+            const target = redirected && location !== undefined ? URL.parse(location, url.href) : null;
             return target?.origin === url.origin && target.pathname.startsWith(marker.location);
           }
           if (redirected || !("text" in reply || "json" in reply)) return false;

@@ -340,7 +340,7 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], status: 200, outcome: "zeroEffect" }])).toEqual([]);
   });
 
-  test("bind a provider condition to a write alone, with a mismatch status apart from its committed statuses", () => {
+  test("bind a provider condition to a write that carries the binding subject, with a mismatch status apart from its committed statuses", () => {
     const condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
     const conditioned = (operation: string, value: unknown) => withMechanisms([["operations", operation, "condition"], value]);
     expect([
@@ -351,6 +351,7 @@ describe("the format mechanisms", () => {
       conditioned("transportSession", condition),
       conditioned("sendMessage", { ...condition, mismatch: 201 }),
       conditioned("sendMessage", { ...condition, provider: "" }),
+      withMechanisms([["operations", "sendMessage", "request", "headers", "x-expected-account"], undefined], [["operations", "sendMessage", "request", "slots", "subject"], undefined], [["operations", "sendMessage", "condition"], condition]),
     ]).toEqual([
       [],
       [],
@@ -359,6 +360,7 @@ describe("the format mechanisms", () => {
       ["/operations/transportSession/condition"],
       ["/operations/sendMessage/condition/mismatch"],
       ["/operations/sendMessage/condition/provider"],
+      ["/operations/sendMessage/condition"],
     ]);
   });
 
