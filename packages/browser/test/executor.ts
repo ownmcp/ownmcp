@@ -2,8 +2,11 @@ import { describe, expect, test } from "bun:test";
 import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
-import type { AppChromeExecutor } from "../executor.ts";
+import type { AppChromeExecutor, Proof } from "../executor.ts";
 import { account, askedForA, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
+
+const proof = { url: "/session", subject: ["account", "id"] } as const;
+const checkpoint = ["/checkpoint/"];
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -33,6 +36,47 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ once: { failure: "Redirected" }, chain: { failure: "Redirected" }, first: 2, second: 0 });
+  }, 60_000);
+
+  test("a proof redirected to a declared checkpoint path gives AccountCheckpoint, and the read is not sent", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/checkpoint", checkpoint } });
+        return { read: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))), sent: (yield* site.count("conversations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ read: { failure: "AccountCheckpoint" }, sent: 0 });
+  }, 60_000);
+
+  test("a proof redirected to another path, to a checkpoint path on another origin, or with no checkpoint declared gives SessionChanged", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* signedIn;
+        const proved = (extra: Partial<Proof>) =>
+          Effect.flatMap(bound(browser, page.targetId, site.origin, undefined, { proof: { ...proof, ...extra } }), (executor) => outcome(executor.read(get("conversation.list", "/api/conversations"))));
+        return {
+          login: yield* proved({ url: "/probe/login", checkpoint }),
+          foreign: yield* proved({ url: "/probe/foreign-checkpoint", checkpoint }),
+          undeclared: yield* proved({ url: "/probe/checkpoint" }),
+          sent: (yield* site.count("conversations")).requests,
+          second: yield* site.secondOriginRequests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ login: { failure: "SessionChanged" }, foreign: { failure: "SessionChanged" }, undeclared: { failure: "SessionChanged" }, sent: 0, second: 0 });
+  }, 60_000);
+
+  test("a read redirected to a checkpoint path stays Redirected, and a read quoting a checkpoint path returns its reply", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { executor } = yield* signedInAt("/", undefined, { proof: { ...proof, checkpoint } });
+        return {
+          redirected: yield* outcome(executor.read(get("probe", "/probe/checkpoint"))),
+          quoted: yield* outcome(executor.read(get("quoted", "/api/quoted"))),
+        };
+      }),
+    );
+    expect(observed).toEqual({ redirected: { failure: "Redirected" }, quoted: { status: 200 } });
   }, 60_000);
 
   test("a body over the ceiling fails, and the site sees the reader cancelled", async () => {

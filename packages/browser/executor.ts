@@ -1,5 +1,6 @@
 import { ceilings } from "@ownmcp/core/dispatcher";
 import {
+  AccountCheckpoint,
   CeilingReached,
   type ExecutorFailure,
   OriginDenied,
@@ -11,13 +12,13 @@ import {
   SessionUnavailable,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
-import { Duration, Effect, Option, Schema } from "effect";
+import { Duration, Effect, Option, PubSub, Schema, type Scope } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
-import type { Generation } from "./supervisor.ts";
+import type { Event, Generation } from "./supervisor.ts";
 
-export type Proof = { readonly url: string; readonly subject: ReadonlyArray<string> };
+export type Proof = { readonly url: string; readonly subject: ReadonlyArray<string>; readonly checkpoint?: ReadonlyArray<string> };
 
 export type Binding = {
   readonly generation: Generation;
@@ -49,6 +50,8 @@ const PageOutcomeSchema = Schema.Union([
 ]);
 
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
+
+const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -86,6 +89,9 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const timeLimit = binding.timeLimit ?? ceilings.timeMs;
     const browser = browserOf(binding.generation);
     const session: Session = yield* Effect.mapError(attach(binding.generation, binding.target), () => unavailable);
+    const checkpoints = binding.proof.checkpoint ?? [];
+    const proofUrl = new URL(binding.proof.url, binding.origin).href;
+    if (checkpoints.length > 0) yield* Effect.mapError(session.send("Network.enable", {}), () => unavailable);
 
     const target = Effect.mapError(browser("Target.getTargetInfo", { targetId: binding.target }), () => unavailable);
     const topFrame = Effect.map(Effect.mapError(session.send("Page.getFrameTree", {}), lost(account)), (tree) => tree.frameTree.frame);
@@ -145,17 +151,41 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         return yield* boundDocument(operation);
       });
 
+    const redirectTarget = (subscription: PubSub.Subscription<Event>) =>
+      Effect.timeoutOption(
+        Effect.gen(function* () {
+          for (;;) {
+            const event = yield* PubSub.take(subscription);
+            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
+            if (Option.isSome(sent) && sent.value.redirectResponse.url === proofUrl) return sent.value.request.url;
+          }
+        }),
+        Duration.seconds(1),
+      );
+
+    const atCheckpoint = (target: string) => {
+      const url = URL.parse(target);
+      return url !== null && url.origin === binding.origin && checkpoints.some((prefix) => url.pathname.startsWith(prefix));
+    };
+
+    const observed: Effect.Effect<Option.Option<PubSub.Subscription<Event>>, never, Scope.Scope> = checkpoints.length > 0 ? Effect.asSome(binding.generation.events) : Effect.succeedNone;
+
     const proved = (context: string) =>
       Effect.gen(function* () {
+        const subscription = yield* observed;
         const outcome = yield* inPage(
           { origin: binding.origin, method: "GET", url: binding.proof.url, body: undefined, headers: {}, cookieHeaders: {}, ceiling, timeLimit, send: true },
           "proof",
           context,
           false,
         );
+        if (outcome.kind === "redirected" && Option.isSome(subscription)) {
+          const target = yield* redirectTarget(subscription.value);
+          if (Option.isSome(target) && atCheckpoint(target.value)) return yield* new AccountCheckpoint({ account });
+        }
         if (outcome.kind !== "reply" || outcome.status !== 200) return yield* changed;
         if (subjectOf(outcome.body, binding.proof.subject) !== binding.subject) return yield* changed;
-      }).pipe(Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+      }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const cookieFailure = (name: string, header: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>

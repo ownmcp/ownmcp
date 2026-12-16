@@ -9,6 +9,7 @@ const commands = {
   "Page.getFrameTree": Schema.Struct({ frameTree: Schema.Struct({ frame: Frame }) }),
   "Page.createIsolatedWorld": Schema.Struct({ executionContextId: Schema.Number }),
   "Runtime.enable": Schema.Struct({}),
+  "Network.enable": Schema.Struct({}),
   "Runtime.evaluate": Schema.Struct({
     result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }),
     exceptionDetails: Schema.optionalKey(Schema.Struct({ text: Schema.String })),
@@ -23,6 +24,7 @@ type Params = {
   readonly "Page.getFrameTree": Record<string, never>;
   readonly "Page.createIsolatedWorld": { readonly frameId: string; readonly worldName: string };
   readonly "Runtime.enable": Record<string, never>;
+  readonly "Network.enable": Record<string, never>;
   readonly "Runtime.evaluate": { readonly expression: string; readonly uniqueContextId: string; readonly awaitPromise: true; readonly returnByValue: true };
   readonly "Network.getCookies": { readonly urls: ReadonlyArray<string> };
   readonly "Target.getTargetInfo": { readonly targetId: string };
