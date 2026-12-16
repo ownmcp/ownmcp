@@ -423,7 +423,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         );
       });
 
-    const dispatched = (binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
+    const dispatched = (tool: string, binding: WriteBinding, claim: string, content: Schema.JsonObject, gate: Executor, spent: () => SpentClasses | undefined) =>
       Effect.gen(function* () {
         const { live, token, write: send, target } = binding.task;
         const marker = { set: false };
@@ -434,6 +434,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
               marker.set = true;
               return sending;
             }),
+            undefined,
+            tool,
           );
         const ran = yield* sorted(tokenThenWrite({ live, token, write: send, target: target(content) }, content, handoff).pipe(Effect.provideService(SessionExecutor, gate))).pipe(
           Effect.onError(() => kept(claim)),
@@ -480,10 +482,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       Effect.gen(function* () {
         if (resuming) {
           if (!(yield* permitted(tool, claim))) return yield* Effect.fail(grantDenied);
-          const replenished = yield* sorted(journal.resume(claim.id, tool, budgetOf, binding.allowance.invocation, opened(binding)));
+          const replenished = yield* sorted(journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding)));
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
-        return yield* leased(binding, claim.id, (gate, spent) => dispatched(binding, claim.id, content, gate, spent));
+        return yield* leased(binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, gate, spent));
       });
 
     const recorded = (claim: Claim | undefined) =>

@@ -690,7 +690,7 @@ describe("the attempt migration", () => {
               const states = yield* Effect.forEach(["c", "k", "r", "m", "never-used"], (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.getOrUndefined));
               const again = yield* Effect.forEach(["c", "m"], (intent) => Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ _tag, claim }) => [_tag, claim.id]));
               const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.map(Effect.result(effect), (result) => (Result.isFailure(result) ? result.failure._tag : "Sent"));
-              const resumed = yield* tagOf(journal.resume("claim-k", "message_send", budget, 1));
+              const resumed = yield* tagOf(journal.resume("claim-k", budget, 1));
               const dispatched = yield* tagOf(sent(journal, "claim-m"));
               return { states, again, resumed, dispatched, claims: (yield* journal.claims).length };
             }),
@@ -875,7 +875,7 @@ describe("the reservation vector", () => {
               const admitted = yield* vectorSpent(journal, budgets);
               yield* advance(8 * hour);
               const entry = yield* journal.admit(budgets, admission);
-              yield* journal.resume(entry.claim.id, "message_send", budgets, 3);
+              yield* journal.resume(entry.claim.id, budgets, 3);
               const resumed = yield* vectorSpent(journal, budgets);
               yield* TestClock.setTime(start);
               return { entry: entry._tag, admitted, resumed, firstDay: (yield* vectorSpent(journal, budgets)).day };
@@ -912,7 +912,7 @@ describe("the reservation vector", () => {
               Effect.gen(function* () {
                 const { eligible } = yield* journal.recover;
                 const entry = yield* journal.admit(budgets, admission);
-                yield* journal.resume(entry.claim.id, "message_send", budgets, 3);
+                yield* journal.resume(entry.claim.id, budgets, 3);
                 const resumed = yield* vectorSpent(journal, budgets);
                 if (repeat) yield* journal.spend(entry.claim.id, "token", 1);
                 yield* sent(journal, entry.claim.id);

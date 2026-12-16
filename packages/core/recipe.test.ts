@@ -12,7 +12,7 @@ import { summarizeTool } from "@ownmcp/format/summary";
 import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher } from "./dispatcher.ts";
-import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
+import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
 import { type Journal } from "./journal.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
@@ -521,30 +521,36 @@ describe("writes through two aliases of one operation", () => {
     expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: [] } }, requests: 3 });
   });
 
-  test("a claim admitted through one alias and resumed through the other records the resuming tool, which its scope alone resolves", async () => {
-    const observed = await inJournal((journal) =>
+  const resumedThroughAlias = (failing: boolean) =>
+    inJournal((journal) =>
       Effect.gen(function* () {
         const origin = recorded(caseOf("send_message", "committed"));
         const resources = [{ kind: "account", account: session.account, integration: "site" }] as const;
         const tools = ["send_message", "post_message"].map((name) => ({ name, integration: "site", effect: "write" }) as const);
         const authorities = { grant: { principal: { entry: "stdio", profile: session.scope }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] }, accounts: resources, tools } as const;
-        const under = (store: Journal) =>
+        const under = (store: Journal, lease: ExecutorLease["Service"]) =>
           makeDispatcher<never>(store, compiled.limits, always, compiled.bindings, { ...session, authorities: Effect.succeed(authorities) }).pipe(
-            Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+            Effect.provideService(ExecutorLease, lease),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
-        const stopped = yield* under({ ...journal, admit: (...args) => Effect.andThen(journal.admit(...args), Effect.die("stopped after admission")) });
+        const stopped = yield* under({ ...journal, admit: (...args) => Effect.andThen(journal.admit(...args), Effect.die("stopped after admission")) }, fixedLease(origin.executor));
         yield* Effect.exit(stopped.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "hello", intentId: "i-1" } }));
         const [claim] = yield* journal.claims;
         const id = claim?.id ?? "";
-        const admitted = Option.map(yield* journal.attemptInScope(session.scope, id), ({ tool }) => tool);
         yield* journal.recover;
-        const resumed = yield* (yield* under(journal)).dispatch({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } });
+        const lease: ExecutorLease["Service"] = failing ? { acquire: () => Effect.fail(new SessionUnavailable({ account: session.account })) } : fixedLease(origin.executor);
+        const resumed = classOf(yield* Effect.result((yield* under(journal, lease)).dispatch({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } })));
         const stored = Option.map(yield* journal.attemptInScope(session.scope, id), ({ tool, attempt }) => [tool, attempt.state]);
         const elsewhere = Option.isSome(yield* journal.attemptInScope("other", id));
-        return { admitted, resumed, recorded: stored, elsewhere };
+        return { resumed, stored, elsewhere, sent: origin.sent().length };
       }),
     );
-    expect(observed).toEqual({ admitted: Option.some("send_message"), resumed: { id: "c-1-m4" }, recorded: Option.some(["post_message", "committed"]), elsewhere: false });
+
+  test("a claim admitted through one alias and dispatched through the other records the dispatching tool, which its scope alone resolves", async () => {
+    expect(await resumedThroughAlias(false)).toEqual({ resumed: { result: { id: "c-1-m4" } }, stored: Option.some(["post_message", "committed"]), elsewhere: false, sent: 3 });
+  });
+
+  test("a retry through the other alias that never reaches the dispatch marker keeps the admitting tool", async () => {
+    expect(await resumedThroughAlias(true)).toEqual({ resumed: { error: "SessionUnavailable" }, stored: Option.some(["send_message", "not_sent"]), elsewhere: false, sent: 0 });
   });
 });

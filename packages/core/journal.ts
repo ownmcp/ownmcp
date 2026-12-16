@@ -476,11 +476,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       Option.map(Option.fromNullishOr(row), ({ attempt }) => decodeAttempt(attempt)),
     );
 
-  const marked = (claim: string, occurrence: Occurrence | undefined) =>
+  const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}
+        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
         if (row.effect === "write") yield* sql`UPDATE claim_role SET used = used + 1 WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
@@ -492,8 +492,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       }),
     );
 
-  const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence) =>
-    Effect.flatMap(marked(claim, occurrence), (account) => Effect.provideService(send, Admitted, { claim, account }));
+  const handoff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence, tool?: string) =>
+    Effect.flatMap(marked(claim, occurrence, tool), (account) => Effect.provideService(send, Admitted, { claim, account }));
 
   const settle = (claim: string, settlement: Settlement, result: HistoryResult) =>
     sql.withTransaction(
@@ -543,13 +543,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) yield* cooling(row.account, row.origin, now);
     });
 
-  const resume = <G = never>(claim: string, tool: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+  const resume = <G = never>(claim: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       yield* opened(now);
       yield* waited(claim, now);
       yield* sql.withTransaction(accounted(claim, "outcomeUnknown", now));
-      yield* sql.withTransaction(Effect.andThen(replenished(claim, budget, requests, now), sql`UPDATE claim SET tool = ${tool} WHERE id = ${claim}`));
+      yield* sql.withTransaction(replenished(claim, budget, requests, now));
     });
 
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
