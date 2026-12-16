@@ -92,6 +92,16 @@
   const record = (event) =>
     inputs.push({ kind: event.type, target: named(event.target), x: event.clientX, y: event.clientY, button: event.button, detail: event.detail, trusted: event.isTrusted, focused: document.hasFocus() });
   for (const kind of ["pointerdown", "pointerup", "click"]) window.addEventListener(kind, record, true);
+  let drags = 0;
+  const fetched = window.fetch.bind(window);
+  window.fetch = (resource, options) => {
+    const answer = fetched(resource, options);
+    if (resource === internals()?.convertFileSrc("plugin:window|start_dragging", "ipc"))
+      answer.then((response) => {
+        if (response.headers.get("Tauri-Response") === "ok") drags += 1;
+      }, () => undefined);
+    return answer;
+  };
   window.__OWNMCP_PROBE__ = {
     header: () => {
       const header = document.querySelector('[data-slot="sidebar-panel"] header');
@@ -109,6 +119,7 @@
       };
     },
     clicks: () => inputs,
+    drags: () => drags,
     hit: (x, y) => {
       const element = document.elementFromPoint(x, y);
       return { target: named(element), drag: element?.hasAttribute("data-tauri-drag-region") ?? false };
