@@ -95,7 +95,9 @@ const sections = [
   { tag: "Settings", label: "Settings", icon: SettingsIcon, href: AppRoute.Settings.href() },
 ] as const;
 
-const missing = "Page not found";
+const strays = (route: AppRoute, location: string) => route._tag === "NotFound" || (route._tag === "Tool" && inputsOf(location) === undefined);
+
+const home = Router.replace(AppRoute, AppRoute.Inbox()).pipe(Command.asNoop);
 
 const titleOf = (route: AppRoute, location: string, assistant: string | null): string =>
   AppRoute.match(route, {
@@ -105,16 +107,15 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
     Integration: ({ params }) => params.id,
-    Tool: ({ params }) => (inputsOf(location) === undefined ? missing : params.name),
+    Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
     Settings: () => "Settings",
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
-    NotFound: () => missing,
+    NotFound: () => "Inbox",
   });
 
 const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : route._tag === "Assistant" ? "Assistants" : route._tag === "OpenApp" ? "Apps" : route._tag);
 
-const notFound = <Msg>(h: Html.H<Msg>) => h.p.class("text-muted-foreground text-sm").children("This page does not exist.");
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -128,13 +129,16 @@ export const App = Html.component({
   model: Schema.Struct({ route: AppRoute, location: Schema.String, assistant: Schema.NullOr(Schema.String), sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
   message: AppMessage,
 }).make({
-  init: ($) => ({ route: $.props.route, location: $.props.location, assistant: null, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 }),
+  init: ($) => {
+    const model = { route: $.props.route, location: $.props.location, assistant: null, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 };
+    return strays(model.route, model.location) ? $.set(model).run(home) : model;
+  },
   update: ($, message) => {
     const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, visit: $.model.visit + 1 }).run(persist(next));
+        return $.evolve({ route, location, assistant: null, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -234,9 +238,9 @@ export const App = Html.component({
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
                     const inputs = inputsOf(location);
-                    return inputs === undefined ? notFound(h) : Tool(h, { key: location, props: { location, integration: params.integration, inputs } });
+                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, inputs } });
                   },
-                  NotFound: () => notFound(h),
+                  NotFound: () => null,
                 }),
               ),
             ),

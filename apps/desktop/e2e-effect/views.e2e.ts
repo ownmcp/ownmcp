@@ -66,11 +66,16 @@ test("a tool draft survives an edit, a section visit and a return", async ({ pag
   await expect(page.getByRole("textbox", { name: "to" })).toHaveValue("a@b.example");
 });
 
-test("a tool query that does not decode shows no page", async ({ page }) => {
-  await page.goto("/tool/mail/send?to=%GG");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
-  await expect(page.locator("form")).toHaveCount(0);
-});
+for (const path of ["/nowhere", "/integration/%GG", "/integration/x/../github", "/tool/mail/send?to=%GG"]) {
+  test(`${path} opens Inbox in place of the unknown page`, async ({ page }) => {
+    await page.goto("/settings");
+    const entries = await page.evaluate(() => history.length);
+    await page.goto(path);
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
+    expect(await page.evaluate(() => history.length)).toBe(entries + 1);
+  });
+}
 
 test("the saved place of a tool page keeps no input value", async ({ page }) => {
   await page.goto("/tool/mail/send?to=a%40b.example");
