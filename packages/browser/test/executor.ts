@@ -428,4 +428,20 @@ describe("the Chrome executor against the fixture site", () => {
       gone: { result: { proof: "UpstreamChanged", derived: "x-csrf-token" }, sessions: 0 },
     });
   }, 60_000);
+
+  test("a binding on the transport origin proves with that origin's probe and answers its probe read with one exchange", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const page = yield* opened(browser, `${site.transportOrigin}/transport`);
+        yield* signIn(page, "a");
+        const executor = yield* bound(browser, page.targetId, site.transportOrigin);
+        const before = (yield* site.count("session")).requests;
+        const whoami = yield* proven(executor.read(probeAt(site.transportOrigin, undefined, { origin: site.origin, transport: site.transportOrigin }).request()));
+        return { whoami, sessions: (yield* site.count("session")).requests - before };
+      }),
+    );
+    expect(observed).toEqual({ whoami: { status: 200, body: { account: { id: "a", name: "Ada" } } }, sessions: 1 });
+  }, 60_000);
 });
