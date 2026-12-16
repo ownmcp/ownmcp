@@ -6,6 +6,7 @@
       "id": "signed-in",
       "tool": "whoami",
       "input": {},
+      "binding": { "subject": "me" },
       "expect": { "result": { "id": "me" } },
       "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/me" }, "reply": { "status": 200, "json": { "id": "me", "name": "Fixture" } } }]
     },
@@ -13,6 +14,7 @@
       "id": "signed-out",
       "tool": "whoami",
       "input": {},
+      "binding": { "subject": "me" },
       "expect": { "error": "SignedOut" },
       "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/me" }, "reply": { "status": 401 } }]
     },
@@ -20,6 +22,7 @@
       "id": "redirected",
       "tool": "whoami",
       "input": {},
+      "binding": { "subject": "me" },
       "expect": { "error": "Redirected" },
       "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/me" }, "reply": { "status": 302, "headers": { "location": "https://login.example/start" } } }]
     },

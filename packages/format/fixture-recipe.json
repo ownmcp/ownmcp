@@ -16,7 +16,8 @@
       "effect": "read",
       "class": "read",
       "weight": 1,
-      "route": "api"
+      "route": "api",
+      "subject": "#/id"
     },
     "findConversation": {
       "origin": "HTTP://127.0.0.1:8787",

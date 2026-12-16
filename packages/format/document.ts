@@ -477,7 +477,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       });
     }
     if (operation.subject !== undefined) selectorAt(at("subject"), operation.subject);
-    if (operation.subject !== undefined && probes.has(id)) refuse(at("subject"), "the probe establishes the subject and checks none");
+    if (operation.subject === undefined && probes.has(id)) refuse(at("subject"), "the probe declares the subject of its reply");
 
     const projection = ((): Projection | undefined => {
       if (typeof operation.projection === "string") {
