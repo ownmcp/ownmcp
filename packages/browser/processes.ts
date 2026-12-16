@@ -95,18 +95,32 @@ const openArguments = () => {
 
 let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
-const darwinTable = () => {
-  const argumentsOf = (darwinArguments ??= openArguments());
-  return execFileSync("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } })
-    .split("\n")
-    .flatMap((line): Array<Row> => {
-      const match = darwinLine.exec(line);
-      if (match === null) return [];
-      const pid = Number(match[1]);
-      const args = match[7]?.includes("user-data-dir") ? argumentsOf(pid) : [];
-      return [{ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created: match[6], zombie: match[5]?.startsWith("Z") ?? false, args }];
-    });
+const darwinPs = (args: ReadonlyArray<string>) => execFileSync("ps", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } });
+
+const endedSince = (pid: number, created: string | undefined) => {
+  try {
+    const [, stat, started] = /^(\S+)\s+(.*)$/.exec(darwinPs(["-o", "stat=,lstart=", "-p", String(pid)]).trim()) ?? [];
+    return stat === undefined || stat.startsWith("Z") || started !== created;
+  } catch (error) {
+    if (error instanceof Error && "status" in error && error.status === 1) return true;
+    throw error;
+  }
 };
+
+export const darwinRows = (listing: string) => {
+  const argumentsOf = (darwinArguments ??= openArguments());
+  return listing.split("\n").flatMap((line): Array<Row> => {
+    const match = darwinLine.exec(line);
+    if (match === null) return [];
+    const pid = Number(match[1]);
+    const created = match[6];
+    const args = match[7]?.includes("user-data-dir") ? argumentsOf(pid) : [];
+    const ended = args === undefined && endedSince(pid, created);
+    return [{ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created, zombie: ended || (match[5]?.startsWith("Z") ?? false), args }];
+  });
+};
+
+const darwinTable = () => darwinRows(darwinPs(["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="]));
 
 const windowsScript = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
