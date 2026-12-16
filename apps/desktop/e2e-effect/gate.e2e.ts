@@ -166,9 +166,7 @@ test("a collapsed sidebar takes no keyboard focus", async ({ page }) => {
 });
 
 test("a narrow window closes the sidebar sheet after the user picks an app", async ({ page }) => {
-  await page.setViewportSize({ width: 600, height: 480 });
-  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
-  await page.locator('[data-sidebar="trigger"]').click();
+  await openSheet(page, "/");
   await page.locator('nav[aria-label="Apps"] a[data-app="follow-ups"]').click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/app/follow-ups");
   await expect(page.locator('[data-sidebar="trigger"]')).toHaveAttribute("aria-expanded", "false");
