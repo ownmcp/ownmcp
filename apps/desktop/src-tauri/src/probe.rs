@@ -46,7 +46,7 @@ pub fn plugin() -> TauriPlugin<Wry> {
 
 const LINE: u64 = 64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Step {
     Hide,
     Show,
@@ -69,6 +69,7 @@ enum Step {
     Engine,
     Settings,
     Tray,
+    Gate(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +117,10 @@ fn step(line: &[u8]) -> Option<Step> {
         b"settings" => Some(Step::Settings),
         b"tray" => Some(Step::Tray),
         _ => {
+            if let Some(name) = line.strip_prefix(b"gate ") {
+                let name = std::str::from_utf8(name).ok()?;
+                return (!name.is_empty() && name.bytes().all(|byte| byte.is_ascii_lowercase() || byte == b'-')).then(|| Step::Gate(name.to_owned()));
+            }
             if let Some(point) = line.strip_prefix(b"hit ") {
                 let (x, y) = std::str::from_utf8(point).ok()?.split_once(' ')?;
                 return Some(Step::Hit(x.parse().ok()?, y.parse().ok()?));
@@ -198,6 +203,7 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
             eprintln!("driver engine {report}");
         }
         Step::Settings => crate::go_to(app, crate::links::Place::Settings),
+        Step::Gate(name) => page(app, &format!("void window.__OWNMCP_GATE__?.run(\"{name}\")")),
         Step::Tray => {
             let app = app.clone();
             std::thread::spawn(move || {

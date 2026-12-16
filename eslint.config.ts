@@ -11,10 +11,10 @@ const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname
 
 const shellOnly = "Reach the engine through the generated client of apps/desktop/src/lib/shell.ts.";
 
-const registryOutput = ["apps/desktop/src/lib/components/ui/**", "apps/desktop/src/lib/hooks/**", "apps/desktop/src/lib/utils.ts"];
+const registryOutput = ["apps/desktop/src/lib/components/ui/**", "apps/desktop/src/effect/ui/**", "apps/desktop/src/lib/hooks/**", "apps/desktop/src/lib/utils.ts"];
 
 export default defineConfig(
-  { ignores: [...registryOutput, "apps/desktop/dist/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
+  { ignores: [...registryOutput, "apps/desktop/dist/**", "apps/desktop/dist-effect/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
   {
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     languageOptions: { parser: tseslint.parser },

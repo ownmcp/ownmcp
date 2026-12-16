@@ -240,7 +240,7 @@ jobs:
       - &install-the-system-libraries-of-the
         name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests openbox x11-utils xauth xdotool
+        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests at-spi2-core openbox x11-utils xauth xdotool
       - &install-the-pinned-rust-toolchain
         name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
@@ -270,6 +270,7 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165
           bunx playwright install webkit chromium
           bun run e2e
+          bun run e2e:effect
       - &check-the-format
         name: Check the format
         if: runner.os == 'Linux'
@@ -378,6 +379,16 @@ jobs:
         if: runner.os != 'Linux'
         working-directory: apps/desktop
         run: cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test pause -- --nocapture
+      - &check-the-effect-ui-client-against
+        name: Check the Effect UI client against gate G-UI in the system WebView
+        timeout-minutes: 25
+        working-directory: apps/desktop
+        env:
+          TAURI_CONFIG: '{"build":{"frontendDist":"../dist-effect"}}'
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          bun run build:effect
+          ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test gate -- --nocapture
       - *save-bun
       - &save-cargo
         if: github.event_name == 'push'
@@ -452,6 +463,7 @@ jobs:
       - *check-the-windows-and-linux-window
       - *drive-the-tray-and-the-window
       - *pause-the-engine-under-the-macos
+      - *check-the-effect-ui-client-against
       - *save-bun
       - *save-cargo
       - *record
