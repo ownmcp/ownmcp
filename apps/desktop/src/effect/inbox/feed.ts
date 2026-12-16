@@ -1,12 +1,14 @@
 import { Effect, Queue, Schema, Stream } from "effect";
 import { Command, Query } from "effect/ui";
 import { flush } from "../runtime.ts";
-import { save } from "../saved.ts";
+import { type Intent, save } from "../saved.ts";
 import { type Change, FixtureFeed, fixtureItems, type Item } from "./fixture.ts";
 
 export const feed = new FixtureFeed(fixtureItems(500));
 
 export const forgetIntentsOnRevocation = () => feed.onRevoked(() => save({ intents: [] }));
+
+export const rememberIntents = (intents: ReadonlyArray<Intent>) => save({ intents: feed.hasGrant() ? intents : [] });
 
 export const InboxItem = Schema.Struct({
   id: Schema.String,

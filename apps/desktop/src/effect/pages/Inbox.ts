@@ -3,9 +3,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { VirtualList } from "effect/ui/kit";
-import { Inbox as InboxQuery, type InboxState, MarkItem, WriteOutcome } from "../inbox/feed.ts";
+import { Inbox as InboxQuery, type InboxState, MarkItem, rememberIntents, WriteOutcome } from "../inbox/feed.ts";
 import { AppRoute } from "../routes.ts";
-import { Intent, loadSaved, save } from "../saved.ts";
+import { Intent, loadSaved } from "../saved.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { cn } from "../ui/utils.ts";
@@ -81,7 +81,7 @@ export const InboxNoDeps = Html.component({
       ClickedRow: ({ id }) => $.evolve({ active: id }).run(Router.push(AppRoute, AppRoute.Message({ params: { id } })).pipe(Command.asNoop)),
       ToggledRead: ({ id, unread }) => {
         const intents = withIntent($.model.intents, { id, unread, state: "sending" });
-        save({ intents });
+        rememberIntents(intents);
         return $.evolve({ intents }).run(Command.map(MarkItem.make({ id, unread }), (outcome) => InboxMessage.AnsweredWrite({ id, unread, outcome })));
       },
       AnsweredWrite: ({ id, unread, outcome }) => {
@@ -91,7 +91,7 @@ export const InboxNoDeps = Html.component({
             : outcome === "stored"
               ? $.model.intents.filter((intent) => intent.id !== id)
               : withIntent($.model.intents, { id, unread, state: "unconfirmed" });
-        save({ intents });
+        rememberIntents(intents);
         return $.evolve({ intents });
       },
     }),
