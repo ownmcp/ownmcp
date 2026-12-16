@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Schema } from "effect";
 import { type Environment, onFinish, type Outcome, row, run, scratch, script, verdict } from "./harness.ts";
-import { type Ran, shown, type Target, targets } from "./installed-targets.ts";
+import { icuFreeImage, type Ran, shown, type Target, targets } from "./installed-targets.ts";
 
 const Recorded = Schema.Struct({ sha256: Schema.String, data: Schema.String });
 
@@ -111,7 +111,7 @@ const containerProbe = (root: string, corpus: string, work: string): Probe => {
           `${fixtures}:/fixtures:ro`,
           "-v",
           `${work}:/work`,
-          "debian:trixie-slim",
+          icuFreeImage,
           "/package/usr/bin/ownmcp-engine",
           "probe",
           "search",
@@ -260,7 +260,7 @@ const withoutHostIcu = async (deb: string): Promise<{ readonly root: string; rea
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-trixie-search-"));
   const extracted = await run(["dpkg-deb", "-x", deb, root]);
   if (extracted.exitCode !== 0) return { root, outcome: verdict(false, `the DEB does not extract: ${shown(extracted)}`) };
-  const listed = await run(["docker", "run", "--rm", "debian:trixie-slim", "sh", "-c", "ls /usr/lib/x86_64-linux-gnu | grep -c icu || true"], { timeoutMs: 600_000 });
+  const listed = await run(["docker", "run", "--rm", icuFreeImage, "sh", "-c", "ls /usr/lib/x86_64-linux-gnu | grep -c icu || true"], { timeoutMs: 600_000 });
   return { root, outcome: verdict(listed.exitCode === 0 && listed.stdout.trim() === "0", `host ICU files ${listed.stdout.trim()}, ${shown(listed)}`) };
 };
 

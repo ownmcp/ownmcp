@@ -6,6 +6,7 @@ import { run, until } from "./harness.ts";
 
 export const identifier = "dev.ownmcp.desktop";
 export const long = 300_000;
+export const icuFreeImage = "mirror.gcr.io/library/debian:trixie-slim";
 
 export type Ran = Awaited<ReturnType<typeof run>>;
 

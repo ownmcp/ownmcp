@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Schema } from "effect";
 import { type Environment, onFinish, row, run, scratch, script, verdict } from "./harness.ts";
-import { shown, type Target, targets } from "./installed-targets.ts";
+import { icuFreeImage, shown, type Target, targets } from "./installed-targets.ts";
 
 const Recorded = Schema.Struct({ sha256: Schema.String, data: Schema.String });
 
@@ -76,7 +76,7 @@ const withoutHostIcu = async (target: Target, deb: string, fixtures: string) => 
   const extracted = await run(["dpkg-deb", "-x", deb, root]);
   if (extracted.exitCode !== 0) return verdict(false, `the DEB does not extract: ${shown(extracted)}`);
   const ran = await run(
-    ["docker", "run", "--rm", "-e", "OWNMCP_PROBE=1", "-v", `${root}:/package:ro`, "-v", `${path.resolve(fixtures)}:/fixtures:ro`, "debian:trixie-slim", "sh", "-c", "ls /usr/lib/x86_64-linux-gnu | grep -c icu || true; /package/usr/bin/ownmcp-engine probe unicode /fixtures"],
+    ["docker", "run", "--rm", "-e", "OWNMCP_PROBE=1", "-v", `${root}:/package:ro`, "-v", `${path.resolve(fixtures)}:/fixtures:ro`, icuFreeImage, "sh", "-c", "ls /usr/lib/x86_64-linux-gnu | grep -c icu || true; /package/usr/bin/ownmcp-engine probe unicode /fixtures"],
     { timeoutMs: 600_000 },
   );
   const [hostIcu = "", ...rest] = ran.stdout.split(/\r?\n/u);
