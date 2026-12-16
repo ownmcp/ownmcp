@@ -101,7 +101,7 @@ const linkArguments = (root: string, work: string, output: string, objects: Read
     case "darwin":
       return ["-shared", "-undefined", "dynamic_lookup", "-Wl,-install_name,@rpath/sqlcipher.node", "-o", output, ...objects];
     case "win32":
-      return ["-shared", "-o", output, ...objects, path.join(work, "node.lib"), "-ldelayimp", "-lbcrypt", "-Wl,/DELAYLOAD:node.exe", "-Wl,/Brepro"];
+      return ["-shared", "-o", output, ...objects, path.join(work, "node.lib"), "-ldelayimp", "-lbcrypt", "-Wl,/DELAYLOAD:node.exe", "-Wl,/Brepro", "-Wl,/emittoolversioninfo:no"];
     default:
       return ["-shared", "-o", output, ...objects, "-lpthread", "-lm"];
   }
