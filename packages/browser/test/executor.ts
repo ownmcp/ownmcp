@@ -434,11 +434,13 @@ describe("the Chrome executor against the fixture site", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const browser = yield* started(yield* data);
-        const page = yield* opened(browser, `${site.transportOrigin}/transport`);
+        const page = yield* opened(browser, site.transportOrigin);
+        yield* page.evaluate(`location.href = "/transport"`);
+        yield* page.until(`location.pathname === "/transport" && document.readyState === "complete"`);
         yield* signIn(page, "a");
         const executor = yield* bound(browser, page.targetId, site.transportOrigin);
         const before = (yield* site.count("session")).requests;
-        const whoami = yield* proven(executor.read(probeAt(site.transportOrigin, undefined, { origin: site.origin, transport: site.transportOrigin }).request()));
+        const whoami = yield* proven(executor.read({ account, operation: "transportSession", method: "GET", url: `${site.transportOrigin}/session`, subject: subjectInReply }));
         return { whoami, sessions: (yield* site.count("session")).requests - before };
       }),
     );
