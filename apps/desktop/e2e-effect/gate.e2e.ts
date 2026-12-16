@@ -24,7 +24,7 @@ const narrow = { width: 600, height: 480 };
 
 type Shown = { readonly inert: boolean; readonly scroll: number | null };
 
-type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[] };
+type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[]; headless?: number; watching?: boolean };
 
 const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
@@ -297,6 +297,49 @@ test("choosing the open place in the narrow sheet closes it and returns the focu
   await page.locator('[role="dialog"] nav[aria-label="Sections"] a', { hasText: "Settings" }).click();
   await expect(page.locator('[role="dialog"]')).toBeHidden();
   await expect(page.locator('[data-sidebar="trigger"]')).toBeFocused();
+});
+
+test("a burst of 60 shell links retires each link in order and keeps the page", async ({ page }) => {
+  test.setTimeout(60_000);
+  await listenForLinks(page);
+  await load(page, "/inbox");
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate(() => {
+    const shell = window as Shell;
+    shell.headless = 0;
+    shell.watching = true;
+    const watch = () => {
+      if (document.querySelector("h1") === null) shell.headless = (shell.headless ?? 0) + 1;
+      if (shell.watching) requestAnimationFrame(watch);
+    };
+    requestAnimationFrame(watch);
+  });
+  const places = ["ownmcp://settings", "ownmcp://apps", "ownmcp://inbox"];
+  for (let link = 0; link < 60; link++) {
+    await page.evaluate((entry) => (window as Shell).deliver?.(entry), places[link % places.length] ?? "ownmcp://inbox");
+    await page.waitForTimeout(180);
+  }
+  await page.waitForFunction(() => (window as Shell).applied?.at(-1) === 60, undefined, { timeout: 20_000 });
+  expect(await page.evaluate(() => Object.assign(window as Shell, { watching: false }).headless)).toBe(0);
+  const applied = await page.evaluate(() => (window as Shell).applied ?? []);
+  expect(applied.every((number, at) => at === 0 || number > (applied[at - 1] ?? 0))).toBe(true);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+  await expect(page.locator("h1")).toHaveText("Inbox");
+});
+
+test("a shell link after the browser refuses history writes keeps the page and retires", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/inbox");
+  await page.evaluate(() => {
+    for (let write = 0; write < 120; write++) {
+      try {
+        history.pushState(history.state, "", location.href);
+      } catch {}
+    }
+  });
+  await deliver(page, "ownmcp://settings", "/settings");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1]);
+  await expect(page.locator("h1")).toHaveText("Settings");
 });
 
 test("a rejected shell link retires and reports the unchanged destination", async ({ page }) => {
