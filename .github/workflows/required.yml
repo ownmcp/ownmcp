@@ -38,6 +38,7 @@ jobs:
       queue: max
     permissions:
       actions: read
+      checks: read
       contents: read
       statuses: write
     steps:
