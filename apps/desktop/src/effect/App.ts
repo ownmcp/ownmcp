@@ -45,23 +45,31 @@ class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   static readonly layer = this.toLayer((view) => Effect.sync(() => (save(view), true)));
 }
 
-const rendered = () => document.querySelector<HTMLElement>("[data-location]")?.dataset["location"] ?? "";
+const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
+
+const rendered = () => page()?.["location"] ?? "";
+
+const renderedVisit = () => Number(page()?.["visit"] ?? -1);
 
 const report = () => shown(rendered());
 
-const settledAt = (path: string, waited = 0): Promise<void> =>
-  rendered() === path || waited >= 2_000 ? Promise.resolve() : new Promise((resolve) => setTimeout(() => resolve(settledAt(path, waited + 10)), 10));
+const settledAt = (path: string, after: number, waited = 0): Promise<void> =>
+  (rendered() === path && renderedVisit() > after) || waited >= 2_000
+    ? Promise.resolve()
+    : new Promise((resolve) => setTimeout(() => resolve(settledAt(path, after, waited + 10)), 10));
 
 const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   let target = "";
+  let from = -1;
   return Effect.promise(() =>
     followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
       path: (url) => Option.getOrUndefined(Option.map(Option.fromUndefinedOr(linkTarget(url)), AppRoute.print)),
       go: (path, replace) => {
         target = path;
+        from = renderedVisit();
         Option.map(AppRoute.parse(path), (route) => Queue.offerUnsafe(queue, AppMessage.FollowedLink({ route, replace })));
       },
-      committed: () => settledAt(target),
+      committed: () => settledAt(target, from),
       applied: linksApplied,
       report,
       pause: (resume) => setTimeout(resume, pace),
@@ -184,7 +192,7 @@ export const App = Html.component({
               h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "" }).children(titleOf(model.route)),
             ),
             Separator(h),
-            h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location }).children(
+            h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit) }).children(
               AppRoute.match(model.route, {
                 Index: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                 Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),

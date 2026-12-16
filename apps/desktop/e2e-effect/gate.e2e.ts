@@ -22,23 +22,35 @@ const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.1
 
 const narrow = { width: 600, height: 480 };
 
-type Shell = { deliver?: (entry: string | { place: string }) => void };
+type Shown = { readonly inert: boolean; readonly scroll: number | null };
+
+type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[] };
 
 const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
     const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, payload: { listener?: { onmessage: (message: unknown) => void } }, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
     const invoke = internals.invoke;
     let number = 0;
+    const shell = window as Shell;
+    shell.shown = [];
     internals.invoke = (command, payload, ...rest) => {
-      if (command === "links") (window as Shell).deliver = (entry) => payload.listener?.onmessage([1, [[++number, entry]]]);
+      if (command === "links") shell.deliver = (entry) => payload.listener?.onmessage([1, [[++number, entry]]]);
+      if (command === "shown")
+        shell.shown?.push({
+          inert: document.querySelector('[data-slot="sidebar-inset"]')?.hasAttribute("inert") ?? false,
+          scroll: document.querySelector('[data-slot="virtual-list-viewport"]')?.scrollTop ?? null,
+        });
       return invoke(command, payload, ...rest);
     };
   });
 
 const deliver = async (page: Page, entry: string | { place: string }, location: string) => {
   await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  const before = await page.evaluate(() => (window as Shell).shown?.length ?? 0);
   await page.evaluate((link) => (window as Shell).deliver?.(link), entry);
+  await page.waitForFunction((count) => ((window as Shell).shown?.length ?? 0) > count, before);
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", location);
+  return page.evaluate(() => (window as Shell).shown?.at(-1));
 };
 
 const load = async (page: Page, path: string) => {
@@ -115,6 +127,7 @@ test("a collapsed sidebar takes no keyboard focus", async ({ page }) => {
 
 test("a narrow window closes the sidebar sheet after the user picks an app", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 480 });
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
   await page.locator('[data-sidebar="trigger"]').click();
   await page.locator('nav[aria-label="Apps"] a[data-app="follow-ups"]').click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/app/follow-ups");
@@ -214,6 +227,16 @@ const openSheet = async (page: Page, location: string) => {
   await expect(page.locator('[role="dialog"]')).toBeFocused();
 };
 
+test("a shell link to the open message reports the window as shown once the row is in view", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/inbox/m0500");
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeInViewport();
+  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: 0 }));
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeInViewport();
+  const shown = await deliver(page, "ownmcp://inbox/m0500", "/inbox/m0500");
+  expect(shown?.scroll).toBeGreaterThan(0);
+});
+
 test("the narrow sheet stays closed when a shell link returns to the place where it opened", async ({ page }) => {
   await openSheet(page, "/settings");
   await deliver(page, "ownmcp://inbox/m0003", "/inbox/m0003");
@@ -224,7 +247,7 @@ test("the narrow sheet stays closed when a shell link returns to the place where
 
 test("a shell link to the open place closes the narrow sheet and focuses the page heading", async ({ page }) => {
   await openSheet(page, "/settings");
-  await deliver(page, { place: "settings" }, "/settings");
+  expect(await deliver(page, { place: "settings" }, "/settings")).toMatchObject({ inert: false });
   await expect(page.locator('[role="dialog"]')).toBeHidden();
   await expect(page.locator("h1")).toBeFocused();
 });
