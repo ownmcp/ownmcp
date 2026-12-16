@@ -523,6 +523,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const { condition } = operation;
     if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
     else if (condition !== undefined && operation.effect === "read") refuse(at("condition"), "a read declares no condition");
+    else if (condition !== undefined && !Object.values(slots).some((slot) => slot.from === "binding")) refuse(at("condition"), "the request of a conditioned write carries the binding subject in a slot");
     if (condition !== undefined && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
       refuse(at("condition", "mismatch"), `the mismatch status ${condition.mismatch} is a committed status of the operation`);
     }

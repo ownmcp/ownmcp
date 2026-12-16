@@ -470,10 +470,17 @@ describe("diffRecipes", () => {
   });
 
   test("requires a major for an added, changed or removed write condition, and none for the same condition", () => {
-    const conditioned = (mismatch: number) => (document: Node) => void (at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch });
+    const bound = (document: Node) => {
+      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "slots")["subject"] = { from: "binding", value: "subject" };
+    };
+    const conditioned = (mismatch: number) => (document: Node) => {
+      bound(document);
+      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch };
+    };
     const major = { level: "major", changes: [{ level: "major", direction: "operation", path: "/operations/sendMessage/condition", reason: "the candidate changes the declared condition of the operation" }] } as const;
     expect(
-      [compare(unchanged, conditioned(403), none), compare(conditioned(403), conditioned(999), none), compare(conditioned(403), (document) => void delete at(document, "operations", "sendMessage")["condition"], none), compare(conditioned(403), unchanged, none)].map(classified),
+      [compare(bound, conditioned(403), none), compare(conditioned(403), conditioned(999), none), compare(conditioned(403), (document) => void delete at(document, "operations", "sendMessage")["condition"], none), compare(conditioned(403), unchanged, none)].map(classified),
     ).toEqual([major, major, major, { level: "none", changes: [] } as const]);
   });
 
