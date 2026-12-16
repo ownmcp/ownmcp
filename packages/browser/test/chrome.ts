@@ -7,7 +7,8 @@ import { type Role, type SessionReply, type SessionRequest, UpstreamChanged } fr
 import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Clock, Duration, Effect, Exit, Layer, Option, Result, Schema, type Scope } from "effect";
+import type { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { layoutIn } from "../profile.ts";
@@ -59,27 +60,41 @@ export const data = Effect.acquireRelease(
 export const started = (directory: string, inFlight?: number) =>
   Effect.flatMap(locate, ({ executable }) => generation({ executable, layout: layoutIn(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
 
-export const opened = (browser: Generation, origin: string) =>
+export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", { step: Schema.String, waitedMs: Schema.Number }) {}
+
+const stalled = (step: string, since: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Stalled({ step, waitedMs: now - since })));
+
+const named =
+  (step: string) =>
+  <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E | NoAnswer>) =>
+    Effect.flatMap(Clock.currentTimeMillis, (since) => Effect.catchTag(effect, "NoAnswer", () => stalled(step, since)));
+
+export const waitFor = <A>(step: string, read: Effect.Effect<A>, holds: (value: A) => boolean, within: Duration.Duration = Duration.seconds(5)) =>
   Effect.gen(function* () {
-    const { targetId } = yield* Effect.flatMap(browser.call("Target.createTarget", { url: `${origin}/`, background: true }), Schema.decodeUnknownEffect(Created));
-    const { sessionId } = yield* Effect.flatMap(browser.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-    const evaluate = (expression: string) =>
-      Effect.map(
-        Effect.flatMap(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Evaluated)),
-        (evaluated) => evaluated.result.value,
-      );
-    for (let attempt = 0; attempt < 100; attempt++) {
-      if ((yield* evaluate(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`)) === true) break;
+    const since = yield* Clock.currentTimeMillis;
+    for (;;) {
+      const value = yield* read;
+      if (holds(value)) return value;
+      if ((yield* Clock.currentTimeMillis) - since >= Duration.toMillis(within)) return yield* stalled(step, since);
       yield* Effect.sleep(Duration.millis(100));
     }
+  });
+
+export const opened = (browser: Generation, origin: string) =>
+  Effect.gen(function* () {
+    const { targetId } = yield* Effect.flatMap(
+      named(`Target.createTarget for ${origin}/`)(browser.call("Target.createTarget", { url: `${origin}/`, background: true })),
+      Schema.decodeUnknownEffect(Created),
+    );
+    const { sessionId } = yield* Effect.flatMap(named(`Target.attachToTarget for ${origin}/`)(browser.call("Target.attachToTarget", { targetId, flatten: true })), Schema.decodeUnknownEffect(Attached));
+    const evaluate = (expression: string) =>
+      Effect.map(
+        Effect.flatMap(named(`Runtime.evaluate ${expression}`)(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)), Schema.decodeUnknownEffect(Evaluated)),
+        (evaluated) => evaluated.result.value,
+      );
     const until = (expression: string) =>
-      Effect.gen(function* () {
-        for (let attempt = 0; attempt < 100; attempt++) {
-          if (Option.getOrUndefined(yield* Effect.option(evaluate(expression))) === true) return true;
-          yield* Effect.sleep(Duration.millis(100));
-        }
-        return false;
-      });
+      Effect.asVoid(waitFor(`until ${expression}`, Effect.map(Effect.option(evaluate(expression)), Option.getOrUndefined), (value) => value === true, Duration.seconds(10)));
+    yield* until(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`);
     return { targetId, evaluate, until };
   });
 
@@ -153,12 +168,3 @@ export const outcome = (effect: Effect.Effect<SessionReply, { readonly _tag: str
     Exit.isSuccess(exit) ? { status: exit.value.status } : Option.getOrElse(Option.map(Exit.findErrorOption(exit), failureOf), () => ({ failure: "defect" })),
   );
 
-export const waitFor = <A>(read: Effect.Effect<A>, holds: (value: A) => boolean) =>
-  Effect.gen(function* () {
-    let value = yield* read;
-    for (let attempt = 0; attempt < 50 && !holds(value); attempt++) {
-      yield* Effect.sleep(Duration.millis(100));
-      value = yield* read;
-    }
-    return value;
-  });

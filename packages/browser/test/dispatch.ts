@@ -6,7 +6,7 @@ import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, Upst
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import type { FixtureSite } from "@ownmcp/fixture-site";
-import { Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+import { Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, decoded, limitsOf, session } from "../../core/test/dispatch.ts";
@@ -174,7 +174,8 @@ const lostTwice = (lose: (parts: Parts) => Effect.Effect<void>) =>
       const first = yield* Fiber.join(writing);
       yield* applied.release;
       const second = yield* call("message_send", { text: "hello" });
-      const sends = yield* waitFor(site.count("send"), (counts) => counts.requests > 1);
+      yield* Effect.sleep(Duration.seconds(5));
+      const sends = yield* site.count("send");
       return { first, second, claims: yield* claims, effects: sends.effects, sends: sends.requests };
     }),
   );
@@ -280,7 +281,7 @@ describe("the dispatcher over the Chrome executor", () => {
       dispatching({}, { timeLimit: 500, bodyCeiling: 16 * 1024 * 1024 }, ({ site, call, fills }) =>
         Effect.gen(function* () {
           const result = yield* call("stream_show", {});
-          return { result, fills, ends: yield* waitFor(site.streamEnds, (ends) => ends.cancelled + ends.completed > 0) };
+          return { result, fills, ends: yield* waitFor("an end of the stream", site.streamEnds, (ends) => ends.cancelled + ends.completed > 0) };
         }),
       ),
     );
