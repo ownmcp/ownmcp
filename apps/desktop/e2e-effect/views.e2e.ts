@@ -23,6 +23,18 @@ test("an assistant's switch turns desktop control on through the engine", async 
   await expect(control).toBeChecked();
 });
 
+test("an assistant's heading keeps its name when a later read fails", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await running(page);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = false;
+    window.ownmcpShell.phase({ phase: "running", since: Date.UTC(2026, 11, 3, 14, 11), episode: 1, version: "0.1.0" });
+  });
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
+});
+
 test("an unknown assistant shows the engine's failure", async ({ page }) => {
   await page.goto("/assistant/nobody");
   await running(page);
