@@ -18,6 +18,12 @@ export type BuildFailure = {
 export const buildRequest: (operation: Operation, origin: string, valueOf: (slot: string) => Json | undefined) => Result.Result<ConcreteRequest, BuildFailure>;
 
 // @public (undocumented)
+export const caseRepeats: (headers?: Readonly<Record<string, string>>) => {
+    name: string;
+    reason: string;
+}[];
+
+// @public (undocumented)
 export interface ConcreteRequest {
     // (undocumented)
     readonly body: RecordedBody | undefined;

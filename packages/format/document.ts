@@ -3,7 +3,7 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
-import { sameJson } from "./request.ts";
+import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -455,6 +455,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     place(at("path"), operation.path, false, true);
     (operation.request?.query ?? []).forEach(({ value }, index) => place(at("request", "query", index, "value"), value, false, true));
     for (const [name, template] of Object.entries(operation.request?.headers ?? {})) place(at("request", "headers", name), template, true);
+    for (const { name, reason } of caseRepeats(operation.request?.headers)) refuse(at("request", "headers", name), reason);
     const body = operation.request?.body;
     if (body?.kind === "json") placeJson(at("request", "body", "value"), body.value);
     if (body?.kind === "form") for (const [name, template] of Object.entries(body.fields)) place(at("request", "body", "fields", name), template, false);

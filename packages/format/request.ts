@@ -78,6 +78,15 @@ export const buildRequest = (operation: Operation, origin: string, valueOf: (slo
   }
 };
 
+export const caseRepeats = (headers: Readonly<Record<string, string>> = {}) => {
+  const first = new Map<string, string>();
+  return Object.keys(headers).flatMap((name) => {
+    const earlier = first.get(name.toLowerCase());
+    if (earlier === undefined) first.set(name.toLowerCase(), name);
+    return earlier === undefined ? [] : [{ name, reason: `the header ${name} repeats the header ${earlier}, since header names ignore letter case` }];
+  });
+};
+
 export const sameJson = (left: Json, right: Json) => canonicalJson(left) === canonicalJson(right);
 
 const sameUrl = (expected: string, observed: string) => {
