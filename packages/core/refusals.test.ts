@@ -81,7 +81,7 @@ describe("a journal or executor refusal as the caller sees it", () => {
   test("a changed browser session asks the user", () => {
     expect(observed(catalogErrorOf(new SessionChanged({ account: "account-a" })))).toEqual({
       meta: { class: "SessionChanged", code: "session_changed", nextAction: { kind: "ask_the_user" } },
-      headline: "SessionChanged (session_changed): The browser session of this call was lost before the write was sent.",
+      headline: "SessionChanged (session_changed): The browser session no longer matches this call.",
     });
   });
 

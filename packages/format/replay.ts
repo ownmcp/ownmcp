@@ -50,13 +50,13 @@ interface Called {
   readonly request: ConcreteRequest;
 }
 
-interface Bound {
+export interface PageBinding {
   readonly account: string;
   readonly device: string;
   readonly generation: number;
 }
 
-interface Sequence extends Bound {
+interface Sequence extends PageBinding {
   readonly operation: string;
   readonly filter: JsonObject;
   readonly epoch: Json | undefined;
@@ -66,7 +66,7 @@ interface Sequence extends Bound {
 
 type Anchor = Sequence | "start" | "unanchored";
 
-type Values = ReadonlyArray<{ readonly name: string; readonly value: string }>;
+type Values = NonNullable<PagePosition["values"]>;
 
 export const boundLength = 512;
 
@@ -133,7 +133,7 @@ const declaredValues = (declared: ReadonlyArray<string>, values: Values) => {
   return names.size === values.length && new Set(declared).size === declared.length && names.size === declared.length && declared.every((name) => names.has(name));
 };
 
-const shapedFor = (paging: Extract<Paging, { readonly kind: "cursor" | "nextLink" }>, state: LinkState) =>
+const shapedFor = (paging: ContinuedPaging, state: LinkState) =>
   paging.kind === "cursor" ? state.cursor !== undefined && state.values === undefined : state.cursor === undefined && state.values !== undefined && declaredValues(paging.values, state.values);
 
 const byEntry = (left: readonly [string, string], right: readonly [string, string]) => {
@@ -141,7 +141,7 @@ const byEntry = (left: readonly [string, string], right: readonly [string, strin
   return first < second ? -1 : first > second ? 1 : 0;
 };
 
-const linkValues = (paging: Extract<Paging, { readonly kind: "nextLink" }>, request: ConcreteRequest, link: string): Result.Result<Values, "UpstreamChanged" | "OriginDenied"> => {
+const linkValues = (paging: Extract<Paging, { readonly kind: "nextLink" }>, request: Pick<ConcreteRequest, "url">, link: string): Result.Result<Values, "UpstreamChanged" | "OriginDenied"> => {
   if (!URL.canParse(link, request.url)) return Result.fail("UpstreamChanged");
   const [sent, target] = [new URL(request.url), new URL(link, request.url)];
   if (target.origin !== sent.origin) return Result.fail("OriginDenied");
@@ -154,7 +154,49 @@ const linkValues = (paging: Extract<Paging, { readonly kind: "nextLink" }>, requ
   return Result.succeed(values.map(([name, value]) => ({ name, value })));
 };
 
-const bindingOf = (binding: Binding | undefined): Bound & { readonly subject: string | undefined } => ({
+export type ContinuedPaging = Extract<Paging, { readonly kind: "cursor" | "nextLink" }>;
+
+export interface PagePosition {
+  readonly cursor?: string;
+  readonly values?: ReadonlyArray<{ readonly name: string; readonly value: string }>;
+}
+
+const appendPosition = (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => {
+  const url = new URL(request.url);
+  for (const { name, value } of position?.values ?? []) url.searchParams.append(name, value);
+  return url;
+};
+
+const readPosition = (operation: string, continuation: string | undefined, paging: ContinuedPaging, binding: PageBinding, input: Json): Result.Result<PagePosition | undefined, "InputInvalid" | "CursorExpired"> => {
+  const cursor = cursorOf(operation, continuation);
+  if (Result.isFailure(cursor)) return Result.fail(cursor.failure);
+  if (cursor.success === undefined) return Result.succeed(undefined);
+  const state = linkStateOf(cursor.success);
+  if (Result.isFailure(state)) return Result.fail(state.failure);
+  const bound = state.success;
+  if (!shapedFor(paging, bound)) return Result.fail("InputInvalid");
+  if (bound.account !== binding.account || bound.device !== binding.device || bound.generation !== binding.generation) return Result.fail("CursorExpired");
+  if (!sameJson(bound.input, input)) return Result.fail("InputInvalid");
+  return Result.succeed({ ...(bound.cursor === undefined ? {} : { cursor: bound.cursor }), ...(bound.values === undefined ? {} : { values: bound.values }) });
+};
+
+const issuePosition = (
+  operation: string,
+  paging: ContinuedPaging,
+  binding: PageBinding,
+  input: Json,
+  called: { readonly next: string | undefined; readonly request: Pick<ConcreteRequest, "url"> },
+): Result.Result<string | undefined, "UpstreamChanged" | "OriginDenied"> => {
+  if (called.next === undefined) return Result.succeed(undefined);
+  const position = paging.kind === "cursor" ? Result.succeed<PagePosition>({ cursor: called.next }) : Result.map(linkValues(paging, called.request, called.next), (values): PagePosition => ({ values }));
+  if (Result.isFailure(position)) return Result.fail(position.failure);
+  const envelope = JSON.stringify({ account: binding.account, device: binding.device, generation: binding.generation, input, ...position.success });
+  return Result.isFailure(linkStateOf(envelope)) ? Result.fail("UpstreamChanged") : Result.succeed(continuationOf(operation, envelope));
+};
+
+export const pageCodec = { select: cursorIn, append: appendPosition, read: readPosition, issue: issuePosition } as const;
+
+const bindingOf = (binding: Binding | undefined): PageBinding & { readonly subject: string | undefined } => ({
   account: binding?.account ?? "",
   device: binding?.device ?? "",
   generation: binding?.generation ?? 0,
@@ -221,7 +263,20 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         return settled.size === 1 && only !== undefined ? only : "unknown";
       };
 
-      const call = (id: string, roles: ReadonlyMap<RoleName, Json>, paging: { readonly cursor?: string; readonly values?: Values } = {}): Effect.Effect<Called, Halt> =>
+      const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
+      const checkpointed = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) => {
+        const redirected = reply.status >= 300 && reply.status < 400;
+        return (document.auth.checkpoint ?? []).some((marker) => {
+          if ("location" in marker) {
+            const target = redirected && reply.redirect !== undefined ? URL.parse(reply.redirect, url.href) : null;
+            return target?.origin === url.origin && target.pathname.startsWith(marker.location);
+          }
+          if (redirected || !("text" in reply || "json" in reply)) return false;
+          return "text" in marker ? text.includes(marker.text) : selected(body, marker.selector) !== undefined;
+        });
+      };
+
+      const call = (id: string, roles: ReadonlyMap<RoleName, Json>, paging: PagePosition = {}): Effect.Effect<Called, Halt> =>
         Effect.gen(function* () {
           const operation = recipe.operations.get(id);
           if (operation === undefined) return yield* refused("UpstreamChanged");
@@ -253,8 +308,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const built = buildRequest(declaration, operation.origin, valueOf);
           if (missingCookies.length > 0) return yield* refused("UpstreamChanged");
           if (Result.isFailure(built)) return yield* refused(built.failure._tag === "RouteRefused" && built.failure.reason === "foreignOrigin" ? "OriginDenied" : "InputInvalid");
-          const url = new URL(built.success.url);
-          for (const { name, value } of paging.values ?? []) url.searchParams.append(name, value);
+          const url = appendPosition(built.success, paging);
           if (url.origin !== operation.origin) return yield* refused("OriginDenied");
           const request = { ...built.success, url: url.href };
           const reply = yield* send(request);
@@ -264,6 +318,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const text = "text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null);
           const body = readBody(text);
           if (writing) {
+            if (reply.status === declaration.condition?.mismatch) {
+              write = "rejected";
+              return yield* refused("SessionChanged");
+            }
             const settled = settleWrite(operation, reply, body, roles);
             if (settled === "unknown") return yield* refused("OutcomeUnknown");
             if (settled === "zeroEffect") {
@@ -272,6 +330,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             }
             write = "committed";
           } else {
+            if (probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
             if (mapped !== undefined) return yield* refused(mapped.error);
@@ -322,24 +381,14 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           if (paging.kind !== "cursor" && paging.kind !== "nextLink") {
             return yield* Effect.fail<Halt>({ _tag: "Unsupported", reason: `the replay executor builds the cursor and nextLink paging kinds alone; ${paging.kind} is built with the first recipe that binds it` });
           }
-          const cursor = cursorOf(id, continuation);
-          if (Result.isFailure(cursor)) return yield* refused(cursor.failure);
-          const state = cursor.success === undefined ? Result.succeed(undefined) : linkStateOf(cursor.success);
-          if (Result.isFailure(state)) return yield* refused(state.failure);
-          const bound = state.success;
-          if (bound !== undefined && !shapedFor(paging, bound)) return yield* refused("InputInvalid");
-          if (bound !== undefined && (bound.account !== binding.account || bound.device !== binding.device || bound.generation !== binding.generation)) return yield* refused("CursorExpired");
-          if (bound !== undefined && !sameJson(bound.input, input)) return yield* refused("InputInvalid");
+          const bound = readPosition(id, continuation, paging, binding, input);
+          if (Result.isFailure(bound)) return yield* refused(bound.failure);
           const anchor: Anchor = continuation === undefined ? "start" : (sequences.get(continuation) ?? "unanchored");
-          const called = yield* call(id, roles, { ...(bound?.cursor === undefined ? {} : { cursor: bound.cursor }), ...(bound?.values === undefined ? {} : { values: bound.values }) });
-          const next = paging.kind === "nextLink" && called.next !== undefined ? linkValues(paging, called.request, called.next) : Result.succeed(undefined);
-          if (Result.isFailure(next)) return yield* refused(next.failure);
-          const position = paging.kind === "cursor" ? (called.next === undefined ? undefined : { cursor: called.next }) : next.success === undefined ? undefined : { values: next.success };
-          const envelope = position === undefined ? undefined : JSON.stringify({ account: binding.account, device: binding.device, generation: binding.generation, input, ...position });
-          if (envelope !== undefined && Result.isFailure(linkStateOf(envelope))) return yield* refused("UpstreamChanged");
-          const issued = envelope === undefined ? undefined : continuationOf(id, envelope);
-          page(id, operation, called, issued, anchor);
-          return issued === undefined ? { items: called.value } : { items: called.value, continuation: issued };
+          const called = yield* call(id, roles, bound.success ?? {});
+          const issued = issuePosition(id, paging, binding, input, called);
+          if (Result.isFailure(issued)) return yield* refused(issued.failure);
+          page(id, operation, called, issued.success, anchor);
+          return issued.success === undefined ? { items: called.value } : { items: called.value, continuation: issued.success };
         });
 
       const invoke = Effect.gen(function* () {

@@ -340,6 +340,58 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "3"], { ...outcomes[0], status: 200, outcome: "zeroEffect" }])).toEqual([]);
   });
 
+  test("bind a provider condition to a write alone, with a mismatch status apart from its committed statuses", () => {
+    const condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+    const conditioned = (operation: string, value: unknown) => withMechanisms([["operations", operation, "condition"], value]);
+    expect([
+      conditioned("sendMessage", condition),
+      conditioned("sendMessage", { ...condition, mismatch: 999 }),
+      conditioned("readConversation", condition),
+      conditioned("session", condition),
+      conditioned("transportSession", condition),
+      conditioned("sendMessage", { ...condition, mismatch: 201 }),
+      conditioned("sendMessage", { ...condition, provider: "" }),
+    ]).toEqual([
+      [],
+      [],
+      ["/operations/readConversation/condition"],
+      ["/operations/session/condition"],
+      ["/operations/transportSession/condition"],
+      ["/operations/sendMessage/condition/mismatch"],
+      ["/operations/sendMessage/condition/provider"],
+    ]);
+  });
+
+  test("admit status 999 beside 100 to 599 in auth errors and write outcomes, and no other status", () => {
+    const statuses = [99, 100, 599, 600, 998, 999, 1000];
+    expect(statuses.map((status) => withMechanisms([["auth", "errors"], [{ status, error: "RequestDenied" }]]).length === 0)).toEqual([false, true, true, false, false, true, false]);
+    expect(statuses.map((status) => withMechanisms([["operations", "sendMessage", "outcomes", "2", "status"], [409, status]]).length === 0)).toEqual([false, true, true, false, false, true, false]);
+    expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "status"], 999])).toEqual(["/operations/sendMessage/outcomes/0/status"]);
+  });
+
+  test("accept a checkpoint marker as a fixed substring or a selector, and refuse an empty, unanchored or mixed marker", () => {
+    const marked = (marker: unknown) => withMechanisms([["auth", "checkpoint"], [marker]]);
+    const refusedMarkers = (marker: unknown) => [...new Set(marked(marker).map((pointer) => pointer.split("/").slice(0, 4).join("/")))];
+    expect([{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }, { text: "" }, { selector: "challenge" }, { text: "a", selector: "#/a" }, { pattern: "check.*" }].map(refusedMarkers)).toEqual([
+      [],
+      [],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+      ["/auth/checkpoint/0"],
+    ]);
+    expect(marked({ selector: "challenge" })).toEqual(["/auth/checkpoint/0/selector"]);
+    expect([{ location: "/checkpoint/" }, { location: "" }, { location: "checkpoint/" }, { location: "/" }, { location: "/checkpoint/?next=1" }, { location: "/checkpoint/#a" }].map(marked)).toEqual([
+      [],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+      ["/auth/checkpoint/0/location"],
+    ]);
+    expect(withMechanisms([["auth", "checkpoint"], []])).toEqual(["/auth/checkpoint/0"]);
+  });
+
   test("declare read evidence on a paged list of rows alone, and never cache a paged list", () => {
     const evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     const on = (field: string, value: unknown) => withMechanisms([["operations", "listConversations", "evidence", field], value]);

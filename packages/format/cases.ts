@@ -1,6 +1,6 @@
 import { catalog, pointerOf } from "@ownmcp/contracts/errors";
 import { Record, Result, Schema, SchemaIssue } from "effect";
-import { type CompiledRecipe, type Refusals, rolesOf, translateInput } from "./document.ts";
+import { type CompiledRecipe, HttpStatus, type Refusals, rolesOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";
 import type { Refusal } from "./profile.ts";
 import { sameJson } from "./request.ts";
@@ -25,8 +25,9 @@ export const RecordedRequest = Schema.Struct({
 export type RecordedRequest = typeof RecordedRequest.Type;
 
 const replyHead = {
-  status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })),
+  status: HttpStatus,
   headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  redirect: Schema.optionalKey(Schema.String),
 };
 
 export const RecordedReply = Schema.Union([Schema.Struct({ ...replyHead, json: Schema.Json }), Schema.Struct({ ...replyHead, text: Schema.String }), Schema.Struct(replyHead)]);

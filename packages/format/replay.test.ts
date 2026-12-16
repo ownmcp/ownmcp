@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { Effect, Result } from "effect";
 import { type ReplayCase, validateCases } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, validateRecipe } from "./document.ts";
-import { boundLength, type CaseVerdict, continuationOf, runCase, runCases } from "./replay.ts";
+import { boundLength, type CaseVerdict, continuationOf, type Outcome, runCase, runCases } from "./replay.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -323,7 +323,7 @@ describe("runCase", () => {
 });
 
 const origin = "http://127.0.0.1:8787";
-const withMechanisms = (document: Node) => {
+const declareMechanisms = (document: Node) => {
   const operations = at(document, "operations");
   at(document, "auth").errors = [{ status: 401, error: "SignedOut" }, { status: 429, error: "RateLimited" }];
   at(operations, "readConversation").subject = "#/account";
@@ -352,7 +352,8 @@ const withMechanisms = (document: Node) => {
   };
   at(document, "tools").list_messages = { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } };
 };
-const mechanisms = compiled(withMechanisms);
+const mechanisms = compiled(declareMechanisms);
+const denyAt999 = (document: Node) => void (at(document, "auth")["errors"] as Array<Node>).push({ status: 999, error: "RequestDenied" });
 const exchange = (url: string, reply?: Node) => ({ request: { method: "GET" as const, url: `${origin}${url}` }, ...(reply === undefined ? {} : { reply: { status: 200, json: reply } }) });
 const replayed = (replayCase: Node, compiledRecipe = mechanisms) => run(replayCase as unknown as ReplayCase, compiledRecipe);
 const validatedRun = (replayCase: Node) => {
@@ -415,6 +416,41 @@ describe("runCase with the format mechanisms", () => {
     expect(summary(await replayed(refusal))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
     expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged", write: "committed" } }))).toEqual({ passed: false, attempts: 3, claims: 3, failures: ["outcome"] });
     expect(summary(await replayed({ ...refusal, expect: { error: "UpstreamChanged" } }))).toEqual({ passed: true, attempts: 3, claims: 3, failures: [] });
+  });
+
+  test("rejects a write answered with 999 as RequestDenied only through a declared zero-effect predicate, and leaves it unknown otherwise, with no retry", async () => {
+    const recipeOf = (declared: boolean) =>
+      compiled((document) => {
+        declareMechanisms(document);
+        denyAt999(document);
+        if (declared) at(document, "operations", "sendMessage", "outcomes", 2).status = [409, 429, 999];
+      });
+    const reply = { status: 999, json: { applied: false, token: "t1" } };
+    const verdicts = await Promise.all([
+      run(message(reply, { expect: { error: "RequestDenied", write: "rejected" } }) as unknown as ReplayCase, recipeOf(true)),
+      run(message(reply, { expect: { error: "OutcomeUnknown", write: "maybe_committed" } }) as unknown as ReplayCase, recipeOf(false)),
+    ]);
+    expect(verdicts.map((verdict) => ({ ...summary(verdict), calls: calls(verdict) }))).toEqual([
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "RequestDenied", write: "rejected" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+    ]);
+  });
+
+  test("rejects a write answered with the mismatch status of its condition as SessionChanged, and settles every other status by its predicates", async () => {
+    const conditioned = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+    });
+    const verdicts = await Promise.all([
+      run(message({ status: 403 }, { expect: { error: "SessionChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
+      run(message({ status: 201, json: receipt("me", "t1") }, { expect: { result: { id: "m1" }, write: "committed" } }) as unknown as ReplayCase, conditioned),
+      run(message({ status: 409, json: { applied: false, token: "t1" } }, { expect: { error: "UpstreamChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
+    ]);
+    expect(verdicts.map((verdict) => ({ ...summary(verdict), calls: calls(verdict) }))).toEqual([
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "SessionChanged", write: "rejected" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ result: { id: "m1" }, write: "committed" }] },
+      { passed: true, attempts: 3, claims: 3, failures: [], calls: [{ error: "UpstreamChanged", write: "rejected" }] },
+    ]);
   });
 
   test("keeps a write not sent when the call is refused before the mutation", async () => {
@@ -717,7 +753,7 @@ describe("runCase with the format mechanisms", () => {
       return { ...mechanisms, operations: new Map<string, CompiledOperation>([...mechanisms.operations, ["listMessages", { ...operation, declaration: { ...operation.declaration, paging: { ...operation.declaration.paging, values } } }]]) };
     };
     const twoNames = compiled((document) => {
-      withMechanisms(document);
+      declareMechanisms(document);
       at(document, "operations", "listMessages", "paging").values = ["after", "before"];
     });
     const supplied = (values: ReadonlyArray<Node>, query: string): ReplayCase =>
@@ -795,6 +831,114 @@ describe("runCase with the format mechanisms", () => {
       { attempts: 1, calls: [{ error: "UpstreamChanged" }] },
       { attempts: 1, calls: [{ result: { items: [{ id: "c1" }], continuation: cursorAt("p2") } }] },
       { attempts: 1, calls: [{ result: { items: [{ id: "m1" }], continuation: continuationOf("listMessages", JSON.stringify({ account: "", device: "", generation: 0, input: { conversation: "c1" }, values: [{ name: "after", value: "x" }] })) } }] },
+    ]);
+  });
+});
+
+describe("a denial and a checkpoint by the site", () => {
+  const replying = (id: string, reply: Node, outcome: Node) =>
+    caseOf(id, (replayCase) => {
+      at(replayCase, "exchanges", 0).reply = reply;
+      replayCase.expect = outcome;
+    });
+  const verdictsOf = (verdicts: ReadonlyArray<CaseVerdict>) => verdicts.map((verdict) => ({ ...summary(verdict), outcome: verdict.outcome }));
+
+  test("settles a read answered with 999 as RequestDenied through auth.errors, with no retry", async () => {
+    const denying = compiled(denyAt999);
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 999 }, { error: "RequestDenied" }), denying),
+      run(replying("first-page", { status: 999, text: "" }, { error: "RequestDenied" }), denying),
+      run(replying("signed-in", { status: 999 }, { error: "UpstreamChanged" })),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "RequestDenied" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "UpstreamChanged" } },
+    ]);
+  });
+
+  const guarded = compiled((document) => void (at(document, "auth").checkpoint = [{ text: "/checkpoint/challenge" }, { selector: "#/challenge/id" }, { location: "/checkpoint/" }]));
+  const page = '<form action="/checkpoint/challenge">';
+
+  test("settles a probe reply that matches a checkpoint marker as AccountCheckpoint, never SignedOut, with no retry", async () => {
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 200, text: page }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 401, text: page }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 200, json: { challenge: { id: "c" } } }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 200, json: { id: "me", name: "Fixture" } }, { result: { id: "me" } }), guarded),
+      run(replying("signed-in", { status: 401, text: "<form>" }, { error: "SignedOut" }), guarded),
+    ]);
+    expect(verdictsOf(verdicts)).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "result", value: { id: "me" } } },
+      { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "SignedOut" } },
+    ]);
+  });
+
+  test("distinguishes an absent probe body from a recorded null for text and selector markers", async () => {
+    for (const marker of [{ text: "null" }, { selector: "#" }]) {
+      const recipe = compiled((document) => {
+        denyAt999(document);
+        at(document, "auth").checkpoint = [marker];
+      });
+      const verdicts = await Promise.all([
+        run(caseOf("signed-out"), recipe),
+        run(replying("signed-out", { status: 999 }, { error: "RequestDenied" }), recipe),
+        run(replying("signed-out", { status: 401, json: null }, { error: "AccountCheckpoint" }), recipe),
+        run(replying("signed-out", { status: 401, text: "null" }, { error: "AccountCheckpoint" }), recipe),
+      ]);
+      expect(verdicts.map(summary)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+    }
+  });
+
+  test("resolves a relative probe redirect against the request path before matching a location", async () => {
+    const nested = compiled((document) => void (at(document, "auth").checkpoint = [{ location: "/api/checkpoint/" }]));
+    const reply = { status: 302, redirect: "checkpoint/challenge" };
+    const verdicts = await Promise.all([
+      run(replying("signed-in", reply, { error: "Redirected" }), guarded),
+      run(replying("signed-in", reply, { error: "AccountCheckpoint" }), nested),
+    ]);
+    expect(verdicts.map(summary)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
+  });
+
+  test("settles a probe redirect to a declared location as AccountCheckpoint, with no retry and no trace of the target", async () => {
+    const verdicts = await Promise.all([
+      run(replying("signed-in", { status: 302, redirect: "/checkpoint/challenge/token-7" }, { error: "AccountCheckpoint" }), guarded),
+      run(replying("signed-in", { status: 303, redirect: "http://127.0.0.1:8787/checkpoint/lg/token-7" }, { error: "AccountCheckpoint" }), guarded),
+    ]);
+    expect({ verdicts: verdictsOf(verdicts), traced: JSON.stringify(verdicts).includes("token-7") }).toEqual({
+      verdicts: [
+        { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+        { passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "AccountCheckpoint" } },
+      ],
+      traced: false,
+    });
+  });
+
+  test("keeps a probe redirect elsewhere, below another path or to another origin as Redirected", async () => {
+    const redirected = (redirect: string | undefined) => run(replying("signed-in", { status: 302, ...(redirect === undefined ? {} : { redirect }) }, { error: "Redirected" }), guarded);
+    const verdicts = await Promise.all(["/login", "/feed/checkpoint/challenge", "/checkpoints", "http://elsewhere.invalid/checkpoint/challenge", undefined].map(redirected));
+    expect(verdictsOf(verdicts)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } })));
+  });
+
+  test("keeps a probe redirect to another origin as Redirected when its body quotes a checkpoint marker", async () => {
+    const verdict = await run(replying("signed-in", { status: 302, redirect: "https://login.example/checkpoint/challenge", text: "Moved to https://login.example/checkpoint/challenge" }, { error: "Redirected" }), guarded);
+    expect(summary(verdict)).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
+  test("never settles a read as AccountCheckpoint, whatever its body quotes or its redirect names", async () => {
+    const quoting = caseOf("first-page", (replayCase) => {
+      const json = at(replayCase, "exchanges", 0, "reply", "json");
+      json.note = "Open https://www.linkedin.com/checkpoint/challenge/x to continue";
+      json.challenge = { id: "c" };
+    });
+    const named = (outcome: Outcome | undefined) => (outcome === undefined ? "none" : outcome._tag === "error" ? outcome.error : "result");
+    const verdicts = await Promise.all([run(quoting, guarded), run(replying("first-page", { status: 302, redirect: "/checkpoint/challenge/x" }, { error: "Redirected" }), guarded)]);
+    expect(verdicts.map((verdict) => ({ passed: verdict.passed, failures: summary(verdict).failures, outcome: named(verdict.outcome) }))).toEqual([
+      { passed: true, failures: [], outcome: "result" },
+      { passed: true, failures: [], outcome: "Redirected" },
     ]);
   });
 });

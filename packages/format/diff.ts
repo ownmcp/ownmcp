@@ -241,7 +241,7 @@ const aliasChanges = (at: string, before: ReadonlyMap<string, string>, after: Re
   ...[...after].filter(([alias, field]) => before.get(alias) !== field).map(([alias, field]): Change => ({ level: "minor", direction: "input", path: `${at}/aliases/${JsonPointer.escapeToken(alias)}`, reason: `the candidate reads the argument ${alias} as ${field}` })),
 ];
 
-const checked = ["subject", "outcomes", "evidence", "rows", "paging"] as const;
+const checked = ["subject", "outcomes", "condition", "evidence", "rows", "paging"] as const;
 
 const checkChanges = (at: string, left: CompiledOperation, right: CompiledOperation): ReadonlyArray<Change> =>
   checked.flatMap((key): ReadonlyArray<Change> => {
@@ -359,6 +359,11 @@ const operationChanges = (budget: GapBudget, released: CompiledRecipe, candidate
     ];
   });
 
+const checkpointChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> =>
+  sameJson(released.document.auth.checkpoint ?? null, candidate.document.auth.checkpoint ?? null)
+    ? []
+    : [{ level: "major", direction: "document", path: "/auth/checkpoint", reason: "the candidate changes the markers that settle a reply as AccountCheckpoint" }];
+
 export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase> = []): RecipeDiff => {
   const budget = gapBudget();
   const [before, after] = [contractsOf(released), contractsOf(candidate)];
@@ -382,7 +387,7 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...checkpointChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];

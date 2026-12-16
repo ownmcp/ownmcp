@@ -31,13 +31,13 @@ const Slot = Schema.Union([InputValue, Schema.Struct({ from: Schema.Literal("aut
 export const Operand = Schema.Union([InputValue, RoleValue, BindingValue, Schema.Struct({ from: Schema.Literal("const"), value: Schema.Json })]).pipe(Schema.toTaggedUnion("from"));
 export type Operand = typeof Operand.Type;
 
-const Status = Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 }));
+export const HttpStatus = Schema.Union([Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), Schema.Literal(999)]);
 
 export const WriteOutcome = Schema.Literals(["committed", "unknown", "zeroEffect"]);
 export type WriteOutcome = typeof WriteOutcome.Type;
 
 const Predicate = Schema.Struct({
-  status: Schema.Union([Status, Schema.NonEmptyArray(Status)]),
+  status: Schema.Union([HttpStatus, Schema.NonEmptyArray(HttpStatus)]),
   equal: Schema.optionalKey(Schema.Record(Schema.String, Operand)),
   outcome: WriteOutcome,
 });
@@ -92,6 +92,7 @@ export const Operation = Schema.Struct({
   invalidates: Schema.optionalKey(Schema.Array(Schema.Struct({ entity: Name, key: Schema.String }))),
   subject: Schema.optionalKey(Schema.String),
   outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
+  condition: Schema.optionalKey(Schema.Struct({ provider: Schema.NonEmptyString, mismatch: HttpStatus })),
   evidence: Schema.optionalKey(Evidence),
   rows: Schema.optionalKey(Schema.Array(Schema.String)),
 });
@@ -131,14 +132,18 @@ export type Entity = typeof Entity.Type;
 const Derived = Schema.Record(Name, Schema.Struct({ cookie: Schema.NonEmptyString, transform: Schema.Literals(["raw", "unquote"]) }));
 export type Derived = typeof Derived.Type;
 
+const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String }), Schema.Struct({ location: Schema.String })]);
+export type CheckpointMarker = typeof CheckpointMarker.Type;
+
 const Auth = Schema.Struct({
   kind: Schema.Literal("browserSession"),
   probe: Name,
   derived: Schema.optionalKey(Derived),
   origins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ probe: Name, derived: Schema.optionalKey(Derived) }))),
   errors: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 599 })), error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged"]) })),
+    Schema.Array(Schema.Struct({ status: HttpStatus, error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]) })),
   ),
+  checkpoint: Schema.optionalKey(Schema.NonEmptyArray(CheckpointMarker)),
 });
 
 const Limits = Schema.Struct({
@@ -515,6 +520,12 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     });
     if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
     const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
+    const { condition } = operation;
+    if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
+    else if (condition !== undefined && operation.effect === "read") refuse(at("condition"), "a read declares no condition");
+    if (condition !== undefined && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
+      refuse(at("condition", "mismatch"), `the mismatch status ${condition.mismatch} is a committed status of the operation`);
+    }
     (operation.outcomes ?? []).forEach((predicate, index, predicates) => {
       const statuses = statusesOf(predicate.status);
       const twin = predicates.slice(0, index).find((earlier) => earlier.outcome !== predicate.outcome && sameJson(statusesOf(earlier.status), statuses) && sameJson(earlier.equal ?? {}, predicate.equal ?? {}));
@@ -560,6 +571,11 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   for (const [name, limit] of Object.entries(document.limits.classes)) {
     if (limit.recommended > limit.maximum) refuse(["limits", "classes", name, "recommended"], "the recommended value exceeds the maximum");
   }
+
+  (document.auth.checkpoint ?? []).forEach((marker, index) => {
+    if ("selector" in marker) selectorAt(["auth", "checkpoint", index, "selector"], marker.selector);
+    if ("location" in marker && !/^\/[^?#]+$/u.test(marker.location)) refuse(["auth", "checkpoint", index, "location"], "a location marker is a path below / with no query or fragment");
+  });
 
   const probe = own(document.operations, document.auth.probe);
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);

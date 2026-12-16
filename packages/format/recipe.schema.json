@@ -465,19 +465,45 @@
                               "maximum": 599
                             },
                             {
+                              "type": "number",
+                              "enum": [
+                                999
+                              ]
+                            },
+                            {
                               "type": "array",
                               "prefixItems": [
                                 {
-                                  "type": "integer",
-                                  "minimum": 100,
-                                  "maximum": 599
+                                  "anyOf": [
+                                    {
+                                      "type": "integer",
+                                      "minimum": 100,
+                                      "maximum": 599
+                                    },
+                                    {
+                                      "type": "number",
+                                      "enum": [
+                                        999
+                                      ]
+                                    }
+                                  ]
                                 }
                               ],
                               "minItems": 1,
                               "items": {
-                                "type": "integer",
-                                "minimum": 100,
-                                "maximum": 599
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  {
+                                    "type": "number",
+                                    "enum": [
+                                      999
+                                    ]
+                                  }
+                                ]
                               }
                             }
                           ]
@@ -608,19 +634,45 @@
                             "maximum": 599
                           },
                           {
+                            "type": "number",
+                            "enum": [
+                              999
+                            ]
+                          },
+                          {
                             "type": "array",
                             "prefixItems": [
                               {
-                                "type": "integer",
-                                "minimum": 100,
-                                "maximum": 599
+                                "anyOf": [
+                                  {
+                                    "type": "integer",
+                                    "minimum": 100,
+                                    "maximum": 599
+                                  },
+                                  {
+                                    "type": "number",
+                                    "enum": [
+                                      999
+                                    ]
+                                  }
+                                ]
                               }
                             ],
                             "minItems": 1,
                             "items": {
-                              "type": "integer",
-                              "minimum": 100,
-                              "maximum": 599
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
                             }
                           }
                         ]
@@ -738,6 +790,35 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "condition": {
+                  "type": "object",
+                  "properties": {
+                    "provider": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "mismatch": {
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "minimum": 100,
+                          "maximum": 599
+                        },
+                        {
+                          "type": "number",
+                          "enum": [
+                            999
+                          ]
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "provider",
+                    "mismatch"
+                  ],
+                  "additionalProperties": false
                 },
                 "evidence": {
                   "type": "object",
@@ -1136,9 +1217,19 @@
                 "type": "object",
                 "properties": {
                   "status": {
-                    "type": "integer",
-                    "minimum": 100,
-                    "maximum": 599
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 100,
+                        "maximum": 599
+                      },
+                      {
+                        "type": "number",
+                        "enum": [
+                          999
+                        ]
+                      }
+                    ]
                   },
                   "error": {
                     "type": "string",
@@ -1146,7 +1237,8 @@
                       "SignedOut",
                       "RateLimited",
                       "Cooldown",
-                      "UpstreamChanged"
+                      "UpstreamChanged",
+                      "RequestDenied"
                     ]
                   }
                 },
@@ -1155,6 +1247,94 @@
                   "error"
                 ],
                 "additionalProperties": false
+              }
+            },
+            "checkpoint": {
+              "type": "array",
+              "prefixItems": [
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "minLength": 1
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "selector": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "selector"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "location": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "location"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              ],
+              "minItems": 1,
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "text": {
+                        "type": "string",
+                        "minLength": 1
+                      }
+                    },
+                    "required": [
+                      "text"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "selector": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "selector"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "location": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "location"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           },

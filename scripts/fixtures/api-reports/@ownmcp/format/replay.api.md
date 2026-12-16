@@ -6,6 +6,7 @@
 
 import { CoreType } from '@ownmcp/contracts/core';
 import { Effect } from 'effect';
+import { Result } from 'effect';
 import { Schema } from 'effect';
 
 // @public (undocumented)
@@ -68,6 +69,11 @@ export interface CaseVerdict {
 export const continuationOf: (operation: string, envelope: string) => string;
 
 // @public (undocumented)
+export type ContinuedPaging = Extract<Paging, {
+    readonly kind: "cursor" | "nextLink";
+}>;
+
+// @public (undocumented)
 export type Outcome = {
     readonly _tag: "result";
     readonly value: Json;
@@ -75,6 +81,38 @@ export type Outcome = {
     readonly _tag: "error";
     readonly error: ErrorTag;
 };
+
+// @public (undocumented)
+export interface PageBinding {
+    // (undocumented)
+    readonly account: string;
+    // (undocumented)
+    readonly device: string;
+    // (undocumented)
+    readonly generation: number;
+}
+
+// @public (undocumented)
+export const pageCodec: {
+    readonly select: (body: Body | undefined, fragment: string) => Result.Result<string | undefined, "UpstreamChanged">;
+    readonly append: (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => URL;
+    readonly read: (operation: string, continuation: string | undefined, paging: ContinuedPaging, binding: PageBinding, input: Json) => Result.Result<PagePosition | undefined, "InputInvalid" | "CursorExpired">;
+    readonly issue: (operation: string, paging: ContinuedPaging, binding: PageBinding, input: Json, called: {
+        readonly next: string | undefined;
+        readonly request: Pick<ConcreteRequest, "url">;
+    }) => Result.Result<string | undefined, "UpstreamChanged" | "OriginDenied">;
+};
+
+// @public (undocumented)
+export interface PagePosition {
+    // (undocumented)
+    readonly cursor?: string;
+    // (undocumented)
+    readonly values?: ReadonlyArray<{
+        readonly name: string;
+        readonly value: string;
+    }>;
+}
 
 // @public (undocumented)
 export const runCase: (recipe: CompiledRecipe, replayCase: ReplayCase) => Effect.Effect<CaseVerdict>;
