@@ -289,7 +289,7 @@ describe("runCase", () => {
     const source = JSON.parse(casesSource.toString()) as { cases: Array<Node> };
     const firstPage = structuredClone(source.cases.find((replayCase) => replayCase["id"] === "first-page") ?? {});
     Object.assign(firstPage, { id: "surrogate", expect: { error: "UpstreamChanged" } });
-    at(firstPage, "exchanges", 0).reply = { status: 200, text: '{"account":"a","items":[{"id":"c-1","title":"Pat and Ada"}],"next":"\\uD800"}' };
+    at(firstPage, "exchanges", 0).reply = { status: 200, text: '{"account":{"id":"a"},"items":[{"id":"c-1","title":"Pat and Ada"}],"next":"\\uD800"}' };
     const decoded = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ ...source, cases: [firstPage, ...source.cases.filter((replayCase) => replayCase["id"] === "second-page")] })), recipe));
     const verdicts = await Effect.runPromise(runCases(recipe, decoded.cases));
     expect(verdicts.map((verdict) => ({ id: verdict.id, ...summary(verdict), outcome: verdict.outcome?._tag === "error" ? verdict.outcome.error : "result" }))).toEqual([
@@ -303,11 +303,11 @@ describe("runCase", () => {
     const items = [{ id: "c-1", title: "Pat and Ada" }];
     const outcomes = await Promise.all(
       [
-        page({ json: { account: "a", items } }),
-        page({ json: { account: "a", items, next: null } }),
-        page({ text: '{"account":"a","items":[{"id":"c-1","title":"Pat and Ada"}],"next":"p2","next":"p3"}' }),
-        page({ json: { account: "a", items, next: { page: 2 } } }),
-        page({ json: { account: "a", items, next: "p2" } }),
+        page({ json: { account: { id: "a" }, items } }),
+        page({ json: { account: { id: "a" }, items, next: null } }),
+        page({ text: '{"account":{"id":"a"},"items":[{"id":"c-1","title":"Pat and Ada"}],"next":"p2","next":"p3"}' }),
+        page({ json: { account: { id: "a" }, items, next: { page: 2 } } }),
+        page({ json: { account: { id: "a" }, items, next: "p2" } }),
       ].map(async (replayCase) => (await run(replayCase)).outcome),
     );
     expect(outcomes).toEqual([
@@ -346,7 +346,7 @@ const declareMechanisms = (document: Node) => {
   const operations = at(document, "operations");
   at(document, "auth").errors = [{ status: 401, error: "SignedOut" }, { status: 429, error: "RateLimited" }];
   at(operations, "readConversation").subject = "#/account";
-  at(operations, "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+  at(operations, "sendMessage", "request", "headers")["x-account"] = "{subject}";
   at(operations, "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
   at(operations, "sendMessage").outcomes = [
     { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/conversationId": { from: "input", field: "conversation" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
@@ -394,7 +394,7 @@ describe("runCase with the format mechanisms", () => {
       exchange("/api/conversations/c1", { account: "me", conversation: { id: "c1", title: "Ada", messages: [] } }),
       exchange("/api/compose?conversation=c1", { account: "me", token: "t1" }),
       {
-        request: { method: "POST", url: `${origin}/api/conversations/c1/messages`, headers: { "x-csrf-token": "tok", "x-expected-account": "me" }, body: { kind: "json", value: { text: "hello", token: "t1" } } },
+        request: { method: "POST", url: `${origin}/api/conversations/c1/messages`, headers: { "x-csrf-token": "tok", "x-account": "me" }, body: { kind: "json", value: { text: "hello", token: "t1" } } },
         ...(reply === undefined ? {} : { reply }),
       },
     ],
@@ -458,7 +458,7 @@ describe("runCase with the format mechanisms", () => {
   test("rejects a write answered with the mismatch status of its condition as SessionChanged, and settles every other status by its predicates", async () => {
     const conditioned = compiled((document) => {
       declareMechanisms(document);
-      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-account", mismatch: 403 };
     });
     const verdicts = await Promise.all([
       run(message({ status: 403 }, { expect: { error: "SessionChanged", write: "rejected" } }) as unknown as ReplayCase, conditioned),
@@ -597,7 +597,7 @@ describe("runCase with the format mechanisms", () => {
   });
 
   describe("read evidence", () => {
-    const page = (cursor: string | undefined, json: Node) => exchange(`/api/conversations${cursor === undefined ? "" : `?cursor=${cursor}`}`, { account: "me", ...json });
+    const page = (cursor: string | undefined, json: Node) => exchange(`/api/conversations${cursor === undefined ? "" : `?cursor=${cursor}`}`, { account: { id: "me" }, ...json });
     const listing = (pages: ReadonlyArray<Node>, extra: Node = {}): Node => ({
       id: "listing",
       tool: "list_conversations",
@@ -633,6 +633,7 @@ describe("runCase with the format mechanisms", () => {
         const verdict = await replayed({
           id: "reissued",
           tool: "list_conversations",
+          binding: { subject: "me" },
           input: {},
           expect: { result: { items: first, continuation } },
           then: [
@@ -694,12 +695,12 @@ describe("runCase with the format mechanisms", () => {
 
   test("settles a write unknown unless exactly one outcome matches, also when the write declares no outcomes", async () => {
     const without = compiled((document) => {
-      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "headers")["x-account"] = "{subject}";
       at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
       delete at(document, "operations", "sendMessage").outcomes;
     });
     const conflicting = compiled((document) => {
-      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "headers")["x-account"] = "{subject}";
       at(document, "operations", "sendMessage", "request", "slots").subject = { from: "binding", value: "subject" };
       at(document, "operations", "sendMessage").outcomes = [
         { status: 201, equal: { "#/account": { from: "binding", value: "subject" }, "#/token": { from: "role", role: "token", field: "token" } }, outcome: "committed" },
@@ -724,7 +725,7 @@ describe("runCase with the format mechanisms", () => {
       continuation,
       binding: { subject: "me" },
       expect: { result: {} },
-      exchanges: [exchange(url, { account: "me", items: [{ id: "c3", title: "c3" }], end: true })],
+      exchanges: [exchange(url, { account: { id: "me" }, items: [{ id: "c3", title: "c3" }], end: true })],
       ...extra,
     });
     const verdicts = await Promise.all([
@@ -803,12 +804,12 @@ describe("runCase with the format mechanisms", () => {
     const checked = (continuation: string) =>
       validatedRun({
         id: "supplied",
-        tool: "list_conversations",
+        tool: "list_conversations", binding: { subject: "me" },
         input: { limit: 2 },
         continuation,
         expect: { error: "InputInvalid" },
         then: [{ expect: { result: { items: [{ id: "c1", title: "c1" }] } } }],
-        exchanges: [exchange("/api/conversations?limit=2", { items: [{ id: "c1", title: "c1" }], end: true })],
+        exchanges: [exchange("/api/conversations?limit=2", { account: { id: "me" }, items: [{ id: "c1", title: "c1" }], end: true })],
       });
     const verdicts = await Promise.all([
       checked(envelope(`"generation":0,"cursor":"p9","cursor":"p2"`)),
@@ -825,11 +826,11 @@ describe("runCase with the format mechanisms", () => {
     const position = JSON.stringify({ account: "", device: "", generation: 0, input: { limit: 2 }, cursor: "p2" });
     const supplied = (continuation: string): Node => ({
       id: "supplied",
-      tool: "list_conversations",
+      tool: "list_conversations", binding: { subject: "me" },
       input: { limit: 2 },
       continuation,
       expect: { result: {} },
-      exchanges: [exchange("/api/conversations?limit=2&cursor=p2", { items: [{ id: "c3", title: "c3" }], end: true })],
+      exchanges: [exchange("/api/conversations?limit=2&cursor=p2", { account: { id: "me" }, items: [{ id: "c3", title: "c3" }], end: true })],
     });
     const verdicts = await Promise.all([validatedRun(supplied(`listConversations:${encodeURIComponent(position)}`)), validatedRun(supplied(continuationOf("listConversations", position)))]);
     expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
@@ -839,12 +840,21 @@ describe("runCase with the format mechanisms", () => {
   });
 
   test("issues no continuation its own reader refuses, so a provider cursor or link value with a noncharacter ends UpstreamChanged on the first page", async () => {
-    const listed = (text: string): Node => ({ id: "listed", tool: "list_conversations", input: { limit: 2 }, expect: { result: {} }, exchanges: [{ ...exchange("/api/conversations?limit=2"), reply: { status: 200, text } }] });
+    const listed = (text: string): Node => ({ id: "listed", tool: "list_conversations", binding: { subject: "me" }, input: { limit: 2 }, expect: { result: {} }, exchanges: [{ ...exchange("/api/conversations?limit=2"), reply: { status: 200, text } }] });
+    const idOnly = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "listConversations", "output", "schema", "items").required = ["id"];
+    });
+    const listedRun = (text: string) => {
+      const [validated] = Result.getOrThrow(validateCases(new TextEncoder().encode(JSON.stringify({ format: "ownmcp.cases", version: 1, cases: [listed(text)] })), idOnly)).cases;
+      if (validated === undefined) throw new Error("the case file holds one case");
+      return run(validated, idOnly);
+    };
     const messages = (next: string): Node => ({ id: "messages", tool: "list_messages", input: { conversation: "c1" }, expect: { result: {} }, exchanges: [exchange("/api/conversations/c1/messages", { messages: [{ id: "m1" }], next })] });
     const verdicts = await Promise.all([
-      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2\\uFDD0"}')),
+      listedRun('{"account":{"id":"me"},"items":[{"id":"c1"}],"next":"p2\\uFDD0"}'),
       validatedRun(messages("messages?after=x%EF%B7%90")),
-      validatedRun(listed('{"items":[{"id":"c1"}],"next":"p2"}')),
+      listedRun('{"account":{"id":"me"},"items":[{"id":"c1"}],"next":"p2"}'),
       validatedRun(messages("messages?after=x")),
     ]);
     expect(verdicts.map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
@@ -886,7 +896,7 @@ describe("a denial and a checkpoint by the site", () => {
       run(replying("signed-in", { status: 200, text: page }, { error: "AccountCheckpoint" }), guarded),
       run(replying("signed-in", { status: 401, text: page }, { error: "AccountCheckpoint" }), guarded),
       run(replying("signed-in", { status: 200, json: { challenge: { id: "c" } } }, { error: "AccountCheckpoint" }), guarded),
-      run(replying("signed-in", { status: 200, json: { id: "me", name: "Fixture" } }, { result: { id: "me" } }), guarded),
+      run({ ...replying("signed-in", { status: 200, json: { account: { id: "me", name: "Fixture" } } }, { result: { id: "me" } }), binding: { subject: "me" } }, guarded),
       run(replying("signed-in", { status: 401, text: "<form>" }, { error: "SignedOut" }), guarded),
     ]);
     expect(verdictsOf(verdicts)).toEqual([
@@ -905,7 +915,7 @@ describe("a denial and a checkpoint by the site", () => {
         at(document, "auth").checkpoint = [marker];
       });
       const verdicts = await Promise.all([
-        run(caseOf("signed-out"), recipe),
+        run(replying("signed-out", { status: 401 }, { error: "SignedOut" }), recipe),
         run(replying("signed-out", { status: 999 }, { error: "RequestDenied" }), recipe),
         run(replying("signed-out", { status: 401, json: null }, { error: "AccountCheckpoint" }), recipe),
         run(replying("signed-out", { status: 401, text: "null" }, { error: "AccountCheckpoint" }), recipe),
@@ -916,7 +926,7 @@ describe("a denial and a checkpoint by the site", () => {
 
   test("resolves a relative probe redirect against the request path before matching a location", async () => {
     const nested = compiled((document) => void (at(document, "auth").checkpoint = [{ location: "/api/checkpoint/" }]));
-    const reply = { status: 302, redirect: "checkpoint/challenge" };
+    const reply = { status: 302, redirect: "api/checkpoint/challenge" };
     const verdicts = await Promise.all([
       run(replying("signed-in", reply, { error: "Redirected" }), guarded),
       run(replying("signed-in", reply, { error: "AccountCheckpoint" }), nested),

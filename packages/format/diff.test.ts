@@ -263,7 +263,7 @@ describe("diffRecipes", () => {
         input: {},
         binding: { account: "a", subject: "a" },
         expect: { result: { items: [] } },
-        exchanges: [{ request: { method: "GET", url: "http://127.0.0.1:8787/api/conversations" }, reply: { status: 200, json: { account: "a", items: [] } } }],
+        exchanges: [{ request: { method: "GET", url: "http://127.0.0.1:8787/api/conversations" }, reply: { status: 200, json: { account: { id: "a" }, items: [] } } }],
       }),
     );
     const diff = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversations/{limit}"), defaultPage);
@@ -281,7 +281,7 @@ describe("diffRecipes", () => {
     const callers = ({ level, changes, notes }: RecipeDiff) => ({ level, callers: changes.filter(({ direction }) => direction === "caller").map(({ witness }) => witness), notes: notes.map((note) => note.case) });
     const projected = compare(unchanged, (document) => void (at(document, "operations", "session").projection = { id: "#/name" }));
     const capped = compare(unchanged, (document) => void (at(document, "tools", "list_conversation_details", "task").cap = 1));
-    const remapped = compare(unchanged, (document) => void (at(document, "auth").errors = [{ status: 401, error: "UpstreamChanged" }, { status: 429, error: "RateLimited" }]));
+    const remapped = compare(unchanged, (document) => void (at(document, "auth").errors = [{ status: 401, error: "UpstreamChanged" }, { status: 429, error: "Cooldown" }]));
     const repaired = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversation-list"));
     expect([callers(projected), callers(capped), callers(remapped), callers(repaired)]).toEqual([
       { level: "major", callers: ["signed-in"], notes: [] },
@@ -475,12 +475,12 @@ describe("diffRecipes", () => {
 
   test("requires a major for an added, changed or removed write condition, and none for the same condition", () => {
     const bound = (document: Node) => {
-      at(document, "operations", "sendMessage", "request", "headers")["x-expected-account"] = "{subject}";
+      at(document, "operations", "sendMessage", "request", "headers")["x-account"] = "{subject}";
       at(document, "operations", "sendMessage", "request", "slots")["subject"] = { from: "binding", value: "subject" };
     };
     const conditioned = (mismatch: number) => (document: Node) => {
       bound(document);
-      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-expected-account", mismatch };
+      at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-account", mismatch };
     };
     const major = { level: "major", changes: [{ level: "major", direction: "operation", path: "/operations/sendMessage/condition", reason: "the candidate changes the declared condition of the operation" }] } as const;
     expect(
@@ -548,14 +548,12 @@ describe("the encoded projection of a native codec", () => {
   });
 
   test("reports a changed subject of the auth probe and of a per-origin probe as major at its pointer", () => {
-    const transport = "http://127.0.0.1:8788";
     const probes = (session: string, transportSession: string) => (document: Node) => {
-      at(document, "auth").origins = { [transport]: { probe: "transportSession" } };
-      at(document, "operations").transportSession = { ...structuredClone(at(document, "operations", "session")), origin: transport, subject: transportSession };
+      at(document, "operations", "transportSession").subject = transportSession;
       at(document, "operations", "session").subject = session;
     };
     const declared = (diff: RecipeDiff) => diff.changes.filter(({ direction }) => direction === "operation").map(shown);
-    expect([declared(compare(probes("#/id", "#/id"), probes("#/name", "#/id"), none)), declared(compare(probes("#/id", "#/id"), probes("#/id", "#/name"), none))]).toEqual([
+    expect([declared(compare(probes("#/account/id", "#/account/id"), probes("#/account/name", "#/account/id"), none)), declared(compare(probes("#/account/id", "#/account/id"), probes("#/account/id", "#/account/name"), none))]).toEqual([
       [{ level: "major", direction: "operation", path: "/operations/session/subject" }],
       [{ level: "major", direction: "operation", path: "/operations/transportSession/subject" }],
     ]);
@@ -605,7 +603,15 @@ describe("the encoded projection of a native codec", () => {
         if ((operation["invalidates"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["invalidates"];
       }
     };
-    const removal = (released: (document: Node) => void, name: string) => compare(released, without(name), none).changes.filter(({ direction }) => direction === "entity").map(shown);
+    const unused = (document: Node) => {
+      delete at(document, "operations", "readReceipt", "output")["entity"];
+      delete at(document, "entities", "message")["direction"];
+      delete at(document, "entities", "message")["author"];
+    };
+    const removal = (released: (document: Node) => void, name: string) => compare((document) => {
+      unused(document);
+      released(document);
+    }, without(name), none).changes.filter(({ direction }) => direction === "entity").map(shown);
     const legacy = (document: Node) => void (at(document, "entities", "message").legacy = "sentAt");
     const returned = (document: Node) => void (at(document, "operations", "readConversation", "output").entity = "message");
     expect([removal(legacy, "message"), removal(returned, "message"), removal(unchanged, "message")]).toEqual([

@@ -16,7 +16,8 @@
       "effect": "read",
       "class": "read",
       "weight": 1,
-      "route": "api"
+      "route": "api",
+      "subject": "#/account/id"
     },
     "transportSession": {
       "origin": "http://127.0.0.1:8788",
@@ -28,7 +29,8 @@
       "effect": "read",
       "class": "read",
       "weight": 1,
-      "route": "api"
+      "route": "api",
+      "subject": "#/account/id"
     },
     "getConversation": {
       "origin": "http://127.0.0.1:8787",
@@ -89,7 +91,7 @@
       "class": "read",
       "weight": 1,
       "route": "api",
-      "subject": "#/account",
+      "subject": "#/account/id",
       "evidence": { "scope": "account", "filter": [], "order": "listed", "epoch": "#/epoch", "identity": "id", "covered": ["id", "title"], "end": "#/end" }
     },
     "conversationDetail": {
@@ -158,7 +160,8 @@
       "method": "POST",
       "path": "/api/conversations/{conversation}/messages",
       "input": { "type": "object", "properties": { "conversation": { "type": "string" }, "text": { "type": "string", "minLength": 1 } }, "required": ["conversation", "text"] },
-      "request": { "headers": { "x-csrf-token": "{csrf}", "x-expected-account": "{subject}" }, "body": { "kind": "json", "value": { "text": "{text}", "token": "{token}" } }, "slots": { "conversation": { "from": "input", "field": "conversation" }, "text": { "from": "input", "field": "text" }, "csrf": { "from": "auth", "value": "csrf" }, "token": { "from": "role", "role": "token", "field": "token" }, "subject": { "from": "binding", "value": "subject" } } },
+      "condition": { "provider": "the site applies a write only for the account in x-account", "mismatch": 412 },
+      "request": { "headers": { "x-csrf-token": "{csrf}", "x-account": "{subject}" }, "body": { "kind": "json", "value": { "text": "{text}", "token": "{token}" } }, "slots": { "conversation": { "from": "input", "field": "conversation" }, "text": { "from": "input", "field": "text" }, "csrf": { "from": "auth", "value": "csrf" }, "token": { "from": "role", "role": "token", "field": "token" }, "subject": { "from": "binding", "value": "subject" } } },
       "projection": { "id": "#/messageId" },
       "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
       "effect": "write",
@@ -202,7 +205,8 @@
       "method": "POST",
       "path": "/transport/{conversation}",
       "input": { "type": "object", "properties": { "conversation": { "type": "string" }, "text": { "type": "string", "minLength": 1 } }, "required": ["conversation", "text"] },
-      "request": { "headers": { "x-csrf-token": "{csrf}", "x-expected-account": "{subject}" }, "body": { "kind": "json", "value": { "text": "{text}", "token": "{token}" } }, "slots": { "conversation": { "from": "input", "field": "conversation" }, "text": { "from": "input", "field": "text" }, "csrf": { "from": "auth", "value": "csrf" }, "token": { "from": "role", "role": "token", "field": "token" }, "subject": { "from": "binding", "value": "subject" } } },
+      "condition": { "provider": "the site applies a write only for the account in x-account", "mismatch": 412 },
+      "request": { "headers": { "x-csrf-token": "{csrf}", "x-account": "{subject}" }, "body": { "kind": "json", "value": { "text": "{text}", "token": "{token}" } }, "slots": { "conversation": { "from": "input", "field": "conversation" }, "text": { "from": "input", "field": "text" }, "csrf": { "from": "auth", "value": "csrf" }, "token": { "from": "role", "role": "token", "field": "token" }, "subject": { "from": "binding", "value": "subject" } } },
       "projection": { "id": "#/messageId" },
       "output": { "schema": { "type": "object", "properties": { "id": { "type": "string" } }, "required": ["id"] } },
       "effect": "write",
@@ -249,7 +253,7 @@
     "probe": "session",
     "derived": { "csrf": { "cookie": "csrf", "transform": "unquote" } },
     "origins": { "http://127.0.0.1:8788": { "probe": "transportSession", "derived": { "csrf": { "cookie": "csrf", "transform": "unquote" } } } },
-    "errors": [{ "status": 401, "error": "SignedOut" }, { "status": 429, "error": "RateLimited" }]
+    "errors": [{ "status": 401, "error": "SignedOut" }, { "status": 429, "error": "Cooldown" }]
   },
   "limits": {
     "classes": { "read": { "window": "utcDay", "recommended": 500, "maximum": 1000 }, "message": { "window": "utcWeek", "recommended": 20, "maximum": 50 } },

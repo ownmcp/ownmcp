@@ -40,7 +40,7 @@ const swapped = (files: Map<string, string>) => {
 describe("ownmcp-engine cli recipe", () => {
   test("validate accepts the fixture directory and prints one JSON line", async () => {
     const seen = await engine(["validate", await recipeDirectory(), "--json"]);
-    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout), stderr: seen.stderr }).toEqual({ exitCode: 0, output: { recipe: "fixture-site", tools: 10, cases: 42 }, stderr: "" });
+    expect({ exitCode: seen.exitCode, output: JSON.parse(seen.stdout), stderr: seen.stderr }).toEqual({ exitCode: 0, output: { recipe: "fixture-site", tools: 10, cases: 44 }, stderr: "" });
   });
 
   test("validate refuses a missing and an extra file with exit code 1 and names each file", async () => {
@@ -64,7 +64,7 @@ describe("ownmcp-engine cli recipe", () => {
   test("test passes every fixture case", async () => {
     const seen = await engine(["test", await recipeDirectory(), "--json"]);
     const report = JSON.parse(seen.stdout) as { passed: number; failed: number; cases: Array<{ passed: boolean; attempts: number; claims: number }> };
-    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, cases: report.cases.length }).toEqual({ exitCode: 0, passed: 42, failed: 0, cases: 42 });
+    expect({ exitCode: seen.exitCode, passed: report.passed, failed: report.failed, cases: report.cases.length }).toEqual({ exitCode: 0, passed: 44, failed: 0, cases: 44 });
     expect(report.cases.filter(({ passed, attempts, claims }) => !passed || attempts !== claims)).toEqual([]);
   });
 
@@ -111,7 +111,7 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: plain.exitCode, failed: plain.stderr.split("\n").filter((line) => line.startsWith("fail ")), summary: plain.stdout.trim().split("\n").at(-1) }).toEqual({
       exitCode: 1,
       failed: ["fail read_conversation/pat", "fail read_conversation/lee"],
-      summary: "40 passed, 2 failed",
+      summary: "42 passed, 2 failed",
     });
   });
 
@@ -143,7 +143,7 @@ describe("ownmcp-engine cli recipe", () => {
         { level: "major", path: "/tools/whoami/input/required", witness: {} },
         { level: "major", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null } },
       ],
-      callers: ["signed-in", "signed-out", "redirected"],
+      callers: ["signed-in", "signed-out", "redirected", "different-subject", "unbound"],
       structure: ["add /operations/session/input/properties", "add /operations/session/input/required"],
     });
     const plain = await engine(["diff", released, candidate]);

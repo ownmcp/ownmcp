@@ -55,7 +55,7 @@ const refusalsOf = async (files: Files) => (await checked(files)).refusals.map((
 describe("checkDirectory", () => {
   test("accepts a recipe directory with its required and optional files", async () => {
     const result = await checked(complete);
-    expect({ refusals: result.refusals, recipe: result.recipe?.document.id, cases: result.cases?.cases.length }).toEqual({ refusals: [], recipe: "fixture-site", cases: 42 });
+    expect({ refusals: result.refusals, recipe: result.recipe?.document.id, cases: result.cases?.cases.length }).toEqual({ refusals: [], recipe: "fixture-site", cases: 44 });
     const { "cases.json": _cases, "README.md": _readme, ...required } = complete;
     expect(await refusalsOf(required)).toEqual([]);
   });

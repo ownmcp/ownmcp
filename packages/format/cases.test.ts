@@ -40,9 +40,9 @@ describe("validateCases", () => {
 
   test("admits a recorded reply with status 999 beside 100 to 599, and no other status", () => {
     const replying = (status: number) => ({
-      ...hello,
+      ...committed,
       expect: { result: { id: "m1" }, write: "committed" },
-      exchanges: (hello["exchanges"] as Array<Node>).map((exchange, index) => (index === 0 ? { ...exchange, reply: { ...(exchange["reply"] as Node), status } } : exchange)),
+      exchanges: (committed["exchanges"] as Array<Node>).map((exchange, index) => (index === 0 ? { ...exchange, reply: { ...(exchange["reply"] as Node), status } } : exchange)),
     });
     expect([99, 100, 599, 600, 998, 999, 1000].map((status) => pointersOf([replying(status)]).length === 0)).toEqual([false, true, true, false, false, true, false]);
   });

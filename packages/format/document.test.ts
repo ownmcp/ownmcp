@@ -69,7 +69,7 @@ describe("validateRecipe", () => {
 
   test("refuses a cookie-derived slot outside a header", () => {
     const bytes = edited(
-      [["operations", "sendMessage", "request", "headers"], { "x-expected-account": "{subject}" }],
+      [["operations", "sendMessage", "request", "headers"], { "x-account": "{subject}" }],
       [["operations", "sendMessage", "request", "body", "value"], { text: "{text}", token: "{token}", csrf: "{csrf}" }],
     );
     expect(refusalsOf(bytes)).toEqual([{ declaration: "operations.sendMessage.request", field: "csrf", pointer: "/operations/sendMessage/request/body/value/csrf" }]);
@@ -288,7 +288,7 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["operations", "readConversation", "subject"], "#/account"],
   [["operations", "readConversation", "output", "schema", "properties", "messages"], { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }],
   [["operations", "readConversation", "rows"], ["#/messages"]],
-  [["operations", "sendMessage", "request", "headers", "x-expected-account"], "{subject}"],
+  [["operations", "sendMessage", "request", "headers", "x-account"], "{subject}"],
   [["operations", "sendMessage", "request", "slots", "subject"], { from: "binding", value: "subject" }],
   [["operations", "sendMessage", "outcomes"], outcomes],
   [["operations", "listConversations", "evidence"], { scope: "account", filter: [], order: "newestFirst", epoch: "#/epoch", identity: "id", covered: ["id"], end: "#/end" }],
@@ -319,8 +319,8 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["auth", "origins", transport, "derived"], undefined], [["operations", "sendMessage", "origin"], transport])).toEqual(["/operations/sendMessage/request/slots/csrf", "/operations/transportWrite/request/slots/csrf"]);
     expect(withMechanisms([["auth", "origins", "HTTP://127.0.0.1:8787"], { probe: "session" }])).toEqual(["/auth/origins/HTTP:~1~1127.0.0.1:8787"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "session"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
-    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/composeToken/subject"]);
-    expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject", "/operations/sendMessage/subject"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject", "/operations/sendMessage/subject", "/operations/sendMessage/condition"]);
   });
 
   test("qualify the subject by a request condition or a reply pointer, and require it at each probe", () => {
@@ -352,7 +352,7 @@ describe("the format mechanisms", () => {
   });
 
   test("bind a provider condition to a write that carries the binding subject, with a mismatch status apart from its committed statuses", () => {
-    const condition = { provider: "the acting account in x-expected-account", mismatch: 403 };
+    const condition = { provider: "the acting account in x-account", mismatch: 403 };
     const conditioned = (operation: string, value: unknown) => withMechanisms([["operations", operation, "condition"], value]);
     expect([
       conditioned("sendMessage", condition),
@@ -362,7 +362,7 @@ describe("the format mechanisms", () => {
       conditioned("transportSession", condition),
       conditioned("sendMessage", { ...condition, mismatch: 201 }),
       conditioned("sendMessage", { ...condition, provider: "" }),
-      withMechanisms([["operations", "sendMessage", "request", "headers", "x-expected-account"], undefined], [["operations", "sendMessage", "request", "slots", "subject"], undefined], [["operations", "sendMessage", "condition"], condition]),
+      withMechanisms([["operations", "sendMessage", "request", "headers", "x-account"], undefined], [["operations", "sendMessage", "request", "slots", "subject"], undefined], [["operations", "sendMessage", "condition"], condition]),
     ]).toEqual([
       [],
       [],
