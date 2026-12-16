@@ -803,36 +803,37 @@ describe("the dispatcher over the journal and the session executor", () => {
     });
   });
 
-  test("a write recovered unsent, resumed and cut again after its mutation reached the origin carries the time of the second recovery", async () => {
-    const observed = await scratch((file) =>
-      runAt(
-        Effect.gen(function* () {
-          const origin = makeOrigin(site());
-          const cut = (operation: string, recover: boolean) =>
-            withJournal(file, (journal) =>
-              Effect.gen(function* () {
-                if (recover) yield* Effect.orDie(journal.recover);
-                const paused = yield* pausing(origin.executor, operation, true);
-                yield* Effect.forkDetach(callOf(yield* dispatcherOf(journal, paused.executor))("message_send", { text: "hello", intentId: "k" }));
-                yield* paused.reached;
-              }),
-            );
-          const attempt = withJournal(file, (journal) => Effect.map(journal.attemptByIntent(session.account, session.scope, "k"), Option.getOrUndefined));
-          yield* withJournal(file, () => Effect.void, { generation: "fresh" });
-          yield* cut("conversation.live", false);
-          yield* advance(1000);
-          yield* cut("message.send", true);
-          const resumed = yield* attempt;
-          yield* advance(1000);
-          yield* withJournal(file, (journal) => Effect.orDie(journal.recover));
-          return { resumed, recovered: yield* attempt };
-        }),
-      ),
-    );
-    expect(observed).toEqual({
-      resumed: { attempt: { state: "pending" }, settledAt: null },
-      recovered: { attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 },
-    });
+  test("a write recovered unsent, resumed and cut again before or after its mutation reached the origin carries the time of the second recovery", async () => {
+    const run = (operation: string) =>
+      scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            const origin = makeOrigin(site());
+            const cut = (at: string, recover: boolean) =>
+              withJournal(file, (journal) =>
+                Effect.gen(function* () {
+                  if (recover) yield* Effect.orDie(journal.recover);
+                  const paused = yield* pausing(origin.executor, at, true);
+                  yield* Effect.forkDetach(callOf(yield* dispatcherOf(journal, paused.executor))("message_send", { text: "hello", intentId: "k" }));
+                  yield* paused.reached;
+                }),
+              );
+            const attempt = withJournal(file, (journal) => Effect.map(journal.attemptByIntent(session.account, session.scope, "k"), Option.getOrUndefined));
+            yield* withJournal(file, () => Effect.void, { generation: "fresh" });
+            yield* cut("conversation.live", false);
+            yield* advance(1000);
+            yield* cut(operation, true);
+            const resumed = yield* attempt;
+            yield* advance(1000);
+            yield* withJournal(file, (journal) => Effect.orDie(journal.recover));
+            return { resumed, recovered: yield* attempt };
+          }),
+        ),
+      );
+    expect(await Promise.all([run("message.send"), run("conversation.live")])).toEqual([
+      { resumed: { attempt: { state: "pending" }, settledAt: null }, recovered: { attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 } },
+      { resumed: { attempt: { state: "pending" }, settledAt: null }, recovered: { attempt: { state: "not_sent", retry: "as_is" }, settledAt: start + 2000 } },
+    ]);
   });
 
   test("a write resumed on a later day moves its reservation into that day", async () => {
