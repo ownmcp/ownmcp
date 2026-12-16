@@ -117,6 +117,42 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({ hidden: { failure: "UpstreamChanged", derived: "x-session" }, proofsOnly: 1, sent: { status: 201 }, effects: 1 });
   }, 60_000);
 
+  test("a header derived from an HttpOnly cookie scoped to the request path gives UpstreamChanged and sends nothing", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, executor } = yield* signedInAt("/api/held");
+        yield* browser.call("Storage.setCookies", { cookies: [{ name: "scoped", value: "hidden", url: `${site.origin}/api/`, path: "/api", httpOnly: true }] });
+        return {
+          result: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { cookieHeaders: { "x-scoped": "scoped" } }))),
+          reads: (yield* site.count("conversations")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ result: { failure: "UpstreamChanged", derived: "x-scoped" }, reads: 0 });
+  }, 60_000);
+
+  test("a header the page cannot set gives UpstreamChanged naming it and sends nothing", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedIn;
+        return {
+          read: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "accept-encoding": "identity" } }))),
+          value: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "x-unicode": "東京" } }))),
+          write: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": "csrf", "sec-fetch-site": "csrf" } }))),
+          reads: (yield* site.count("conversations")).requests,
+          sends: (yield* site.count("send")).requests,
+        };
+      }),
+    );
+    expect(observed).toEqual({
+      read: { failure: "UpstreamChanged", derived: "accept-encoding" },
+      value: { failure: "UpstreamChanged", derived: "x-unicode" },
+      write: { failure: "UpstreamChanged", derived: "sec-fetch-site" },
+      reads: 0,
+      sends: 0,
+    });
+  }, 60_000);
+
   test("a write needs a provider condition and a read needs it or a subject in the reply, else nothing is sent", async () => {
     const observed = await run(
       Effect.gen(function* () {
