@@ -16,9 +16,9 @@ export const selection = {
   win32: {
     state: "selected",
     target: "win32-x64",
-    candidate: "dc9fc6dc41c3f979dabd6f46fa8da49b9316df2d",
-    run: 48186544126,
-    sha256: "c79dcdea3a5c3cd10b28949d3b3fe0ea65360504387ccb9dffeef435c26c9f6f",
+    candidate: "8244461fd16a6a7522b6008519d7f15c6e5ba4df",
+    run: 49762080562,
+    sha256: "dc24a072bd1bb6f6c6f463479bf646e4b9d14986f062e5e10cd381f066b4a9da",
   },
   darwin: { state: "held", block: "BLOCKED-MAC-CARRIER" },
 } as const satisfies Readonly<Record<string, Choice>>;
