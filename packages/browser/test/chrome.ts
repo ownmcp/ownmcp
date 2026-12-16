@@ -1,16 +1,42 @@
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { type Role, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { compileRecipe } from "../../core/recipe.ts";
+import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Layer, Option, Schema, type Scope } from "effect";
+import { Duration, Effect, Exit, Layer, Option, Result, Schema, type Scope } from "effect";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
 import { layoutIn } from "../profile.ts";
 import { type Generation, generation } from "../supervisor.ts";
 
 export const account = "account-a";
+
+const recipeText = readFileSync(new URL("../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8");
+
+export type Recipe = { readonly auth: object; readonly [field: string]: unknown };
+
+export type Origins = { readonly origin: string; readonly transport: string };
+
+const declared: Origins = { origin: "http://127.0.0.1:8787", transport: "http://127.0.0.1:8788" };
+
+export const probeAt = (origin: string, change: (recipe: Recipe) => Recipe = (recipe) => recipe, origins: Origins = { ...declared, origin }): Role<void, string | undefined> => {
+  const rebased: Recipe = JSON.parse(recipeText.replaceAll(declared.origin, origins.origin).replaceAll(declared.transport, origins.transport));
+  const document = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(change(rebased)))));
+  const probe = Result.getOrThrow(compileRecipe(document, { account, device: "", generation: 0, subject: "a" })).probes[origin];
+  if (probe === undefined) throw new Error(`The fixture recipe declares no probe for ${origin}.`);
+  return probe;
+};
+
+export const probeOn = (origin: string, path: string): Role<void, string | undefined> => {
+  const probe = probeAt(origin);
+  return { request: () => ({ ...probe.request(), url: `${origin}${path}` }), decode: probe.decode };
+};
+
+export type Overrides = Partial<Omit<Binding, "proof">> & { readonly proof?: (origin: string, origins: Origins) => Binding["proof"] };
 
 const servicesWith = (options: SiteOptions) => Layer.mergeAll(BunServices.layer, layerWith(options));
 
@@ -65,10 +91,14 @@ export const bound = (
   target: string,
   origin: string,
   current: Effect.Effect<Option.Option<Generation>> = Effect.succeed(Option.some(browser)),
-  extra: Partial<Binding> = {},
-) => bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: { url: "/session", subject: ["account", "id"] }, ...extra });
+  { proof = (at, origins) => probeAt(at, undefined, origins), ...extra }: Overrides = {},
+) =>
+  Effect.gen(function* () {
+    const site = yield* FixtureSite;
+    return yield* bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: proof(origin, { origin: site.origin, transport: site.transportOrigin }), ...extra });
+  });
 
-export const signedInAt = (start: string, inFlight?: number, extra: Partial<Binding> = {}) =>
+export const signedInAt = (start: string, inFlight?: number, extra: Overrides = {}) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data, inFlight);

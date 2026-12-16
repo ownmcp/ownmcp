@@ -1,14 +1,18 @@
-import { ceilings } from "@ownmcp/core/dispatcher";
+import { ceilings, cooldownUntil } from "@ownmcp/core/dispatcher";
 import {
   CeilingReached,
+  type DecodeFailure,
   type ExecutorFailure,
   OriginDenied,
+  ProofFailed,
   Redirected,
   ReplyLost,
+  type Role,
   SessionChanged,
   type SessionReply,
   type SessionRequest,
   SessionUnavailable,
+  Throttled,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
 import { Duration, Effect, Option, Schema } from "effect";
@@ -17,8 +21,6 @@ import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
 import type { Generation } from "./supervisor.ts";
 
-export type Proof = { readonly url: string; readonly subject: ReadonlyArray<string> };
-
 export type Binding = {
   readonly generation: Generation;
   readonly current: Effect.Effect<Option.Option<Generation>>;
@@ -26,7 +28,7 @@ export type Binding = {
   readonly account: string;
   readonly subject: string;
   readonly origin: string;
-  readonly proof: Proof;
+  readonly proof: Role<void, string | undefined>;
   readonly bodyCeiling?: number;
   readonly timeLimit?: number;
 };
@@ -77,6 +79,47 @@ const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUnd
 const qualified = (request: SessionRequest, effect: "read" | "write") => request.subject !== undefined && ("provider" in request.subject || effect === "read");
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
+
+const pageRequestOf = (request: SessionRequest, origin: string, ceiling: number, timeLimit: number, send: boolean): PageRequest => ({
+  origin,
+  method: request.method,
+  url: request.url,
+  body: request.body,
+  headers: request.headers ?? {},
+  cookieHeaders: request.cookieHeaders ?? {},
+  ceiling,
+  timeLimit,
+  send,
+});
+
+const sameRecord = <A>(left: Readonly<Record<string, A>> | undefined, right: Readonly<Record<string, A>> | undefined, equal: (a: A, b: A) => boolean) => {
+  const [first, second] = [Object.entries(left ?? {}), right ?? {}];
+  return first.length === Object.keys(second).length && first.every(([key, value]) => key in second && equal(value, Reflect.get(second, key)));
+};
+
+const sameRequest = (left: SessionRequest, right: SessionRequest) =>
+  left.operation === right.operation &&
+  left.method === right.method &&
+  left.url === right.url &&
+  left.body === right.body &&
+  sameRecord(left.headers, right.headers, (a, b) => a === b) &&
+  sameRecord(left.cookieHeaders, right.cookieHeaders, (a, b) => a.cookie === b.cookie && a.transform === b.transform);
+
+const wrapped = (failure: DecodeFailure): ExecutorFailure => {
+  switch (failure._tag) {
+    case "Rejected":
+    case "Redirected":
+    case "UpstreamChanged":
+    case "Throttled":
+      return new ProofFailed({ failure });
+    case "CommittedUnreadable":
+      return new ProofFailed({ failure: new UpstreamChanged({ operation: failure.operation }) });
+    case "OriginDenied":
+    case "SessionChanged":
+    case "SessionUnavailable":
+      return failure;
+  }
+};
 
 export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor, SessionChanged | SessionUnavailable> =>
   Effect.gen(function* () {
@@ -146,16 +189,26 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         return yield* boundDocument(operation);
       });
 
-    const proved = (context: string) =>
+    const probe = binding.proof.request();
+
+    const proved = (context: string): Effect.Effect<SessionReply, ExecutorFailure> =>
       Effect.gen(function* () {
-        const outcome = yield* inPage(
-          { origin: binding.origin, method: "GET", url: binding.proof.url, body: undefined, headers: {}, cookieHeaders: {}, ceiling, timeLimit, send: true },
-          "proof",
-          context,
-          false,
-        );
-        if (outcome.kind !== "reply" || outcome.status !== 200) return yield* changed;
-        if (subjectOf(outcome.body, binding.proof.subject) !== binding.subject) return yield* changed;
+        const outcome = yield* inPage(pageRequestOf(probe, binding.origin, ceiling, timeLimit, true), probe.operation, context, false);
+        switch (outcome.kind) {
+          case "redirected":
+            return yield* new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
+          case "header":
+          case "cookie":
+            return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
+          case "reply":
+            break;
+          default:
+            return yield* changed;
+        }
+        const reply: SessionReply = { status: outcome.status, headers: outcome.headers, body: outcome.body };
+        if (reply.status === 429) return yield* new ProofFailed({ failure: new Throttled({ operation: probe.operation, until: yield* cooldownUntil(reply), zeroEffect: true }) });
+        const subject = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
+        return subject === binding.subject ? reply : yield* changed;
       }).pipe(Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>
@@ -168,23 +221,11 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         if (!qualified(request, effect)) return yield* new UpstreamChanged({ operation: request.operation });
         if (request.account !== account) return yield* changed;
         const context = yield* authority(request.operation);
-        yield* proved(context);
-        const outcome = yield* inPage(
-          {
-            origin: binding.origin,
-            method: request.method,
-            url: request.url,
-            body: request.body,
-            headers: request.headers ?? {},
-            cookieHeaders: request.cookieHeaders ?? {},
-            ceiling,
-            timeLimit,
-            send,
-          },
-          request.operation,
-          context,
-          send && effect === "write",
-        );
+        const proof = yield* proved(context);
+        const outcome: PageOutcome =
+          send && effect === "read" && sameRequest(request, probe)
+            ? { kind: "reply", ...proof }
+            : yield* inPage(pageRequestOf(request, binding.origin, ceiling, timeLimit, send), request.operation, context, send && effect === "write");
         switch (outcome.kind) {
           case "originDenied":
             return yield* new OriginDenied({ operation: request.operation });

@@ -38,7 +38,11 @@ export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("Target
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]) }) {}
+
+export class ProofFailed extends Schema.TaggedError<ProofFailed>()("ProofFailed", { failure: Schema.Union([Throttled, Rejected, Redirected, UpstreamChanged]) }) {}
+
+export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged | ProofFailed;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;
@@ -53,8 +57,6 @@ export type LeaseFailure = SessionChanged | SessionUnavailable;
 export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<Executor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 
 export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
-
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]) }) {}
 
 export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>()("CommittedUnreadable", { operation: Schema.String }) {}
 

@@ -129,6 +129,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "Redirected",
   "Rejected",
   "CommittedUnreadable",
+  "ProofFailed",
 ]);
 
 const isFailure = (error: { readonly _tag: string }): error is Failure => failureTags.has(error._tag);
@@ -147,7 +148,13 @@ const toolErrorOf = (failure: Failure): ToolResultError => {
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
 };
 
+const cooldownOf = (failure: Failure) => {
+  if (failure._tag === "Throttled") return failure.until;
+  return failure._tag === "ProofFailed" && failure.failure._tag === "Throttled" ? failure.failure.until : undefined;
+};
+
 const historyOf = (failure: Failure): HistoryResult => {
+  if (failure._tag === "ProofFailed") return historyOf(failure.failure);
   if (failure._tag === "Throttled") return "cooldown";
   if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
@@ -349,6 +356,11 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const coolDown = (binding: Binding, until: number) => Effect.orDie(journal.coolDown(session.account, binding.origin, until));
 
+    const cooledDown = (binding: Binding, failure: Failure) => {
+      const until = cooldownOf(failure);
+      return until === undefined ? Effect.void : coolDown(binding, until);
+    };
+
     const settled = (claim: string, settlement: Settlement, result: HistoryResult) => Effect.orDie(journal.settle(claim, settlement, result));
 
     const kept = (claim: string) => Effect.orDie(journal.account(claim, "outcomeUnknown"));
@@ -416,7 +428,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
               }
               return yield* fitted(ran.success);
             }
-            if (ran.failure._tag === "Throttled") yield* coolDown(binding, ran.failure.until);
+            yield* cooledDown(binding, ran.failure);
             yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
             return yield* Effect.fail(toolErrorOf(ran.failure));
           }),
@@ -448,11 +460,16 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (!marker.set) {
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
-          if (failure._tag === "Throttled") yield* coolDown(binding, failure.until);
+          yield* cooledDown(binding, failure);
           return yield* own ? Effect.fail(toolErrorOf(failure)) : Effect.flatMap(Effect.orDie(journal.find(claim)), receiptOf);
         }
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+          return yield* Effect.fail(toolErrorOf(failure));
+        }
+        if (failure._tag === "ProofFailed") {
+          yield* cooledDown(binding, failure);
+          yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }
         if (failure._tag === "Throttled" && failure.zeroEffect) {

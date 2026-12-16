@@ -1,9 +1,23 @@
 import { describe, expect, test } from "bun:test";
-import type { CookieTransform, SessionReply } from "@ownmcp/core/executor";
+import type { CookieHeader, CookieTransform, ExecutorFailure, SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, probeAt, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+
+const proven = (effect: Effect.Effect<SessionReply, ExecutorFailure>) =>
+  Effect.map(Effect.exit(effect), (exit) => {
+    if (Exit.isSuccess(exit)) return { status: exit.value.status, body: JSON.parse(exit.value.body) };
+    const failure = Option.getOrUndefined(Exit.findErrorOption(exit));
+    if (failure?._tag !== "ProofFailed") return { failure: failure?._tag };
+    const wrapped = failure.failure;
+    return { proof: wrapped._tag, ...(wrapped._tag === "Rejected" ? { error: wrapped.error } : {}), ...(wrapped._tag === "UpstreamChanged" && wrapped.derived !== undefined ? { derived: wrapped.derived } : {}) };
+  });
+
+const withCookieHeaders = (cookieHeaders: Readonly<Record<string, CookieHeader>>) => (origin: string) => {
+  const probe = probeAt(origin);
+  return { request: () => ({ ...probe.request(), cookieHeaders }), decode: probe.decode };
+};
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -344,4 +358,92 @@ describe("the Chrome executor against the fixture site", () => {
     const refused = { status: 403 };
     expect(observed).toEqual({ raw: [created, created, created], unquote: [created, created, created], quotedRaw: [refused, refused, refused] });
   }, 120_000);
+
+  test("proves the session with the recipe's probe and answers the probe read with that one exchange", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedIn;
+        const before = (yield* site.count("session")).requests;
+        const whoami = yield* proven(executor.read(probeAt(site.origin).request()));
+        return { whoami, sessions: (yield* site.count("session")).requests - before };
+      }),
+    );
+    expect(observed).toEqual({ whoami: { status: 200, body: { account: { id: "a", name: "Ada" } } }, sessions: 1 });
+  }, 60_000);
+
+  test("a session the site ended gives SignedOut for the probe read and a conversation read, each after one probe request and with no conversation request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        yield* page.evaluate(`fetch("/session", { method: "DELETE" }).then((response) => response.status)`);
+        const before = (yield* site.count("session")).requests;
+        const whoami = yield* proven(executor.read(probeAt(site.origin).request()));
+        const conversation = yield* proven(executor.read(get("message.list", "/api/conversations/c-1/messages")));
+        return { whoami, conversation, sessions: (yield* site.count("session")).requests - before, messages: (yield* site.count("messages")).requests };
+      }),
+    );
+    const signedOut = { proof: "Rejected", error: "SignedOut" } as const;
+    expect(observed).toEqual({ whoami: signedOut, conversation: signedOut, sessions: 2, messages: 0 });
+  }, 60_000);
+
+  test("another account signed in gives SessionChanged for the probe read and a conversation read, each after one probe request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, page, executor } = yield* signedIn;
+        yield* signIn(page, "b");
+        const before = (yield* site.count("session")).requests;
+        const whoami = yield* proven(executor.read(probeAt(site.origin).request()));
+        const conversation = yield* proven(executor.read(get("message.list", "/api/conversations/c-1/messages")));
+        return { whoami, conversation, sessions: (yield* site.count("session")).requests - before, messages: (yield* site.count("messages")).requests };
+      }),
+    );
+    expect(observed).toEqual({ whoami: { failure: "SessionChanged" }, conversation: { failure: "SessionChanged" }, sessions: 2, messages: 0 });
+  }, 60_000);
+
+  test("a probe whose cookie header needs an HttpOnly cookie, or a readable cookie that is gone, names that header and sends no probe request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const page = yield* opened(browser, site.origin);
+        yield* signIn(page, "a");
+        const hidden = yield* bound(browser, page.targetId, site.origin, undefined, { proof: withCookieHeaders({ "x-session": { cookie: "sid", transform: "raw" } }) });
+        const readable = yield* bound(browser, page.targetId, site.origin, undefined, { proof: withCookieHeaders({ "x-csrf-token": { cookie: "csrf", transform: "unquote" } }) });
+        const read = (executor: AppChromeExecutor) =>
+          Effect.gen(function* () {
+            const before = (yield* site.count("session")).requests;
+            const result = yield* proven(executor.read(get("message.list", "/api/conversations/c-1/messages")));
+            return { result, sessions: (yield* site.count("session")).requests - before };
+          });
+        const httpOnly = yield* read(hidden);
+        const present = yield* read(readable);
+        yield* page.evaluate(`document.cookie = "csrf=; Max-Age=0; path=/"`);
+        const gone = yield* read(readable);
+        return { httpOnly, present: present.sessions, gone };
+      }),
+    );
+    expect(observed).toEqual({
+      httpOnly: { result: { proof: "UpstreamChanged", derived: "x-session" }, sessions: 0 },
+      present: 1,
+      gone: { result: { proof: "UpstreamChanged", derived: "x-csrf-token" }, sessions: 0 },
+    });
+  }, 60_000);
+
+  test("a binding on the transport origin proves with that origin's probe and answers its probe read with one exchange", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const page = yield* opened(browser, site.transportOrigin);
+        yield* page.evaluate(`location.href = "/transport"`);
+        yield* page.until(`location.pathname === "/transport" && document.readyState === "complete"`);
+        yield* signIn(page, "a");
+        const executor = yield* bound(browser, page.targetId, site.transportOrigin);
+        const before = (yield* site.count("session")).requests;
+        const whoami = yield* proven(executor.read({ account, operation: "transportSession", method: "GET", url: `${site.transportOrigin}/session`, subject: subjectInReply }));
+        return { whoami, sessions: (yield* site.count("session")).requests - before };
+      }),
+    );
+    expect(observed).toEqual({ whoami: { status: 200, body: { account: { id: "a", name: "Ada" } } }, sessions: 1 });
+  }, 60_000);
 });
