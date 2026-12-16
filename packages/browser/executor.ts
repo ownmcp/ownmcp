@@ -189,7 +189,12 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const proved = (context: string) =>
-      checkpoints.length > 0 ? Effect.flatMap(Effect.forkDetach(Semaphore.withPermits(oneProof, 1)(probed(context))), Fiber.join) : probed(context);
+      checkpoints.length === 0
+        ? probed(context)
+        : Effect.flatMap(
+            Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(oneProof, 1)), Effect.forkDetach(Effect.ensuring(probed(context), Semaphore.release(oneProof, 1))))),
+            Fiber.join,
+          );
 
     const cookieFailure = (name: string, header: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>

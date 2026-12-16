@@ -87,7 +87,7 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual(["AccountCheckpoint", "SessionChanged"]);
   }, 60_000);
 
-  test("a proof after a cancelled proof whose checkpoint redirect arrives later gives SessionChanged", async () => {
+  test("a proof after a cancelled proof waits for that proof's redirect and gives SessionChanged", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const { site, browser, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
@@ -99,15 +99,34 @@ describe("the Chrome executor against the fixture site", () => {
         yield* Fiber.interrupt(cancelled);
         const second = yield* site.hold("alternate", "before");
         const retry = yield* Effect.forkChild(read);
-        yield* Effect.timeoutOption(second.reached, Duration.millis(500));
+        const early = yield* Effect.timeoutOption(second.reached, Duration.millis(500));
         yield* first.release;
         yield* redirectedTo(events, "/checkpoint/");
         yield* second.reached;
         yield* second.release;
-        return yield* Fiber.join(retry);
+        return { sentEarly: Option.isSome(early), retry: yield* Fiber.join(retry) };
       }),
     );
-    expect(observed).toEqual({ failure: "SessionChanged" });
+    expect(observed).toEqual({ sentEarly: false, retry: { failure: "SessionChanged" } });
+  }, 60_000);
+
+  test("a proof cancelled while it waits for another proof is never sent", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
+        const read = outcome(executor.read(get("conversation.list", "/api/conversations")));
+        const first = yield* site.hold("alternate", "before");
+        const running = yield* Effect.forkChild(read);
+        yield* first.reached;
+        const queued = yield* Effect.forkChild(read);
+        yield* Effect.sleep(Duration.millis(300));
+        yield* Fiber.interrupt(queued);
+        yield* first.release;
+        const settled = yield* Fiber.join(running);
+        return { settled, next: yield* read, probes: (yield* site.count("alternate")).requests };
+      }),
+    );
+    expect(observed).toEqual({ settled: { failure: "AccountCheckpoint" }, next: { failure: "SessionChanged" }, probes: 2 });
   }, 60_000);
 
   test("a read redirected to a checkpoint path stays Redirected, and a read quoting a checkpoint path returns its reply", async () => {
