@@ -35,6 +35,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "Redirected" };
     case "UpstreamChanged":
       return failure.derived === undefined ? { _tag: "UpstreamChanged" } : { _tag: "UpstreamChanged", derived: failure.derived };
+    case "ProofFailed":
+      return failure.failure._tag === "Rejected" ? { _tag: failure.failure.error } : catalogErrorOf(failure.failure);
   }
 };
 

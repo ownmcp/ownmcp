@@ -11,8 +11,7 @@ import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
 import { always, decoded, limitsOf, session } from "../../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../../core/test/journal-store.ts";
-import type { Binding } from "../executor.ts";
-import { account, askedForA, composeRead, data, get, type opened, post, run, signedInAt, signIn, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, composeRead, data, get, type opened, type Overrides, post, probeOn, run, signedInAt, signIn, tokenIn, waitFor } from "./chrome.ts";
 
 const send = {
   name: "message_send",
@@ -92,7 +91,7 @@ type Parts = {
   readonly closeTab: Effect.Effect<void>;
 };
 
-const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>, extra: Partial<Binding>, use: (parts: Parts) => Effect.Effect<A, E>) =>
+const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>, extra: Overrides, use: (parts: Parts) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const directory = yield* data;
     const { site, browser, page, executor } = yield* signedInAt("/", undefined, extra);
@@ -134,7 +133,7 @@ const message = { class: "message", route: "send" } as const;
 const textOf = (result: { readonly reply: Schema.Json } | { readonly error: ToolResultError }) => ("error" in result ? toToolResult(result.error).content[0].text : "");
 
 const switchedAndBack = (tool: "account_show" | "account_checked") =>
-  dispatching({}, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, fills, spent }) =>
+  dispatching({}, { proof: (origin) => probeOn(origin, "/api/held") }, ({ site, page, call, fills, spent }) =>
     Effect.gen(function* () {
       const proofHeld = yield* site.hold("held", "before");
       const reading = yield* Effect.forkChild(call(tool, {}));
@@ -231,7 +230,7 @@ describe("the dispatcher over the Chrome executor", () => {
 
   test("a write whose account switches behind its last proof is refused by the site and settles as rejected, and a write for the first account then applies once", async () => {
     const observed = await run(
-      dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, claims }) =>
+      dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { proof: (origin) => probeOn(origin, "/api/held") }, ({ site, page, call, claims }) =>
         Effect.gen(function* () {
           let proof = yield* site.hold("held", "before");
           const writing = yield* Effect.forkChild(call("message_send", { text: "switched" }));

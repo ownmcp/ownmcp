@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { CeilingReached, ReplyLost, SessionChanged, SessionUnavailable, Throttled } from "./executor.ts";
+import { CeilingReached, ProofFailed, Redirected, Rejected, ReplyLost, SessionChanged, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
@@ -90,5 +90,24 @@ describe("a journal or executor refusal as the caller sees it", () => {
       meta: { class: "SessionUnavailable", code: "session_unavailable", nextAction: { kind: "ask_the_user" } },
       headline: "SessionUnavailable (session_unavailable): No browser session of this account can be reached.",
     });
+  });
+
+  test("a failed session proof reaches the caller as the class the proof found, with the derived header and the cooldown deadline", () => {
+    const proofs = [
+      new Rejected({ operation: "session", error: "SignedOut" }),
+      new Rejected({ operation: "session", error: "AccountCheckpoint" }),
+      new Rejected({ operation: "session", error: "RequestDenied" }),
+      new Redirected({ operation: "session" }),
+      new UpstreamChanged({ operation: "session", derived: "x-csrf-token" }),
+      new Throttled({ operation: "session", until: at, zeroEffect: true }),
+    ].map((failure) => catalogErrorOf(new ProofFailed({ failure })));
+    expect(proofs).toEqual([
+      { _tag: "SignedOut" },
+      { _tag: "AccountCheckpoint" },
+      { _tag: "RequestDenied" },
+      { _tag: "Redirected" },
+      { _tag: "UpstreamChanged", derived: "x-csrf-token" },
+      catalogErrorOf(new Throttled({ operation: "session", until: at, zeroEffect: false })),
+    ]);
   });
 });

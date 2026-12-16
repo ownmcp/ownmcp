@@ -8,7 +8,7 @@ import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, Redirected, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
+import { type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import type { Authorities } from "./attempt.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
@@ -304,6 +304,59 @@ describe("the dispatcher over the journal and the session executor", () => {
       { result: cooldown("2026-12-10T09:02:00.000Z"), outcomes: ["rejected"], mutations: 1 },
       { result: unknownOutcome, outcomes: ["maybe_committed"], mutations: 1 },
     ]);
+  });
+
+  test("a failed proof releases a write before the dispatch marker and rejects it after, and the caller gets the class the proof found", async () => {
+    const failures: ReadonlyArray<readonly [string, ProofFailed]> = [
+      ["cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: true }) })],
+      ["declared cooldown", new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: false }) })],
+      ["checkpoint", new ProofFailed({ failure: new Rejected({ operation: "session", error: "AccountCheckpoint" }) })],
+      ["signed out", new ProofFailed({ failure: new Rejected({ operation: "session", error: "SignedOut" }) })],
+      ["redirect", new ProofFailed({ failure: new Redirected({ operation: "session" }) })],
+      ["missing cookie", new ProofFailed({ failure: new UpstreamChanged({ operation: "session", derived: "x-csrf-token" }) })],
+    ];
+    const stages = ["conversation.live", "csrf.token", "prepare", "message.send"] as const;
+    const proved = (failure: ProofFailed, stage: (typeof stages)[number]) =>
+      fresh((journal) =>
+        Effect.gen(function* () {
+          const origin = makeOrigin(site(({ request }) => (stage !== "prepare" && request.operation === stage ? failure : undefined)));
+          const executor: Executor = stage === "prepare" ? { ...origin.executor, prepare: () => Effect.fail(failure) } : origin.executor;
+          const dispatcher = yield* dispatcherOf(journal, executor);
+          const result = yield* Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }));
+          const error = Result.isFailure(result) ? result.failure : undefined;
+          const claims = (yield* Effect.orDie(journal.claims)).map(({ state, outcome }) => `${state}/${outcome}`);
+          return { error: error === undefined ? undefined : error._tag === "UpstreamChanged" ? `UpstreamChanged ${error.derived}` : error._tag, claims };
+        }),
+      );
+    const observed = Object.fromEntries(await Promise.all(failures.flatMap(([name, failure]) => stages.map(async (stage) => [`${name} at ${stage}`, await proved(failure, stage)] as const))));
+    const classes: Record<string, string> = { cooldown: "Cooldown", "declared cooldown": "Cooldown", checkpoint: "AccountCheckpoint", "signed out": "SignedOut", redirect: "Redirected", "missing cookie": "UpstreamChanged x-csrf-token" };
+    expect(observed).toEqual(
+      Object.fromEntries(
+        failures.flatMap(([name]) => stages.map((stage) => [`${name} at ${stage}`, { error: classes[name], claims: [stage === "message.send" ? "settled/rejected" : "released/not_sent"] }] as const)),
+      ),
+    );
+  });
+
+  test("a cooldown a proof found on a read or a write is stored with its deadline, and the next call is refused locally with no new claim", async () => {
+    const throttled = new ProofFailed({ failure: new Throttled({ operation: "session", until: start + 2_000, zeroEffect: true }) });
+    const twice = (tool: "conversation_read" | "message_send", operation: string) =>
+      staged(
+        site(({ request }) => (request.operation === operation ? throttled : undefined)),
+        ({ call, journal }) =>
+          Effect.gen(function* () {
+            const first = yield* call(tool, tool === "message_send" ? { text: "hello" } : {});
+            const again = yield* call(tool, tool === "message_send" ? { text: "hello" } : {});
+            const claims = (yield* Effect.orDie(journal.claims)).map(({ state, outcome }) => `${state}/${outcome}`);
+            const history = (yield* Effect.orDie(journal.extract(session.account))).map(({ result }) => result);
+            return { first, again, claims, history };
+          }),
+      );
+    const until = cooldown("2026-12-10T09:00:02.000Z");
+    expect({ read: await twice("conversation_read", "conversation.read"), beforeMarker: await twice("message_send", "conversation.live"), afterMarker: await twice("message_send", "message.send") }).toEqual({
+      read: { first: until, again: until, claims: ["settled/rejected"], history: ["cooldown"] },
+      beforeMarker: { first: until, again: until, claims: ["released/not_sent"], history: ["cooldown"] },
+      afterMarker: { first: until, again: until, claims: ["settled/rejected"], history: ["cooldown"] },
+    });
   });
 
   test("a redirected write stays maybe committed and returns Redirected, and a write the page refuses for its origin is rejected", async () => {
