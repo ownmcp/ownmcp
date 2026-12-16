@@ -3,12 +3,12 @@ import { Result } from "effect";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Schema } from "effect";
-import { type Account, type Call, checkGrant, type CurrentTool, listed, managesAccount, owner, ownerScope, scopeOf } from "./grant.ts";
+import { type Call, checkGrant, type CurrentTool, desktopScope, grants, listed, managesAccount, owner, ownerScope, type Resource, scopeOf } from "./grant.ts";
 
 const principal = { entry: "stdio", profile: "default" } as const;
-const accounts: ReadonlyArray<Account> = [
-  { account: "a1", integration: "site" },
-  { account: "a2", integration: "site" },
+const accounts: ReadonlyArray<Resource> = [
+  { kind: "account", account: "a1", integration: "site" },
+  { kind: "account", account: "a2", integration: "site" },
 ];
 const read: CurrentTool = { name: "site_messages_list", effect: "read", integration: "site" };
 const write: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
@@ -16,10 +16,10 @@ const tools = [read, write];
 
 const allAccounts = (defaultLevel: Level, fields: Partial<Grant> = {}): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [], ...fields });
 
-const answer = (grant: Grant, call: Call, current: ReadonlyArray<CurrentTool> = tools) =>
-  Result.match(checkGrant(grant, accounts, current, call), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => `${authority.tool} on ${authority.account}` });
+const answer = (grant: Grant, call: Call, current: ReadonlyArray<CurrentTool> = tools, held: ReadonlyArray<Resource> = accounts) =>
+  Result.match(checkGrant(grant, held, current, call), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => `${authority.tool} on ${authority.account}` });
 
-const names = (grant: Grant, current: ReadonlyArray<CurrentTool> = tools) => listed(grant, accounts, current).map(({ name }) => name);
+const names = (grant: Grant, current: ReadonlyArray<CurrentTool> = tools, held: ReadonlyArray<Resource> = accounts) => listed(grant, held, current).map(({ name }) => name);
 
 describe("checkGrant", () => {
   test("hides a read that no grant covers, keeps a write visible under read and denies it, and hides a retired name", () => {
@@ -43,11 +43,11 @@ describe("checkGrant", () => {
       selection: { kind: "namedAccounts" },
       tools: { kind: "all" },
       entries: [
-        { account: "a1", integration: "site", level: "readWrite", exceptions: [write.name] },
-        { account: "a9", integration: "site", level: "readWrite", exceptions: [] },
+        { kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [write.name] },
+        { kind: "account", account: "a9", integration: "site", level: "readWrite", exceptions: [] },
       ],
     };
-    const defaulted = allAccounts("read", { entries: [{ account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
+    const defaulted = allAccounts("read", { entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
     expect({
       named: [names(named), answer(named, { tool: read.name, account: "a1" }), answer(named, { tool: write.name, account: "a1" }), answer(named, { tool: read.name, account: "a2" }), answer(named, { tool: read.name, account: "a9" })],
       defaulted: [answer(defaulted, { tool: write.name, account: "a1" }), answer(defaulted, { tool: write.name, account: "a2" }), answer(defaulted, { tool: read.name, account: "a3" })],
@@ -60,13 +60,52 @@ describe("checkGrant", () => {
       namedTools: [write.name],
     });
   });
+
+  test("keeps a connection out of a grant on all accounts and admits it by a named entry of its kind", () => {
+    const held: ReadonlyArray<Resource> = [{ kind: "account", account: "a1", integration: "site" }, { kind: "connection", connection: "c1", integration: "site" }];
+    const wildcard = allAccounts("readWrite");
+    const named = allAccounts("readWrite", { entries: [{ kind: "connection", connection: "c1", integration: "site", level: "readWrite", exceptions: [] }] });
+    const onC1 = (grant: Grant) => [answer(grant, { tool: read.name, account: "c1" }, tools, held), answer(grant, { tool: write.name, account: "c1" }, tools, held)];
+    expect({ wildcard: onC1(wildcard), listed: names(wildcard, tools, held), named: onC1(named) }).toEqual({
+      wildcard: ["GrantDenied", "GrantDenied"],
+      listed: [read.name, write.name],
+      named: [`${read.name} on c1`, `${write.name} on c1`],
+    });
+  });
+
+  test("denies an id that names an account and a connection of one integration, in either order", () => {
+    const pair: ReadonlyArray<Resource> = [
+      { kind: "account", account: "x1", integration: "site" },
+      { kind: "connection", connection: "x1", integration: "site" },
+    ];
+    const other: Resource = { kind: "account", account: "a1", integration: "site" };
+    const grant = allAccounts("readWrite");
+    expect({
+      accountFirst: answer(grant, { tool: write.name, account: "x1" }, tools, [...pair, other]),
+      connectionFirst: answer(grant, { tool: write.name, account: "x1" }, tools, [...pair.toReversed(), other]),
+      pairAlone: names(grant, tools, pair),
+    }).toEqual({ accountFirst: "GrantDenied", connectionFirst: "GrantDenied", pairAlone: [] });
+  });
+});
+
+describe("grants", () => {
+  test("gives read execute on reads and retrieve, adds execute on writes for readWrite, and provision for no level", () => {
+    const levels = ["none", "read", "readWrite"] as const;
+    expect(
+      levels.map((level) => [grants(level, "execute", "read"), grants(level, "execute", "write"), grants(level, "retrieve", "read"), grants(level, "provision", "read"), grants(level, "provision", "write")]),
+    ).toEqual([
+      [false, false, false, false, false],
+      [true, false, true, false, false],
+      [true, true, true, false, false],
+    ]);
+  });
 });
 
 describe("managesAccount", () => {
   test("holds an account name only with readWrite on every integration that holds it, and never an unknown name", () => {
-    const shared: ReadonlyArray<Account> = [...accounts, { account: "a1", integration: "mail" }];
-    const siteOnly = allAccounts("read", { entries: [{ account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
-    const both = allAccounts("read", { entries: [{ account: "a1", integration: "site", level: "readWrite", exceptions: [] }, { account: "a1", integration: "mail", level: "readWrite", exceptions: [] }] });
+    const shared: ReadonlyArray<Resource> = [...accounts, { kind: "account", account: "a1", integration: "mail" }];
+    const siteOnly = allAccounts("read", { entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
+    const both = allAccounts("read", { entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [] }, { kind: "account", account: "a1", integration: "mail", level: "readWrite", exceptions: [] }] });
     expect({
       everywhere: managesAccount(allAccounts("readWrite"), shared, "a1"),
       siteOnly: managesAccount(siteOnly, shared, "a1"),
@@ -78,8 +117,13 @@ describe("managesAccount", () => {
 });
 
 describe("scopeOf", () => {
-  test("gives the owner exactly local-user/local, which no profile id can spell, and each profile its own slug", () => {
-    const profiles = ["local", "local-user", "default"].map((profile) => scopeOf({ _tag: "profile", profile }));
-    expect({ owner: scopeOf(owner), profiles, spelled: Schema.is(ProfileId)(ownerScope) }).toEqual({ owner: "local-user/local", profiles: ["local", "local-user", "default"], spelled: false });
+  test("gives the owner and the desktop fixed scopes that no profile id can spell, and each profile its own slug", () => {
+    const profiles: ReadonlyArray<string> = ["local", "local-user", "default", "desktop"].map((profile) => scopeOf({ _tag: "profile", profile }));
+    const fixed: ReadonlyArray<string> = [scopeOf(owner), scopeOf({ _tag: "desktop" })];
+    expect({ fixed, profiles, spelled: [ownerScope, desktopScope, "desktop"].map(Schema.is(ProfileId)) }).toEqual({
+      fixed: ["local-user/local", "local-user/desktop"],
+      profiles: ["local", "local-user", "default", "desktop"],
+      spelled: [false, false, true],
+    });
   });
 });

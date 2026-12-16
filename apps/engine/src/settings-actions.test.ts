@@ -31,9 +31,9 @@ const Reply = Schema.Struct({ id: Schema.optionalKey(Schema.Union([Schema.Number
 const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
 
 const seams = Layer.mergeAll(
-  Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }]) }),
+  Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
 );
 
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });

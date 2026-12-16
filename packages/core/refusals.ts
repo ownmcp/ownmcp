@@ -16,7 +16,7 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
     case "CoolingDown":
       return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider" };
     case "IntentConflict":
-      return { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }] };
+      return { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
     case "RepeatInvalid":
       return { _tag: "InputInvalid", details: [{ origin: "core", text: "The repeated call names no earlier write of this account and action with the same content." }] };
     case "ReplyLost":

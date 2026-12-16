@@ -27,6 +27,7 @@ export const catalog: {
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show";
+            readonly reason?: "intentConflict";
             readonly paths?: readonly string[];
         }) => {
             readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
@@ -299,6 +300,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         }>>;
         readonly paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
     readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {
@@ -365,6 +367,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     readonly details: Schema.Struct<{
         readonly paths: Schema.$Array<Schema.String>;
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
+        readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
     readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied">;
@@ -411,6 +414,12 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export const errorMeta = "ownmcp/error";
+
+// @public (undocumented)
+export const InputInvalidReason: Schema.Literals<readonly ["intentConflict"]>;
+
+// @public (undocumented)
+export type InputInvalidReason = typeof InputInvalidReason.Type;
 
 // @public (undocumented)
 export const invalidInput: (error: Schema.SchemaError) => Member<"InputInvalid">;

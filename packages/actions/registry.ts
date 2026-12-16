@@ -182,7 +182,7 @@ export const clientGroup = action("client group", {
 });
 
 export const clientGrant = action("client grant", {
-  description: "Replaces the grant of one client profile, which says which accounts and tools its MCP clients may read or write, and returns it.",
+  description: "Replaces the grant of one client profile or of the desktop, which says which accounts, connections and tools that principal may read or write, and returns it.",
   effect: "write",
   mcp: "none",
   payload: Grant,
@@ -191,7 +191,7 @@ export const clientGrant = action("client grant", {
 });
 
 export const attemptShow = action("attempt show", {
-  description: "Returns the state of an earlier write by its intent id. The caller needs its current write grant for that tool and account, and the read sends nothing to a platform.",
+  description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform.",
   effect: "read",
   mcp: "client",
   payload: AttemptRequest,

@@ -5,7 +5,7 @@ import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
 import { Mirror, type MirrorState } from "./daemon.ts";
-import { Principal, Profiles } from "./profiles.ts";
+import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const storeLocked: CatalogError = { _tag: "StoreLocked" };
 
@@ -27,7 +27,7 @@ const admission = Effect.gen(function* () {
   const accounts = yield* Accounts;
   const admit: Admit<CatalogError> = (owners) =>
     Effect.gen(function* () {
-      const grant = yield* profiles.grant(principal.profile);
+      const grant = yield* profiles.grant(stdio(principal.profile));
       const held = yield* accounts.current;
       if (!owners.every((owner) => owner !== undefined && managesAccount(grant, held, owner))) return yield* Effect.fail(grantDenied);
     });

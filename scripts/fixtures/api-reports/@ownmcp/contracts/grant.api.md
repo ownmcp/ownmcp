@@ -7,11 +7,32 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const Entry: Schema.Union<readonly [Schema.Struct<{
+    readonly integration: Schema.String;
+    readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+    readonly exceptions: Schema.$Array<Schema.String>;
+    readonly kind: Schema.withDecodingDefaultKey<Schema.Literal<"account">, never>;
+    readonly account: Schema.String;
+}>, Schema.Struct<{
+    readonly integration: Schema.String;
+    readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+    readonly exceptions: Schema.$Array<Schema.String>;
+    readonly kind: Schema.Literal<"connection">;
+    readonly connection: Schema.String;
+}>]>;
+
+// @public (undocumented)
+export type Entry = typeof Entry.Type;
+
+// @public (undocumented)
 export const Grant: Schema.Struct<{
-    readonly principal: Schema.Struct<{
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
         readonly entry: Schema.Literal<"stdio">;
         readonly profile: Schema.String;
-    }>;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>;
     readonly selection: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"allAccounts">;
         readonly defaultLevel: Schema.Literals<readonly ["none", "read", "readWrite"]>;
@@ -24,12 +45,19 @@ export const Grant: Schema.Struct<{
         readonly kind: Schema.Literals<readonly ["allExcept", "named"]>;
         readonly names: Schema.$Array<Schema.String>;
     }>]>;
-    readonly entries: Schema.$Array<Schema.Struct<{
-        readonly account: Schema.String;
+    readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly integration: Schema.String;
         readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
         readonly exceptions: Schema.$Array<Schema.String>;
-    }>>;
+        readonly kind: Schema.withDecodingDefaultKey<Schema.Literal<"account">, never>;
+        readonly account: Schema.String;
+    }>, Schema.Struct<{
+        readonly integration: Schema.String;
+        readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+        readonly exceptions: Schema.$Array<Schema.String>;
+        readonly kind: Schema.Literal<"connection">;
+        readonly connection: Schema.String;
+    }>]>>;
 }>;
 
 // @public (undocumented)
@@ -42,10 +70,13 @@ export const Level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
 export type Level = typeof Level.Type;
 
 // @public (undocumented)
-export const Principal: Schema.Struct<{
+export const Principal: Schema.Union<readonly [Schema.Struct<{
     readonly entry: Schema.Literal<"stdio">;
     readonly profile: Schema.String;
-}>;
+}>, Schema.Struct<{
+    readonly entry: Schema.Literal<"desktop">;
+    readonly profile: Schema.optionalKey<Schema.Never>;
+}>]>;
 
 // @public (undocumented)
 export type Principal = typeof Principal.Type;

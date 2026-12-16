@@ -4,5 +4,5 @@ import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
 export const layerNoPlatform = Layer.mergeAll(
   Layer.succeed(Accounts)({ current: Effect.succeed([]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()) }),
 );

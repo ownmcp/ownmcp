@@ -16,10 +16,10 @@ const grantOf = (principal: Grant["principal"], level: Level): Grant => ({
   principal,
   selection: { kind: "allAccounts", defaultLevel: "readWrite" },
   tools: { kind: "all" },
-  entries: [{ account: "a1", integration: "site", level, exceptions: [] }],
+  entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }],
 });
 
-const current = (principal: Grant["principal"], level: Level): Authorities => ({ grant: grantOf(principal, level), accounts: [{ account: "a1", integration: "site" }], tools: [list, send, post] });
+const current = (principal: Grant["principal"], level: Level): Authorities => ({ grant: grantOf(principal, level), accounts: [{ kind: "account", account: "a1", integration: "site" }], tools: [list, send, post] });
 
 const scope = (intentId: string, principal: Grant["principal"] = owner): Scope => ({ principal, account: "a1", integration: "site", tool: send.name, intentId });
 
@@ -47,6 +47,47 @@ describe("write lookups", () => {
     const call = { tool: send.name, account: "a1", intentId: "k1" };
     const held = run(lookupWrite(current(owner, "readWrite"), call, journal));
     expect([deliver(current(owner, "readWrite"), call, held), deliver(current(owner, "read"), call, held)]).toEqual([Result.succeed(held), Result.fail({ _tag: "GrantDenied" })]);
+  });
+});
+
+describe("the attempt read by attempt id", () => {
+  const handle = (attemptId: string, principal: Grant["principal"] = owner, tool = send.name): Scope => ({ ...scope(`k-${attemptId}`, principal), tool, attemptId });
+  const both = (level: Level, a2: Level): Authorities => ({
+    grant: { principal: owner, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }, { kind: "account", account: "a2", integration: "site", level: a2, exceptions: [] }] },
+    accounts: [{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }],
+    tools: [list, send, post],
+  });
+  const byHandle = (current: Authorities, attemptId: string, records: ReadonlyArray<readonly [Scope, AttemptRecord]>) => {
+    const { journal, lookups } = journalOf(records);
+    return { answer: outcome(run(readAttempt(current, { attemptId }, journal))), lookups: lookups() };
+  };
+
+  test("returns the caller's committed write after one scoped lookup, and absence for a handle of another principal that the caller could write", () => {
+    const foreign = byHandle({ ...current(other, "readWrite") }, "h1", [[handle("h1"), committed]]);
+    expect({ own: byHandle(current(owner, "readWrite"), "h1", [[handle("h1"), committed]]), foreign }).toEqual({
+      own: { answer: committed, lookups: 1 },
+      foreign: { answer: { state: "absent" }, lookups: 1 },
+    });
+  });
+
+  test("denies the record when the recorded account lost write while another account kept it, and when the recorded tool is excepted beside an allowed alias", () => {
+    const excepted: Authorities = {
+      ...current(owner, "readWrite"),
+      grant: { ...grantOf(owner, "readWrite"), entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [send.name] }] },
+    };
+    expect({ reduced: byHandle(both("read", "readWrite"), "h1", [[handle("h1"), committed]]), excepted: byHandle(excepted, "h1", [[handle("h1"), committed]]) }).toEqual({
+      reduced: { answer: "GrantDenied", lookups: 1 },
+      excepted: { answer: "GrantDenied", lookups: 1 },
+    });
+  });
+
+  test("denies a record without a recorded tool, and denies a caller without write anywhere before any lookup", () => {
+    const unrecorded: Scope = { ...handle("h1"), unrecorded: true };
+    const writeFirst: Authorities = { ...current(owner, "readWrite"), tools: [send, post, list] };
+    expect({ unrecorded: byHandle(writeFirst, "h1", [[unrecorded, committed]]), revoked: byHandle(both("read", "none"), "h1", [[handle("h1"), committed]]) }).toEqual({
+      unrecorded: { answer: "GrantDenied", lookups: 1 },
+      revoked: { answer: "GrantDenied", lookups: 0 },
+    });
   });
 });
 

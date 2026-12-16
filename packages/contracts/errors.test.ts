@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { DateTime, Exit, Schema } from "effect";
-import { catalog, type CatalogError, ErrorMeta, errorMeta, invalidInput, type ToolResultError, toToolResult } from "./errors.ts";
+import { catalog, CatalogError, ErrorMeta, errorMeta, InputInvalidReason, invalidInput, type ToolResultError, toToolResult } from "./errors.ts";
 
 type Equals<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 type Holds<T extends true> = T;
@@ -91,6 +91,22 @@ describe("the mapping to tool results", () => {
       code: "input_invalid",
       nextAction: { kind: "correct_input" },
       details: { paths: [] },
+    });
+  });
+
+  test("names its reason set once, and carries a reason of an InputInvalid in the metadata, a caller's encoded error and nowhere else", () => {
+    const conflict: ToolResultError = { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" };
+    const encode = Schema.encodeSync(CatalogError);
+    expect({
+      reasons: InputInvalidReason.literals,
+      meta: toToolResult(conflict)._meta[errorMeta],
+      encoded: encode(conflict),
+      unknownReason: Schema.is(CatalogError)({ ...conflict, reason: "keyRevoked" }),
+    }).toEqual({
+      reasons: ["intentConflict"],
+      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [], reason: "intentConflict" } },
+      encoded: { _tag: "InputInvalid", details: [{ origin: "core", text: "The intent id already names a call with other content." }], reason: "intentConflict" },
+      unknownReason: false,
     });
   });
 

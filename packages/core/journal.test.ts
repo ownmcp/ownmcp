@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect, Exit, Option, Result } from "effect";
+import { Cause, Effect, Exit, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { owner, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type RoleReservation, type Step } from "./journal.ts";
@@ -593,7 +593,7 @@ describe("the attempt record", () => {
           (journal) =>
             Effect.gen(function* () {
               const budget = budgetOf();
-              const scopes = [owner, ...["local", "local-user", "default"].map((profile) => ({ _tag: "profile", profile }) as const)].map(scopeOf);
+              const scopes: ReadonlyArray<string> = [owner, ...["local", "local-user", "default"].map((profile) => ({ _tag: "profile", profile }) as const)].map(scopeOf);
               yield* journal.admit(budget, writeOf({ scope: scopeOf(owner), intent: "k1" }));
               const found = yield* Effect.forEach(scopes, (scope) => Effect.map(journal.attemptByIntent("account-a", scope, "k1"), Option.isSome));
               const tags = yield* Effect.forEach(scopes.slice(1), (scope) => Effect.map(journal.admit(budget, writeOf({ scope, intent: "k1" })), ({ _tag }) => _tag));
@@ -601,6 +601,31 @@ describe("the attempt record", () => {
                 scopes: ["local-user/local", "local", "local-user", "default"],
                 found: [true, false, false, false],
                 tags: ["Claimed", "Claimed", "Claimed"],
+              });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("an attempt id resolves to its tool, account and record inside its own scope and to nothing in another scope", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf({ scope: "p1", tool: "send_message", identity: "i-1" }));
+              const second = yield* journal.admit(budget, writeOf({ scope: "p2", tool: "post_message", identity: "i-2" }));
+              const at = (scope: string, id: string) => Effect.map(journal.attemptInScope(scope, id), Option.map(({ tool, account, attempt }) => [tool, account, attempt.state]));
+              expect({
+                own: [yield* at("p1", first.claim.id), yield* at("p2", second.claim.id)],
+                other: [yield* at("p2", first.claim.id), yield* at("p1", second.claim.id)],
+              }).toEqual({
+                own: [Option.some(["send_message", "account-a", "pending"]), Option.some(["post_message", "account-a", "pending"])],
+                other: [Option.none(), Option.none()],
               });
             }),
           fresh,
@@ -648,7 +673,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, "5_cut": Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, "6_cut": Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>
@@ -656,7 +681,7 @@ describe("the attempt migration", () => {
         Effect.gen(function* () {
           yield* seeded(file);
           const interrupted = yield* Effect.exit(withSql(file, cut, () => Effect.void));
-          const columns = yield* withSql(file, legacy, (sql) => sql<{ readonly name: string }>`SELECT name FROM pragma_table_info('claim') WHERE name = 'attempt'`);
+          const columns = yield* withSql(file, legacy, (sql) => sql<{ readonly name: string }>`SELECT name FROM pragma_table_info('claim') WHERE name IN ('attempt', 'tool')`);
           const tables = yield* withSql(file, legacy, (sql) => sql<{ readonly name: string }>`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'claim_role'`);
           const observed = yield* withJournal(file, (journal) =>
             Effect.gen(function* () {
@@ -671,7 +696,7 @@ describe("the attempt migration", () => {
             }),
           );
           const roles = yield* withSql(file, journalMigrations, (sql) => sql<{ readonly claim: string; readonly role: string; readonly class_units: number; readonly attempts: number }>`SELECT claim, role, class_units, attempts FROM claim_role ORDER BY claim`);
-          expect({ interrupted: Exit.isFailure(interrupted), columns, tables, roles, ...observed }).toEqual({
+          expect({ interrupted: Exit.isFailure(interrupted) && Cause.pretty(interrupted.cause).includes("cut after the attempt migration ran"), columns, tables, roles, ...observed }).toEqual({
             interrupted: true,
             columns: [],
             tables: [],

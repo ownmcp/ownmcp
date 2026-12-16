@@ -32,6 +32,7 @@ export const budgetOf = (overrides: Partial<Budget> = {}): Budget => ({
 export const writeOf = (overrides: Partial<Admission> = {}): Admission => ({
   account: "account-a",
   scope: "profile-1",
+  tool: "message_send",
   operation: "message.send",
   effect: "write",
   origin: "https://fixture.test",
@@ -46,6 +47,7 @@ export const writeOf = (overrides: Partial<Admission> = {}): Admission => ({
 export const readOf = (overrides: Partial<Admission> = {}): Admission => ({
   account: "account-a",
   scope: "profile-1",
+  tool: "conversation_read",
   operation: "conversation.read",
   effect: "read",
   origin: "https://fixture.test",

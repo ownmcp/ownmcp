@@ -1,6 +1,7 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { actionCommands } from "@ownmcp/actions/cli";
 import { action, group } from "@ownmcp/actions/registry";
+import { AttemptRequest } from "@ownmcp/contracts/attempt";
 import type { Controls } from "@ownmcp/contracts/controls";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Runtime, Schema } from "effect";
@@ -23,6 +24,7 @@ const synthetic = group(
     journaled: true,
   }),
   action("clock drift", { description: "Returns the drift of the clock.", effect: "read", mcp: "none", payload: Schema.Struct({}), success: Shift, error: CatalogError }),
+  action("attempt echo", { description: "Returns the attempt request it gets.", effect: "read", mcp: "none", payload: AttemptRequest, success: AttemptRequest, error: CatalogError }),
   action("app records export", { description: "Returns the records it gets.", effect: "read", mcp: "none", payload: Nested, success: Nested, error: CatalogError }),
   action("app records count", {
     description: "Returns the limit it gets.",

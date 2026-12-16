@@ -13,7 +13,7 @@ type Json = Schema.Json;
 export const fixture = "https://fixture.test";
 export const granted: Authorities = {
   grant: { principal: { entry: "stdio", profile: "profile-1" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
-  accounts: [{ account: "account-a", integration: "fixture" }],
+  accounts: [{ kind: "account", account: "account-a", integration: "fixture" }],
   tools: [{ name: "message_send", effect: "write", integration: "fixture" }],
 };
 

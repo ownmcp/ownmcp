@@ -3,7 +3,7 @@ import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { Grant } from "@ownmcp/contracts/grant";
+import { Grant, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 
 export type Profiles = {
@@ -12,18 +12,27 @@ export type Profiles = {
   readonly changes: (id: string) => Stream.Stream<Profile>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
-  readonly grant: (id: string) => Effect.Effect<Grant>;
-  readonly grants: (id: string) => Stream.Stream<Grant>;
+  readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
+  readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
   readonly setGrant: (grant: Grant) => Effect.Effect<Grant, CatalogError>;
 };
 
 type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[] };
 
-export const closedGrant = (profile: string): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [] });
+export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
+
+export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [] });
+
+const keyOf = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : `stdio:${principal.profile}`);
+
+const holds = (grant: Grant, principal: GrantPrincipal) => keyOf(grant.principal) === keyOf(principal);
 
 const settled = (profiles: readonly Profile[], grants: readonly Grant[]): Held => ({
   profiles,
-  grants: profiles.map((profile) => grants.find((grant) => grant.principal.profile === profile.id) ?? closedGrant(profile.id)),
+  grants: [
+    ...profiles.map((profile) => grants.find((grant) => holds(grant, stdio(profile.id))) ?? closedGrant(stdio(profile.id))),
+    ...grants.filter((grant) => grant.principal.entry === "desktop").slice(0, 1),
+  ],
 });
 
 const initial = settled([{ id: defaultProfile, desktopControl: true }], []);
@@ -50,7 +59,8 @@ export const actingAs = (profile: string): Caller => ({ _tag: "Profile", profile
 
 const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
-  const grantOf = (state: Held, id: string) => state.grants.find((grant) => grant.principal.profile === id);
+  const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
+  const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
   const commit = <A>(id: string, update: (state: Held) => readonly [A, Held] | undefined) =>
     SubscriptionRef.modifyEffect(held, (state) => {
       const updated = update(state);
@@ -75,16 +85,16 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
       ),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
-    grant: (id) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, id) ?? closedGrant(id)),
-    grants: (id) =>
+    grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),
+    grants: (principal) =>
       SubscriptionRef.changes(held).pipe(
-        Stream.map((state) => grantOf(state, id)),
+        Stream.map((state) => grantOf(state, principal)),
         Stream.filter((grant): grant is Grant => grant !== undefined),
         Stream.changesWith((before, after) => before === after),
       ),
     setGrant: (grant) =>
-      commit(grant.principal.profile, (state) =>
-        grantOf(state, grant.principal.profile) === undefined ? undefined : [grant, { ...state, grants: state.grants.map((held) => (held.principal.profile === grant.principal.profile ? grant : held)) }],
+      commit(grant.principal.entry === "desktop" ? "desktop" : grant.principal.profile, (state) =>
+        admits(state, grant.principal) ? [grant, { ...state, grants: [...state.grants.filter((held) => !holds(held, grant.principal)), grant] }] : undefined,
       ),
   };
 };
