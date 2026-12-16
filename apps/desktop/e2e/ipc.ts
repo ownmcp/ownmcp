@@ -45,7 +45,8 @@ const answers: Readonly<Record<string, unknown>> = {
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
-const phases: Listener[] = [];
+const phases = new Map<number, Listener>();
+let subscribed = 0;
 let snapshot: EngineState | undefined;
 const held: Array<() => void> = [];
 const restarts: Restart[] = [];
@@ -74,9 +75,9 @@ window.ownmcpShell = {
   links: [],
   phase: (state) => {
     snapshot = state;
-    for (const listener of phases) listener.onmessage(state);
+    for (const listener of phases.values()) listener.onmessage(state);
   },
-  listeners: () => phases.length,
+  listeners: () => phases.size,
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
   held: () => held.length,
@@ -93,19 +94,21 @@ mockIPC((command, payload) => {
       return null;
     case "phases": {
       const listener = listenerOf(payload);
-      if (listener !== undefined) {
-        if (snapshot !== undefined) listener.onmessage(snapshot);
-        phases.push(listener);
-      }
-      return phases.length;
+      if (listener === undefined) return 0;
+      if (snapshot !== undefined) listener.onmessage(snapshot);
+      subscribed += 1;
+      phases.set(subscribed, listener);
+      return subscribed;
     }
     case "restart":
       return new Promise((resolve, reject) => {
         restarts.push({ episode: episodeOf(payload), settle: (accepted) => (accepted ? resolve(null) : reject({ refused: "not_stopped" })) });
       });
+    case "phases_close":
+      phases.delete(Number(channelOf(payload, "id")));
+      return null;
     case "shown":
     case "links_applied":
-    case "phases_close":
       return null;
     case "rpc_close":
       connections.delete(Number(channelOf(payload, "id")));
