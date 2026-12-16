@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { Get } from "./github.ts";
+import { type Get, GitHubError } from "./github.ts";
 import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts";
 
 const [split, merged] = ci.shapes as readonly [readonly string[], readonly string[]];
@@ -68,7 +68,7 @@ const runOf =
     run_attempt: 1,
     html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
   });
-type Annotated = Job & { readonly annotations?: readonly unknown[]; readonly steps?: number };
+type Annotated = Job & { readonly annotations?: readonly unknown[] | null; readonly steps?: number };
 const jobId = (run: number, index: number) => run * 100 + index + 1;
 const jobsPage = (id: number, jobs: readonly Annotated[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion, steps = 0 }, index) => ({ id: jobId(id, index), run_id: id, run_attempt: 1, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, step) => ({ name: `step ${step + 1}`, number: step + 1 })) })) });
 
@@ -110,7 +110,8 @@ const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Ann
       return { body: { type: "file", encoding: "base64", path: ".github/workflows/ci.yml", content: Buffer.from(committedCi).toString("base64").replace(/(.{60})/gu, "$1\n") }, next: undefined };
     }
     const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
-    const notes = Object.entries(jobs).flatMap(([run, list]) => list.flatMap((job, index) => (jobId(Number(run), index) === check && job.annotations ? [job.annotations] : [])))[0];
+    const notes = Object.entries(jobs).flatMap(([run, list]) => list.flatMap((job, index) => (jobId(Number(run), index) === check && job.annotations !== undefined ? [job.annotations] : [])))[0];
+    if (notes === null) throw new GitHubError(`GitHub answered 503 for GET ${url}.`);
     if (notes !== undefined) return { body: notes, next: undefined };
     const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
     const list = id === 9 && jobs[id] === undefined ? reviewed : jobs[id];
@@ -152,7 +153,7 @@ describe("the status required on the head commit", () => {
 
   const twin = 49780130388;
   const original = 49780129575;
-  const cancelled = (notes: (index: number) => readonly unknown[]): readonly Annotated[] => merged.map((name, index) => ({ name, conclusion: "cancelled", annotations: notes(index) }));
+  const cancelled = (notes: (index: number) => readonly unknown[] | null): readonly Annotated[] => merged.map((name, index) => ({ name, conclusion: "cancelled", annotations: notes(index) }));
   const twins = (jobs: readonly Annotated[], status = "completed") =>
     github(
       [
@@ -178,6 +179,7 @@ describe("the status required on the head commit", () => {
     ["a person cancelled the latest run", cancelled(() => [cancelledBy, stopped])],
     ["a person cancelled one job of the latest run", cancelled((index) => (index === 0 ? [cancelledBy] : [takenOver]))],
     ["GitHub cancelled the latest run without a takeover", cancelled(() => [stopped])],
+    ["GitHub withheld the annotations of the latest run", cancelled((index) => (index === 0 ? null : [takenOver]))],
     ["a job of the latest run ran steps before a twin took over", cancelled(() => [takenOver]).map((job, index) => (index === 0 ? { ...job, steps: 3 } : job))],
     ["a job of the latest run failed before a twin took over", cancelled(() => [takenOver]).map((job, index) => (index === 0 ? { name: job.name, conclusion: "failure" } : job))],
   ])("fails the head when %s", async (_, jobs) => {

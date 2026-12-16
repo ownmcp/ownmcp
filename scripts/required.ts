@@ -70,11 +70,17 @@ const jobsOf = async (get: Get, repo: string, run: number): Promise<readonly Lis
     return { id, name, conclusion, started: !Array.isArray(steps) || steps.length > 0 };
   });
 
+const annotationsOf = (get: Get, repo: string, job: number): Promise<readonly unknown[]> =>
+  pages(get, `repos/${repo}/check-runs/${job}/annotations?per_page=100`).catch((error: unknown) => {
+    if (error instanceof GitHubError) return [];
+    throw error;
+  });
+
 const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
   if (run.conclusion !== "cancelled") return false;
   const lost = (await jobsOf(get, repo, run.id)).filter((job) => job.conclusion !== "success");
   if (lost.length === 0 || lost.some((job) => job.conclusion !== "cancelled" || job.started)) return false;
-  const reasons = await Promise.all(lost.map((job) => pages(get, `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`)));
+  const reasons = await Promise.all(lost.map((job) => annotationsOf(get, repo, job.id)));
   return reasons.every((annotations) => annotations.some((annotation) => takenOver.test(String(field(annotation, "message")))));
 };
 
