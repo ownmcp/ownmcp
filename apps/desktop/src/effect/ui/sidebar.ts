@@ -136,6 +136,7 @@ export const SidebarProvider = Html.component({
           "click",
           () => SidebarMessage.ClickedToggle()
         )),
+      link: p.part("a", (b) => b.on("click", () => SidebarMessage.DismissedMobile())),
       backdrop: p.part("div", (b) => b.attr("aria-hidden", "true").on("click", () => SidebarMessage.DismissedMobile())),
       sheet: p.part("div", (b) =>
         b.attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Sidebar" }).on(
@@ -243,7 +244,7 @@ export const Sidebar = <Msg>(
               options.class
             )
           )
-          .attrs({ "data-slot": "sidebar-container", "data-side": side })
+          .attrs({ "data-slot": "sidebar-container", "data-side": side, inert: sidebar.state === "collapsed" && collapsible === "offcanvas" ? "" : undefined })
           .children(content)
       )
   )

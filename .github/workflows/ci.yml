@@ -240,7 +240,7 @@ jobs:
       - &install-the-system-libraries-of-the
         name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests at-spi2-core openbox x11-utils xauth xdotool
+        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests at-spi2-core openbox x11-utils xauth xdotool imagemagick
       - &install-the-pinned-rust-toolchain
         name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
@@ -386,9 +386,18 @@ jobs:
         env:
           TAURI_CONFIG: '{"build":{"frontendDist":"../dist-effect"}}'
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+          OWNMCP_GATE_SHOTS: ${{ runner.temp }}/gate-shots
         run: |
           bun run build:effect
           ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test gate -- --nocapture
+      - &upload-the-gate-captures
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gate-shots-${{ runner.os }}
+          path: ${{ runner.temp }}/gate-shots
+          if-no-files-found: warn
+          retention-days: 7
       - *save-bun
       - &save-cargo
         if: github.event_name == 'push'
@@ -464,6 +473,7 @@ jobs:
       - *drive-the-tray-and-the-window
       - *pause-the-engine-under-the-macos
       - *check-the-effect-ui-client-against
+      - *upload-the-gate-captures
       - *save-bun
       - *save-cargo
       - *record

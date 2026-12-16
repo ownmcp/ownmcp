@@ -136,7 +136,7 @@ export const App = Html.component({
                         SidebarMenuItem(h)
                           .key(entry.tag)
                           .children(
-                            SidebarMenuButton(h, { element: h.a.attrs({ href: entry.href, "aria-current": section === entry.tag ? "page" : undefined }), isActive: section === entry.tag }).children(
+                            SidebarMenuButton(h, { element: sidebar.link(h.a).attrs({ href: entry.href, "aria-current": section === entry.tag ? "page" : undefined }), isActive: section === entry.tag }).children(
                               Icon(h, entry.icon),
                               h.span.children(entry.label),
                             ),
@@ -157,7 +157,7 @@ export const App = Html.component({
                           .key(app.id)
                           .children(
                             SidebarMenuButton(h, {
-                              element: h.a.attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
+                              element: sidebar.link(h.a).attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
                               isActive: open,
                             }).children(Icon(h, LayoutGridIcon), h.span.children(app.name)),
                           );

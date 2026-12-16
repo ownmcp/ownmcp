@@ -92,7 +92,14 @@ export const InboxNoDeps = Html.component({
           return intent === undefined ? item : { ...item, unread: intent.unread };
         });
         const active = model.active ?? h.props.selected ?? items[0]?.id ?? null;
-        const selected = items.find((item) => item.id === h.props.selected);
+        const selectedIndex = items.findIndex((item) => item.id === h.props.selected);
+        const selected = items[selectedIndex];
+        const scrollTo =
+          model.scrollTo !== null
+            ? { target: { _tag: "Index" as const, index: model.scrollTo }, align: "nearest" as const, id: model.scrollTo }
+            : selectedIndex >= 0
+              ? { target: { _tag: "Index" as const, index: selectedIndex }, align: "nearest" as const, id: -1 }
+              : undefined;
         const intent = selected === undefined ? undefined : intents.get(selected.id);
         return h.div.class("flex min-h-0 flex-1 gap-6").attrs({ "data-test": "inbox", "data-revision": String(value.revision), "data-reloads": String(value.reloads) }).children(
           VirtualList(h, {
@@ -102,10 +109,11 @@ export const InboxNoDeps = Html.component({
               measure: false,
               keys: items.map((item) => item.id),
               initialCount: 16,
-              ...(model.scrollTo === null ? {} : { scrollTo: { target: { _tag: "Index", index: model.scrollTo }, align: "nearest", id: model.scrollTo } }),
+              ...(scrollTo === undefined ? {} : { scrollTo }),
             },
-            view: (list) =>
-              list
+            view: (list) => {
+              const entry = list.items.some((index) => items[index]?.id === active) ? active : items[list.items[0] ?? -1]?.id;
+              return list
                 .viewport(h.div.class("bg-background relative w-80 shrink-0 overflow-y-auto rounded-[10px] border [scrollbar-width:thin]"))
                 .attrs({ "data-slot": "virtual-list-viewport" })
                 .children(
@@ -113,7 +121,7 @@ export const InboxNoDeps = Html.component({
                     list.items.map((index) => {
                       const item = items[index];
                       if (item === undefined) return null;
-                      const current = item.id === active;
+                      const current = item.id === entry;
                       return list
                         .item({ element: h.div.key(item.id).ref(Row.at(item.id)), index })
                         .class(
@@ -134,7 +142,8 @@ export const InboxNoDeps = Html.component({
                         );
                     }),
                   ),
-                ),
+                );
+            },
           }),
           selected === undefined
             ? h.p.class("text-muted-foreground text-sm").children("Select a message to read it.")

@@ -73,9 +73,62 @@ test("apps open in the main window from the launcher and the sidebar", async ({ 
   const report = await gate(page, "apps");
   expect(report).toEqual({
     fromLauncher: { location: "/app/board", heading: "Board", surface: true, sidebar: "collapsed" },
+    reachable: true,
     fromSidebar: { location: "/app/follow-ups", heading: "Follow-ups", surface: true, sidebar: "expanded" },
-    windows: 1,
   });
+});
+
+test("a collapsed sidebar takes no keyboard focus", async ({ page }) => {
+  await page.goto("/app/board");
+  await expect(page.locator('[data-slot="sidebar"]')).toHaveAttribute("data-state", "collapsed");
+  await page.locator('[data-sidebar="trigger"]').focus();
+  await page.keyboard.press("Shift+Tab");
+  expect(await page.evaluate(() => document.activeElement?.closest('[data-slot="sidebar"]') ?? null)).toBeNull();
+});
+
+test("a narrow window closes the sidebar sheet after the user picks an app", async ({ page }) => {
+  await page.setViewportSize({ width: 600, height: 480 });
+  await page.locator('[data-sidebar="trigger"]').click();
+  await page.locator('nav[aria-label="Apps"] a[data-app="follow-ups"]').click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/app/follow-ups");
+  await expect(page.locator('[data-sidebar="trigger"]')).toHaveAttribute("aria-expanded", "false");
+  await expect(page.locator('[data-test="app-surface"]')).toBeInViewport();
+});
+
+test("a reopened message far down the list is rendered and takes the keyboard focus", async ({ page }) => {
+  await page.locator('[role="option"]').first().focus();
+  await page.keyboard.press("End");
+  await page.keyboard.press("Enter");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
+  await page.goto("/");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
+  const row = page.locator('[role="option"][data-id="m0500"]');
+  await expect(row).toBeInViewport();
+  await expect(row).toHaveAttribute("tabindex", "0");
+  await expect(page.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+});
+
+test("a list scrolled away from the active row keeps one row in the tab order", async ({ page }) => {
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toHaveAttribute("tabindex", "0");
+  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: viewport.scrollHeight }));
+  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeVisible();
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toHaveCount(0);
+  await expect(page.locator('[role="option"][tabindex="0"]')).toHaveCount(1);
+});
+
+test("a restart counts as recovery only once the restarted engine answers", async ({ page }) => {
+  const report = gate(page, "recover");
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(2);
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await expect(page.locator("#autostart")).toBeEnabled();
+  await page.evaluate((state) => window.ownmcpShell.phase(state), { ...running, phase: "stopped" });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.restarts().length)).toBe(1);
+  await page.evaluate(() => {
+    window.ownmcpShell.answer(0, true);
+    window.ownmcpShell.answering = false;
+  });
+  await page.evaluate((state) => window.ownmcpShell.phase(state), { ...running, episode: 2 });
+  expect(await report).toMatchObject({ recovered: false, answered: false });
 });
 
 test("the sidebar toggle is the only control that gives an app the whole window", async ({ page }) => {

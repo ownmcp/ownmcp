@@ -1,4 +1,5 @@
-import { shown } from "$lib/shell.ts";
+import { Effect } from "effect";
+import { engine, shown } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
 import { fixtureItems } from "./inbox/fixture.ts";
 
@@ -15,6 +16,11 @@ const until = async <A>(read: () => A | undefined | false | null, within = 10_00
   }
   return undefined;
 };
+
+const task = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+const answers = () =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(engine, (client) => client["status show"]({}))).pipe(Effect.map(() => true), Effect.orElseSucceed(() => false)));
 
 const settle = async () => {
   await frame();
@@ -137,12 +143,16 @@ const checks: Record<string, () => Promise<Report>> = {
     const board = await until(() => document.querySelector('[data-test="app-surface"][data-app="board"]'));
     await settle();
     const fromLauncher = { location: location(), heading: document.querySelector("h1")?.textContent ?? null, surface: visible(board ?? null), sidebar: sidebarState() };
+    document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.click();
+    await until(() => sidebarState() === "expanded");
+    await until(() => document.getAnimations().length === 0, 2_000);
     const sidebarEntry = document.querySelector<HTMLElement>('nav[aria-label="Apps"] a[data-app="follow-ups"]');
+    const reachable = sidebarEntry !== null && visible(sidebarEntry) && sidebarEntry.getBoundingClientRect().left >= 0;
     sidebarEntry?.click();
     const followUps = await until(() => document.querySelector('[data-test="app-surface"][data-app="follow-ups"]'));
     await settle();
     const fromSidebar = { location: location(), heading: document.querySelector("h1")?.textContent ?? null, surface: visible(followUps ?? null), sidebar: sidebarState() };
-    return { fromLauncher, fromSidebar, windows: 1 };
+    return { fromLauncher, reachable, fromSidebar };
   },
 
   fullscreen: async () => {
@@ -192,12 +202,20 @@ const checks: Record<string, () => Promise<Report>> = {
     return { location: at ?? null, sidebar, intent, app };
   },
 
+  settings: async () => {
+    await visit("/settings");
+    await until(() => document.querySelector('[data-test="restart-engine"], section p.font-medium'));
+    await document.fonts.ready;
+    await settle();
+    return { location: location(), rows: [...document.querySelectorAll("section p")].map((line) => line.textContent) };
+  },
+
   recover: async () => {
     await visit("/settings");
     const button = await until(() => {
       const found = document.querySelector<HTMLButtonElement>('[data-test="restart-engine"]');
       return found !== null && !found.disabled && found;
-    }, 60_000);
+    }, 10_000);
     const stopped = button === undefined ? null : [...(button.parentElement?.querySelectorAll("p") ?? [])].map((line) => line.textContent);
     const clicked = performance.now();
     button?.click();
@@ -205,7 +223,11 @@ const checks: Record<string, () => Promise<Report>> = {
       const toggle = document.querySelector<HTMLButtonElement>("#autostart");
       return document.querySelector('[data-test="restart-engine"]') === null && toggle !== null && !toggle.disabled && toggle;
     }, 60_000);
-    return { stopped, recovered: running !== undefined, millis: Math.round(performance.now() - clicked), version: document.querySelector("section p.font-medium")?.textContent ?? null };
+    const millis = Math.round(performance.now() - clicked);
+    const answered = running !== undefined && (await answers());
+    await settle();
+    const alerts = [...document.querySelectorAll('[role="alert"]')].map((alert) => alert.textContent);
+    return { stopped, recovered: answered && alerts.length === 0, answered, alerts, millis, version: document.querySelector("section p.font-medium")?.textContent ?? null };
   },
 
   revoke: async () => {
@@ -214,6 +236,7 @@ const checks: Record<string, () => Promise<Report>> = {
     await settle();
     const rowsBefore = options().length;
     const subscribersBefore = feed.subscribers();
+    await task();
     let observed = 0;
     const checked = new Promise<Report>((resolve) => {
       requestAnimationFrame((painted) => {

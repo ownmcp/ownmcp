@@ -104,11 +104,56 @@ impl Shell {
         value
     }
 
+    fn windows(&mut self) -> u64 {
+        let before = self.seen().len();
+        self.send("windows");
+        let line = self.line(WITHIN, before, |line| line.starts_with("driver windows "));
+        line["driver windows ".len()..]
+            .parse()
+            .unwrap_or_else(|error| panic!("the driver answered {line}: {error}"))
+    }
+
     fn engine(&mut self) -> Value {
         let before = self.seen().len();
         self.send("engine");
         let line = self.line(WITHIN, before, |line| line.starts_with("driver engine "));
         serde_json::from_str(&line["driver engine ".len()..]).unwrap_or_else(|error| panic!("the driver answered {line}: {error}"))
+    }
+}
+
+fn capture(name: &str) {
+    let Some(directory) = std::env::var_os("OWNMCP_GATE_SHOTS").map(PathBuf::from) else {
+        return;
+    };
+    std::fs::create_dir_all(&directory).unwrap_or_else(|error| panic!("{} is not writable: {error}", directory.display()));
+    let path = directory.join(format!("{name}.png"));
+    std::thread::sleep(Duration::from_millis(500));
+    #[cfg(target_os = "macos")]
+    let status = Command::new("screencapture").args(["-x", "-o"]).arg(&path).status();
+    #[cfg(windows)]
+    let status = Command::new("powershell")
+        .args(["-NoProfile", "-Command"])
+        .arg(format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object System.Drawing.Bitmap $b.Width,$b.Height; [System.Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[System.Drawing.Point]::Empty,$b.Size); $i.Save('{}')",
+            path.display()
+        ))
+        .status();
+    #[cfg(target_os = "linux")]
+    let status = Command::new("import").args(["-window", "root"]).arg(&path).status();
+    report_line(
+        "capture",
+        &serde_json::json!({ "name": name, "saved": status.is_ok_and(|status| status.success()) && path.exists() }),
+    );
+}
+
+fn native_focus(pid: u32, name: &str) -> Value {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let focus = native::focused(pid);
+        if Instant::now() > deadline || focus.get("name").and_then(Value::as_str).is_some_and(|found| found.contains(name)) {
+            return focus;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -173,11 +218,12 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     shell.shown(before, "/settings");
     report_line("deep-link-warm", &serde_json::json!(["/app/board", "/settings"]));
 
+    shell.send("focus");
     let announce = shell.gate("announce");
     expect("announce", &announce, "/active/tag", &"h1".into(), &mut failures);
     expect("announce", &announce, "/active/text", &"Settings".into(), &mut failures);
     expect("announce", &announce, "/live", &"Settings".into(), &mut failures);
-    let focus = native::focused(shell.pid());
+    let focus = native_focus(shell.pid(), "Settings");
     report_line("announce-native", &focus);
     check(
         "announce-native",
@@ -217,6 +263,10 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     expect("apps", &apps, "/fromLauncher/sidebar", &"collapsed".into(), &mut failures);
     expect("apps", &apps, "/fromSidebar/location", &"/app/follow-ups".into(), &mut failures);
     expect("apps", &apps, "/fromSidebar/surface", &true.into(), &mut failures);
+    expect("apps", &apps, "/reachable", &true.into(), &mut failures);
+    let windows = shell.windows();
+    report_line("apps-windows", &windows.into());
+    check("apps", windows == 1, &windows.into(), &mut failures);
 
     let full = shell.gate("fullscreen");
     expect("fullscreen", &full, "/controls", &serde_json::json!(["trigger"]), &mut failures);
@@ -232,13 +282,11 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
         &mut failures,
     );
 
-    let before = shell.seen().len();
-    shell.send("gate recover");
     let mut kills = 0;
-    loop {
+    let parked = loop {
         let engine = shell.engine();
         if engine["phase"] == "Stopped" {
-            break;
+            break engine;
         }
         if let Some(pid) = engine["engine"].as_u64().filter(|_| engine["phase"] == "Running") {
             kill(pid);
@@ -246,15 +294,33 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
             let deadline = Instant::now() + WITHIN;
             while shell.engine()["engine"].as_u64() == Some(pid) {
                 assert!(Instant::now() < deadline, "the killed engine {pid} stays listed");
-                std::thread::sleep(Duration::from_millis(50));
+                std::thread::sleep(Duration::from_millis(20));
             }
         }
         assert!(kills <= 20, "the supervisor never parked the engine after {kills} kills");
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    shell.send("size 1120 720");
+    shell.gate("settings");
+    capture("settings-stopped");
+    let recover = shell.gate("recover");
+    shell.gate("settings");
+    capture("settings");
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let after = loop {
+        let engine = shell.engine();
+        if engine["phase"] == "Running" || Instant::now() > deadline {
+            break engine;
+        }
         std::thread::sleep(Duration::from_millis(100));
-    }
-    let line = shell.line(WITHIN, before, |line| line.starts_with("shown gate recover "));
-    let recover: Value = serde_json::from_str(&line["shown gate recover ".len()..]).unwrap_or(Value::Null);
-    report_line("recover", &serde_json::json!({ "kills": kills, "page": recover }));
+    };
+    check(
+        "recover",
+        after["phase"] == "Running" && after["spawns"].as_u64() > parked["spawns"].as_u64(),
+        &after,
+        &mut failures,
+    );
+    report_line("recover-engine", &serde_json::json!({ "kills": kills, "parked": parked, "after": after }));
     expect("recover", &recover, "/recovered", &true.into(), &mut failures);
     check(
         "recover",
@@ -268,6 +334,7 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     );
 
     let prepared = shell.gate("prepare-reopen");
+    capture("inbox");
     expect("prepare-reopen", &prepared, "/location", &"/inbox/m0003".into(), &mut failures);
     drop(shell);
     let mut shell = Shell::start(&home, &[]);
@@ -307,8 +374,14 @@ mod native {
     #[link(name = "CoreFoundation", kind = "framework")]
     unsafe extern "C" {
         fn CFRelease(value: Ref);
+        fn CFRetain(value: Ref) -> Ref;
         fn CFGetTypeID(value: Ref) -> usize;
         fn CFStringGetTypeID() -> usize;
+        fn CFArrayGetTypeID() -> usize;
+        fn CFBooleanGetTypeID() -> usize;
+        fn CFBooleanGetValue(value: Ref) -> bool;
+        fn CFArrayGetCount(array: Ref) -> isize;
+        fn CFArrayGetValueAtIndex(array: Ref, index: isize) -> Ref;
         fn CFStringCreateWithBytes(allocator: Ref, bytes: *const u8, length: isize, encoding: u32, external: bool) -> Ref;
         fn CFStringGetLength(string: Ref) -> isize;
         fn CFStringGetCString(string: Ref, buffer: *mut u8, size: isize, encoding: u32) -> bool;
@@ -349,6 +422,42 @@ mod native {
             let end = buffer.iter().position(|byte| *byte == 0).unwrap_or(buffer.len());
             String::from_utf8(buffer[..end].to_vec()).ok()
         }
+
+        fn flag(&self, name: &str) -> Option<bool> {
+            let value = self.attribute(name).filter(|value| unsafe { CFGetTypeID(value.0) == CFBooleanGetTypeID() })?;
+            Some(unsafe { CFBooleanGetValue(value.0) })
+        }
+
+        fn list(&self, name: &str) -> Vec<Owned> {
+            let Some(array) = self.attribute(name).filter(|array| unsafe { CFGetTypeID(array.0) == CFArrayGetTypeID() }) else {
+                return Vec::new();
+            };
+            (0..unsafe { CFArrayGetCount(array.0) })
+                .filter_map(|index| Owned::new(unsafe { CFRetain(CFArrayGetValueAtIndex(array.0, index)) }))
+                .collect()
+        }
+
+        fn label(&self, depth: usize) -> String {
+            let own = ["AXTitle", "AXDescription", "AXValue"].map(|name| self.text(name).unwrap_or_default());
+            if let Some(found) = own.into_iter().find(|field| !field.is_empty()) {
+                return found;
+            }
+            if depth == 0 {
+                return String::new();
+            }
+            self.list("AXChildren").iter().map(|child| child.label(depth - 1)).collect::<Vec<_>>().join("")
+        }
+
+        fn focused(&self, depth: usize, budget: &mut usize) -> Option<Owned> {
+            if *budget == 0 || depth > 40 {
+                return None;
+            }
+            *budget -= 1;
+            if self.flag("AXFocused") == Some(true) && self.text("AXRole").as_deref() != Some("AXWindow") {
+                return Owned::new(unsafe { CFRetain(self.0) });
+            }
+            self.list("AXChildren").iter().find_map(|child| child.focused(depth + 1, budget))
+        }
     }
 
     pub fn focused(pid: u32) -> Value {
@@ -356,12 +465,18 @@ mod native {
         let Some(application) = i32::try_from(pid).ok().and_then(|pid| Owned::new(unsafe { AXUIElementCreateApplication(pid) })) else {
             return Value::Null;
         };
-        let Some(element) = application.attribute("AXFocusedUIElement") else {
-            return serde_json::json!({ "error": "no AXFocusedUIElement" });
+        let (element, via) = match application.attribute("AXFocusedUIElement") {
+            Some(element) => (element, "AXFocusedUIElement"),
+            None => {
+                let windows = application.list("AXWindows");
+                let mut budget = 5_000;
+                let Some(element) = windows.iter().find_map(|window| window.focused(0, &mut budget)) else {
+                    return serde_json::json!({ "error": "no focused element", "windows": windows.len() });
+                };
+                (element, "AXFocused")
+            }
         };
-        let fields = ["AXTitle", "AXDescription", "AXValue"].map(|name| element.text(name).unwrap_or_default());
-        let name = fields.iter().find(|field| !field.is_empty()).cloned().unwrap_or_default();
-        serde_json::json!({ "role": element.text("AXRole"), "name": name, "title": fields[0], "description": fields[1], "value": fields[2] })
+        serde_json::json!({ "role": element.text("AXRole"), "name": element.label(3), "via": via })
     }
 }
 
@@ -380,6 +495,7 @@ mod native {
                 "name": unsafe { element.CurrentName() }.map(|name| name.to_string()).unwrap_or_default(),
                 "control": unsafe { element.CurrentControlType() }.map(|kind| kind.0).unwrap_or_default(),
                 "process": unsafe { element.CurrentProcessId() }.unwrap_or_default(),
+                "class": unsafe { element.CurrentClassName() }.map(|name| name.to_string()).unwrap_or_default(),
             }),
             Err(error) => serde_json::json!({ "error": error.to_string() }),
         }
