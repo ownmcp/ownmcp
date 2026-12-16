@@ -1,15 +1,15 @@
 import { Clock, Context, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
-import { AttemptState } from "@ownmcp/contracts/attempt";
+import { AttemptRecord } from "@ownmcp/contracts/attempt";
 import { LimitKey } from "@ownmcp/contracts/settings";
 
 export const slotSpan = 60_000;
 export const contentWindow = 600_000;
 export const historySpan = 30 * 86_400_000;
 
-export type StoredAttempt = Exclude<AttemptState, { readonly state: "absent" }> | { readonly state: "incomplete" };
+export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
-const Stored = Schema.fromJsonString(Schema.Struct({ v: Schema.Literal(1), attempt: Schema.Union([AttemptState, Schema.Struct({ state: Schema.Literal("incomplete") })]) }));
+const Stored = Schema.fromJsonString(Schema.Struct({ v: Schema.Literal(1), attempt: Schema.Union([AttemptRecord, Schema.Struct({ state: Schema.Literal("absent") }), Schema.Struct({ state: Schema.Literal("incomplete") })]) }));
 
 const incomplete: StoredAttempt = { state: "incomplete" };
 
@@ -21,7 +21,7 @@ const encodeAttempt = (attempt: StoredAttempt) => Schema.encodeSync(Stored)({ v:
 
 const decodeAttempt = (text: string): StoredAttempt => {
   const { attempt } = Schema.decodeUnknownSync(Stored)(text);
-  return attempt.state === "absent" ? incomplete : attempt;
+  return attempt.state === "absent" || attempt.state === "incomplete" ? incomplete : attempt;
 };
 
 type Retry = "as_is" | "never";
@@ -354,7 +354,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const roles = yield* rolesOf(claim);
       const reserved = Math.max(row.held, requests, roles.reduce((total, role) => total + role.attempts, 0));
       const missing = reserved - row.held;
-      yield* sql`UPDATE claim SET attempt = ${encodeAttempt(pending)} WHERE id = ${claim}`;
+      yield* sql`UPDATE claim SET attempt = ${encodeAttempt(pending)}, settled_at = NULL WHERE id = ${claim}`;
       if (!moved && missing === 0) return;
       const routes = new Map<string, { readonly class: string; readonly attempts: number }>();
       for (const role of roles) routes.set(role.route, { class: routes.get(role.route)?.class ?? role.class, attempts: (routes.get(role.route)?.attempts ?? 0) + role.attempts });
@@ -467,20 +467,21 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     Effect.map(sql<{ readonly attempt: string }>`SELECT attempt FROM claim WHERE id = ${claim}`, ([row]) => Option.map(Option.fromNullishOr(row), ({ attempt }) => decodeAttempt(attempt)));
 
   const attemptInScope = (scope: string, claim: string) =>
-    Effect.map(sql<{ readonly tool: string | null; readonly account: string; readonly attempt: string }>`SELECT tool, account, attempt FROM claim WHERE id = ${claim} AND scope = ${scope}`, ([row]) =>
-      Option.map(Option.fromNullishOr(row), ({ tool, account, attempt }) => ({ tool, account, attempt: decodeAttempt(attempt) })),
+    Effect.map(
+      sql<{ readonly tool: string | null; readonly account: string; readonly attempt: string; readonly settled_at: number | null }>`SELECT tool, account, attempt, settled_at FROM claim WHERE id = ${claim} AND scope = ${scope}`,
+      ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, account, attempt, settled_at }) => ({ tool, account, attempt: decodeAttempt(attempt), settledAt: settled_at })),
     );
 
   const attemptByIntent = (account: string, scope: string, intent: string) =>
-    Effect.map(sql<{ readonly attempt: string }>`SELECT attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`, ([row]) =>
-      Option.map(Option.fromNullishOr(row), ({ attempt }) => decodeAttempt(attempt)),
+    Effect.map(sql<{ readonly attempt: string; readonly settled_at: number | null }>`SELECT attempt, settled_at FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`, ([row]) =>
+      Option.map(Option.fromNullishOr(row), ({ attempt, settled_at }) => ({ attempt: decodeAttempt(attempt), settledAt: settled_at })),
     );
 
   const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
+        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
         if (row.effect === "write") yield* sql`UPDATE claim_role SET used = used + 1 WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
@@ -505,7 +506,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* accounted(claim, result, now);
         if (settlement.outcome !== "maybe_committed" && settlement.classes !== undefined) yield* unspent(claim, row.account, settlement.classes);
-        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${unknown ? null : now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement))} WHERE id = ${claim}`;
+        yield* sql`UPDATE claim SET state = ${unknown ? "dispatched" : "settled"}, outcome = ${settlement.outcome}, settled_at = ${now}, attempt = ${encodeAttempt(attemptOfSettlement(claim, settlement))} WHERE id = ${claim}`;
         if (row.outcome === null) yield* freed(claim);
         yield* bumpFences(claim, row.account);
         if (settlement.outcome === "maybe_committed" && settlement.cooldownUntil !== undefined) yield* coolDownIn(row.account, row.origin, settlement.cooldownUntil);
@@ -528,7 +529,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string }>`UPDATE claim SET state = 'released', outcome = 'not_sent', attempt = ${encodeAttempt({ state: "not_sent", retry })}
+        const [row] = yield* sql<{ readonly account: string }>`UPDATE claim SET state = 'released', outcome = 'not_sent', settled_at = ${now}, attempt = ${encodeAttempt({ state: "not_sent", retry })}
           WHERE id = ${claim} AND state = 'claimed' RETURNING account`;
         if (row === undefined) return yield* new NotSettleable({ claim, state: yield* stateOf(claim) });
         yield* unspent(claim, row.account, {});
@@ -567,14 +568,14 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const unknown = yield* sql<{ readonly id: string; readonly account: string; readonly attempt: string }>`SELECT id, account, attempt FROM claim WHERE state = 'dispatched' AND outcome IS NULL`;
       for (const { id, account, attempt } of unknown) {
         yield* accounted(id, "outcomeUnknown", now);
-        yield* sql`UPDATE claim SET outcome = 'maybe_committed', attempt = ${encodeAttempt(decodeAttempt(attempt).state === "incomplete" ? incomplete : checkFirst)} WHERE id = ${id}`;
+        yield* sql`UPDATE claim SET outcome = 'maybe_committed', settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt(decodeAttempt(attempt).state === "incomplete" ? incomplete : checkFirst)} WHERE id = ${id}`;
         yield* freed(id);
         yield* bumpFences(id, account);
       }
       const eligible = yield* sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE state = 'claimed' ORDER BY created_at`;
       for (const { id, attempt } of eligible) {
         yield* accounted(id, "outcomeUnknown", now);
-        if (decodeAttempt(attempt).state !== "incomplete") yield* sql`UPDATE claim SET attempt = ${encodeAttempt({ state: "not_sent", retry: "as_is" })} WHERE id = ${id}`;
+        if (decodeAttempt(attempt).state !== "incomplete") yield* sql`UPDATE claim SET settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt({ state: "not_sent", retry: "as_is" })} WHERE id = ${id}`;
       }
       yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
       return { unknown: unknown.map(({ id }) => id).toSorted(), eligible: eligible.map(({ id }) => id) };

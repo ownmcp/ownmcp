@@ -1,6 +1,6 @@
 import { IntentId } from "@ownmcp/contracts/attempt";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import type { AttemptRecord, Authorities, Journal } from "@ownmcp/core/attempt";
+import type { AttemptRecord, Authorities, Found, Journal } from "@ownmcp/core/attempt";
 import { type Authority, checkGrant, type CurrentTool, grantDenied, type GrantDenied, isWrite, type Resource, type Unlisted } from "@ownmcp/core/grant";
 import { Context, Effect, Layer, Option, Schema } from "effect";
 import { Principal, Profiles, stdio } from "./profiles.ts";
@@ -39,6 +39,6 @@ export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission
     const current = yield* callerAuthorities;
     const authority = yield* Effect.fromResult(checkGrant(current.grant, current.accounts, current.tools, { tool, account: controls.account }));
     if (!isWrite(authority) || controls.intentId === undefined) return { _tag: "Dispatch", authority } as const;
-    const recorded = yield* Effect.catch((yield* WriteJournal).find(authority, controls.intentId), () => Effect.succeed(Option.none<AttemptRecord>()));
-    return Option.match(recorded, { onNone: (): Admission => ({ _tag: "Dispatch", authority }), onSome: (record): Admission => ({ _tag: "Recorded", authority, record }) });
+    const recorded = yield* Effect.catch((yield* WriteJournal).find(authority, controls.intentId), () => Effect.succeed(Option.none<Found>()));
+    return Option.match(recorded, { onNone: (): Admission => ({ _tag: "Dispatch", authority }), onSome: ({ record }): Admission => ({ _tag: "Recorded", authority, record }) });
   });

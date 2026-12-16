@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { Effect, Option, Result } from "effect";
-import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt, recordOf } from "./attempt.ts";
-import type { CurrentTool } from "./grant.ts";
+import { DateTime, Effect, Option, Result } from "effect";
+import { TestClock } from "effect/testing";
+import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";
+import { type CurrentTool, owner as ownerPrincipal, scopeOf, type Scope as JournalScope } from "./grant.ts";
 import type { StoredAttempt } from "./journal.ts";
-import { journalOf, type Scope } from "./test/attempt-journal.ts";
+import { journalOf, type Scope, settledAt } from "./test/attempt-journal.ts";
 
 const owner = { entry: "stdio", profile: "default" } as const;
 const other = { entry: "stdio", profile: "other" } as const;
@@ -24,6 +25,8 @@ const current = (principal: Grant["principal"], level: Level): Authorities => ({
 const scope = (intentId: string, principal: Grant["principal"] = owner): Scope => ({ principal, account: "a1", integration: "site", tool: send.name, intentId });
 
 const committed: AttemptRecord = { state: "committed", receipt: "r-1", value: { id: "m-1" }, continuation: { read: "site_messages_list", id: "m-1" } };
+
+const stated = (record: AttemptRecord, principal: Grant["principal"] = owner) => ({ ...record, principal, settledAt: DateTime.makeUnsafe(settledAt) });
 
 const run = <A, E>(effect: Effect.Effect<A, E>) => Effect.runSync(Effect.result(effect));
 
@@ -65,7 +68,7 @@ describe("the attempt read by attempt id", () => {
   test("returns the caller's committed write after one scoped lookup, and absence for a handle of another principal that the caller could write", () => {
     const foreign = byHandle({ ...current(other, "readWrite") }, "h1", [[handle("h1"), committed]]);
     expect({ own: byHandle(current(owner, "readWrite"), "h1", [[handle("h1"), committed]]), foreign }).toEqual({
-      own: { answer: committed, lookups: 1 },
+      own: { answer: stated(committed), lookups: 1 },
       foreign: { answer: { state: "absent" }, lookups: 1 },
     });
   });
@@ -98,8 +101,8 @@ describe("the attempt read", () => {
     const pending = read(owner, "k1");
     settle(scope("k1"), committed);
     expect({ pending, settled: read(owner, "k1"), unused: read(owner, "k9"), second: read(other, "k1") }).toEqual({
-      pending: { state: "pending" },
-      settled: committed,
+      pending: { state: "pending", principal: owner },
+      settled: stated(committed),
       unused: { state: "absent" },
       second: { state: "absent" },
     });
@@ -126,5 +129,21 @@ describe("the attempt read", () => {
       locked: "StoreLocked",
       restored: ["OutcomeUnknown", Option.none(), Option.some(committed)],
     });
+  });
+});
+
+describe("the attempt writer and settle time", () => {
+  test("names the owner, desktop and each profile slug as the writer of its own scope", () => {
+    const scopes: ReadonlyArray<JournalScope> = [scopeOf(ownerPrincipal), scopeOf({ _tag: "desktop" }), ...["default", "local", "local-user"].map((profile) => scopeOf({ _tag: "profile", profile }))];
+    expect(scopes.map(writerOf)).toEqual([{ entry: "owner" }, { entry: "desktop" }, { entry: "stdio", profile: "default" }, { entry: "stdio", profile: "local" }, { entry: "stdio", profile: "local-user" }]);
+  });
+
+  test("reports the time a write settled at a read one day later, and an outcome without a settle time as OutcomeUnknown", async () => {
+    const request = { tool: send.name, account: "a1", intentId: "k1" };
+    const read = (settled: Scope) => Effect.map(Effect.result(readAttempt(current(owner, "readWrite"), request, journalOf([[settled, committed]]).journal)), outcome);
+    const observed = await Effect.runPromise(
+      Effect.andThen(TestClock.setTime(settledAt + 86_400_000), Effect.all({ timed: read(scope("k1")), untimed: read({ ...scope("k1"), settledAt: null }) })).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(observed).toEqual({ timed: stated(committed), untimed: "OutcomeUnknown" });
   });
 });

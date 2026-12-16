@@ -11,7 +11,12 @@ export type Scope = {
   readonly intentId: string;
   readonly attemptId?: string;
   readonly unrecorded?: true;
+  readonly settledAt?: number | null;
 };
+
+export const settledAt = Date.parse("2026-12-10T09:00:00.000Z");
+
+const timeOf = (scope: Scope, record: AttemptRecord) => (scope.settledAt === undefined ? (record.state === "pending" ? null : settledAt) : scope.settledAt);
 
 const keyOf = (scope: Scope) => JSON.stringify([scope.principal.entry, scope.principal.profile, scope.account, scope.integration, scope.tool, scope.intentId]);
 
@@ -24,12 +29,12 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
       return failure === undefined ? Effect.succeed(answer()) : Effect.fail(failure);
     });
   const journal: Journal = {
-    find: ({ principal, account, integration, tool }, intentId) => looked(() => Option.map(Option.fromNullishOr(held.get(keyOf({ principal, account, integration, tool, intentId }))), ([, record]) => record)),
+    find: ({ principal, account, integration, tool }, intentId) => looked(() => Option.map(Option.fromNullishOr(held.get(keyOf({ principal, account, integration, tool, intentId }))), ([scope, record]) => ({ record, settledAt: timeOf(scope, record) }))),
     resolve: (scope, attemptId) =>
       looked(() =>
         Option.map(
           Option.fromNullishOr([...held.values()].find(([recorded]) => recorded.attemptId === attemptId && scopeOf(principalOf(recorded.principal)) === scope)),
-          ([recorded, record]) => ({ tool: recorded.unrecorded === true ? null : recorded.tool, account: recorded.account, record }),
+          ([recorded, record]) => ({ tool: recorded.unrecorded === true ? null : recorded.tool, account: recorded.account, record, settledAt: timeOf(recorded, record) }),
         ),
       ),
   };

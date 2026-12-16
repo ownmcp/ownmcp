@@ -20,17 +20,17 @@ export const catalog: {
         readonly details: (error: {
             readonly _tag: "InputInvalid";
             readonly details: readonly [{
-                readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+                readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
                 readonly text: string;
             }, ...{
-                readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+                readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
                 readonly text: string;
             }[]];
             readonly read?: "schedule show" | "limit show";
             readonly reason?: "intentConflict";
             readonly paths?: readonly string[];
         }) => {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -39,7 +39,7 @@ export const catalog: {
         readonly code: "rate_limited";
         readonly summary: "The call reached a limit of its action class.";
         readonly details: (error: Member<"RateLimited">) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
         readonly next: (error: Member<"RateLimited">) => {
@@ -48,7 +48,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -65,7 +65,7 @@ export const catalog: {
         readonly code: "outside_schedule";
         readonly summary: "The call is outside the working times of its action class.";
         readonly details: (error: Member<"OutsideSchedule">) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
         readonly next: (error: Member<"OutsideSchedule">) => {
@@ -74,7 +74,7 @@ export const catalog: {
             readonly kind: "correct_input";
         } | {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly kind: "wait_until";
         } | {
             readonly kind: "repair_integration";
@@ -107,7 +107,7 @@ export const catalog: {
             readonly _tag: "UpstreamChanged";
             readonly derived?: string;
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;
@@ -212,7 +212,7 @@ export const catalog: {
             readonly store: string;
             readonly limit: "volume" | "quota" | "pageCeiling" | "cannotGrow";
         }) => readonly {
-            readonly origin: "core" | "integration" | "provider" | "caller" | "unknown";
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
             readonly text: string;
         }[];
         readonly next: () => NextAction;

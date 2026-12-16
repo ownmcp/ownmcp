@@ -46,7 +46,7 @@ const engine = Effect.gen(function* () {
       find: (authority, intentId) =>
         Effect.sync(() => {
           lookups += 1;
-          return authority.tool === send.name && intentId === "k1" ? Option.some(committed) : Option.none();
+          return authority.tool === send.name && intentId === "k1" ? Option.some({ record: committed, settledAt: null }) : Option.none();
         }),
     }),
     Layer.succeed(PlatformDispatch)({
