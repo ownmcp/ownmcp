@@ -1,6 +1,7 @@
 import { actionCommands } from "@ownmcp/actions/cli";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { actions } from "@ownmcp/actions/registry";
+import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { layerFor } from "@ownmcp/mirror/credential";
@@ -11,8 +12,8 @@ import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effec
 import { layerActions } from "./actions.ts";
 import { type AdmissionServices, layerNoAccounts } from "./admission.ts";
 import { callEngine } from "./cli.ts";
-import { daemon, layerMirror, type MirrorPlace } from "./daemon.ts";
-import { dataDirectory, profilesFile } from "./endpoint.ts";
+import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
+import { dataDirectory, type Endpoint } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
 import { probeSearch } from "./probe-search.ts";
@@ -23,6 +24,7 @@ import { EngineFenced, UsageError } from "./errors.ts";
 import { engineFence, fenceIn } from "./fence-file.ts";
 import { DesktopApp } from "./launch.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
+import { layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
 import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
@@ -73,35 +75,32 @@ const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
 const installedMirror = (installation: string): MirrorPlace => ({
   installation,
+  stores: storesFor(process.platform),
   services: Layer.mergeAll(layerFor(), carrierInstalled, unicodeInstalled, Reactivity.layer),
 });
 
-const daemonServices = (daemonLayer: Layer.Layer<never>) =>
-  Layer.unwrap(
-    Effect.gen(function* () {
-      const mirror = layerMirror(installedMirror(yield* dataDirectory));
-      return Layer.mergeAll(daemonLayer, layerProfiles(yield* profilesFile), layerActions.pipe(Layer.provideMerge(layerNoAccounts))).pipe(Layer.provideMerge(mirror));
-    }),
-  );
-
 const fenceWait = Duration.seconds(15);
 
-const fenced = Effect.gen(function* () {
-  const data = yield* dataDirectory;
-  const fence = yield* engineFence(data, fenceWait);
-  if (fence._tag === "Held") return yield* new EngineFenced({ fence: fenceIn(data), reason: "another engine or a browser profile reset holds it" });
-  if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
-});
+const fencedAt = (data: string, wait: Duration.Duration) =>
+  Effect.gen(function* () {
+    const fence = yield* engineFence(data, wait);
+    if (fence._tag === "Held") return yield* new EngineFenced({ fence: fenceIn(data), reason: "another engine or a browser profile reset holds it" });
+    if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
+  });
+
+export const fencedDaemon = (toolbox: ProductToolbox, place: MirrorPlace, options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never> } = {}) =>
+  daemonWith(toolbox, options.target, fencedAt(place.installation, options.wait ?? fenceWait), layerActions.pipe(Layer.provideMerge(layerNoAccounts), Layer.provideMerge(layerPlatform(place)))).pipe(
+    Effect.provide(Layer.merge(options.daemonLayer ?? Layer.empty, layerProfiles(path.join(place.installation, "profiles.json")))),
+  );
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>
   Command.make("ownmcp-engine").pipe(
     Command.withSubcommands([
       Command.make("daemon", { supervised: Flag.Boolean("supervised").pipe(Flag.withDefault(false)) }, ({ supervised }) =>
-        Effect.provide(
+        Effect.flatMap(dataDirectory, (data) =>
           supervised
-            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => daemon(toolbox, undefined, fenced).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
-            : daemon(toolbox, undefined, fenced),
-          daemonServices(daemonLayer),
+            ? Effect.scoped(Effect.flatMap(supervisorChannel, ({ channel, shell }) => fencedDaemon(toolbox, installedMirror(data), { daemonLayer }).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell))))
+            : fencedDaemon(toolbox, installedMirror(data), { daemonLayer }),
         ),
       ),
       Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>

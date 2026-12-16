@@ -3,22 +3,25 @@ import { chmodSync, existsSync, readdirSync, rmSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { actions } from "@ownmcp/actions/registry";
 import { Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { missing } from "@ownmcp/mirror/credential";
 import { selected } from "@ownmcp/mirror/rotation";
 import { storageReport } from "@ownmcp/mirror/storage-doctor";
 import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { Effect, Exit, Fiber, Layer, Logger } from "effect";
+import { Context, Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
-import { daemon, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
+import { daemonWith, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
+import { callerOver } from "./rpc.ts";
 import { SessionTransport } from "./session.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "./supervised.ts";
 import { makeToolbox } from "./tools.ts";
 import { connect, Transport } from "./transport.ts";
+import { version } from "./version.ts";
 import { currentUserSid } from "./windows/pipe.ts";
 
 const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
@@ -71,24 +74,39 @@ const answers = async (target: Endpoint) => {
 const reads = (mirror: MirrorState, account: string) =>
   mirror._tag === "Started" ? Effect.runPromise(Effect.exit(mirror.handles.borrow(account, ({ mirror: store }) => store.get("message", markerId(account))))).then((exit) => (Exit.isSuccess(exit) ? exit.value?.body : exit.cause.toString())) : Promise.resolve(mirror._tag);
 
+const statusCall = (target: Endpoint) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const duplex = yield* connect(target);
+        if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
+        const call = yield* callerOver(duplex, actions);
+        return yield* call("status show", {});
+      }),
+    ),
+  );
+
 const running = async (place: MirrorPlace) => {
   const target = await testEndpoint();
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const mirror = Promise.withResolvers<MirrorState>();
   const logs: string[] = [];
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
+  const stores = Layer.tap(layerMirror(place), (context) => Effect.sync(() => mirror.resolve(Context.get(context, Mirror))));
   const engine = Effect.scoped(
     Effect.gen(function* () {
-      mirror.resolve(yield* Mirror);
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
-      yield* daemon(makeToolbox({ tools: [], resources: [] }), target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
+      yield* daemonWith(makeToolbox({ tools: [], resources: [] }), target, Effect.void, layerActions.pipe(Layer.provide(layerNoPlatform), Layer.provideMerge(stores))).pipe(
+        Effect.provideService(SupervisorChannel, channel),
+        Effect.provideService(ShellControl, shell),
+      );
     }),
   );
-  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), layerActions.pipe(Layer.provide(layerNoPlatform)), logger).pipe(Layer.provideMerge(layerMirror(place))))));
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger))));
   const stopped = Effect.runPromise(Fiber.await(fiber));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)).then(() => undefined));
   const listening = async () => {
-    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) if (await answers(target)) return true;
+    for (const deadline = Date.now() + 10_000; Date.now() < deadline; await Bun.sleep(20)) if (logs.some((line) => line.startsWith("listening on ")) && (await answers(target))) return true;
     return false;
   };
   const stop = async () => {
@@ -126,10 +144,11 @@ describe("a daemon that starts over mirror stores", () => {
     const counted = countedCarrier();
     const daemonRun = await running(placeAt(root, { carrier: counted.carrier, hold: Effect.andThen(Effect.sync(reached.resolve), Effect.promise(() => gate.promise)) }));
     await within(reached.promise);
-    const duringRecovery: Array<boolean> = [];
-    for (let probe = 0; probe < 10; probe++, await Bun.sleep(30)) duringRecovery.push(await answers(daemonRun.target));
+    const reply = statusCall(daemonRun.target);
+    const duringRecovery = await Promise.race([reply.then(() => "replied"), Bun.sleep(300).then(() => "held")]);
     gate.resolve();
-    expect(duringRecovery).toEqual(Array.from({ length: 10 }, () => false));
+    expect(duringRecovery).toBe("held");
+    expect(await within(reply)).toMatchObject({ version });
     expect(await daemonRun.listening()).toBe(true);
     const mirror = await daemonRun.mirror;
     expect({ tag: mirror._tag, refused: mirror._tag === "Started" ? mirror.refused : null, a: mirror._tag === "Started" ? mirror.handles.status("a") : null }).toEqual({ tag: "Started", refused: [], a: "ready" });

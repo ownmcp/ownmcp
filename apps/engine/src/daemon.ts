@@ -4,11 +4,12 @@ import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { catalog } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { journalMigrations } from "@ownmcp/core/journal";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser } from "@ownmcp/mirror/erase";
-import { StoreLocked } from "@ownmcp/mirror/gate";
+import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { mirrorMigrations } from "@ownmcp/mirror/mirror";
@@ -34,8 +35,24 @@ const shutdownGrace = "5 seconds";
 
 export type MirrorServices = Carrier | Credentials | Unicode | Reactivity.Reactivity;
 
+const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
+
+export const storesFor = (platform: string) => ({
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth),
+  journal: (file: string, generation: "fresh" | "retained") =>
+    Effect.gen(function* () {
+      const locked = lockOf(platform);
+      if (locked !== undefined) return yield* locked;
+      const key = yield* keyFor(journalRef, generation);
+      return yield* open({ path: file, key, identity: "dispatch", generation, migrations: journalMigrations });
+    }),
+});
+
+export type Stores = ReturnType<typeof storesFor>;
+
 export interface MirrorPlace {
   readonly installation: string;
+  readonly stores: Stores;
   readonly services: Layer.Layer<MirrorServices, unknown>;
 }
 
@@ -92,7 +109,7 @@ const started = (place: MirrorPlace) =>
         const fence = yield* openFence(place.installation, "retained");
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
-        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: mirrorAcquire(mirrorLayout(place.installation).fileOf, process.platform, mirrorMigrations, growth) });
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(mirrorLayout(place.installation).fileOf, growth) });
         const storage = yield* storageAt(handles, fence, place.installation);
         return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies MirrorState;
       }),
@@ -109,7 +126,7 @@ const projected = (error: unknown) => {
   return { tag: typeof error === "object" && error !== null && "_tag" in error && typeof error._tag === "string" ? error._tag : "Defect", code: undefined, reason: undefined };
 };
 
-const described = (error: unknown) => {
+export const described = (error: unknown) => {
   const { tag, code, reason } = projected(error);
   return `${tag}${code === undefined ? "" : ` (${code})`}${reason === undefined ? "" : `: ${reason}`}`;
 };
@@ -138,84 +155,100 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
-export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) =>
+type Serve = (duplex: Duplex) => Effect.Effect<void>;
+
+const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
+  Effect.gen(function* () {
+    const { catalog, dispatcher, desktopControl } = yield* toolbox;
+    const profiles = yield* Profiles;
+    const sessions = yield* SessionTransport;
+    const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
+    yield* Effect.logInfo(mirrorLine(yield* Mirror));
+
+    const visibleTo = (profile: string) =>
+      Stream.zipLatest(catalog.tools, profiles.changes(profile)).pipe(
+        Stream.map(([tools, { desktopControl: on }]) => (on ? tools : new Map([...tools].filter(([name]) => !desktopControl(name))))),
+      );
+
+    const allowed = (profile: string) => (name: string) =>
+      desktopControl(name) ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl)) : Effect.succeed(true);
+
+    const frontOf = (profile: string): Front => ({
+      ...front,
+      catalog: { ...catalog, tools: visibleTo(profile) },
+      dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
+      onClient: (name) => profiles.used(profile, name),
+      visible: allowed(profile),
+    });
+
+    const serveMcp = (duplex: Duplex, selected: string | undefined) =>
+      Effect.gen(function* () {
+        const session = yield* sessions.open(duplex);
+        yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
+        const profile = selected ?? defaultProfile;
+        const served = Option.isSome(yield* profiles.find(profile))
+          ? Effect.flatMap(openConnection(frontOf(profile), session.streams), (connection) => connection.ended)
+          : refuseConnection(session.streams, `No client profile is named ${profile} on this device.`);
+        yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
+      });
+
+    const serveRpcUntilStop = (duplex: Duplex) =>
+      Effect.gen(function* () {
+        const rpc = yield* Effect.forkDetach((yield* RpcSurface)(duplex));
+        yield* Effect.ensuring(
+          Effect.raceFirst(Fiber.await(rpc), Effect.andThen(Deferred.await(stopping), Fiber.interrupt(rpc))),
+          Effect.andThen(Effect.forkDetach(Fiber.interrupt(rpc)), Effect.sync(duplex.destroy)),
+        );
+      });
+
+    const serve = (duplex: Duplex) =>
+      Effect.scoped(
+        Effect.gen(function* () {
+          if (yield* Deferred.isDone(stopping)) return duplex.destroy();
+          const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
+          if (Option.isNone(routed)) return duplex.destroy();
+          const { route, profile, readable } = routed.value;
+          if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, profile);
+          yield* serveRpcUntilStop({ ...duplex, readable });
+        }),
+      );
+
+    const services = yield* Effect.context<ActionServices>();
+    const served: Serve = (duplex) => Effect.provideContext(serve(duplex), services);
+    return served;
+  });
+
+export const daemonWith = <R, E, P, PE, PR>(toolbox: Effect.Effect<Toolbox, never, R>, target: Endpoint | undefined, fenced: Effect.Effect<void, E, Scope.Scope>, platform: Layer.Layer<P, PE, PR>) =>
   Effect.scoped(
     Effect.gen(function* () {
       const where = target ?? (yield* endpoint);
-      const ready = yield* Deferred.make<void>();
-      const { catalog, dispatcher, desktopControl } = yield* toolbox;
-      const profiles = yield* Profiles;
-      const sessions = yield* SessionTransport;
+      const ready = yield* Deferred.make<Serve>();
       const transport = yield* Transport;
       const log = Effect.runForkWith(yield* Effect.context<never>());
       const report = (error: Error) => void log(Effect.logError(error.message));
-      const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
       const stopping = yield* Deferred.make<void>();
-      yield* Effect.logInfo(mirrorLine(yield* Mirror));
-
-      const visibleTo = (profile: string) =>
-        Stream.zipLatest(catalog.tools, profiles.changes(profile)).pipe(
-          Stream.map(([tools, { desktopControl: on }]) => (on ? tools : new Map([...tools].filter(([name]) => !desktopControl(name))))),
-        );
-
-      const allowed = (profile: string) => (name: string) =>
-        desktopControl(name) ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl)) : Effect.succeed(true);
-
-      const frontOf = (profile: string): Front => ({
-        ...front,
-        catalog: { ...catalog, tools: visibleTo(profile) },
-        dispatcher: { dispatch: (call) => Effect.provideService(dispatcher.dispatch(call), Principal, actingAs(profile)) },
-        onClient: (name) => profiles.used(profile, name),
-        visible: allowed(profile),
-      });
-
-      const serveMcp = (duplex: Duplex, selected: string | undefined) =>
-        Effect.gen(function* () {
-          const session = yield* sessions.open(duplex);
-          yield* Effect.forkScoped(Effect.andThen(Deferred.await(stopping), session.endInput));
-          const profile = selected ?? defaultProfile;
-          const served = Option.isSome(yield* profiles.find(profile))
-            ? Effect.flatMap(openConnection(frontOf(profile), session.streams), (connection) => connection.ended)
-            : refuseConnection(session.streams, `No client profile is named ${profile} on this device.`);
-          yield* Effect.scoped(Effect.onInterrupt(served, () => session.forceEnd));
-        });
-
-      const serveRpcUntilStop = (duplex: Duplex) =>
-        Effect.gen(function* () {
-          const rpc = yield* Effect.forkDetach((yield* RpcSurface)(duplex));
-          yield* Effect.ensuring(
-            Effect.raceFirst(Fiber.await(rpc), Effect.andThen(Deferred.await(stopping), Fiber.interrupt(rpc))),
-            Effect.andThen(Effect.forkDetach(Fiber.interrupt(rpc)), Effect.sync(duplex.destroy)),
-          );
-        });
-
-      const serve = (duplex: Duplex) =>
-        Effect.scoped(
-          Effect.gen(function* () {
-            yield* Deferred.await(ready);
-            if (yield* Deferred.isDone(stopping)) return duplex.destroy();
-            const routed = yield* Effect.raceFirst(Effect.option(readPreface(duplex.readable)), Effect.as(Deferred.await(stopping), Option.none()));
-            if (Option.isNone(routed)) return duplex.destroy();
-            const { route, profile, readable } = routed.value;
-            if (route === "mcp") return yield* serveMcp({ ...duplex, readable }, profile);
-            yield* serveRpcUntilStop({ ...duplex, readable });
-          }),
-        );
-
       const listening = yield* Scope.fork(yield* Effect.scope);
       const admitted = yield* FiberSet.make<void>();
-      const run = yield* FiberSet.runtime(admitted)<ActionServices>();
-      yield* Scope.provide(transport.listen(where, (duplex) => void run(serve(duplex)), report), listening);
+      const run = yield* FiberSet.runtime(admitted)<never>();
+      yield* Scope.provide(transport.listen(where, (duplex) => void run(Effect.flatMap(Deferred.await(ready), (serve) => serve(duplex))), report), listening);
       yield* fenced;
-      yield* Deferred.succeed(ready, undefined);
-      yield* Effect.logInfo(`listening on ${where.path}`);
-      const supervisor = yield* SupervisorChannel;
-      yield* supervisor.announce(where.path);
-      yield* Effect.logInfo(`stopping on ${yield* Effect.raceFirst(terminated, Effect.as(supervisor.ended, "the end of stdin"))}`);
-      yield* Scope.close(listening, Exit.void);
-      yield* Deferred.succeed(stopping, undefined);
-      yield* Effect.timeoutOption(Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled), shutdownGrace);
-      const abandoned = yield* SubscriptionRef.get(yield* RunningWrites);
-      if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
+      yield* Effect.provide(
+        Effect.gen(function* () {
+          yield* Deferred.succeed(ready, yield* serving(toolbox, stopping, report));
+          yield* Effect.logInfo(`listening on ${where.path}`);
+          const supervisor = yield* SupervisorChannel;
+          yield* supervisor.announce(where.path);
+          yield* Effect.logInfo(`stopping on ${yield* Effect.raceFirst(terminated, Effect.as(supervisor.ended, "the end of stdin"))}`);
+          yield* Scope.close(listening, Exit.void);
+          yield* Deferred.succeed(stopping, undefined);
+          yield* Effect.timeoutOption(Effect.andThen(FiberSet.awaitEmpty(admitted), writesSettled), shutdownGrace);
+          const abandoned = yield* SubscriptionRef.get(yield* RunningWrites);
+          if (abandoned > 0) yield* Effect.logWarning(`writes still running at the stop: ${abandoned}`);
+          yield* FiberSet.clear(admitted);
+        }),
+        platform,
+      );
     }),
   );
+
+export const daemon = <R = never, E = never>(toolbox: Effect.Effect<Toolbox, never, R>, target?: Endpoint, fenced: Effect.Effect<void, E, Scope.Scope> = Effect.void) => daemonWith(toolbox, target, fenced, Layer.empty);
