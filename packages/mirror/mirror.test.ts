@@ -71,7 +71,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0004_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, "0005_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -165,10 +165,10 @@ describe("the mirror store", () => {
       const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
       expect({ beforeCommit, afterCommit }).toEqual({
         beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
-        afterCommit: { history: [1, 2, 3], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: [1, 2, 3, 4], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
       });
-      expect(resumed.reopened).toEqual({ history: [1, 2, 3], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
-      expect(resumed.put).toEqual({ history: [1, 2, 3], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: [1, 2, 3, 4], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
       expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });

@@ -4,7 +4,7 @@ import type { Range } from "@ownmcp/icu";
 import { Clock, Effect, Schema } from "effect";
 import type { SqlError } from "effect/sql";
 import type { SearchUnavailable } from "./generation.ts";
-import type { Attribution, Mirror } from "./mirror.ts";
+import type { Attribution, Candidate, Mirror } from "./mirror.ts";
 import { Unicode, type UnicodeService } from "./unicode.ts";
 
 export const limits = {
@@ -143,6 +143,30 @@ const cursorJson = Schema.fromJsonString(Cursor);
 const encodeCursor = (cursor: Cursor) => Buffer.from(Schema.encodeSync(cursorJson)(cursor)).toString("base64url");
 const decodeCursor = (text: string) => Schema.decodeUnknownOption(cursorJson)(Buffer.from(text, "base64url").toString("utf8"));
 
+type Entry = {
+  readonly index: number;
+  readonly target: AccountSearch;
+  readonly candidate: Candidate;
+  readonly hits: ReadonlyArray<Hit>;
+  readonly skip: Skipped | undefined;
+  readonly response: number;
+  readonly missing: boolean;
+};
+
+type Cut = { readonly position: Position; after: number; state: Progress["state"] };
+
+type Build = {
+  readonly hits: Hit[];
+  readonly skipped: Skipped[];
+  readonly entries: Entry[];
+  readonly blockers: Entry[];
+  readonly cuts: ReadonlyArray<Cut | undefined>;
+  fatal: Entry | undefined;
+  uncertain: boolean;
+  responseLeft: number;
+  terminalOnly: boolean;
+};
+
 const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url");
 
 const positive = (path: string, value: number | undefined, fallback: number) =>
@@ -201,102 +225,198 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const { positions } = resumed;
 
     const page = yield* Effect.gen(function* () {
-      let { found, uncertain } = resumed;
       const started = yield* Clock.currentTimeMillis;
-      const hits: Hit[] = [];
-      const skipped: Skipped[] = [];
-      const progress: Progress[] = [];
-      const next: Position[] = [];
-      let rowsLeft = rows;
-      let bytesLeft = bytes;
-      let responseLeft = responseBytes - reserved(request.accounts, positions, digest, true);
       const cursorRoom = reserved(request.accounts, positions, digest, false) - reserved(request.accounts, positions, digest, true);
-      let terminalOnly = false;
-      let read = 0;
-      const spentAt = (now: number) => read > 0 && (rowsLeft === 0 || now - started >= timeMs);
-      const admitted = (size: number) => {
-        if (size <= responseLeft - (terminalOnly ? 0 : cursorRoom) || (read === 0 && size <= responseLeft)) {
-          terminalOnly = terminalOnly || size > responseLeft - cursorRoom;
-          responseLeft -= size;
-          return true;
-        }
-        return false;
-      };
+      const removed = new Set<string>();
+      const keyOf = (index: number, candidate: Candidate) => JSON.stringify([index, candidate.entry, candidate.stamp]);
 
-      for (const [index, target] of request.accounts.entries()) {
-        const position = positions[index];
-        const generation = generations[index];
-        if (position === undefined || generation === undefined) continue;
-        if (position.done) {
-          progress.push({ account: target.account, state: "complete" });
-          next.push(position);
-          continue;
-        }
-        let after = position.after;
-        let state: Progress["state"] = spentAt(yield* Clock.currentTimeMillis) ? "unchecked" : "partial";
-        while (state === "partial") {
-          const limit = Math.min(rowsLeft, batchRows);
-          const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
-          let stopped = false;
-          for (const candidate of batch) {
-            const now = yield* Clock.currentTimeMillis;
-            if (spentAt(now) || (candidate.bytes <= bytes && candidate.bytes > bytesLeft)) {
-              stopped = true;
-              break;
+      const built = (disturbed: boolean) =>
+        Effect.gen(function* () {
+          const build: Build = {
+            hits: [],
+            skipped: [],
+            entries: [],
+            blockers: [],
+            fatal: undefined,
+            uncertain: resumed.uncertain || disturbed,
+            responseLeft: responseBytes - reserved(request.accounts, positions, digest, true),
+            terminalOnly: false,
+            cuts: request.accounts.map((_, index) => {
+              const position = positions[index];
+              return position === undefined || generations[index] === undefined ? undefined : { position, after: position.after, state: position.done ? "complete" : "unchecked" };
+            }),
+          };
+          let rowsLeft = rows;
+          let bytesLeft = bytes;
+          let read = 0;
+          let passed = 0;
+          const spentAt = (now: number) => read + passed > 0 && (rowsLeft === 0 || now - started >= timeMs);
+          const admitted = (size: number) => {
+            if (size <= build.responseLeft - (build.terminalOnly ? 0 : cursorRoom) || (read === 0 && size <= build.responseLeft)) {
+              build.terminalOnly = build.terminalOnly || size > build.responseLeft - cursorRoom;
+              build.responseLeft -= size;
+              return true;
             }
-            if (candidate.expiresAt !== null && candidate.expiresAt <= now) {
-              rowsLeft -= 1;
-              read += 1;
-              after = candidate.entry;
-              continue;
-            }
-            if (candidate.bytes > bytes) {
-              const skip: Skipped = { account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" };
-              if (!admitted(utf8(JSON.stringify(skip)) + 1)) {
-                if (read === 0) return yield* Effect.fail(tooLarge);
-                stopped = true;
-                break;
-              }
-              skipped.push(skip);
-              uncertain = true;
-            } else {
-              const body = yield* target.mirror.body(candidate, target.scopes);
-              if (body === undefined) uncertain = true;
-              else {
-                const ranges = unicode.literalRanges(body, needle, Math.floor(Math.max(0, responseLeft) / smallestHit) + 1);
-                const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(body));
-                const rowHits: Hit[] = [];
-                let rowBytes = 0;
-                for (const match of ranges) {
-                  const snippet = snippetOf(unicode, body, match, snippetBytes, boundaries);
-                  if (snippet === undefined) return yield* Effect.fail(tooLarge);
-                  const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
-                  rowBytes += utf8(JSON.stringify(hit)) + 1;
-                  if (rowBytes > responseLeft) break;
-                  rowHits.push(hit);
+            return false;
+          };
+
+          for (const [index, target] of request.accounts.entries()) {
+            const cut = build.cuts[index];
+            const generation = generations[index];
+            if (cut === undefined || generation === undefined || cut.state === "complete") continue;
+            if (build.fatal !== undefined || spentAt(yield* Clock.currentTimeMillis)) continue;
+            const inspected = (candidate: Candidate, found: Pick<Entry, "hits" | "skip" | "response" | "missing">) => build.entries.push({ index, target, candidate, ...found });
+            const blocked = (candidate: Candidate, fatal: boolean) => {
+              const entry: Entry = { index, target, candidate, hits: [], skip: undefined, response: 0, missing: false };
+              build.blockers.push(entry);
+              if (fatal) build.fatal = entry;
+            };
+            let after = cut.after;
+            let state: Progress["state"] = "partial";
+            while (state === "partial") {
+              const limit = Math.min(rowsLeft, batchRows);
+              const batch = yield* target.mirror.candidates(generation, { needle, scopes: target.scopes, after, limit });
+              if (batch.withheld > 0) build.uncertain = true;
+              let stopped = false;
+              for (const candidate of batch.rows) {
+                if (removed.has(keyOf(index, candidate))) {
+                  after = candidate.entry;
+                  passed += 1;
+                  build.uncertain = true;
+                  continue;
                 }
-                bytesLeft -= candidate.bytes;
-                if (rowBytes > responseLeft || !admitted(rowBytes)) {
-                  if (read === 0) return yield* Effect.fail(tooLarge);
+                const now = yield* Clock.currentTimeMillis;
+                if (spentAt(now) || (candidate.bytes <= bytes && candidate.bytes > bytesLeft)) {
+                  blocked(candidate, false);
                   stopped = true;
                   break;
                 }
-                hits.push(...rowHits);
+                if (candidate.expiresAt !== null && candidate.expiresAt <= now) {
+                  inspected(candidate, { hits: [], skip: undefined, response: 0, missing: false });
+                  rowsLeft -= 1;
+                  read += 1;
+                  after = candidate.entry;
+                  continue;
+                }
+                if (candidate.bytes > bytes) {
+                  const skip: Skipped = { account: target.account, kind: candidate.kind, id: candidate.id, reason: "ResultTooLarge" };
+                  const size = utf8(JSON.stringify(skip)) + 1;
+                  if (!admitted(size)) {
+                    blocked(candidate, read === 0);
+                    stopped = true;
+                    break;
+                  }
+                  build.skipped.push(skip);
+                  inspected(candidate, { hits: [], skip, response: size, missing: false });
+                  build.uncertain = true;
+                } else {
+                  const body = yield* target.mirror.body(candidate, target.scopes);
+                  if (body === undefined) {
+                    build.uncertain = true;
+                    inspected(candidate, { hits: [], skip: undefined, response: 0, missing: true });
+                  } else {
+                    const ranges = unicode.literalRanges(body, needle, Math.floor(Math.max(0, build.responseLeft) / smallestHit) + 1);
+                    const boundaries = ranges.length === 0 ? [] : Array.from(unicode.graphemes(body));
+                    const rowHits: Hit[] = [];
+                    let rowBytes = 0;
+                    let unfit = false;
+                    for (const match of ranges) {
+                      const snippet = snippetOf(unicode, body, match, snippetBytes, boundaries);
+                      if (snippet === undefined) {
+                        unfit = true;
+                        break;
+                      }
+                      const hit: Hit = { account: target.account, kind: candidate.kind, id: candidate.id, match, snippet, source: "mirror", readAt: candidate.readAt, attribution: candidate.attribution };
+                      rowBytes += utf8(JSON.stringify(hit)) + 1;
+                      if (rowBytes > build.responseLeft) break;
+                      rowHits.push(hit);
+                    }
+                    bytesLeft -= candidate.bytes;
+                    if (unfit || rowBytes > build.responseLeft || !admitted(rowBytes)) {
+                      blocked(candidate, unfit || read === 0);
+                      stopped = true;
+                      break;
+                    }
+                    build.hits.push(...rowHits);
+                    inspected(candidate, { hits: rowHits, skip: undefined, response: rowBytes, missing: false });
+                  }
+                }
+                rowsLeft -= 1;
+                read += 1;
+                after = candidate.entry;
               }
+              if (stopped) break;
+              after = Math.max(after, batch.after);
+              passed += batch.withheld;
+              if (batch.done) state = "complete";
+              else if (spentAt(yield* Clock.currentTimeMillis)) break;
             }
-            rowsLeft -= 1;
-            read += 1;
-            after = candidate.entry;
+            cut.after = after;
+            cut.state = state;
           }
-          if (stopped) break;
-          if (batch.length < limit) state = "complete";
-          else if (spentAt(yield* Clock.currentTimeMillis)) break;
-        }
-        progress.push({ account: target.account, state });
-        next.push({ ...position, after, done: state === "complete" });
-      }
+          return build;
+        });
 
-      found = found || hits.length > 0;
+      const finalRead = (build: Build) =>
+        Effect.gen(function* () {
+          const entries = [...build.entries, ...build.blockers];
+          const failed = new Set(entries.filter((entry) => entry.missing));
+          const fenced = entries.flatMap((entry) => {
+            const { fence } = entry.target.mirror;
+            return failed.has(entry) || fence === undefined || entry.candidate.retentionClass !== "cache" ? [] : [{ entry, fence }];
+          });
+          for (const check of new Set(fenced.map(({ fence }) => fence.check))) {
+            const asked = fenced.filter(({ fence }) => fence.check === check);
+            const rowsOf = asked.flatMap(({ entry, fence }) => (entry.candidate.fenceEpoch === null ? [] : [{ account: fence.account, kind: entry.candidate.kind, id: entry.candidate.id, fenceEpoch: entry.candidate.fenceEpoch }]));
+            const verdicts = rowsOf.length === asked.length ? yield* check(rowsOf) : [];
+            for (const [at, { entry }] of asked.entries()) if (verdicts[at] !== "eligible") failed.add(entry);
+          }
+          for (const index of new Set(entries.map((entry) => entry.index))) {
+            const own = entries.filter((entry) => entry.index === index && !failed.has(entry));
+            const first = own[0];
+            if (first === undefined) continue;
+            const live = yield* first.target.mirror.present(own.map((entry) => entry.candidate));
+            for (const [at, entry] of own.entries()) if (live[at] !== true) failed.add(entry);
+          }
+          return [...failed];
+        });
+
+      const dropped = (build: Build, failed: ReadonlyArray<Entry>) => {
+        for (const entry of failed) {
+          build.uncertain = true;
+          if (entry === build.fatal) build.fatal = undefined;
+          const cut = build.cuts[entry.index];
+          if (cut !== undefined) cut.after = Math.max(cut.after, entry.candidate.entry);
+          const at = build.entries.indexOf(entry);
+          if (at < 0) continue;
+          build.entries.splice(at, 1);
+          for (const hit of entry.hits) build.hits.splice(build.hits.indexOf(hit), 1);
+          if (entry.skip !== undefined) build.skipped.splice(build.skipped.indexOf(entry.skip), 1);
+          build.responseLeft += entry.response;
+        }
+        build.terminalOnly = build.responseLeft < cursorRoom;
+      };
+
+      let build = yield* built(false);
+      for (let failed = yield* finalRead(build); failed.length > 0; failed = yield* finalRead(build)) {
+        if ((yield* Clock.currentTimeMillis) - started >= timeMs) {
+          dropped(build, failed);
+          break;
+        }
+        for (const entry of failed) removed.add(keyOf(entry.index, entry.candidate));
+        build = yield* built(true);
+      }
+      if (build.fatal !== undefined) return yield* Effect.fail(tooLarge);
+      const { hits, skipped, uncertain, terminalOnly } = build;
+      const progress: Progress[] = [];
+      const next: Position[] = [];
+      for (const [index, target] of request.accounts.entries()) {
+        const cut = build.cuts[index];
+        if (cut === undefined) continue;
+        progress.push({ account: target.account, state: cut.state });
+        next.push({ ...cut.position, after: cut.after, done: cut.state === "complete" });
+      }
+      const found = resumed.found || hits.length > 0;
       const exhausted = progress.every(({ state }) => state === "complete");
       if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
       const interval = request.interval;
