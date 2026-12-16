@@ -1,6 +1,6 @@
 export type Rendered = { readonly location: string; readonly visit: number; readonly heading: string };
 
-type Navigation = { readonly location: string; readonly heading: string; readonly from: number; readonly order: number };
+type Navigation = { readonly location: string; readonly heading: string | undefined; readonly from: number; readonly order: number };
 
 export const renderCommits = (read: () => Rendered, later: (next: () => void) => void) => {
   let chain = Promise.resolve();
@@ -11,13 +11,13 @@ export const renderCommits = (read: () => Rendered, later: (next: () => void) =>
       const check = () => {
         const now = read();
         const superseded = navigation.order < navigations;
-        if (now.visit > navigation.from && (superseded || (now.location === navigation.location && now.heading === navigation.heading))) resolve();
+        if (now.visit > navigation.from && (superseded || (now.location === navigation.location && (navigation.heading === undefined || now.heading === navigation.heading)))) resolve();
         else later(check);
       };
       check();
     });
   return {
-    go: (location: string, heading: string) => {
+    go: (location: string, heading: string | undefined) => {
       navigations += 1;
       started = { location, heading, from: read().visit, order: navigations };
     },

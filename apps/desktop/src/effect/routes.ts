@@ -1,28 +1,77 @@
 import { Option, Schema } from "effect";
 import { Route } from "effect/ui";
+import { loadSaved } from "./saved.ts";
 
-export const AppRoute = Route.union({
-  Index: Route.make("/"),
+const places = {
   Inbox: Route.make("/inbox"),
   Message: Route.make("/inbox/:id", { params: { id: Schema.String } }),
+  Activity: Route.make("/activity"),
+  Assistants: Route.make("/assistants"),
+  Assistant: Route.make("/assistant/:id", { params: { id: Schema.String } }),
+  Integration: Route.make("/integration/:id", { params: { id: Schema.String } }),
+  Tool: Route.make("/tool/:integration/:name", { params: { integration: Schema.String, name: Schema.String } }),
   Settings: Route.make("/settings"),
   Apps: Route.make("/apps"),
   OpenApp: Route.make("/app/:id", { params: { id: Schema.String } }),
   NotFound: Route.make("/*"),
-});
+};
+
+const Places = Route.union(places);
+
+const home = () => {
+  const saved = Option.getOrUndefined(Places.parse(loadSaved().location));
+  return saved === undefined || saved._tag === "NotFound" ? Places.Inbox() : saved;
+};
+
+export const AppRoute = Route.union(places, Route.redirect("/", home));
 
 export type AppRoute = typeof AppRoute.Type;
+
+export type Inputs = ReadonlyArray<readonly [string, string]>;
+
+const decoded = (part: string) => {
+  try {
+    return decodeURIComponent(part.replaceAll("+", " "));
+  } catch {
+    return undefined;
+  }
+};
+
+export const inputsOf = (location: string): Inputs | undefined => {
+  const at = location.indexOf("?");
+  const inputs = (at < 0 ? "" : location.slice(at + 1))
+    .split("&")
+    .filter((pair) => pair !== "")
+    .map((pair) => {
+      const [key = "", ...value] = pair.split("=");
+      return [decoded(key), decoded(value.join("="))] as const;
+    });
+  return inputs.every((input): input is readonly [string, string] => input[0] !== undefined && input[0] !== "" && input[1] !== undefined) ? inputs : undefined;
+};
 
 export type Place = "default" | "settings";
 
 export type Entry = string | { readonly place: Place };
 
-const places: Record<Place, string> = { default: "/inbox", settings: "/settings" };
+export type InstalledTools = (integration: string, name: string) => boolean;
 
-export const linkTarget = (entry: Entry): AppRoute | undefined => {
-  if (typeof entry !== "string") return Option.getOrUndefined(AppRoute.parse(places[entry.place]));
+export const noInstalledTools: InstalledTools = () => false;
+
+const placePaths: Record<Place, string> = { default: AppRoute.Inbox.href(), settings: AppRoute.Settings.href() };
+
+const readsBack = (location: string) => {
+  const url = URL.parse(location, "http://ownmcp.invalid");
+  return url !== null && `${url.pathname}${url.search}` === location;
+};
+
+export const linkPath = (entry: Entry, installed: InstalledTools): string | undefined => {
+  if (typeof entry !== "string") return placePaths[entry.place];
   const url = URL.parse(entry);
-  if (url === null || url.protocol !== "ownmcp:" || url.host === "" || url.search !== "" || url.hash !== "") return undefined;
-  const route = Option.getOrUndefined(AppRoute.parse(`/${url.host}${url.pathname}`));
-  return route === undefined || route._tag === "NotFound" || route._tag === "Index" ? undefined : route;
+  const location = url === null ? "" : `/${url.host}${url.pathname}${url.search}`;
+  if (url === null || url.protocol !== "ownmcp:" || url.host === "" || entry !== `ownmcp:/${location}` || !readsBack(location)) return undefined;
+  const resolved = Option.getOrUndefined(AppRoute.resolve(location));
+  if (resolved === undefined || resolved.redirected || resolved.notFound) return undefined;
+  const { route } = resolved;
+  if (route._tag !== "Tool") return url.search === "" ? location : undefined;
+  return inputsOf(location) !== undefined && installed(route.params.integration, route.params.name) ? location : undefined;
 };

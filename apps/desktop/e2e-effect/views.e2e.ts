@@ -1,0 +1,73 @@
+import { expect, running, test } from "./fixture.ts";
+
+test("Assistants lists each client profile as a link to its page", async ({ page }) => {
+  await page.goto("/assistants");
+  await running(page);
+  const row = page.getByRole("link", { name: /Claude Desktop/ });
+  await expect(row).toContainText("Never used");
+  await expect(row).toContainText("This device");
+  await row.click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
+  await expect(page.getByRole("heading", { level: 1, name: "Claude Desktop" })).toBeFocused();
+  await expect(page.getByRole("link", { name: "Assistants" })).toHaveAttribute("aria-current", "page");
+});
+
+test("an assistant's switch turns desktop control on through the engine", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await running(page);
+  const control = page.getByRole("switch", { name: "Change OwnMCP settings" });
+  await expect(control).not.toBeChecked();
+  await expect(page.getByText("On this device, never used", { exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "In OwnMCP, Claude Desktop can" })).toBeVisible();
+  await control.click();
+  await expect(control).toBeChecked();
+});
+
+test("an unknown assistant shows the engine's failure", async ({ page }) => {
+  await page.goto("/assistant/nobody");
+  await running(page);
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Assistant");
+});
+
+test("Activity and an integration show their placeholder text", async ({ page }) => {
+  await page.goto("/activity");
+  await expect(page.getByText("No activity yet.", { exact: true })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
+  await page.goto("/integration/mail%20box");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("mail box");
+  await expect(page.getByText("Integration", { exact: true })).toBeVisible();
+});
+
+test("a tool page fills one labelled field per input, in the order of its query", async ({ page }) => {
+  await page.goto("/tool/mail/send?to=a%40b.example&to=c%40d.example&sum=1%2B1&note=hi+there");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/mail/send?to=a%40b.example&to=c%40d.example&sum=1%2B1&note=hi+there");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("send");
+  await expect(page.getByText("mail", { exact: true })).toBeVisible();
+  const fields = page.locator("form input");
+  await expect(fields).toHaveCount(4);
+  expect(await fields.evaluateAll((inputs) => inputs.map((input) => [(input as HTMLInputElement).name, (input as HTMLInputElement).value, input.labels?.[0]?.textContent]))).toEqual([
+    ["to", "a@b.example", "to"],
+    ["to", "c@d.example", "to"],
+    ["sum", "1+1", "sum"],
+    ["note", "hi there", "note"],
+  ]);
+});
+
+test("a tool draft survives an edit, a section visit and a return", async ({ page }) => {
+  await page.goto("/tool/mail/send?to=a%40b.example&subject=Hi");
+  const subject = page.getByRole("textbox", { name: "subject" });
+  await subject.fill("Hello again");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+  await page.goBack();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/mail/send?to=a%40b.example&subject=Hi");
+  await expect(page.getByRole("textbox", { name: "subject" })).toHaveValue("Hello again");
+  await expect(page.getByRole("textbox", { name: "to" })).toHaveValue("a@b.example");
+});
+
+test("a tool query that does not decode shows no page", async ({ page }) => {
+  await page.goto("/tool/mail/send?to=%GG");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
+  await expect(page.locator("form")).toHaveCount(0);
+});

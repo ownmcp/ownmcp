@@ -350,6 +350,23 @@ test("a rejected shell link retires and reports the unchanged destination", asyn
   await expect(page.locator("h1")).toHaveText("Settings");
 });
 
+for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect", "ownmcp://integration/%GG/../github", "ownmcp://integration/x/./../github"]) {
+  test(`the shell link ${link} retires without a navigation`, async ({ page }) => {
+    await listenForLinks(page);
+    await load(page, "/settings");
+    await deliver(page, link, "/settings");
+    expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1]);
+    await expect(page.locator("h1")).toHaveText("Settings");
+  });
+}
+
+test("the tray's default place opens Inbox", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await deliver(page, { place: "default" }, "/inbox");
+  await expect(page.locator("h1")).toHaveText("Inbox");
+});
+
 for (const entry of ["ownmcp://settings", { place: "settings" }]) {
   test(`a shell navigation to ${JSON.stringify(entry)} closes the narrow sheet and focuses the page heading`, async ({ page }) => {
     await listenForLinks(page);

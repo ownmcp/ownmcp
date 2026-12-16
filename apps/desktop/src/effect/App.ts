@@ -6,13 +6,18 @@ import { mac } from "$lib/platform.ts";
 import { linksApplied, listenForLinks, shown } from "$lib/shell.ts";
 import { appById, installedApps } from "./apps.ts";
 import { renderCommits } from "./commits.ts";
+import { ActivityIcon, PlugIcon } from "./icons.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
+import { Assistant } from "./pages/Assistant.ts";
+import { Assistants } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
-import { AppRoute, linkTarget } from "./routes.ts";
+import { Tool } from "./pages/Tool.ts";
+import { AppRoute, inputsOf, linkPath, noInstalledTools } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Icon } from "./ui/icon.ts";
 import { InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
+import { cn } from "./ui/utils.ts";
 import { Separator } from "./ui/separator.ts";
 import {
   Sidebar,
@@ -31,9 +36,10 @@ import {
 } from "./ui/sidebar.ts";
 
 const AppMessage = UiSchema.TaggedEnum({
-  ChangedRoute: { route: AppRoute },
+  ChangedRoute: { route: AppRoute, location: Schema.String },
   ChangedSidebar: { open: Schema.Boolean },
-  FollowedLink: { route: AppRoute, replace: Schema.Boolean },
+  FollowedLink: { location: Schema.String, replace: Schema.Boolean },
+  NamedAssistant: { label: Schema.String },
   Focused: {},
 });
 
@@ -44,6 +50,13 @@ class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
   success: Schema.Boolean,
 }) {
   static readonly layer = this.toLayer((view) => Effect.sync(() => (save(view), true)));
+}
+
+class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
+  args: { href: Schema.String, replace: Schema.Boolean },
+  success: Router.Outcome,
+}) {
+  static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
 }
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
@@ -59,11 +72,12 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   );
   return Effect.promise(() =>
     followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
-      path: (url) => Option.getOrUndefined(Option.map(Option.fromUndefinedOr(linkTarget(url)), AppRoute.print)),
+      path: (url) => linkPath(url, noInstalledTools),
       go: (path, replace) =>
-        Option.map(AppRoute.parse(path), (route) => {
-          commits.go(path, titleOf(route));
-          Queue.offerUnsafe(queue, AppMessage.FollowedLink({ route, replace }));
+        Option.map(AppRoute.resolve(path), ({ route, redirected }) => {
+          const location = redirected ? AppRoute.print(route) : path;
+          commits.go(location, route._tag === "Assistant" ? undefined : titleOf(route, location, null));
+          Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, replace }));
         }),
       committed: commits.committed,
       applied: linksApplied,
@@ -75,22 +89,32 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
 
 const sections = [
   { tag: "Inbox", label: "Inbox", icon: InboxIcon, href: AppRoute.Inbox.href() },
+  { tag: "Assistants", label: "Assistants", icon: PlugIcon, href: AppRoute.Assistants.href() },
+  { tag: "Activity", label: "Activity", icon: ActivityIcon, href: AppRoute.Activity.href() },
   { tag: "Apps", label: "Apps", icon: LayoutGridIcon, href: AppRoute.Apps.href() },
   { tag: "Settings", label: "Settings", icon: SettingsIcon, href: AppRoute.Settings.href() },
 ] as const;
 
-const titleOf = (route: AppRoute): string =>
+const missing = "Page not found";
+
+const titleOf = (route: AppRoute, location: string, assistant: string | null): string =>
   AppRoute.match(route, {
-    Index: () => "Inbox",
     Inbox: () => "Inbox",
     Message: () => "Inbox",
+    Activity: () => "Activity",
+    Assistants: () => "Assistants",
+    Assistant: () => assistant ?? "Assistant",
+    Integration: ({ params }) => params.id,
+    Tool: ({ params }) => (inputsOf(location) === undefined ? missing : params.name),
     Settings: () => "Settings",
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
-    NotFound: () => "Page not found",
+    NotFound: () => missing,
   });
 
-const sectionOf = (route: AppRoute) => (route._tag === "Message" || route._tag === "Index" ? "Inbox" : route._tag === "OpenApp" ? "Apps" : route._tag);
+const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : route._tag === "Assistant" ? "Assistants" : route._tag === "OpenApp" ? "Apps" : route._tag);
+
+const notFound = <Msg>(h: Html.H<Msg>) => h.p.class("text-muted-foreground text-sm").children("This page does not exist.");
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -100,43 +124,43 @@ const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolea
 
 export const App = Html.component({
   name: "App",
-  props: Schema.Struct({ route: AppRoute, sidebar: Schema.Boolean, apps: SavedView.fields.apps }),
-  model: Schema.Struct({ route: AppRoute, sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
+  props: Schema.Struct({ route: AppRoute, location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps }),
+  model: Schema.Struct({ route: AppRoute, location: Schema.String, assistant: Schema.NullOr(Schema.String), sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
   message: AppMessage,
 }).make({
-  init: ($) => ({ route: $.props.route, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 }),
+  init: ($) => ({ route: $.props.route, location: $.props.location, assistant: null, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 }),
   update: ($, message) => {
-    const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
+    const persist = (next: typeof $.model) => SaveView.make({ location: next.location, sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
     return AppMessage.match(message, {
-      ChangedRoute: ({ route }) => {
-        const next = { ...$.model, route };
-        return $.evolve({ route, visit: $.model.visit + 1 }).run(persist(next));
+      ChangedRoute: ({ route, location }) => {
+        const next = { ...$.model, route, location };
+        return $.evolve({ route, location, assistant: null, visit: $.model.visit + 1 }).run(persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
         return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
-      FollowedLink: ({ route, replace }) =>
+      FollowedLink: ({ location, replace }) =>
         $.evolve({ visit: $.model.visit + 1 }).run(
-          AppRoute.print(route) === AppRoute.print($.model.route)
-            ? HtmlCommand.focus(Heading, () => AppMessage.Focused())
-            : (replace ? Router.replace(AppRoute, route) : Router.push(AppRoute, route)).pipe(Command.asNoop),
+          location === $.model.location ? HtmlCommand.focus(Heading, () => AppMessage.Focused()) : Navigate.make({ href: location, replace }).pipe(Command.asNoop),
         ),
+      NamedAssistant: ({ label }) => $.evolve({ assistant: label }),
       Focused: () => $.model,
     });
   },
-  subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route) => AppMessage.ChangedRoute({ route })), Subscription.make("links", links)],
-  head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route)), HtmlHead.lang("en")],
+  subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links)],
+  head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
   view: (h, model) => {
     const section = sectionOf(model.route);
-    const location = AppRoute.print(model.route);
+    const { location } = model;
+    const title = titleOf(model.route, location, model.assistant);
     return SidebarProvider(h, {
       props: { open: sidebarOpen(model), closeOn: model.visit },
       onEmit: { Changed: ({ open }) => AppMessage.ChangedSidebar({ open }) },
       view: (sidebar) =>
         SidebarWrapper(h, sidebar, { class: "h-svh min-h-0 overflow-hidden" }).children(
-          Sidebar(h, sidebar, { variant: "inset" }).children(
+          Sidebar(h, sidebar, { variant: "inset", id: "sidebar" }).children(
             mac ? h.div.class("h-10 shrink-0").attrs({ "data-slot": "sidebar-titlebar", "data-tauri-drag-region": "" }) : null,
             SidebarHeader(h).children(h.span.class("px-2 text-sm font-semibold").children("OwnMCP")),
             SidebarContent(h).children(
@@ -182,28 +206,42 @@ export const App = Html.component({
             ),
           ),
           SidebarInset(h, { class: "min-h-0" }).attr("inert", sidebar.isMobile && sidebar.openMobile ? "" : undefined).children(
-            h.header.class(mac && (!sidebar.open || sidebar.isMobile) ? "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[88px]" : "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
-              SidebarTrigger(h, sidebar),
-              Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
-              h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "" }).children(titleOf(model.route)),
-            ),
-            Separator(h),
-            h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit) }).children(
-              AppRoute.match(model.route, {
-                Index: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
-                Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
-                Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
-                Settings: () => Settings(h, { key: "/settings" }),
-                Apps: () => Launcher(h),
-                OpenApp: ({ params }) => {
-                  const app = appById(params.id);
-                  return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
-                },
-                NotFound: () => h.p.class("text-muted-foreground text-sm").children("This page does not exist."),
-              }),
+            h.div.class("flex min-h-0 flex-1 flex-col").attr("data-slot", "sidebar-panel").children(
+              h.header.class("flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
+                mac
+                  ? h.div
+                      .class(cn("shrink-0 self-stretch transition-[width,margin] duration-200 ease-sidebar motion-reduce:transition-none", sidebar.open && !sidebar.isMobile ? "-mr-2 w-0" : "w-[62px]"))
+                      .attrs({ "data-slot": "sidebar-window-controls", "data-tauri-drag-region": "", "aria-hidden": "true" })
+                  : null,
+                SidebarTrigger(h, sidebar).attrs({ "aria-label": "Sidebar", "aria-controls": "sidebar" }),
+                Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
+                h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "", "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+              ),
+              Separator(h),
+              h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit) }).children(
+                AppRoute.match(model.route, {
+                  Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
+                  Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
+                  Settings: () => Settings(h, { key: "/settings" }),
+                  Apps: () => Launcher(h),
+                  OpenApp: ({ params }) => {
+                    const app = appById(params.id);
+                    return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
+                  },
+                  Activity: () => h.p.class("text-muted-foreground text-sm").children("No activity yet."),
+                  Assistants: () => Assistants(h, { key: "/assistants" }),
+                  Assistant: ({ params }) => Assistant(h, { key: location, props: { id: params.id }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
+                  Tool: ({ params }) => {
+                    const inputs = inputsOf(location);
+                    return inputs === undefined ? notFound(h) : Tool(h, { key: location, props: { location, integration: params.integration, inputs } });
+                  },
+                  NotFound: () => notFound(h),
+                }),
+              ),
             ),
           ),
         ),
     });
   },
-}).pipe(Component.provide(SaveView.layer));
+}).pipe(Component.provide([SaveView.layer, Navigate.layer]));

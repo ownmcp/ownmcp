@@ -39,6 +39,7 @@ const answers: Readonly<Record<string, unknown>> = {
   "settings show": { autostart: true },
   "status show": { version: "0.1.0" },
   "client list": { profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] },
+  "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
 const phases: Listener[] = [];

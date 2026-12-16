@@ -1,0 +1,76 @@
+import ts from "typescript";
+import { twMerge } from "tailwind-merge";
+import { buttonVariants } from "../src/effect/ui/button.ts";
+
+const pin = "2c50268a381f25cce7355bc6b837c513271faf46";
+
+const effectOnly = new Set(["data-disabled:pointer-events-none", "data-disabled:opacity-50"]);
+
+type Recipe = { readonly base: string; readonly variants: Readonly<Record<string, Readonly<Record<string, string>>>> };
+
+const starterSource = async (path: string) => {
+  const response = await fetch(`https://raw.githubusercontent.com/stickerdaniel/saas-starter/${pin}/packages/ui/src/components/ui/${path}`);
+  if (!response.ok) throw new Error(`The starter pin has no ${path}: ${response.status}.`);
+  return response.text();
+};
+
+const text = (node: ts.Node | undefined): string => {
+  if (node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) return node.text;
+  throw new Error("The starter recipe holds a value that is not a string literal.");
+};
+
+const keyOf = (name: ts.PropertyName) => (ts.isIdentifier(name) || ts.isStringLiteral(name) ? name.text : name.getText());
+
+const entries = (node: ts.Node | undefined) => {
+  if (node === undefined || !ts.isObjectLiteralExpression(node)) throw new Error("The starter recipe is not an object literal.");
+  return node.properties.filter(ts.isPropertyAssignment).map((property) => [keyOf(property.name), property.initializer] as const);
+};
+
+const recipeOf = (svelte: string): Recipe => {
+  const file = ts.createSourceFile("button.ts", svelte, ts.ScriptTarget.Latest, true);
+  let found: ts.Expression | undefined;
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "tv") found = node.arguments[0];
+    else ts.forEachChild(node, visit);
+  };
+  visit(file);
+  const recipe = new Map(entries(found));
+  return {
+    base: text(recipe.get("base")),
+    variants: Object.fromEntries(entries(recipe.get("variants")).map(([axis, values]) => [axis, Object.fromEntries(entries(values).map(([value, classes]) => [value, text(classes)]))])),
+  };
+};
+
+const classes = (value: string) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !effectOnly.has(token)));
+
+const differences = (ours: Set<string>, theirs: Set<string>) => [...[...ours].filter((token) => !theirs.has(token)).map((token) => `+${token}`), ...[...theirs].filter((token) => !ours.has(token)).map((token) => `-${token}`)];
+
+const starter = recipeOf(await starterSource("button/button.svelte"));
+const axes = ["variant", "size", "shape", "justify", "affordance"] as const;
+const chosen = { variant: "default", size: "default", shape: "default", justify: "center", affordance: "none" } as const;
+const defaults = (axis: (typeof axes)[number]) =>
+  axes
+    .filter((other) => other !== axis)
+    .map((other) => starter.variants[other]?.[chosen[other]] ?? "")
+    .join(" ");
+const failures: string[] = [];
+
+for (const axis of axes) {
+  const values = starter.variants[axis];
+  if (values === undefined) {
+    failures.push(`The starter button has no ${axis} axis.`);
+    continue;
+  }
+  for (const [value, theirs] of Object.entries(values)) {
+    const ours = buttonVariants({ [axis]: value } as Parameters<typeof buttonVariants>[0]);
+    const delta = differences(classes(ours), classes(`${starter.base} ${defaults(axis)} ${theirs}`));
+    console.log(`${delta.length === 0 ? "same" : "DIFF"}  button ${axis}=${value}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
+    if (delta.length > 0) failures.push(`button ${axis}=${value}`);
+  }
+}
+
+if (failures.length > 0) {
+  console.error(`${failures.length} button pairs differ from the starter at ${pin.slice(0, 10)}.`);
+  process.exit(1);
+}
+console.log(`Every button variant, size, shape, alignment and affordance matches the starter at ${pin.slice(0, 10)}.`);
