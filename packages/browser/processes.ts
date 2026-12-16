@@ -174,15 +174,49 @@ export const windowsArgs = (line: string) => {
   return args;
 };
 
-const windowsTable = () => {
-  const output = execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsScript], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
-  const parsed: unknown = JSON.parse(output);
+const queryLimited = 0x1000;
+const invalidParameter = 87;
+const stillActive = 259;
+
+const openWindowsEnded = () => {
+  const kernel = dlopen("kernel32.dll", {
+    CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
+    GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    GetLastError: { args: [], returns: FFIType.u32 },
+    GetProcessTimes: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
+    OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
+  }).symbols;
+  return (pid: number, created: string | null) => {
+    const handle = kernel.OpenProcess(queryLimited, 0, pid);
+    if (!handle) return kernel.GetLastError() === invalidParameter;
+    try {
+      const creation = new BigUint64Array(1);
+      const unused = new BigUint64Array(1);
+      if (created !== null && kernel.GetProcessTimes(handle, ptr(creation), ptr(unused), ptr(unused), ptr(unused)) && (creation[0] ?? 0n) / 10n !== BigInt(created) / 10n) return true;
+      const code = Uint32Array.of(stillActive);
+      return kernel.GetExitCodeProcess(handle, ptr(code)) !== 0 && code[0] !== stillActive;
+    } finally {
+      kernel.CloseHandle(handle);
+    }
+  };
+};
+
+let windowsEnded: ReturnType<typeof openWindowsEnded> | undefined;
+
+export const windowsRows = (listing: string) => {
+  const endedSince = (windowsEnded ??= openWindowsEnded());
+  const parsed: unknown = JSON.parse(listing);
   const entries = (Array.isArray(parsed) ? parsed : [parsed]) as ReadonlyArray<WindowsEntry>;
   return entries.map((entry): Row => {
     const args = entry.l === null ? undefined : windowsArgs(entry.l);
-    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: false, args };
+    const ended = args === undefined && endedSince(entry.p, entry.c);
+    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: ended, args };
   });
 };
+
+export const windowsListing = () => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsScript], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+
+const windowsTable = () => windowsRows(windowsListing());
 
 export const processTable = (system: NodeJS.Platform = process.platform) =>
   Effect.try({

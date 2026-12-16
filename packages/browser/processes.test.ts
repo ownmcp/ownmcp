@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { dlopen, FFIType } from "bun:ffi";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
-import { darwinRows, holdersOf, processTable, type Row, windowsArgs } from "./processes.ts";
+import { darwinRows, holdersOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
 import { longRunning } from "./test/support.ts";
 
 const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
@@ -98,6 +99,38 @@ describe("profile holders", () => {
     } finally {
       for (const child of [running, exited, zombie]) child.kill("SIGKILL");
       await Promise.all([running.exited, exited.exited, zombie.exited]);
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "win32")("on Windows a Chrome row without a command line holds nothing once that process ends, and stays unreadable while it runs", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    const profile = path.join(root, "profile");
+    mkdirSync(profile);
+    const other = `--user-data-dir=${path.join(root, "other")}`;
+    const running = longRunning([`--user-data-dir=${profile}`]);
+    const unreadable = longRunning([other]);
+    const exited = longRunning([other]);
+    const ending = longRunning([other]);
+    const reused = longRunning([other]);
+    const children = [running, unreadable, exited, ending, reused];
+    const kernel = dlopen("kernel32.dll", { OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr }, CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 } }).symbols;
+    const handle = kernel.OpenProcess(0x1000, 0, ending.pid);
+    try {
+      await Bun.sleep(300);
+      const pids = new Set(children.map((child) => child.pid));
+      const entries = (JSON.parse(windowsListing()) as ReadonlyArray<{ readonly p: number; readonly c: string | null }>).filter((entry) => pids.has(entry.p));
+      const cut = entries.map((entry) => (entry.p === running.pid ? entry : { ...entry, n: "chrome.exe", l: null, c: entry.p === reused.pid ? String(BigInt(entry.c ?? "0") + 10_000_000n) : entry.c }));
+      for (const child of [exited, ending]) {
+        child.kill();
+        await child.exited;
+      }
+      const rows = windowsRows(JSON.stringify(cut));
+      expect({ ...held("win32", rows, profile), listed: rows.map((row) => row.pid).toSorted((a, b) => a - b) }).toEqual({ holders: [running.pid], unreadable: [unreadable.pid], listed: [...pids].toSorted((a, b) => a - b) });
+    } finally {
+      if (handle) kernel.CloseHandle(handle);
+      for (const child of children) child.kill();
+      await Promise.all(children.map((child) => child.exited));
       await rm(root, { recursive: true, force: true });
     }
   });
