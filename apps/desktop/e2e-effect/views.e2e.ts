@@ -29,7 +29,7 @@ test("an assistant's heading keeps its name when a later read fails", async ({ p
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
   await page.evaluate(() => {
     window.ownmcpShell.answering = false;
-    window.ownmcpShell.phase({ phase: "running", since: Date.UTC(2026, 11, 3, 14, 11), episode: 1, version: "0.1.0" });
+    window.dispatchEvent(new Event("focus"));
   });
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
