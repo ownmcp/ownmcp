@@ -80,7 +80,9 @@ export type Layer = {
   readonly build: Readonly<Record<string, { readonly pin: Version; readonly files: readonly string[] }>>;
 };
 
-export type Line = { readonly clients: readonly string[]; readonly layers: Readonly<Record<string, Layer>> };
+export type Patch = { readonly file: string; readonly sha256: string };
+
+export type Line = { readonly clients: readonly string[]; readonly layers: Readonly<Record<string, Layer>>; readonly patches: Readonly<Record<string, Patch>> };
 
 const effect = (...subpaths: readonly string[]) => Object.fromEntries(subpaths.map((subpath) => [subpath === "" ? "effect" : `effect/${subpath}`, "4.2.0" as const]));
 
@@ -90,6 +92,7 @@ const none = { builtins: [], transitive: {}, types: {}, build: {} } as const;
 
 export const line: Line = {
   clients: ["apps/desktop"],
+  patches: { "effect@4.2.0": { file: "patches/effect@4.2.0.patch", sha256: "50c457e9616bdef10b3af8fa89d6d9281f5abdf80249a00daf9fb7444cd640a1" } },
   layers: {
     "apps/engine": {
       imports: {
@@ -581,7 +584,8 @@ const installPacked = async (root: string, packages: ReadonlyMap<string, string>
 export const checkBoundaries = async (repository: string, options: Options = {}): Promise<Violation[]> => {
   const timeoutMs = options.timeoutMs ?? 120_000;
   const root = realpathSync(repository);
-  const files = await listFiles(root, timeoutMs);
+  const patchFiles = new Set(Object.values(line.patches).map((patch) => patch.file));
+  const files = (await listFiles(root, timeoutMs)).filter((file) => !patchFiles.has(file));
   const units = [...new Set(files.flatMap((file) => unitOf(path.posix.dirname(file)) ?? []))].sort();
   const manifestFiles = files.filter((file) => {
     const unit = unitOf(path.posix.dirname(file));
@@ -715,7 +719,7 @@ type Edge = { readonly range: string; readonly optional: boolean };
 
 type LockEntry = { readonly id: string; readonly edges: ReadonlyMap<string, Edge> };
 
-type Lock = { readonly workspaces: ReadonlyMap<string, LockEntry>; readonly packages: ReadonlyMap<string, LockEntry>; readonly patched: ReadonlySet<string> };
+type Lock = { readonly workspaces: ReadonlyMap<string, LockEntry>; readonly packages: ReadonlyMap<string, LockEntry>; readonly patched: ReadonlyMap<string, unknown> };
 
 const runtimeFields = ["dependencies", "optionalDependencies", "peerDependencies"] as const;
 
@@ -744,7 +748,7 @@ const parseLock = (text: string): Lock => {
     const [id, , meta]: unknown[] = value;
     return typeof id === "string" ? [[key, { id, edges: edgesOf(meta) }] as const] : [];
   });
-  return { workspaces: new Map(workspaces), packages: new Map(packages), patched: new Set(entriesOf(lock.get("patchedDependencies")).keys()) };
+  return { workspaces: new Map(workspaces), packages: new Map(packages), patched: entriesOf(lock.get("patchedDependencies")) };
 };
 
 const splitId = (id: string) => {
@@ -815,7 +819,7 @@ const compiledLoads = async (absolute: string) => {
   return input?.imports.every((load) => load.external === true) === true ? input.imports.flatMap((load) => jsxRuntimes(load.path)) : undefined;
 };
 
-export const checkNamedDependencies = async (repository: string, { clients, layers }: Line, options: Options = {}): Promise<Violation[]> => {
+export const checkNamedDependencies = async (repository: string, { clients, layers, patches }: Line, options: Options = {}): Promise<Violation[]> => {
   const timeoutMs = options.timeoutMs ?? 120_000;
   const root = realpathSync(repository);
   const files = await listFiles(root, timeoutMs);
@@ -829,6 +833,10 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
   for (const unit of Object.keys(layers)) if (!below.includes(unit)) violations.push({ kind: "layer-unknown", unit });
 
   const inventory = new Set(files);
+  const reviewed = (id: string) => {
+    const patch = patches[id];
+    return patch !== undefined && lock.patched.get(id) === patch.file && inventory.has(patch.file) && digestOf(readFileSync(path.join(root, patch.file), "utf8")) === patch.sha256;
+  };
   const readable = (file: string) => inventory.has(file) && (sourceFile.test(file) || file.endsWith(".json"));
   const nameOf = (unit: string) => lock.workspaces.get(unit)?.id;
   const belowNames = new Set(below.flatMap((unit) => nameOf(unit) ?? []));
@@ -883,7 +891,7 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
             continue;
           }
           if (listed !== version) violations.push({ kind: "lock-pin", unit, name, listed, locked: version });
-          if (lock.patched.has(entry.id)) violations.push({ kind: "lock-patched", unit, chain: [...chain, entry.id] });
+          if (lock.patched.has(entry.id) && !reviewed(entry.id)) violations.push({ kind: "lock-patched", unit, chain: [...chain, entry.id] });
           walk(key, entry.edges, [...chain, entry.id]);
         }
       };
@@ -1010,7 +1018,7 @@ export const describeViolation = (violation: Violation): string => {
     case "lock-unresolved":
       return `${violation.unit}: bun.lock resolves no package for ${violation.chain.join(" > ")}`;
     case "lock-patched":
-      return `${violation.unit}: bun.lock patches ${violation.chain.join(" > ")}, and the dependency check does not read the loads of a patch`;
+      return `${violation.unit}: bun.lock patches ${violation.chain.join(" > ")}, and line.patches in scripts/check-boundaries.ts pins no patch with this package, file and SHA-256`;
     case "lock-pin":
       return `${violation.unit}: the layer pins ${violation.name} at ${violation.listed}, bun.lock resolves ${violation.locked ?? "nothing"}`;
     case "import-undeclared":

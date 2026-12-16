@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { Effect, Fiber, Queue } from "effect";
+import { Effect, Queue } from "effect";
 import { RpcClient, type RpcMessage, RpcSerialization } from "effect/rpc";
 
 test("a reply whose write started before the client ran reaches the client", async () => {
