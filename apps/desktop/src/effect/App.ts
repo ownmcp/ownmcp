@@ -130,7 +130,7 @@ export const App = Html.component({
 }).make({
   init: ($) => ({ route: $.props.route, location: $.props.location, assistant: null, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 }),
   update: ($, message) => {
-    const persist = (next: typeof $.model) => SaveView.make({ location: next.location, sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
+    const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps }).pipe(Command.asNoop);
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
