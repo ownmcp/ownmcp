@@ -262,7 +262,8 @@ describe("answers", () => {
         yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put({ ...cacheRow("L", "log row", 0), retention: { class: "log" } }), mirror.remove("message", "T", "message", 5))));
         yield* fill("k", "X", base, base + 5, 0);
         const claim = yield* claimed(["k"]);
-        const counters = yield* Effect.orDie(journal.claims);
+        const debits = Effect.orDie(journal.balances("a", budgetOf(), { class: "message", route: "send" }));
+        const counters = yield* debits;
         const broken: Journal = { ...journal, handoff: () => Effect.die(new Error("The journal stopped before the marker.")) };
         const exit = yield* Effect.exit(journalOf(broken).handoff(claim, Effect.void));
         const others = yield* Effect.orDie(handles.borrow("a", ({ sql }) => sql<{ readonly id: string; readonly removed: number }>`SELECT id, removed_at IS NOT NULL AS removed FROM entity WHERE id IN ('L', 'T') ORDER BY id`));
@@ -271,7 +272,7 @@ describe("answers", () => {
           died: Exit.isFailure(exit) && Cause.hasDies(exit.cause),
           rows: (yield* rows("k")).length,
           state: yield* Effect.orDie(journal.stateOf(claim)),
-          counters: JSON.stringify(yield* Effect.orDie(journal.claims)) === JSON.stringify(counters),
+          counters: { before: counters.day.spent, after: (yield* debits).day.spent, unchanged: JSON.stringify(yield* debits) === JSON.stringify(counters) },
           epoch: yield* epochOf("k"),
           others,
         };
@@ -282,7 +283,7 @@ describe("answers", () => {
       died: true,
       rows: 0,
       state: "claimed",
-      counters: true,
+      counters: { before: 1, after: 1, unchanged: true },
       epoch: 0,
       others: [
         { id: "L", removed: 0 },
