@@ -44,5 +44,8 @@
     "eslint": "10.16.0",
     "typescript": "6.0.3",
     "typescript-eslint": "8.74.0"
+  },
+  "patchedDependencies": {
+    "effect@4.2.0": "patches/effect@4.2.0.patch"
   }
 }

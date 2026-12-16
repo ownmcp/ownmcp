@@ -1,0 +1,68 @@
+diff --git a/dist/rpc/Utils.js b/dist/rpc/Utils.js
+index f6d610974df01fe195c7a84e0320d6bb79ee7832..58d7c6cbc732749d0958771e16994391a23af12c 100644
+--- a/dist/rpc/Utils.js
++++ b/dist/rpc/Utils.js
+@@ -11,10 +11,14 @@ import * as Semaphore from "../Semaphore.js";
+ export const withRun = () => f => Effect.suspend(() => {
+   const semaphore = Semaphore.makeUnsafe(1);
+   let buffer = [];
+-  let write = (...args) => Effect.contextWith(context => {
++  const buffered = (...args) => Effect.contextWith(context => {
++    if (write !== buffered) {
++      return write(...args);
++    }
+     buffer.push([args, context]);
+     return Effect.void;
+   });
++  let write = buffered;
+   return Effect.map(f((...args) => write(...args)), a => ({
+     ...a,
+     run(f) {
+@@ -46,7 +50,11 @@ export const withRunClient = f => Effect.suspend(() => {
+   const clientIds = new Set();
+   const clientBuffers = new Map();
+   const clientWrites = new Map();
+-  let write = (clientId, data) => Effect.contextWith(context => {
++  const write = (clientId, data) => Effect.contextWith(context => {
++    const clientWrite = clientWrites.get(clientId);
++    if (clientWrite) {
++      return clientWrite(data);
++    }
+     let buffer = clientBuffers.get(clientId);
+     if (!buffer) {
+       buffer = [];
+diff --git a/src/rpc/Utils.ts b/src/rpc/Utils.ts
+index e371ff3f8f690c5c78963ebda911d2670c6480ca..2f77bbb00eebfe551127329d44b36fa020aa737c 100644
+--- a/src/rpc/Utils.ts
++++ b/src/rpc/Utils.ts
+@@ -27,11 +27,15 @@ export const withRun = <
+   Effect.suspend(() => {
+     const semaphore = Semaphore.makeUnsafe(1)
+     let buffer: Array<[Array<any>, Context.Context<never>]> = []
+-    let write = (...args: Array<any>): Effect.Effect<void> =>
++    const buffered = (...args: Array<any>): Effect.Effect<void> =>
+       Effect.contextWith((context) => {
++        if (write !== buffered) {
++          return write(...args)
++        }
+         buffer.push([args, context])
+         return Effect.void
+       })
++    let write = buffered
+     return Effect.map(f((...args) => write(...args)), (a) => ({
+       ...a,
+       run(f) {
+@@ -72,8 +76,12 @@ export const withRunClient = <EX, RX>(
+     const clientIds = new Set<number>()
+     const clientBuffers = new Map<number, Array<[FromServerEncoded, Context.Context<never>]>>()
+     const clientWrites = new Map<number, (data: FromServerEncoded) => Effect.Effect<void>>()
+-    let write = (clientId: number, data: FromServerEncoded): Effect.Effect<void> =>
++    const write = (clientId: number, data: FromServerEncoded): Effect.Effect<void> =>
+       Effect.contextWith((context) => {
++        const clientWrite = clientWrites.get(clientId)
++        if (clientWrite) {
++          return clientWrite(data)
++        }
+         let buffer = clientBuffers.get(clientId)
+         if (!buffer) {
+           buffer = []
