@@ -71,3 +71,11 @@ test("a tool query that does not decode shows no page", async ({ page }) => {
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Page not found");
   await expect(page.locator("form")).toHaveCount(0);
 });
+
+test("the saved place of a tool page keeps no input value", async ({ page }) => {
+  await page.goto("/tool/mail/send?to=a%40b.example");
+  await page.getByRole("link", { name: "Activity" }).click();
+  await page.goBack();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/mail/send?to=a%40b.example");
+  await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ownmcp.view") ?? "{}").location)).toBe("/tool/mail/send");
+});
