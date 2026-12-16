@@ -264,15 +264,17 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       };
 
       const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
-      const checkpointed = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) =>
-        (document.auth.checkpoint ?? []).some((marker) => {
+      const checkpointed = (url: URL, reply: RecordedReply, text: string, body: Body | undefined) => {
+        const redirected = reply.status >= 300 && reply.status < 400;
+        return (document.auth.checkpoint ?? []).some((marker) => {
           if ("location" in marker) {
-            const target = reply.status >= 300 && reply.status < 400 && reply.redirect !== undefined ? URL.parse(reply.redirect, url.href) : null;
+            const target = redirected && reply.redirect !== undefined ? URL.parse(reply.redirect, url.href) : null;
             return target?.origin === url.origin && target.pathname.startsWith(marker.location);
           }
-          if (!("text" in reply || "json" in reply)) return false;
+          if (redirected || !("text" in reply || "json" in reply)) return false;
           return "text" in marker ? text.includes(marker.text) : selected(body, marker.selector) !== undefined;
         });
+      };
 
       const call = (id: string, roles: ReadonlyMap<RoleName, Json>, paging: PagePosition = {}): Effect.Effect<Called, Halt> =>
         Effect.gen(function* () {

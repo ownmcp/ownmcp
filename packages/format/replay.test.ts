@@ -923,6 +923,11 @@ describe("a denial and a checkpoint by the site", () => {
     expect(verdictsOf(verdicts)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [], outcome: { _tag: "error", error: "Redirected" } })));
   });
 
+  test("keeps a probe redirect to another origin as Redirected when its body quotes a checkpoint marker", async () => {
+    const verdict = await run(replying("signed-in", { status: 302, redirect: "https://login.example/checkpoint/challenge", text: "Moved to https://login.example/checkpoint/challenge" }, { error: "Redirected" }), guarded);
+    expect(summary(verdict)).toEqual({ passed: true, attempts: 1, claims: 1, failures: [] });
+  });
+
   test("never settles a read as AccountCheckpoint, whatever its body quotes or its redirect names", async () => {
     const quoting = caseOf("first-page", (replayCase) => {
       const json = at(replayCase, "exchanges", 0, "reply", "json");
