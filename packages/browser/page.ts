@@ -29,12 +29,21 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   if (Reflect.get(globalThis, "ownmcpBinding") !== true) return { kind: "stale" };
   const target = new URL(request.url, location.href);
   if (location.origin !== request.origin || target.origin !== request.origin) return { kind: "originDenied" };
-  const headers = new Headers(request.headers);
+  const headers = new Headers();
+  const set = (header: string, value: () => string) => {
+    try {
+      headers.set(header, value());
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  for (const [header, value] of Object.entries(request.headers)) if (!set(header, () => value)) return { kind: "header", header };
   const jar = document.cookie.split(";").map((pair) => pair.trim());
   for (const [header, cookie] of Object.entries(request.cookieHeaders)) {
     const pair = jar.find((entry) => entry.startsWith(`${cookie}=`));
     if (pair === undefined) return { kind: "cookie", name: cookie, header, url: target.href };
-    headers.set(header, decodeURIComponent(pair.slice(cookie.length + 1)));
+    if (!set(header, () => decodeURIComponent(pair.slice(cookie.length + 1)))) return { kind: "header", header };
   }
   const settable = new Request(target.href, { headers, mode: "same-origin" }).headers;
   for (const [header, value] of headers) if (settable.get(header) !== value) return { kind: "header", header };

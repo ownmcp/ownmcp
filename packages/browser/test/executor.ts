@@ -137,6 +137,7 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, executor } = yield* signedIn;
         return {
           read: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "accept-encoding": "identity" } }))),
+          value: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "x-unicode": "東京" } }))),
           write: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": "csrf", "sec-fetch-site": "csrf" } }))),
           reads: (yield* site.count("conversations")).requests,
           sends: (yield* site.count("send")).requests,
@@ -145,6 +146,7 @@ describe("the Chrome executor against the fixture site", () => {
     );
     expect(observed).toEqual({
       read: { failure: "UpstreamChanged", derived: "accept-encoding" },
+      value: { failure: "UpstreamChanged", derived: "x-unicode" },
       write: { failure: "UpstreamChanged", derived: "sec-fetch-site" },
       reads: 0,
       sends: 0,
