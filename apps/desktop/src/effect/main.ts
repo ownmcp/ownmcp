@@ -23,5 +23,5 @@ forgetIntentsOnRevocation();
 const target = document.getElementById("app");
 if (target !== null) {
   const props = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route, sidebar: saved.sidebar, apps: saved.apps }));
-  BrowserHost.mount(App, props, target).pipe(Layer.provide([BrowserRouter.layer({ routes: AppRoute, warnOnUnload: false }), schedulerLayer]), Layer.launch, Effect.runFork);
+  BrowserHost.mount(App, props, target).pipe(Layer.provide([BrowserRouter.layer({ routes: AppRoute, warnOnUnload: false, restore: false }), schedulerLayer]), Layer.launch, Effect.runFork);
 }

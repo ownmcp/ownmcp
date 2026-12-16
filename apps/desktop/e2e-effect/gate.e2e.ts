@@ -299,6 +299,23 @@ test("choosing the open place in the narrow sheet closes it and returns the focu
   await expect(page.locator('[data-sidebar="trigger"]')).toBeFocused();
 });
 
+test("a burst of 60 shell links retires each link in order and keeps the page", async ({ page }) => {
+  test.setTimeout(60_000);
+  await listenForLinks(page);
+  await load(page, "/inbox");
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  const places = ["ownmcp://settings", "ownmcp://apps", "ownmcp://inbox"];
+  for (let link = 0; link < 60; link++) {
+    await page.evaluate((entry) => (window as Shell).deliver?.(entry), places[link % places.length] ?? "ownmcp://inbox");
+    await page.waitForTimeout(180);
+  }
+  await page.waitForFunction(() => (window as Shell).applied?.at(-1) === 60, undefined, { timeout: 20_000 });
+  const applied = await page.evaluate(() => (window as Shell).applied ?? []);
+  expect(applied.every((number, at) => at === 0 || number > (applied[at - 1] ?? 0))).toBe(true);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+  await expect(page.locator("h1")).toHaveText("Inbox");
+});
+
 test("a rejected shell link retires and reports the unchanged destination", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
