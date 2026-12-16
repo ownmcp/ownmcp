@@ -536,7 +536,10 @@ describe("the attempt record", () => {
       runAt(
         Effect.gen(function* () {
           const budget = budgetOf();
-          const stateOf = (journal: Journal, intent: string) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.getOrUndefined);
+          const stateOf = (journal: Journal, intent: string) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), (found) => Option.getOrUndefined(Option.map(found, ({ attempt }) => attempt)));
+          const intents = ["c", "r", "z", "u", "l", "e", "never-used"];
+          const timesOf = (journal: Journal) => Effect.forEach(intents, (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), (found) => Option.getOrUndefined(Option.map(found, ({ settledAt }) => settledAt))));
+          const recovered = (journal: Journal) => Effect.andThen(TestClock.adjust(1000), Effect.andThen(journal.recover, timesOf(journal)));
           const before = yield* withJournal(
             file,
             (journal) =>
@@ -561,12 +564,10 @@ describe("the attempt record", () => {
               }),
             fresh,
           );
-          const after = yield* withJournal(file, (journal) =>
-            Effect.gen(function* () {
-              yield* journal.recover;
-              return yield* Effect.forEach(["c", "r", "z", "u", "l", "e", "never-used"], (intent) => stateOf(journal, intent));
-            }),
-          );
+          const [after, times] = yield* withJournal(file, (journal) => Effect.flatMap(recovered(journal), (times) => Effect.map(Effect.forEach(intents, (intent) => stateOf(journal, intent)), (states) => [states, times] as const)));
+          const again = yield* withJournal(file, recovered);
+          const settled = [start, start, start, start];
+          expect({ times, again }).toEqual({ times: [...settled, start + 1000, start + 1000, undefined], again: [...settled, start + 1000, start + 1000, undefined] });
           expect({ claimed: before.claimed, marked: before.marked, after }).toEqual({
             claimed: { state: "pending" },
             marked: { state: "pending" },
@@ -581,6 +582,37 @@ describe("the attempt record", () => {
             ],
           });
         }),
+      ),
+    );
+  });
+
+  test("stamps the settle time on a committed, a rejected, an uncertain and a released write, and replays only the committed and the uncertain content without an intent", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const outcomes = ["committed", "rejected", "uncertain", "released"];
+              const committed = yield* journal.admit(budget, writeOf({ intent: "committed", identity: "committed" }));
+              yield* sent(journal, committed.claim.id);
+              yield* journal.settle(committed.claim.id, { outcome: "committed", value: { id: "m-1" } }, "succeeded");
+              const rejected = yield* journal.admit(budget, writeOf({ intent: "rejected", identity: "rejected" }));
+              yield* sent(journal, rejected.claim.id);
+              yield* journal.settle(rejected.claim.id, { outcome: "rejected", retry: "as_is" }, "platformRefused");
+              const uncertain = yield* journal.admit(budget, writeOf({ intent: "uncertain", identity: "uncertain" }));
+              yield* sent(journal, uncertain.claim.id);
+              yield* journal.settle(uncertain.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
+              const released = yield* journal.admit(budget, writeOf({ intent: "released", identity: "released" }));
+              yield* journal.release(released.claim.id, "sessionLost", "as_is");
+              yield* TestClock.adjust(1000);
+              const times = yield* Effect.forEach(outcomes, (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), (found) => Option.getOrUndefined(Option.map(found, ({ settledAt }) => settledAt))));
+              const replays = yield* Effect.forEach(outcomes, (identity) => Effect.map(journal.admit(budget, writeOf({ identity })), ({ _tag }) => _tag));
+              expect({ times, replays }).toEqual({ times: [start, start, start, start], replays: ["Duplicate", "Claimed", "Duplicate", "Claimed"] });
+            }),
+          fresh,
+        ),
       ),
     );
   });
@@ -687,7 +719,7 @@ describe("the attempt migration", () => {
             Effect.gen(function* () {
               yield* journal.recover;
               const budget = budgetOf();
-              const states = yield* Effect.forEach(["c", "k", "r", "m", "never-used"], (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), Option.getOrUndefined));
+              const states = yield* Effect.forEach(["c", "k", "r", "m", "never-used"], (intent) => Effect.map(journal.attemptByIntent("account-a", "profile-1", intent), (found) => Option.getOrUndefined(Option.map(found, ({ attempt }) => attempt))));
               const again = yield* Effect.forEach(["c", "m"], (intent) => Effect.map(journal.admit(budget, writeOf({ intent, identity: intent })), ({ _tag, claim }) => [_tag, claim.id]));
               const tagOf = <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E>) => Effect.map(Effect.result(effect), (result) => (Result.isFailure(result) ? result.failure._tag : "Sent"));
               const resumed = yield* tagOf(journal.resume("claim-k", budget, 1));

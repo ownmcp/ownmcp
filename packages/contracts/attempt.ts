@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Principal } from "./grant.ts";
 
 export const IntentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u));
 
@@ -15,12 +16,30 @@ export type AttemptRequest = typeof AttemptRequest.Type;
 
 const Retry = Schema.Literals(["as_is", "never"]);
 
+const Pending = Schema.Struct({ state: Schema.Literal("pending") });
+const NotSent = Schema.Struct({ state: Schema.Literal("not_sent"), retry: Retry });
+const MaybeCommitted = Schema.Struct({ state: Schema.Literal("maybe_committed"), retry: Schema.Literal("check_first") });
+const Committed = Schema.Struct({ state: Schema.Literal("committed"), receipt: Schema.String, value: Schema.Json, continuation: Schema.Json });
+const Rejected = Schema.Struct({ state: Schema.Literal("rejected"), retry: Retry });
+
+export const AttemptRecord = Schema.Union([Pending, NotSent, MaybeCommitted, Committed, Rejected]);
+
+export type AttemptRecord = typeof AttemptRecord.Type;
+
+export const AttemptWriter = Schema.Union([Schema.Struct({ entry: Schema.Literal("owner") }), Principal]);
+
+export type AttemptWriter = typeof AttemptWriter.Type;
+
+const written = { principal: AttemptWriter };
+
+const settled = { ...written, settledAt: Schema.DateTimeUtcFromString };
+
 export const AttemptState = Schema.Union([
-  Schema.Struct({ state: Schema.Literal("pending") }),
-  Schema.Struct({ state: Schema.Literal("not_sent"), retry: Retry }),
-  Schema.Struct({ state: Schema.Literal("maybe_committed"), retry: Schema.Literal("check_first") }),
-  Schema.Struct({ state: Schema.Literal("committed"), receipt: Schema.String, value: Schema.Json, continuation: Schema.Json }),
-  Schema.Struct({ state: Schema.Literal("rejected"), retry: Retry }),
+  Schema.Struct({ ...Pending.fields, ...written }),
+  Schema.Struct({ ...NotSent.fields, ...settled }),
+  Schema.Struct({ ...MaybeCommitted.fields, ...settled }),
+  Schema.Struct({ ...Committed.fields, ...settled }),
+  Schema.Struct({ ...Rejected.fields, ...settled }),
   Schema.Struct({ state: Schema.Literal("absent") }),
 ]);
 

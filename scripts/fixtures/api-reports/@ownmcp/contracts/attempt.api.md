@@ -10,6 +10,28 @@ import { Schema } from 'effect';
 export const AttemptId: Schema.String;
 
 // @public (undocumented)
+export const AttemptRecord: Schema.Union<readonly [Schema.Struct<{
+    readonly state: Schema.Literal<"pending">;
+}>, Schema.Struct<{
+    readonly state: Schema.Literal<"not_sent">;
+    readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
+}>, Schema.Struct<{
+    readonly state: Schema.Literal<"maybe_committed">;
+    readonly retry: Schema.Literal<"check_first">;
+}>, Schema.Struct<{
+    readonly state: Schema.Literal<"committed">;
+    readonly receipt: Schema.String;
+    readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+    readonly continuation: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+}>, Schema.Struct<{
+    readonly state: Schema.Literal<"rejected">;
+    readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
+}>]>;
+
+// @public (undocumented)
+export type AttemptRecord = typeof AttemptRecord.Type;
+
+// @public (undocumented)
 export const AttemptRequest: Schema.Union<readonly [Schema.Struct<{
     readonly tool: Schema.String;
     readonly account: Schema.String;
@@ -27,19 +49,68 @@ export type AttemptRequest = typeof AttemptRequest.Type;
 
 // @public (undocumented)
 export const AttemptState: Schema.Union<readonly [Schema.Struct<{
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
     readonly state: Schema.Literal<"pending">;
 }>, Schema.Struct<{
+    readonly settledAt: Schema.DateTimeUtcFromString;
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
     readonly state: Schema.Literal<"not_sent">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
 }>, Schema.Struct<{
+    readonly settledAt: Schema.DateTimeUtcFromString;
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
     readonly state: Schema.Literal<"maybe_committed">;
     readonly retry: Schema.Literal<"check_first">;
 }>, Schema.Struct<{
+    readonly settledAt: Schema.DateTimeUtcFromString;
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
     readonly state: Schema.Literal<"committed">;
     readonly receipt: Schema.String;
     readonly value: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly continuation: Schema.Codec<Schema.Json, Schema.Json, never, never>;
 }>, Schema.Struct<{
+    readonly settledAt: Schema.DateTimeUtcFromString;
+    readonly principal: Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"owner">;
+    }>, Schema.Union<readonly [Schema.Struct<{
+        readonly entry: Schema.Literal<"stdio">;
+        readonly profile: Schema.String;
+    }>, Schema.Struct<{
+        readonly entry: Schema.Literal<"desktop">;
+        readonly profile: Schema.optionalKey<Schema.Never>;
+    }>]>]>;
     readonly state: Schema.Literal<"rejected">;
     readonly retry: Schema.Literals<readonly ["as_is", "never"]>;
 }>, Schema.Struct<{
@@ -48,6 +119,20 @@ export const AttemptState: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export type AttemptState = typeof AttemptState.Type;
+
+// @public (undocumented)
+export const AttemptWriter: Schema.Union<readonly [Schema.Struct<{
+    readonly entry: Schema.Literal<"owner">;
+}>, Schema.Union<readonly [Schema.Struct<{
+    readonly entry: Schema.Literal<"stdio">;
+    readonly profile: Schema.String;
+}>, Schema.Struct<{
+    readonly entry: Schema.Literal<"desktop">;
+    readonly profile: Schema.optionalKey<Schema.Never>;
+}>]>]>;
+
+// @public (undocumented)
+export type AttemptWriter = typeof AttemptWriter.Type;
 
 // @public (undocumented)
 export const IntentId: Schema.String;
