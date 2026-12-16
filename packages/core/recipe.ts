@@ -78,7 +78,13 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const qualified = (operation: CompiledOperation) => operation.declaration.subject !== undefined || Object.values(operation.declaration.request?.slots ?? {}).some((slot) => slot.from === "binding");
 
-  const requestOf = (operation: CompiledOperation, input: JsonObject, roles: ReadonlyMap<RoleName, Json>, cursor?: string): Result.Result<SessionRequest, "InputInvalid" | "OriginDenied"> => {
+  const requestOf = (
+    operation: CompiledOperation,
+    input: JsonObject,
+    roles: ReadonlyMap<RoleName, Json>,
+    cursor?: string,
+    subject: string | undefined = context.subject,
+  ): Result.Result<SessionRequest, "InputInvalid" | "OriginDenied"> => {
     const { declaration } = operation;
     const slots = declaration.request?.slots ?? {};
     const derived = recipe.origins.get(operation.origin)?.derived ?? {};
@@ -97,7 +103,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         case "input":
           return own(input, slot.field);
         case "binding":
-          return context.subject;
+          return subject;
         case "role": {
           const output = roles.get(slot.role);
           return isObject(output) ? own(output, slot.field) : undefined;
@@ -111,7 +117,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const { method, url, body } = built.success;
     if (new URL(url).origin !== operation.origin) return Result.fail("OriginDenied");
     const sent = body === undefined ? undefined : body.kind === "json" ? JSON.stringify(body.value) : new URLSearchParams(body.fields.map(({ name, value }): [string, string] => [name, value])).toString();
-    const subject = declaration.subject === undefined ? undefined : Result.getOrUndefined(compileSelector(declaration.subject));
+    const replied = declaration.subject === undefined ? undefined : Result.getOrUndefined(compileSelector(declaration.subject));
     return Result.succeed({
       account: context.account,
       operation: operation.id,
@@ -121,7 +127,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       ...(Object.keys(built.success.headers).length === 0 ? {} : { headers: built.success.headers }),
       ...(Object.keys(cookieHeaders).length === 0 ? {} : { cookieHeaders }),
       ...(declaration.condition === undefined ? {} : { subject: { provider: declaration.condition.provider, mismatch: declaration.condition.mismatch } }),
-      ...(subject === undefined ? {} : { subject: { reply: subject.path } }),
+      ...(replied === undefined ? {} : { subject: { reply: replied.path } }),
     });
   };
 
@@ -251,6 +257,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
     const inputFor = (raw: Json) => inputOf(tool, operations, raw);
     const signedOut = operations.some(qualified) && context.subject === undefined;
+    const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
     const keysOf = (operation: CompiledOperation) => ({ operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
     const firstOf = (operation: CompiledOperation) => (raw: Json) => sure(Result.flatMap(inputFor(raw), (input) => requestOf(operation, input, none)), operation.id);
@@ -258,7 +265,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       (first: ReadonlyArray<CompiledOperation>) =>
       (raw: Json): Result.Result<void, ToolResultError> =>
         Result.mapError(
-          Result.flatMap(inputFor(raw), (input) => (signedOut ? Result.succeed(undefined) : Result.map(Result.all(first.map((operation) => requestOf(operation, input, none))), () => undefined))),
+          Result.flatMap(inputFor(raw), (input) => Result.map(Result.all(first.map((operation) => requestOf(operation, input, none, undefined, screening))), () => undefined)),
           refusalOf,
         );
     const task = tool.task;
@@ -306,9 +313,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
             ),
           );
         };
-        const pageOf = (raw: Json) =>
+        const pageOf = (raw: Json, subject = context.subject) =>
           Result.flatMap(positionOf(raw), ({ input, paging: declared, position }) =>
-            Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor), refusalOf), (built) => ({
+            Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor, subject), refusalOf), (built) => ({
               input,
               paging: declared,
               request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
@@ -326,7 +333,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
               return Effect.succeed(issued.success === undefined ? { items } : { items, continuation: issued.success });
             }),
         };
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => (signedOut ? Result.map(positionOf(raw), () => undefined) : Result.map(pageOf(raw), () => undefined)) };
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => Result.map(pageOf(raw, screening), () => undefined) };
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
@@ -354,7 +361,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           ...keysOf(writeOperation),
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
-          canonical: (raw) => sure(inputFor(raw), "the input"),
+          canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => (isObject(input) ? Result.succeed(input) : Result.fail("InputInvalid"))), "the input"),
           ...(writeOperation.declaration.invalidates === undefined
             ? {}
             : { invalidates: writeOperation.declaration.invalidates.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputFor(raw), "the input"), field) ?? null) })) }),

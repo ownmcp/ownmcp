@@ -416,11 +416,15 @@ describe("the read order without a context subject", () => {
   test("an unbound read is SignedOut with no claim and no request, after an invalid input is refused as InputInvalid", async () => {
     const unbound = Result.getOrThrow(compileRecipe(recipe, { ...context, subject: undefined }));
     const found = caseOf("get_conversation", "found");
-    const observed = { valid: await replayed(found, found.input, unbound), invalid: await replayed(found, { id: 7 }, unbound) };
-    expect(observed).toEqual({
-      valid: { outcome: { error: "SignedOut" }, sent: 0, claims: [] },
-      invalid: { outcome: { error: "InputInvalid" }, sent: 0, claims: [] },
-    });
+    const thread = caseOf("list_messages", "thread-complete");
+    const observed = {
+      valid: await replayed(found, found.input, unbound),
+      invalid: await replayed(found, { id: 7 }, unbound),
+      emptyId: await replayed(found, { id: "" }, unbound),
+      emptyThread: await replayed(thread, { conversation: "" }, unbound),
+    };
+    const invalid = { outcome: { error: "InputInvalid" }, sent: 0, claims: [] };
+    expect(observed).toEqual({ valid: { outcome: { error: "SignedOut" }, sent: 0, claims: [] }, invalid, emptyId: invalid, emptyThread: invalid });
   });
 
   test("a read whose request names the context subject is SignedOut, not InputInvalid, without that subject", async () => {
@@ -461,6 +465,15 @@ describe("write identity and settlement", () => {
     ];
     const duplicate = { sent: { result: { id: "c-1-m4" } }, again: ["duplicateOf", "outcome"], requests: 3 };
     expect(observed.map(({ attempt: _, ...rest }) => rest)).toEqual([duplicate, duplicate]);
+  });
+
+  test("an intent reused with a changed extra field is InputInvalid, and with the same extra field a duplicate", async () => {
+    const first = { conversation: "c-1", text: "hello", extra: 1, intentId: "i-1" };
+    const observed = [await twice({ tool: "send_message", input: { ...first, extra: 2 } }, first), await twice({ tool: "send_message", input: first }, first)];
+    expect(observed.map(({ again, requests }) => ({ again, requests }))).toEqual([
+      { again: { error: "InputInvalid" }, requests: 3 },
+      { again: ["duplicateOf", "outcome"], requests: 3 },
+    ]);
   });
 
   test("a committed write stores its projected value in the attempt record", async () => {
