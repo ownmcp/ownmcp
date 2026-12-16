@@ -391,6 +391,7 @@ jobs:
           bun run build:effect
           ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test gate -- --nocapture
       - &upload-the-gate-captures
+        name: Upload the native captures of gate G-UI
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
