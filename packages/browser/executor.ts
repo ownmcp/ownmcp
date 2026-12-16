@@ -12,7 +12,7 @@ import {
   SessionUnavailable,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
-import { Duration, Effect, Option, PubSub, Schema, type Scope } from "effect";
+import { Duration, Effect, Option, PubSub, Schema, type Scope, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
@@ -92,6 +92,8 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const checkpoints = binding.proof.checkpoint ?? [];
     const proofUrl = new URL(binding.proof.url, binding.origin).href;
     if (checkpoints.length > 0) yield* Effect.mapError(session.send("Network.enable", {}), () => unavailable);
+    const oneProof = yield* Semaphore.make(1);
+    const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => (checkpoints.length > 0 ? Semaphore.withPermits(oneProof, 1)(effect) : effect);
 
     const target = Effect.mapError(browser("Target.getTargetInfo", { targetId: binding.target }), () => unavailable);
     const topFrame = Effect.map(Effect.mapError(session.send("Page.getFrameTree", {}), lost(account)), (tree) => tree.frameTree.frame);
@@ -185,7 +187,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         }
         if (outcome.kind !== "reply" || outcome.status !== 200) return yield* changed;
         if (subjectOf(outcome.body, binding.proof.subject) !== binding.subject) return yield* changed;
-      }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+      }).pipe(Effect.scoped, exclusive, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const cookieFailure = (name: string, header: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>

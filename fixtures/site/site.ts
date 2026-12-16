@@ -258,6 +258,13 @@ const routes = (state: State, secondOrigin: string) =>
     HttpRouter.route("*", "/redirect/302", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 })))),
     HttpRouter.route("*", "/redirect/307", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
     HttpRouter.route("GET", "/probe/checkpoint", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/checkpoint/challenge/token-7", { status: 302 })))),
+    HttpRouter.route(
+      "GET",
+      "/probe/alternate",
+      counted(state, "alternate", () =>
+        Effect.map(state.count("alternate"), ({ requests }) => HttpServerResponse.redirect(requests % 2 === 1 ? "/checkpoint/challenge/token-7" : "/login", { status: 302 })),
+      ),
+    ),
     HttpRouter.route("GET", "/probe/login", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/login", { status: 302 })))),
     HttpRouter.route("GET", "/probe/foreign-checkpoint", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/checkpoint/challenge/token-7`, { status: 302 })))),
     HttpRouter.route(

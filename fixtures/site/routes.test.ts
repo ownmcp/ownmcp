@@ -74,7 +74,7 @@ describe("fixture site routes", () => {
     expect((await fixture.run(fixture.site.count("redirect"))).requests).toBe(6);
   });
 
-  test("redirects the probe routes to a checkpoint path, a login path and a checkpoint path on the second origin", async () => {
+  test("redirects the probe routes to a checkpoint path, a login path, a checkpoint path on the second origin and both in turn", async () => {
     const { origin, secondOrigin } = fixture.site;
     const located = async (path: string) => {
       const response = await fetch(`${origin}${path}`, { redirect: "manual" });
@@ -84,6 +84,10 @@ describe("fixture site routes", () => {
     expect(await located("/probe/checkpoint")).toEqual([302, "/checkpoint/challenge/token-7"]);
     expect(await located("/probe/login")).toEqual([302, "/login"]);
     expect(await located("/probe/foreign-checkpoint")).toEqual([302, `${secondOrigin}/checkpoint/challenge/token-7`]);
+    expect([await located("/probe/alternate"), await located("/probe/alternate")]).toEqual([
+      [302, "/checkpoint/challenge/token-7"],
+      [302, "/login"],
+    ]);
     expect(await fixture.run(fixture.site.secondOriginRequests)).toBe(0);
   });
 

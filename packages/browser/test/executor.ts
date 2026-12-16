@@ -66,6 +66,17 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({ login: { failure: "SessionChanged" }, foreign: { failure: "SessionChanged" }, undeclared: { failure: "SessionChanged" }, sent: 0, second: 0 });
   }, 60_000);
 
+  test("two concurrent proofs redirected to a checkpoint path and to another path give one AccountCheckpoint and one SessionChanged", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
+        const read = outcome(executor.read(get("conversation.list", "/api/conversations")));
+        return (yield* Effect.all([read, read], { concurrency: 2 })).map((result) => ("failure" in result ? result.failure : result.status)).toSorted();
+      }),
+    );
+    expect(observed).toEqual(["AccountCheckpoint", "SessionChanged"]);
+  }, 60_000);
+
   test("a read redirected to a checkpoint path stays Redirected, and a read quoting a checkpoint path returns its reply", async () => {
     const observed = await run(
       Effect.gen(function* () {
