@@ -326,6 +326,11 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "session", "request"], { headers: { "x-account": "{subject}" }, slots: { subject: { from: "binding", value: "subject" } } }])).toEqual(["/operations/session/request/slots/subject"]);
   });
 
+  test("refuse a request header that differs from another only in letter case", () => {
+    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "X-Expected-Account"], "a"])).toEqual(["/operations/sendMessage/request/headers/X-Expected-Account"]);
+    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "x-account"], "a"])).toEqual([]);
+  });
+
   test("bind a write outcome to the reply status and to comparisons with the call", () => {
     expect(withMechanisms([["operations", "readConversation", "outcomes"], outcomes.slice(1, 2)])).toEqual(["/operations/readConversation/outcomes"]);
     expect(withMechanisms([["operations", "sendMessage", "outcomes", "0", "status"], 409])).toEqual(["/operations/sendMessage/outcomes/0/status"]);

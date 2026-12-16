@@ -3,7 +3,7 @@ import { Record, Result, Schema, SchemaIssue } from "effect";
 import { type CompiledRecipe, HttpStatus, type Refusals, rolesOf, translateInput } from "./document.ts";
 import { isObject, toolInputOf } from "./input.ts";
 import type { Refusal } from "./profile.ts";
-import { sameJson } from "./request.ts";
+import { caseRepeats, sameJson } from "./request.ts";
 import { checkSource, type Json } from "./source.ts";
 
 export const casesFormat = "ownmcp.cases";
@@ -130,6 +130,10 @@ export const validateCases = (bytes: Uint8Array, recipe: CompiledRecipe): Result
       if (!Object.hasOwn(recipe.document.tools, tool)) refusals.push(refusalAt(["cases", index, "then", position, "tool"], `the recipe declares no tool ${tool}`));
       if (call.follow === true && call.continuation !== undefined) refusals.push(refusalAt(["cases", index, "then", position, "follow"], "a call follows the previous continuation or names one, not both"));
       if (typedWrite(tool) && call.expect.write === undefined) refusals.push(refusalAt(["cases", index, "then", position, "expect", "write"], `a call of ${tool} states its write outcome`));
+    });
+    replayCase.exchanges.forEach(({ request, reply }, exchange) => {
+      for (const { name, reason } of caseRepeats(request.headers)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "request", "headers", name], reason));
+      for (const { name, reason } of caseRepeats(reply?.headers)) refusals.push(refusalAt(["cases", index, "exchanges", exchange, "reply", "headers", name], reason));
     });
     const key = `${replayCase.tool}/${replayCase.id}`;
     if (seen.has(key)) refusals.push(refusalAt(["cases", index, "id"], `the id ${replayCase.id} appears twice for the tool ${replayCase.tool}`));

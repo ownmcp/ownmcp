@@ -46,6 +46,13 @@ describe("validateCases", () => {
     expect([99, 100, 599, 600, 998, 999, 1000].map((status) => pointersOf([replying(status)]).length === 0)).toEqual([false, true, true, false, false, true, false]);
   });
 
+  test("refuses a recorded header that differs from another only in letter case", () => {
+    const recorded = (side: "request" | "reply", headers: Node) => ({ ...hello, exchanges: (hello["exchanges"] as Array<Node>).map((exchange, index) => (index === 2 ? { ...exchange, [side]: { ...(exchange[side] as Node), headers } } : exchange)) });
+    expect(pointersOf([recorded("request", { "x-csrf": "stale", "X-Csrf": "tok" })])).toEqual(["/cases/0/exchanges/2/request/headers/X-Csrf"]);
+    expect(pointersOf([recorded("request", { "X-Csrf": "tok", "x-csrf": "stale" })])).toEqual(["/cases/0/exchanges/2/request/headers/x-csrf"]);
+    expect(pointersOf([recorded("reply", { Location: "/login", location: "/checkpoint/challenge" })])).toEqual(["/cases/0/exchanges/2/reply/headers/location"]);
+  });
+
   test("refuses a later call that names an undeclared tool or both follows and names a continuation", () => {
     expect(pointersOf([{ ...firstPage, then: [{ tool: "missing", expect: { result: {} } }] }])).toEqual(["/cases/0/then/0/tool"]);
     expect(pointersOf([{ ...firstPage, then: [{ follow: true, continuation: "listConversations:p2", expect: { result: {} } }] }])).toEqual(["/cases/0/then/0/follow"]);
