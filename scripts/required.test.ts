@@ -68,8 +68,9 @@ const runOf =
     run_attempt: 1,
     html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
   });
+type Annotated = Job & { readonly annotations?: readonly unknown[]; readonly steps?: number };
 const jobId = (run: number, index: number) => run * 100 + index + 1;
-const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: jobId(id, index), run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
+const jobsPage = (id: number, jobs: readonly Annotated[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion, steps = 0 }, index) => ({ id: jobId(id, index), run_id: id, run_attempt: 1, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, step) => ({ name: `step ${step + 1}`, number: step + 1 })) })) });
 
 const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "success" }];
 
@@ -94,8 +95,6 @@ const takenOver = annotation("failure", "Canceling since a higher priority waiti
 const stopped = annotation("failure", "The operation was canceled.");
 const cancelledBy = annotation("failure", "The run was canceled by @stickerdaniel.");
 const capacity = annotation("notice", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.");
-
-type Annotated = Job & { readonly annotations?: readonly unknown[] };
 
 const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Annotated[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }], committedCi?: string, onMain = "ahead") => {
   const posted: unknown[] = [];
@@ -179,6 +178,7 @@ describe("the status required on the head commit", () => {
     ["a person cancelled the latest run", cancelled(() => [cancelledBy, stopped])],
     ["a person cancelled one job of the latest run", cancelled((index) => (index === 0 ? [cancelledBy] : [takenOver]))],
     ["GitHub cancelled the latest run without a takeover", cancelled(() => [stopped])],
+    ["a job of the latest run ran steps before a twin took over", cancelled(() => [takenOver]).map((job, index) => (index === 0 ? { ...job, steps: 3 } : job))],
     ["a job of the latest run failed before a twin took over", cancelled(() => [takenOver]).map((job, index) => (index === 0 ? { name: job.name, conclusion: "failure" } : job))],
   ])("fails the head when %s", async (_, jobs) => {
     const { posted, run } = twins(jobs);

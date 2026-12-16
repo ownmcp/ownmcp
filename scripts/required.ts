@@ -42,7 +42,7 @@ export const headOf = (event: unknown): string => {
 };
 
 type Run = { readonly id: number; readonly status: string; readonly conclusion: unknown; readonly event: string; readonly url: string; readonly branch: unknown; readonly repository: unknown };
-type Listed = Job & { readonly id: number };
+type Listed = Job & { readonly id: number; readonly started: boolean };
 
 const takenOver = /^Canceling since a higher priority waiting request for .+ exists$/u;
 
@@ -65,14 +65,15 @@ const jobsOf = async (get: Get, repo: string, run: number): Promise<readonly Lis
     const id = field(job, "id");
     const name = field(job, "name");
     const conclusion = field(job, "conclusion");
+    const steps = field(job, "steps");
     if (typeof id !== "number" || typeof name !== "string" || (typeof conclusion !== "string" && conclusion !== null)) throw new GitHubError(`GitHub returned a job of run ${run} without an id, name or conclusion.`);
-    return { id, name, conclusion };
+    return { id, name, conclusion, started: !Array.isArray(steps) || steps.length > 0 };
   });
 
 const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
   if (run.conclusion !== "cancelled") return false;
   const lost = (await jobsOf(get, repo, run.id)).filter((job) => job.conclusion !== "success");
-  if (lost.length === 0 || lost.some((job) => job.conclusion !== "cancelled")) return false;
+  if (lost.length === 0 || lost.some((job) => job.conclusion !== "cancelled" || job.started)) return false;
   const reasons = await Promise.all(lost.map((job) => pages(get, `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`)));
   return reasons.every((annotations) => annotations.some((annotation) => takenOver.test(String(field(annotation, "message")))));
 };
