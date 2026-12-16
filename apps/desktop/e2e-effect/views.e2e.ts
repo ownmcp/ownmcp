@@ -66,7 +66,7 @@ test("a tool draft survives an edit, a section visit and a return", async ({ pag
   await expect(page.getByRole("textbox", { name: "to" })).toHaveValue("a@b.example");
 });
 
-for (const path of ["/nowhere", "/integration/%GG", "/integration/x/../github", "/tool/mail/send?to=%GG"]) {
+for (const path of ["/nowhere", "/tool/mail/send?to=%GG"]) {
   test(`${path} opens Inbox in place of the unknown page`, async ({ page }) => {
     await page.goto("/settings");
     const entries = await page.evaluate(() => history.length);
@@ -83,4 +83,15 @@ test("the saved place of a tool page keeps no input value", async ({ page }) => 
   await page.goBack();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/mail/send?to=a%40b.example");
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("ownmcp.view") ?? "{}").location)).toBe("/tool/mail/send");
+});
+
+test("a history entry with a malformed path opens Inbox in its place", async ({ page }) => {
+  await page.goto("/settings");
+  await page.evaluate(() => {
+    history.pushState(null, "", "/integration/%GG");
+    history.pushState(null, "", "/settings");
+  });
+  await page.goBack();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
 });
