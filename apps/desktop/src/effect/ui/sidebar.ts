@@ -300,7 +300,7 @@ export const Sidebar = <Msg>(
 /** The button that opens and closes the sidebar. */
 export const SidebarTrigger = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption = {}) =>
   sidebar
-    .toggle(h.button.class(cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), options.class)))
+    .toggle(h.button.class(cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50", options.class)))
     .attrs({ "data-sidebar": "trigger", "data-slot": "sidebar-trigger" })
     .children(Icon(h, PanelLeftIcon, { class: "rtl:rotate-180" }), h.span.class("sr-only").children("Toggle Sidebar"))
 
