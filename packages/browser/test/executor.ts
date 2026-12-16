@@ -93,6 +93,16 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual({ result: { failure: "SessionChanged" }, cache: 0, reads: 0 });
   }, 60_000);
 
+  test("a read checked by its reply returns an error status unchanged, so the recipe classifies it before any subject check", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { executor } = yield* signedIn;
+        return yield* outcome(executor.read(get("message.list", "/api/conversations/a-404/messages")));
+      }),
+    );
+    expect(observed).toEqual({ status: 404 });
+  }, 60_000);
+
   test("a read that needs an HttpOnly cookie gives UpstreamChanged and sends nothing, and a readable cookie reaches its header", async () => {
     const observed = await run(
       Effect.gen(function* () {
