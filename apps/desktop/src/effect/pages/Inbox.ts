@@ -86,7 +86,11 @@ export const InboxNoDeps = Html.component({
       },
       AnsweredWrite: ({ id, unread, outcome }) => {
         const intents =
-          outcome === "stored" ? $.model.intents.filter((intent) => intent.id !== id) : withIntent($.model.intents, { id, unread, state: "unconfirmed" });
+          outcome === "revoked"
+            ? []
+            : outcome === "stored"
+              ? $.model.intents.filter((intent) => intent.id !== id)
+              : withIntent($.model.intents, { id, unread, state: "unconfirmed" });
         save({ intents });
         return $.evolve({ intents });
       },

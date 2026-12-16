@@ -1,9 +1,12 @@
 import { Effect, Queue, Schema, Stream } from "effect";
 import { Command, Query } from "effect/ui";
 import { flush } from "../runtime.ts";
+import { save } from "../saved.ts";
 import { type Change, FixtureFeed, fixtureItems, type Item } from "./fixture.ts";
 
 export const feed = new FixtureFeed(fixtureItems(500));
+
+export const forgetIntentsOnRevocation = () => feed.onRevoked(() => save({ intents: [] }));
 
 export const InboxItem = Schema.Struct({
   id: Schema.String,
@@ -85,7 +88,7 @@ export class Inbox extends Query.StreamService<Inbox>()("ownmcp/Inbox", {
   );
 }
 
-export const WriteOutcome = Schema.Literals(["stored", "unconfirmed", "refused"]);
+export const WriteOutcome = Schema.Literals(["stored", "unconfirmed", "refused", "revoked"]);
 
 export class MarkItem extends Command.Service<MarkItem>()("ownmcp/MarkItem", {
   args: { id: Schema.String, unread: Schema.Boolean },
@@ -94,8 +97,19 @@ export class MarkItem extends Command.Service<MarkItem>()("ownmcp/MarkItem", {
   group: ["id"],
 }) {
   static readonly layer = this.toLayer(({ id, unread }) =>
-    Effect.promise(() => feed.write(id, unread)).pipe(
-      Effect.map((written) => (written._tag === "Stored" ? ("stored" as const) : written._tag === "Lost" ? ("unconfirmed" as const) : ("refused" as const))),
-    ),
+    Effect.suspend(() => {
+      const revocations = feed.revocationCount();
+      return Effect.promise(() => feed.write(id, unread)).pipe(
+        Effect.map((written) =>
+          feed.revocationCount() !== revocations
+            ? ("revoked" as const)
+            : written._tag === "Stored"
+              ? ("stored" as const)
+              : written._tag === "Lost"
+                ? ("unconfirmed" as const)
+                : ("refused" as const),
+        ),
+      );
+    }),
   );
 }

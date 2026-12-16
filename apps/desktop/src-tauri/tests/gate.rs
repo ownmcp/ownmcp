@@ -351,6 +351,8 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     expect("revoke", &revoke, "/subjectsAtNextFrame", &0.into(), &mut failures);
     expect("revoke", &revoke, "/revokedShown", &true.into(), &mut failures);
     expect("revoke", &revoke, "/subscribersAtNextFrame", &0.into(), &mut failures);
+    expect("revoke", &revoke, "/intentsBefore", &1.into(), &mut failures);
+    expect("revoke", &revoke, "/intentsAtNextFrame", &0.into(), &mut failures);
     check("revoke", revoke["rowsBefore"].as_u64().is_some_and(|rows| rows > 0), &revoke, &mut failures);
 
     drop(shell);
