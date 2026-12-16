@@ -60,7 +60,7 @@ type Violation =
   | { readonly kind: "layer-unknown"; readonly unit: string }
   | { readonly kind: "lock-unlisted"; readonly unit: string; readonly chain: readonly string[] }
   | { readonly kind: "lock-unresolved"; readonly unit: string; readonly chain: readonly string[] }
-  | { readonly kind: "lock-patched"; readonly unit: string; readonly chain: readonly string[] }
+  | { readonly kind: "lock-patched"; readonly id: string }
   | { readonly kind: "lock-pin"; readonly unit: string; readonly name: string; readonly listed: string; readonly locked: string | undefined }
   | { readonly kind: "import-undeclared"; readonly unit: string; readonly specifier: string }
   | { readonly kind: "import-unlisted"; readonly file: string; readonly specifier: string }
@@ -833,10 +833,11 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
   for (const unit of Object.keys(layers)) if (!below.includes(unit)) violations.push({ kind: "layer-unknown", unit });
 
   const inventory = new Set(files);
-  const reviewed = (id: string) => {
+  for (const [id, file] of lock.patched) {
     const patch = patches[id];
-    return patch !== undefined && lock.patched.get(id) === patch.file && inventory.has(patch.file) && digestOf(readFileSync(path.join(root, patch.file), "utf8")) === patch.sha256;
-  };
+    const reviewed = patch !== undefined && file === patch.file && inventory.has(patch.file) && digestOf(readFileSync(path.join(root, patch.file), "utf8")) === patch.sha256;
+    if (!reviewed) violations.push({ kind: "lock-patched", id });
+  }
   const readable = (file: string) => inventory.has(file) && (sourceFile.test(file) || file.endsWith(".json"));
   const nameOf = (unit: string) => lock.workspaces.get(unit)?.id;
   const belowNames = new Set(below.flatMap((unit) => nameOf(unit) ?? []));
@@ -891,7 +892,6 @@ export const checkNamedDependencies = async (repository: string, { clients, laye
             continue;
           }
           if (listed !== version) violations.push({ kind: "lock-pin", unit, name, listed, locked: version });
-          if (lock.patched.has(entry.id) && !reviewed(entry.id)) violations.push({ kind: "lock-patched", unit, chain: [...chain, entry.id] });
           walk(key, entry.edges, [...chain, entry.id]);
         }
       };
@@ -1018,7 +1018,7 @@ export const describeViolation = (violation: Violation): string => {
     case "lock-unresolved":
       return `${violation.unit}: bun.lock resolves no package for ${violation.chain.join(" > ")}`;
     case "lock-patched":
-      return `${violation.unit}: bun.lock patches ${violation.chain.join(" > ")}, and line.patches in scripts/check-boundaries.ts pins no patch with this package, file and SHA-256`;
+      return `bun.lock patches ${violation.id}, and line.patches in scripts/check-boundaries.ts pins no patch with this package, file and SHA-256`;
     case "lock-pin":
       return `${violation.unit}: the layer pins ${violation.name} at ${violation.listed}, bun.lock resolves ${violation.locked ?? "nothing"}`;
     case "import-undeclared":
