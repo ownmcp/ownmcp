@@ -49,7 +49,7 @@ export const CatalogError = Schema.Union([
     Cooldown: Deadline,
     OriginDenied: {},
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
-    OutcomeUnknown: {},
+    OutcomeUnknown: { attempt: Schema.String },
     DeviceOffline: {},
     RecordingOff: {},
     Redirected: {},
