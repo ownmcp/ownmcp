@@ -20,6 +20,15 @@ if (window.location.pathname === "/") history.replaceState(null, "", saved.locat
 installGate();
 forgetIntentsOnRevocation();
 
+const pushState = history.pushState.bind(history);
+history.pushState = (...write) => {
+  try {
+    pushState(...write);
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "SecurityError")) throw error;
+  }
+};
+
 const target = document.getElementById("app");
 if (target !== null) {
   const props = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route, sidebar: saved.sidebar, apps: saved.apps }));
