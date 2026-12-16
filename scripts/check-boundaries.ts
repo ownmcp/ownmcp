@@ -112,7 +112,7 @@ export const line: Line = {
     "packages/contracts": { ...none, imports: effect("") },
     "packages/core": {
       ...none,
-      imports: { ...workspace("contracts"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
+      imports: { ...workspace("contracts", "format"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
     },
     "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("") } },
     "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai") } },
