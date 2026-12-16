@@ -256,6 +256,25 @@ const checks: Record<string, () => Promise<Report>> = {
     return { stored: loadSaved().intents.length };
   },
 
+  "regrant-in-click": async () => {
+    feed.answer = "lost";
+    for (const id of ["m0003", "m0004"]) {
+      await visit(`/inbox/${id}`);
+      document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+      await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
+    }
+    feed.answer = "stored";
+    const regrantFirst = () => {
+      feed.revoke();
+      feed.grant();
+    };
+    document.addEventListener("click", regrantFirst, { capture: true, once: true });
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    await settle();
+    await settle();
+    return { stored: loadSaved().intents.length };
+  },
+
   "regrant-during-write": async () => {
     await visit("/inbox/m0003");
     await until(() => document.querySelector('[data-test="toggle-read"]'));

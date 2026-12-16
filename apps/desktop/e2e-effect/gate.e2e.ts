@@ -119,6 +119,13 @@ test("a retry clicked as the revocation arrives stores no intent", async ({ page
   await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
 });
 
+test("a retry clicked as access is revoked and granted again stores no earlier intent", async ({ page }) => {
+  expect(await gate(page, "regrant-in-click")).toEqual({ stored: 0 });
+  await load(page, "/inbox/m0003");
+  await expect(page.locator('[data-test="message"]')).toBeVisible();
+  await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
+});
+
 test("a write answered after a revocation and a new grant stores no intent", async ({ page }) => {
   expect(await gate(page, "regrant-during-write")).toEqual({ writes: 1, stored: 0 });
 });

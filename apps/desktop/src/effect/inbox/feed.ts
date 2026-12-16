@@ -8,6 +8,8 @@ export const feed = new FixtureFeed(fixtureItems(500));
 
 export const forgetIntentsOnRevocation = () => feed.onRevoked(() => save({ intents: [] }));
 
+export const revocations = () => feed.revocationCount();
+
 export const rememberIntents = (intents: ReadonlyArray<Intent>) => save({ intents: feed.hasGrant() ? intents : [] });
 
 export const InboxItem = Schema.Struct({
