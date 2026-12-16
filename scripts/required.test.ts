@@ -169,6 +169,20 @@ describe("the status required on the head commit", () => {
     expect(posted).toEqual([status("success", bothPassed, original)]);
   });
 
+  test("judges the dependency review that a twin on the same head took over from", async () => {
+    const [review, reviewTwin] = [49780129765, 49780130336];
+    const { posted, run } = github(
+      [{ id: original, status: "completed" }],
+      { [original]: succeeded(merged), [review]: reviewed, [reviewTwin]: [{ name: "dependency review", conclusion: "cancelled", annotations: [annotation("failure", "Canceling since a higher priority waiting request for dependency review-245 exists")] }] },
+      [
+        { id: reviewTwin, status: "completed", conclusion: "cancelled" },
+        { id: review, status: "completed" },
+      ],
+    );
+    await run();
+    expect(posted).toEqual([status("success", bothPassed, original)]);
+  });
+
   test("keeps the head pending while the run that a twin took over from still runs", async () => {
     const { posted, run } = twins(cancelled(() => [takenOver]), "in_progress");
     await run();
