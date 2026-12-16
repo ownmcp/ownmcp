@@ -33,6 +33,7 @@ const segmentedAt = (path: string) =>
   compiled((document) => {
     at(document, "operations").segmentRead = {
       ...structuredClone(at(document, "operations", "session")),
+      subject: undefined,
       path,
       input: { type: "object", properties: { segment: { type: "string" } }, required: ["segment"] },
       request: { slots: { segment: { from: "input", field: "segment" } } },
@@ -99,7 +100,7 @@ describe("runCase", () => {
 
   test("passes two one-request originals with one attempt and one claim each, and fails them with their 200 replies swapped", async () => {
     const other = caseOf("signed-in", (replayCase) => {
-      Object.assign(replayCase, { id: "other", expect: { result: { id: "you" } } });
+      Object.assign(replayCase, { id: "other", binding: { subject: "you" }, expect: { result: { id: "you" } } });
       at(replayCase, "exchanges", 0).reply = { status: 200, json: { id: "you", name: "Other" } };
     });
     const signedIn = caseOf("signed-in");
@@ -109,6 +110,18 @@ describe("runCase", () => {
     });
     expect((await Promise.all([run(signedIn), run(other)])).map(summary)).toEqual([0, 1].map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
     expect((await Promise.all([run(swap(signedIn, other)), run(swap(other, signedIn))])).map(summary)).toEqual([0, 1].map(() => ({ passed: false, attempts: 1, claims: 1, failures: ["outcome"] })));
+  });
+
+  test("settles a probe call bound to another subject as SessionChanged after one send, and an unbound one as SignedOut before any send", async () => {
+    const otherSubject = caseOf("signed-in", (replayCase) => Object.assign(replayCase, { binding: { subject: "you" }, expect: { error: "SessionChanged" } }));
+    const unbound = caseOf("signed-in", (replayCase) => {
+      delete replayCase["binding"];
+      Object.assign(replayCase, { expect: { error: "SignedOut" }, exchanges: [] });
+    });
+    expect([summary(await run(otherSubject)), summary(await run(unbound))]).toEqual([
+      { passed: true, attempts: 1, claims: 1, failures: [] },
+      { passed: true, attempts: 0, claims: 0, failures: [] },
+    ]);
   });
 
   test("answers three equal requests with the first reply, the second reply and a miss", async () => {

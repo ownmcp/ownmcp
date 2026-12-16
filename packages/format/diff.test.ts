@@ -543,6 +543,20 @@ describe("the encoded projection of a native codec", () => {
     expect(declared(compare(unchanged, (document) => void (at(document, "operations", "listConversations").evidence = evidence), none))).toEqual([{ level: "major", direction: "operation", path: "/operations/listConversations/evidence" }]);
   });
 
+  test("reports a changed subject of the auth probe and of a per-origin probe as major at its pointer", () => {
+    const transport = "http://127.0.0.1:8788";
+    const probes = (session: string, transportSession: string) => (document: Node) => {
+      at(document, "auth").origins = { [transport]: { probe: "transportSession" } };
+      at(document, "operations").transportSession = { ...structuredClone(at(document, "operations", "session")), origin: transport, subject: transportSession };
+      at(document, "operations", "session").subject = session;
+    };
+    const declared = (diff: RecipeDiff) => diff.changes.filter(({ direction }) => direction === "operation").map(shown);
+    expect([declared(compare(probes("#/id", "#/id"), probes("#/name", "#/id"), none)), declared(compare(probes("#/id", "#/id"), probes("#/id", "#/name"), none))]).toEqual([
+      [{ level: "major", direction: "operation", path: "/operations/session/subject" }],
+      [{ level: "major", direction: "operation", path: "/operations/transportSession/subject" }],
+    ]);
+  });
+
   test("names a cookie grant by the origin that declares the derived value", () => {
     const transport = "http://127.0.0.1:8788";
     const origins = (document: Node) => {

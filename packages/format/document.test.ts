@@ -279,7 +279,7 @@ const listMessages = {
 };
 const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["auth", "origins"], { [transport]: { probe: "transportSession", derived: { csrf: { cookie: "transport_csrf", transform: "raw" } } } }],
-  [["operations", "transportSession"], { origin: transport, method: "GET", path: "/session", input: { type: "object" }, projection: { id: "#/id" }, output: { schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, effect: "read", class: "read", weight: 1, route: "api" }],
+  [["operations", "transportSession"], { origin: transport, method: "GET", path: "/session", input: { type: "object" }, projection: { id: "#/id" }, output: { schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, effect: "read", class: "read", weight: 1, route: "api", subject: "#/id" }],
   [["operations", "readConversation", "subject"], "#/account"],
   [["operations", "readConversation", "output", "schema", "properties", "messages"], { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }],
   [["operations", "readConversation", "rows"], ["#/messages"]],
@@ -314,14 +314,15 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["auth", "origins", transport, "derived"], undefined], [["operations", "sendMessage", "origin"], transport])).toEqual(["/operations/sendMessage/request/slots/csrf"]);
     expect(withMechanisms([["auth", "origins", "HTTP://127.0.0.1:8787"], { probe: "session" }])).toEqual(["/auth/origins/HTTP:~1~1127.0.0.1:8787"]);
     expect(withMechanisms([["auth", "origins", transport, "probe"], "session"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
-    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe"]);
-    expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "composeToken"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/composeToken/subject"]);
+    expect(withMechanisms([["auth", "origins", transport, "probe"], "sendMessage"])).toEqual(["/auth/origins/http:~1~1127.0.0.1:8788/probe", "/operations/sendMessage/request/slots/subject", "/operations/sendMessage/subject"]);
   });
 
-  test("qualify the subject by a request condition or a reply pointer, and leave it unchecked at the probe", () => {
+  test("qualify the subject by a request condition or a reply pointer, and require it at each probe", () => {
     expect(withMechanisms([["operations", "readConversation", "subject"], "account"])).toEqual(["/operations/readConversation/subject"]);
-    expect(withMechanisms([["operations", "session", "subject"], "#/id"])).toEqual(["/operations/session/subject"]);
-    expect(withMechanisms([["operations", "transportSession", "subject"], "#/id"])).toEqual(["/operations/transportSession/subject"]);
+    expect(withMechanisms([["operations", "session", "subject"], undefined])).toEqual(["/operations/session/subject"]);
+    expect(withMechanisms([["operations", "transportSession", "subject"], undefined])).toEqual(["/operations/transportSession/subject"]);
+    expect(withMechanisms([["operations", "session", "subject"], "account"])).toEqual(["/operations/session/subject"]);
     expect(withMechanisms([["operations", "session", "request"], { headers: { "x-account": "{subject}" }, slots: { subject: { from: "binding", value: "subject" } } }])).toEqual(["/operations/session/request/slots/subject"]);
   });
 

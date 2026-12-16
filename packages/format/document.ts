@@ -466,7 +466,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         if (declaring.length === 0) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
         else if (origin !== undefined && !declaring.includes(origin)) refuse(at("request", "slots", name), `the slot ${name} carries a cookie value and goes only to ${declaring.join(", ")}, the origins that declare it`);
       }
-      if (slot.from === "binding" && probes.has(id)) refuse(at("request", "slots", name), "the probe establishes the subject and checks none");
+      if (slot.from === "binding" && probes.has(id)) refuse(at("request", "slots", name), "the probe sends no binding value, so the same request serves a bound and an unbound probe");
     }
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
@@ -477,7 +477,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       });
     }
     if (operation.subject !== undefined) selectorAt(at("subject"), operation.subject);
-    if (operation.subject !== undefined && probes.has(id)) refuse(at("subject"), "the probe establishes the subject and checks none");
+    if (operation.subject === undefined && probes.has(id)) refuse(at("subject"), "the probe declares the subject of its reply");
 
     const projection = ((): Projection | undefined => {
       if (typeof operation.projection === "string") {
