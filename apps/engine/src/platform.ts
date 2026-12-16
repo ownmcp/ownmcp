@@ -3,11 +3,14 @@ import path from "node:path";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { principalOf, scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
+import { fenceOf, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
 import { diagnosed } from "@ownmcp/mirror/storage-limit";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { WriteJournal } from "./admission.ts";
+import { makeAnswers } from "./answers.ts";
 import { described, type JournalServices, layerMirror, Mirror, type MirrorPlace, type MirrorState } from "./daemon.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
@@ -127,6 +130,25 @@ const adapterOf = (device: Device): WriteJournal["Service"] => ({
   resolve: (scope, attemptId) => lookup(device, (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
 });
 
+const fencesOf =
+  (device: () => Device): FenceCheck =>
+  (rows) =>
+    Effect.flatMap(device().status, ({ readiness }) =>
+      readiness === "absent"
+        ? Effect.succeed(rows.map((row): Verdict => (row.fenceEpoch === 0 ? "eligible" : "stale")))
+        : device()
+            .use((journal) => journal.fences(rows.map(({ account, kind, id }) => ({ account, entity: fenceOf(kind, id) }))))
+            .pipe(
+              Effect.map((states) => rows.map((row, at): Verdict => (states[at]?.open === false && states[at]?.epoch === row.fenceEpoch ? "eligible" : "stale"))),
+              Effect.orElseSucceed(() => rows.map((): Verdict => "held")),
+            ),
+    );
+
+const unfilled: MirrorAnswers["Service"] = { get: () => Effect.succeedNone, update: () => Effect.void };
+
+const reconciled = (mirror: MirrorState) =>
+  mirror._tag === "Started" ? Effect.forEach(mirror.accounts.filter((account) => !mirror.refused.includes(account)), (account) => Effect.exit(mirror.handles.borrow(account, () => Effect.void)), { discard: true }) : Effect.void;
+
 const journalLine = ({ readiness, cause }: JournalStatus) => (readiness === "ready" || readiness === "absent" || cause === undefined ? `journal: ${readiness}` : `journal ${readiness}: ${described(cause)}`);
 
 const withoutFile = (mirror: MirrorState) => (mirror._tag === "Started" && mirror.accounts.length > 0 ? "create" : mirror._tag === "Unavailable" ? "unknown" : "absent");
@@ -138,10 +160,15 @@ export const layerPlatform = (place: MirrorPlace) =>
       const services = yield* Effect.cached(Layer.build(place.journalServices));
       const sample = identityOf(file);
       const retained = sample._tag === "Present" ? yield* opened(place, file, services) : sample._tag === "Unreadable" ? deviceOf(file, Exit.fail(sample.error), sample) : undefined;
-      const mirror = Context.get(yield* Layer.build(layerMirror(place)), Mirror);
+      let current = retained ?? fixed("absent");
+      const mirror = Context.get(yield* Layer.build(layerMirror(place, fencesOf(() => current))), Mirror);
       const missing = withoutFile(mirror);
       const device = retained ?? (missing === "create" ? yield* created(place, file, services) : fixed(missing));
-      yield* Effect.logInfo(journalLine(yield* device.status));
-      return Context.make(Mirror, mirror).pipe(Context.add(DeviceJournal, device), Context.add(WriteJournal, adapterOf(device)));
+      current = device;
+      const status = yield* device.status;
+      if (status.readiness === "ready") yield* reconciled(mirror);
+      yield* Effect.logInfo(journalLine(status));
+      const answers = mirror._tag === "Started" ? makeAnswers({ handles: mirror.handles, journal: device }).answers : unfilled;
+      return Context.make(Mirror, mirror).pipe(Context.add(DeviceJournal, device), Context.add(WriteJournal, adapterOf(device)), Context.add(MirrorAnswers, answers));
     }),
   );

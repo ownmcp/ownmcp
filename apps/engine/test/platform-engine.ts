@@ -1,13 +1,14 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { actions } from "@ownmcp/actions/registry";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
+import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { type Duration, Effect, Fiber, Layer, Logger } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { type MirrorPlace, storesFor } from "../src/daemon.ts";
+import { mirrorLayout, type MirrorPlace, storesFor } from "../src/daemon.ts";
 import { fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { journalFile, layerPlatform } from "../src/platform.ts";
@@ -17,11 +18,15 @@ import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/s
 import { makeToolbox } from "../src/tools.ts";
 import { connect, Transport } from "../src/transport.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
-import { fileCredentials, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
+import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 
 export const fixtureStores = storesFor("linux");
 
 export type Connection = Parameters<Carrier["Service"]["close"]>[0];
+
+type Statement = Parameters<Carrier["Service"]["all"]>[0];
+
+export type CommitFailure = "before" | "after";
 
 export interface FixtureOptions {
   readonly platform?: string;
@@ -30,21 +35,57 @@ export interface FixtureOptions {
   readonly journalLookup?: Effect.Effect<void>;
   readonly afterOpen?: (file: string, connection: Connection) => void;
   readonly unicode?: Layer.Layer<Unicode, unknown>;
+  readonly commit?: (file: string) => CommitFailure | undefined;
+  readonly executed?: (file: string, statement: string) => void;
 }
+
+export const cacheRow = (id: string, body: string, fenceEpoch: number, kind = "message"): Observation => ({
+  kind,
+  id,
+  scope: kind,
+  retention: { class: "cache", maxAgeMs: 3_600_000 },
+  readAt: Date.now(),
+  attribution: { author: null },
+  body,
+  revision: 1,
+  fenceEpoch,
+});
 
 export const platformAt = (root: string, options: FixtureOptions = {}) => {
   const opens = new Map<string, number>();
   let keyCreations = 0;
   let keyLookups = 0;
+  const files = new Map<Connection, string>();
+  const statements = new Map<Statement, { readonly file: string; readonly text: string }>();
   const opened = (file: string, connection: Connection) => {
     opens.set(file, (opens.get(file) ?? 0) + 1);
+    files.set(connection, file);
     options.afterOpen?.(file, connection);
     return connection;
+  };
+  const executed = <A>(statement: Statement, run: () => A) => {
+    const known = statements.get(statement);
+    if (known === undefined) return run();
+    options.executed?.(known.file, known.text);
+    const failure = known.text === "COMMIT" ? options.commit?.(known.file) : undefined;
+    if (failure === "before") throw new Error("The fixture carrier failed before the COMMIT ran.");
+    const result = run();
+    if (failure === "after") throw new Error("The fixture carrier lost the result of the COMMIT.");
+    return result;
   };
   const carrier: Carrier["Service"] = {
     ...nativeCarrier,
     openExisting: (file, key) => opened(file, nativeCarrier.openExisting(file, key)),
     create: (file, key) => opened(file, nativeCarrier.create(file, key)),
+    prepare: (connection, text) => {
+      const statement = nativeCarrier.prepare(connection, text);
+      const file = files.get(connection);
+      if (file !== undefined) statements.set(statement, { file, text });
+      return statement;
+    },
+    run: (statement, params) => executed(statement, () => nativeCarrier.run(statement, params)),
+    all: (statement, params) => executed(statement, () => nativeCarrier.all(statement, params)),
+    values: (statement, params) => executed(statement, () => nativeCarrier.values(statement, params)),
   };
   const base = options.credentials ?? fileCredentials(root);
   const refused = (ref: CredentialRef) => options.unavailable?.(ref) === true;
@@ -73,6 +114,20 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
     keyCreations: () => keyCreations,
     keyLookups: () => keyLookups,
   };
+};
+
+export const storeRows = (root: string, account: string, statement: string) => {
+  const connection = nativeCarrier.openExisting(mirrorLayout(root).fileOf(account, "g1"), new Uint8Array(readFileSync(keyFile(root, { purpose: "mirror", account, generation: "g1" }))));
+  try {
+    const prepared = nativeCarrier.prepare(connection, statement);
+    try {
+      return nativeCarrier.values(prepared);
+    } finally {
+      nativeCarrier.finalize(prepared);
+    }
+  } finally {
+    nativeCarrier.close(connection);
+  }
 };
 
 const child = path.join(import.meta.dir, "mirror-start-child.ts");

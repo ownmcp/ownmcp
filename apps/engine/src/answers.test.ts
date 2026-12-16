@@ -1,0 +1,432 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Journal } from "@ownmcp/core/journal";
+import { filled, type Held } from "@ownmcp/core/mirror-answers";
+import { search } from "@ownmcp/mirror/search";
+import { Unicode } from "@ownmcp/mirror/unicode";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
+import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-store.ts";
+import { unicode } from "../test/mirror-start.ts";
+import { cacheRow, type CommitFailure, type FixtureOptions, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { makeAnswers } from "./answers.ts";
+import { Mirror } from "./daemon.ts";
+import { DeviceJournal, journalFile } from "./platform.ts";
+
+const directories: Array<string> = [];
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+const installation = async () => {
+  const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-answers-"));
+  directories.push(directory);
+  await seedAccounts(directory);
+  return directory;
+};
+
+const maxAgeMs = 3_600_000;
+
+const opened = <A, E>(root: string, use: (place: Effect.Success<ReturnType<typeof placed>>) => Effect.Effect<A, E, Scope.Scope | Unicode>, options: FixtureOptions & { readonly atFill?: Effect.Effect<void> } = {}) =>
+  Effect.runPromise(Effect.scoped(Effect.flatMap(placed(root, options), use)).pipe(Effect.provideService(Unicode, unicode)));
+
+const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effect.Effect<void> }) =>
+  Effect.gen(function* () {
+    const context = yield* Layer.build(platformAt(root, options).platform);
+    const mirror = Context.get(context, Mirror);
+    if (mirror._tag !== "Started") return yield* Effect.die(new Error(`The mirror is ${mirror._tag}.`));
+    const device = Context.get(context, DeviceJournal);
+    const journal = yield* device.use(Effect.succeed);
+    const { handles } = mirror;
+    const { answers, journalOf } = makeAnswers({ handles, journal: device, ...(options.atFill === undefined ? {} : { atFill: options.atFill }) });
+    const rows = (id: string) =>
+      Effect.orDie(handles.borrow("a", ({ sql }) => sql<{ readonly body: string; readonly fence_epoch: number | null; readonly revision: number; readonly text: string | null; readonly conflict: number }>`SELECT body, fence_epoch, revision, text, conflict FROM entity WHERE kind = 'message' AND id = ${id} AND removed_at IS NULL`));
+    const tags: Array<Held["_tag"]> = [];
+    const fill = (key: string, body: string, readAt: number, end: number, epoch: number, age = maxAgeMs) =>
+      answers.update("a", "message", key, (held) => {
+        const next = filled({ body, readAt, end, epoch, maxAgeMs: age })(held);
+        tags.push(next._tag);
+        return next;
+      });
+    const claimed = (keys: ReadonlyArray<string>) => Effect.map(Effect.orDie(journal.admit(budgetOf(), writeOf({ account: "a", identity: crypto.randomUUID(), invalidates: keys.map((key) => `message:${key}`) }))), ({ claim }) => claim.id);
+    const epochOf = (key: string) => Effect.orDie(journal.fenceOf("a", `message:${key}`));
+    return { handles, device, journal, answers, journalOf, writes: journalOf(journal), rows, fill, tags, claimed, epochOf };
+  });
+
+const committed = (journal: Pick<Journal, "settle">, claim: string) => Effect.orDie(journal.settle(claim, { outcome: "committed" }, "succeeded"));
+
+const suspended = Effect.gen(function* () {
+  for (let turn = 0; turn < 100; turn++) yield* Effect.yieldNow;
+  yield* Effect.sleep("50 millis");
+});
+
+const held = () => {
+  let reached = 0;
+  const release = Deferred.makeUnsafe<void>();
+  const hook = Effect.andThen(
+    Effect.sync(() => {
+      reached++;
+    }),
+    Deferred.await(release),
+  );
+  const waitFor = (count: number) =>
+    Effect.gen(function* () {
+      while (reached < count) yield* Effect.sleep("5 millis");
+    });
+  return { hook, waitFor, release: Deferred.succeed(release, undefined) };
+};
+
+const failureOf = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined);
+
+const commitSwitch = (root: string) => {
+  let armed: CommitFailure | undefined;
+  let fired = false;
+  let selects = 0;
+  const options: FixtureOptions = {
+    commit: (file) => {
+      if (file !== journalFile(root) || armed === undefined) return undefined;
+      const failure = armed;
+      armed = undefined;
+      fired = true;
+      return failure;
+    },
+    executed: (file, statement) => {
+      if (fired && file === journalFile(root) && statement.trimStart().startsWith("SELECT")) selects++;
+    },
+  };
+  return {
+    options,
+    arm: (failure: CommitFailure) =>
+      Effect.sync(() => {
+        armed = failure;
+      }),
+    selects: () => selects,
+  };
+};
+
+describe("answers", () => {
+  test("N1 a fill stores its epoch, revision and empty text, and a zero-age fill stores nothing", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ answers, rows, fill, handles }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "X", base, base + 5, 0);
+        const postings = Effect.orDie(handles.borrow("a", ({ sql }) => sql<{ readonly count: number }>`SELECT (SELECT count(*) FROM search_text_a) + (SELECT count(*) FROM search_text_b) AS count`));
+        const before = yield* postings;
+        yield* fill("z", "Z", base, base + 5, 0, 0);
+        return {
+          stored: yield* rows("k"),
+          got: Option.getOrUndefined(yield* answers.get("a", "message", "k")),
+          zero: (yield* rows("z")).length,
+          postings: (yield* postings)[0]?.count === before[0]?.count,
+        };
+      }),
+    );
+    expect(seen).toEqual({
+      stored: [{ body: JSON.stringify("X"), fence_epoch: 0, revision: base, text: "", conflict: 0 }],
+      got: { body: "X", readAt: base, epoch: 0 },
+      zero: 0,
+      postings: true,
+    });
+  });
+
+  test("N2 two overlapping fills of one epoch are withheld until a later fill", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ answers, rows, fill, tags }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "X", base + 10, base + 20, 0);
+        yield* fill("k", "Y", base + 15, base + 25, 0);
+        const overlapped = { tag: tags.at(-1), rows: (yield* rows("k")).length, got: Option.isSome(yield* answers.get("a", "message", "k")) };
+        yield* fill("k", "Z", base + 30, base + 40, 0);
+        return { overlapped, later: (yield* rows("k")).map((one) => one.body) };
+      }),
+    );
+    expect(seen).toEqual({ overlapped: { tag: "Withheld", rows: 0, got: false }, later: [JSON.stringify("Z")] });
+  });
+
+  test("N3 a later fill of one epoch replaces the row without a conflict", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ rows, fill }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "X", base + 10, base + 20, 0);
+        yield* fill("k", "Y", base + 30, base + 40, 0);
+        return (yield* rows("k")).map(({ body, conflict }) => ({ body, conflict }));
+      }),
+    );
+    expect(seen).toEqual([{ body: JSON.stringify("Y"), conflict: 0 }]);
+  });
+
+  test("N4 inside send the row is gone, the epoch moved and a fill returns without storing", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ journal, writes, rows, fill, claimed, epochOf }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "X", base, base + 5, 0);
+        const claim = yield* claimed(["k"]);
+        const inside = yield* Effect.orDie(
+          writes.handoff(
+            claim,
+            Effect.gen(function* () {
+              const row = (yield* rows("k")).length;
+              const epoch = yield* epochOf("k");
+              const update = yield* Effect.exit(Effect.timeout(fill("k", "Y", base + 10, base + 15, 0), "1500 millis"));
+              return { row, epoch, returned: Exit.isSuccess(update), stored: (yield* rows("k")).length };
+            }),
+          ),
+        );
+        yield* committed(journal, claim);
+        const epoch = yield* epochOf("k");
+        yield* fill("k", "Z", base + 20, base + 25, epoch);
+        return { inside, epoch, after: (yield* rows("k")).map((one) => one.body) };
+      }),
+    );
+    expect(seen).toEqual({ inside: { row: 0, epoch: 1, returned: true, stored: 0 }, epoch: 2, after: [JSON.stringify("Z")] });
+  });
+
+  test("N5 a fill that read the epoch before a committed marker stores nothing", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ writes, rows, fill, claimed }) =>
+      Effect.gen(function* () {
+        const claim = yield* claimed(["k"]);
+        yield* Effect.orDie(writes.handoff(claim, Effect.void));
+        yield* fill("k", "X", base, base + 5, 0);
+        return (yield* rows("k")).length;
+      }),
+    );
+    expect(seen).toBe(0);
+  });
+
+  test("N6 a handoff waits for a fill that holds the permit, then withdraws its row", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const gate = held();
+    const seen = await opened(
+      root,
+      ({ writes, rows, fill, claimed, epochOf }) =>
+        Effect.gen(function* () {
+          const claim = yield* claimed(["k"]);
+          const filling = yield* Effect.forkChild(fill("k", "X", base, base + 5, 0));
+          yield* gate.waitFor(1);
+          const writing = yield* Effect.forkChild(Effect.orDie(writes.handoff(claim, Effect.void)));
+          yield* suspended;
+          yield* gate.release;
+          yield* Fiber.join(filling);
+          yield* Fiber.join(writing);
+          return { rows: (yield* rows("k")).length, epoch: yield* epochOf("k") };
+        }),
+      { atFill: gate.hook },
+    );
+    expect(seen).toEqual({ rows: 0, epoch: 1 });
+  });
+
+  test("N7 a handoff that dies before its marker keeps the claim, counters and epoch, and recovery resumes it", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const before = await opened(root, ({ journal, journalOf, handles, rows, fill, claimed, epochOf }) =>
+      Effect.gen(function* () {
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put({ ...cacheRow("L", "log row", 0), retention: { class: "log" } }), mirror.remove("message", "T", "message", 5))));
+        yield* fill("k", "X", base, base + 5, 0);
+        const claim = yield* claimed(["k"]);
+        const counters = yield* Effect.orDie(journal.claims);
+        const broken: Journal = { ...journal, handoff: () => Effect.die(new Error("The journal stopped before the marker.")) };
+        const exit = yield* Effect.exit(journalOf(broken).handoff(claim, Effect.void));
+        const others = yield* Effect.orDie(handles.borrow("a", ({ sql }) => sql<{ readonly id: string; readonly removed: number }>`SELECT id, removed_at IS NOT NULL AS removed FROM entity WHERE id IN ('L', 'T') ORDER BY id`));
+        return {
+          claim,
+          died: Exit.isFailure(exit) && Cause.hasDies(exit.cause),
+          rows: (yield* rows("k")).length,
+          state: yield* Effect.orDie(journal.stateOf(claim)),
+          counters: JSON.stringify(yield* Effect.orDie(journal.claims)) === JSON.stringify(counters),
+          epoch: yield* epochOf("k"),
+          others,
+        };
+      }),
+    );
+    expect({ ...before, claim: undefined }).toEqual({
+      claim: undefined,
+      died: true,
+      rows: 0,
+      state: "claimed",
+      counters: true,
+      epoch: 0,
+      others: [
+        { id: "L", removed: 0 },
+        { id: "T", removed: 1 },
+      ],
+    });
+    const after = await opened(root, ({ journal, answers, fill }) =>
+      Effect.gen(function* () {
+        const { eligible } = yield* Effect.orDie(journal.recover);
+        const miss = Option.isNone(yield* answers.get("a", "message", "k"));
+        yield* fill("k", "Y", base + 10, base + 15, 0);
+        return { eligible, miss, got: Option.map(yield* answers.get("a", "message", "k"), (answer) => answer.body) };
+      }),
+    );
+    expect(after).toEqual({ eligible: [before.claim], miss: true, got: Option.some("Y") });
+  });
+
+  test("N8 a send that dies after the marker leaves the claim unknown, and the restart deletes a planted row", async () => {
+    const root = await installation();
+    await opened(root, ({ writes, handles, claimed }) =>
+      Effect.gen(function* () {
+        const claim = yield* claimed(["k"]);
+        yield* Effect.exit(writes.handoff(claim, Effect.die(new Error("The send died."))));
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => mirror.put({ ...cacheRow("k", "planted zebra", 0), text: "planted zebra" })));
+      }),
+    );
+    const seen = await opened(root, ({ journal, handles, epochOf }) =>
+      Effect.gen(function* () {
+        const separate = {
+          rows: storeRows(root, "a", "SELECT count(*) FROM entity WHERE id = 'k'")[0]?.[0],
+          postings: storeRows(root, "a", "SELECT (SELECT count(*) FROM search_text_a WHERE text LIKE '%planted%') + (SELECT count(*) FROM search_text_b WHERE text LIKE '%planted%')")[0]?.[0],
+        };
+        const claim = (yield* Effect.orDie(journal.claims))[0]?.id ?? "";
+        const page = yield* Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query: "planted", accounts: [{ account: "a", scopes: ["message"], mirror }] })));
+        return { separate, outcome: (yield* Effect.orDie(journal.find(claim)))?.outcome, epoch: yield* epochOf("k"), hits: page.hits.length };
+      }),
+    );
+    expect(seen).toEqual({ separate: { rows: 0, postings: 0 }, outcome: "maybe_committed", epoch: 2, hits: 0 });
+  });
+
+  test("N9 two writes over the same keys in opposite order settle while fills hold both keys", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const gate = held();
+    const seen = await opened(
+      root,
+      ({ journal, writes, fill, claimed }) =>
+        Effect.gen(function* () {
+          const first = yield* claimed(["k1", "k2"]);
+          const second = yield* claimed(["k2", "k1"]);
+          const fills = yield* Effect.forkChild(Effect.all([fill("k1", "X", base, base + 5, 0), fill("k2", "Y", base, base + 5, 0)], { concurrency: 2 }));
+          yield* gate.waitFor(2);
+          const writing = yield* Effect.forkChild(
+            Effect.all(
+              [first, second].map((claim) => Effect.andThen(Effect.orDie(writes.handoff(claim, Effect.void)), Effect.orDie(writes.settle(claim, { outcome: "committed" }, "succeeded")))),
+              { concurrency: 2 },
+            ),
+          );
+          yield* suspended;
+          yield* gate.release;
+          yield* Fiber.join(fills);
+          yield* Effect.timeout(Fiber.join(writing), "10 seconds");
+          return yield* Effect.forEach([first, second], (claim) => Effect.orDie(journal.stateOf(claim)));
+        }),
+      { atFill: gate.hook },
+    );
+    expect(seen).toEqual(["settled", "settled"]);
+  });
+
+  test("N10 a resolving settlement waits for a fill that holds the permit, then withdraws its row", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const gate = held();
+    const seen = await opened(
+      root,
+      ({ writes, rows, fill, claimed, epochOf }) =>
+        Effect.gen(function* () {
+          const claim = yield* claimed(["k"]);
+          yield* Effect.orDie(writes.handoff(claim, Effect.void));
+          yield* Effect.orDie(writes.settle(claim, { outcome: "maybe_committed" }, "outcomeUnknown"));
+          const filling = yield* Effect.forkChild(fill("k", "X", base, base + 5, 2));
+          yield* gate.waitFor(1);
+          const resolving = yield* Effect.forkChild(committed(writes, claim));
+          yield* suspended;
+          const during = yield* epochOf("k");
+          yield* gate.release;
+          yield* Fiber.join(filling);
+          yield* Fiber.join(resolving);
+          return { during, after: yield* epochOf("k"), rows: (yield* rows("k")).length };
+        }),
+      { atFill: gate.hook },
+    );
+    expect(seen).toEqual({ during: 2, after: 3, rows: 0 });
+  });
+
+  for (const [label, failure, state, epoch] of [
+    ["N11a a marker that fails before its COMMIT is read back as claimed", "before", "claimed", 0],
+    ["N11b a marker whose COMMIT ran and then failed is read back as dispatched", "after", "dispatched", 1],
+  ] as const)
+    test(label, async () => {
+      const root = await installation();
+      const base = Date.now();
+      const control = commitSwitch(root);
+      const seen = await opened(
+        root,
+        ({ writes, rows, fill, claimed, epochOf }) =>
+          Effect.gen(function* () {
+            yield* fill("k", "X", base, base + 5, 0);
+            const claim = yield* claimed(["k"]);
+            let sends = 0;
+            yield* control.arm(failure);
+            const exit = yield* Effect.exit(
+              writes.handoff(
+                claim,
+                Effect.sync(() => {
+                  sends++;
+                }),
+              ),
+            );
+            return { failure: failureOf(exit), sends, selects: control.selects() > 0, epoch: yield* epochOf("k"), rows: (yield* rows("k")).length };
+          }),
+        control.options,
+      );
+      expect(seen).toMatchObject({ failure: { _tag: "NotDispatchable", state }, sends: 0, selects: true, epoch, rows: 0 });
+    });
+
+  test("N11c a read claim whose marker fails before its COMMIT fails with the SQL error", async () => {
+    const root = await installation();
+    const control = commitSwitch(root);
+    const seen = await opened(
+      root,
+      ({ journal, writes }) =>
+        Effect.gen(function* () {
+          const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), readOf({ account: "a" })));
+          let sends = 0;
+          yield* control.arm("before");
+          const exit = yield* Effect.exit(
+            writes.handoff(
+              claim.id,
+              Effect.sync(() => {
+                sends++;
+              }),
+            ),
+          );
+          const failure = failureOf(exit);
+          return { tag: typeof failure === "object" && failure !== null && "_tag" in failure ? failure._tag : undefined, sends };
+        }),
+      control.options,
+    );
+    expect(seen).toEqual({ tag: "SqlError", sends: 0 });
+  });
+
+  for (const earlier of [10, 9])
+    test(`N12 a rolled-back marker keeps the earlier fill, so an overlapping fill from ${earlier} is withheld`, async () => {
+      const root = await installation();
+      const base = Date.now();
+      const control = commitSwitch(root);
+      const seen = await opened(
+        root,
+        ({ journal, writes, answers, rows, fill, tags, claimed, epochOf }) =>
+          Effect.gen(function* () {
+            yield* fill("k", "X", base + 10, base + 20, 0);
+            const claim = yield* claimed(["k"]);
+            yield* control.arm("before");
+            yield* Effect.exit(writes.handoff(claim, Effect.void));
+            const rolledBack = { rows: (yield* rows("k")).length, state: yield* Effect.orDie(journal.stateOf(claim)), epoch: yield* epochOf("k") };
+            yield* Effect.orDie(journal.release(claim, "outcomeUnknown"));
+            yield* fill("k", "Y", base + earlier, base + 30, 0);
+            const overlapped = { tag: tags.at(-1), rows: (yield* rows("k")).length, got: Option.isSome(yield* answers.get("a", "message", "k")) };
+            yield* fill("k", "Z", base + 40, base + 50, 0);
+            return { rolledBack, overlapped, later: (yield* rows("k")).map((one) => one.body) };
+          }),
+        control.options,
+      );
+      expect(seen).toEqual({ rolledBack: { rows: 0, state: "claimed", epoch: 0 }, overlapped: { tag: "Withheld", rows: 0, got: false }, later: [JSON.stringify("Z")] });
+    });
+});

@@ -19,7 +19,7 @@ import { EngineFenced } from "../src/errors.ts";
 import { DeviceJournal, journalFile } from "../src/platform.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
-import { callAction, type Connection, platformAt, runDaemon, seedAccounts, testEndpoint, withJournal } from "./platform-engine.ts";
+import { cacheRow, callAction, type Connection, platformAt, runDaemon, seedAccounts, storeRows, testEndpoint, withJournal } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -492,5 +492,79 @@ describe("the device journal keeps its own failure classes", () => {
       }),
     );
     expect(seen).toEqual({ mirror: true, readiness: "key_missing", cause: "StoreRefused KeyMissing" });
+  });
+
+  const plantedRun = async (options: Parameters<typeof platformAt>[1] = {}) => {
+    const root = installation();
+    await seedAccounts(root);
+    await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const { handles } = started(Context.get(context, Mirror));
+        const device = Context.get(context, DeviceJournal);
+        for (const account of ["a", "b"]) {
+          const claim = yield* device.use((journal) => Effect.map(journal.admit(budgetOf(), writeOf({ account, invalidates: [`message:k${account}`] })), ({ claim }) => claim.id));
+          yield* handles.borrow(account, ({ mirror }) => mirror.put(cacheRow(`k${account}`, `stale zebra ${account}`, 0)));
+          yield* device.use((journal) => journal.handoff(claim, Effect.void));
+        }
+      }),
+    );
+    const fixture = platformAt(root, options);
+    const seen = await built(fixture, () =>
+      Effect.sync(() => ({
+        opens: fixture.opens(),
+        stores: Object.fromEntries(
+          ["a", "b"].map((account) => [
+            account,
+            {
+              rows: storeRows(root, account, `SELECT count(*) FROM entity WHERE id = 'k${account}'`)[0]?.[0],
+              postings: storeRows(root, account, "SELECT (SELECT count(*) FROM search_text_a WHERE text LIKE 'stale%') + (SELECT count(*) FROM search_text_b WHERE text LIKE 'stale%')")[0]?.[0],
+            },
+          ]),
+        ),
+      })),
+    );
+    return seen;
+  };
+
+  test("S11: the start reconciles every account's store before it serves", async () => {
+    expect(await plantedRun()).toEqual({ opens: 4, stores: { a: { rows: 0, postings: 0 }, b: { rows: 0, postings: 0 } } });
+  });
+
+  test("S11: a store that cannot open keeps its row and the others are reconciled", async () => {
+    const seen = await plantedRun({ unavailable: (ref) => ref.purpose === "mirror" && ref.account === "a" });
+    expect(seen.stores).toEqual({ a: { rows: 1, postings: 1 }, b: { rows: 0, postings: 0 } });
+  });
+
+  test("S12: a key_missing journal holds fenced cache rows and serves log rows", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const { handles } = started(Context.get(context, Mirror));
+        yield* handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put(cacheRow("c", "cached zebra", 0)), mirror.verified("message", 0, 10)));
+      }),
+    );
+    rmSync(keyFile(root, journalRef));
+    const seen = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const { handles } = started(Context.get(context, Mirror));
+        return yield* handles.borrow("a", ({ mirror, sql }) =>
+          Effect.gen(function* () {
+            const log = yield* search({ query: "marker", accounts: [{ account: "a", scopes: ["granted"], mirror }] });
+            const cached = yield* search({ query: "cached", accounts: [{ account: "a", scopes: ["message"], mirror }], interval: { start: 0, end: 10 } });
+            return {
+              readiness: (yield* statusOf(context)).readiness,
+              log: (yield* mirror.get("message", markerId("a")))?.body,
+              logHits: log.hits.map((hit) => hit.id),
+              cache: yield* mirror.get("message", "c"),
+              cachedHits: cached.hits.length,
+              negative: cached.negative,
+              kept: (yield* sql`SELECT 1 FROM entity WHERE id = 'c'`).length,
+            };
+          }),
+        );
+      }),
+    );
+    expect(seen).toEqual({ readiness: "key_missing", log: markerBody("a"), logHits: [markerId("a")], cache: undefined, cachedHits: 0, negative: false, kept: 1 });
   });
 });

@@ -12,7 +12,7 @@ import { makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
-import { mirrorMigrations } from "@ownmcp/mirror/mirror";
+import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
@@ -40,7 +40,7 @@ export type MirrorServices = JournalServices | Unicode;
 const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
 
 export const storesFor = (platform: string) => ({
-  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth),
+  mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
   journal: (file: string, generation: "fresh" | "retained") =>
     Effect.gen(function* () {
       const locked = lockOf(platform);
@@ -103,7 +103,7 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });
 
-const started = (place: MirrorPlace) =>
+const started = (place: MirrorPlace, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     if ((yield* Effect.sync(() => lstatSync(mirrorLayout(place.installation).fence, { throwIfNoEntry: false }))) === undefined) return { _tag: "Absent" } satisfies MirrorState;
     const services = yield* Layer.build(place.services);
@@ -112,7 +112,7 @@ const started = (place: MirrorPlace) =>
         const fence = yield* openFence(place.installation, "retained");
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
-        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(mirrorLayout(place.installation).fileOf, growth) });
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(mirrorLayout(place.installation).fileOf, growth, check) });
         const storage = yield* storageAt(handles, fence, place.installation);
         return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies MirrorState;
       }),
@@ -134,8 +134,8 @@ export const described = (error: unknown) => {
   return `${tag}${code === undefined ? "" : ` (${code})`}${reason === undefined ? "" : `: ${reason}`}`;
 };
 
-export const layerMirror = (place: MirrorPlace) =>
-  Layer.effect(Mirror)(Effect.catchCause(started(place), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
+export const layerMirror = (place: MirrorPlace, check?: FenceCheck) =>
+  Layer.effect(Mirror)(Effect.catchCause(started(place, check), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
 
 const mirrorLine = (mirror: MirrorState) => {
   switch (mirror._tag) {
