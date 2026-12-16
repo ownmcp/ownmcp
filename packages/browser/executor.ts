@@ -51,7 +51,9 @@ const PageOutcomeSchema = Schema.Union([
 
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
 
-const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
+const decodeSent = Schema.decodeUnknownOption(
+  Schema.Struct({ requestId: Schema.String, request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.optionalKey(Schema.Struct({ url: Schema.String })) }),
+);
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -156,10 +158,14 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const redirectTarget = (subscription: PubSub.Subscription<Event>) =>
       Effect.timeoutOption(
         Effect.gen(function* () {
+          const started = new Set<string>();
           for (;;) {
             const event = yield* PubSub.take(subscription);
-            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
-            if (Option.isSome(sent) && sent.value.redirectResponse.url === proofUrl) return sent.value.request.url;
+            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeSent(event.params) : Option.none();
+            if (Option.isNone(sent)) continue;
+            const { requestId, request, redirectResponse } = sent.value;
+            if (redirectResponse === undefined && request.url === proofUrl) started.add(requestId);
+            if (redirectResponse?.url === proofUrl && started.has(requestId)) return request.url;
           }
         }),
         Duration.seconds(1),

@@ -262,7 +262,11 @@ const routes = (state: State, secondOrigin: string) =>
       "GET",
       "/probe/alternate",
       counted(state, "alternate", () =>
-        Effect.map(state.count("alternate"), ({ requests }) => HttpServerResponse.redirect(requests % 2 === 1 ? "/checkpoint/challenge/token-7" : "/login", { status: 302 })),
+        Effect.gen(function* () {
+          const { requests } = yield* state.count("alternate");
+          yield* state.pass("alternate", "before");
+          return HttpServerResponse.redirect(requests % 2 === 1 ? "/checkpoint/challenge/token-7" : "/login", { status: 302 });
+        }),
       ),
     ),
     HttpRouter.route("GET", "/probe/login", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/login", { status: 302 })))),

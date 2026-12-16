@@ -77,6 +77,27 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual(["AccountCheckpoint", "SessionChanged"]);
   }, 60_000);
 
+  test("a proof redirected to another path after an interrupted proof's checkpoint redirect arrives gives SessionChanged", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
+        const read = outcome(executor.read(get("conversation.list", "/api/conversations")));
+        const first = yield* site.hold("alternate", "before");
+        const interrupted = yield* Effect.forkChild(read);
+        yield* first.reached;
+        yield* Fiber.interrupt(interrupted);
+        const second = yield* site.hold("alternate", "before");
+        const retry = yield* Effect.forkChild(read);
+        yield* second.reached;
+        yield* first.release;
+        yield* Effect.sleep(Duration.millis(200));
+        yield* second.release;
+        return yield* Fiber.join(retry);
+      }),
+    );
+    expect(observed).toEqual({ failure: "SessionChanged" });
+  }, 60_000);
+
   test("a read redirected to a checkpoint path stays Redirected, and a read quoting a checkpoint path returns its reply", async () => {
     const observed = await run(
       Effect.gen(function* () {

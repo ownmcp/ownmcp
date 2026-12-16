@@ -8,7 +8,7 @@ export const otherAccount = (account: AccountId): AccountId => (account === "a" 
 
 export type WriteOperation = "send" | "transport";
 
-export type HeldOperation = WriteOperation | "held";
+export type HeldOperation = WriteOperation | "held" | "alternate";
 
 export type Operation = WriteOperation | "page" | "session" | "conversations" | "messages" | "receipt" | "limited" | "redirect" | "worker" | "stream" | "held" | "download" | "alternate";
 
