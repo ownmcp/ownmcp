@@ -35,6 +35,34 @@ test("an assistant's heading keeps its name when a later read fails", async ({ p
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop");
 });
 
+test("a switch change the engine never answers leaves the Assistants list readable", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await running(page);
+  const control = page.getByRole("switch", { name: "Change OwnMCP settings" });
+  await expect(control).not.toBeChecked();
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = ["client group"];
+  });
+  await control.click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
+  await page.getByRole("link", { name: "Assistants" }).click();
+  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Never used");
+});
+
+test("a read the engine never answers leaves the Assistants list readable", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = ["client list"];
+  });
+  await running(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = [];
+  });
+  await page.getByRole("link", { name: "Assistants" }).click();
+  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Never used");
+});
+
 test("an unknown assistant shows the engine's failure", async ({ page }) => {
   await page.goto("/assistant/nobody");
   await running(page);
