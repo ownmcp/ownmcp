@@ -12,6 +12,7 @@
     "check": "svelte-check --tsconfig ./tsconfig.json --fail-on-warnings",
     "e2e": "playwright test",
     "e2e:effect": "playwright test --config playwright.effect.config.ts",
+    "diff:starter": "bun tools/diff.ts",
     "tauri": "tauri"
   },
   "dependencies": {

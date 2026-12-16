@@ -15,7 +15,6 @@ follow();
 scheme.addEventListener("change", follow);
 
 const saved = loadSaved();
-if (window.location.pathname === "/") history.replaceState(null, "", saved.location);
 
 installGate();
 forgetIntentsOnRevocation();
@@ -31,6 +30,6 @@ history.pushState = (...write) => {
 
 const target = document.getElementById("app");
 if (target !== null) {
-  const props = Effect.map(Router.currentRoute(AppRoute), (route) => ({ route, sidebar: saved.sidebar, apps: saved.apps }));
+  const props = Effect.map(Effect.all([Router.currentRoute(AppRoute), Router.Router]), ([route, router]) => ({ route, location: router.location().url, sidebar: saved.sidebar, apps: saved.apps }));
   BrowserHost.mount(App, props, target).pipe(Layer.provide([BrowserRouter.layer({ routes: AppRoute, warnOnUnload: false, restore: false }), schedulerLayer]), Layer.launch, Effect.runFork);
 }

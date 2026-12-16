@@ -8,11 +8,14 @@ type Restart = { readonly episode: number; readonly settle: (accepted: boolean) 
 
 export type MockedShell = {
   answering: boolean;
+  holding: readonly string[];
   links: readonly Link[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
   readonly answer: (index: number, accepted: boolean) => void;
+  readonly held: () => number;
+  readonly release: () => void;
 };
 
 declare global {
@@ -39,32 +42,49 @@ const answers: Readonly<Record<string, unknown>> = {
   "settings show": { autostart: true },
   "status show": { version: "0.1.0" },
   "client list": { profiles: [{ id: "claude-desktop", label: "Claude Desktop", desktopControl: false }] },
+  "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
-const phases: Listener[] = [];
+const phases = new Map<number, Listener>();
+let subscribed = 0;
+let snapshot: EngineState | undefined;
+const held: Array<() => void> = [];
 const restarts: Restart[] = [];
-let engine: Listener | undefined;
+const connections = new Map<number, Listener>();
+let opened = 0;
 
-const reply = (body: unknown) => {
+const reply = (body: unknown, connection: number) => {
+  const engine = connections.get(connection);
   if (!(body instanceof Uint8Array) || engine === undefined) return;
   for (const line of new TextDecoder().decode(body).split("\n")) {
     if (line === "") continue;
     const request: unknown = JSON.parse(line);
     if (typeof request !== "object" || request === null || !("_tag" in request) || request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
-    const value = answers[String(request.tag)];
-    if (value !== undefined) engine.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer);
+    const tag = String(request.tag);
+    const value = answers[tag];
+    if (value === undefined) continue;
+    const send = () => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer));
+    if (window.ownmcpShell.holding.includes(tag)) held.push(send);
+    else send();
   }
 };
 
 window.ownmcpShell = {
   answering: false,
+  holding: [],
   links: [],
   phase: (state) => {
-    for (const listener of phases) listener.onmessage(state);
+    snapshot = state;
+    for (const listener of phases.values()) listener.onmessage(state);
   },
-  listeners: () => phases.length,
+  listeners: () => phases.size,
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
+  held: () => held.length,
+  release: () => {
+    window.ownmcpShell.holding = [];
+    for (const send of held.splice(0)) send();
+  },
 };
 
 mockIPC((command, payload) => {
@@ -74,25 +94,43 @@ mockIPC((command, payload) => {
       return null;
     case "phases": {
       const listener = listenerOf(payload);
-      if (listener !== undefined) phases.push(listener);
-      return phases.length;
+      if (listener === undefined) return 0;
+      if (snapshot !== undefined) listener.onmessage(snapshot);
+      subscribed += 1;
+      phases.set(subscribed, listener);
+      return subscribed;
     }
     case "restart":
       return new Promise((resolve, reject) => {
         restarts.push({ episode: episodeOf(payload), settle: (accepted) => (accepted ? resolve(null) : reject({ refused: "not_stopped" })) });
       });
+    case "phases_close":
+      phases.delete(Number(channelOf(payload, "id")));
+      return null;
     case "shown":
     case "links_applied":
-    case "phases_close":
+      return null;
     case "rpc_close":
+      connections.delete(Number(channelOf(payload, "id")));
       return null;
-    case "rpc_open":
-      engine = window.ownmcpShell.answering ? listenerOf(payload, "incoming") : undefined;
-      return engine === undefined ? Promise.reject("The engine is not ready.") : 1;
-    case "rpc_send":
-      reply(payload);
-      return null;
+    case "rpc_open": {
+      const incoming = window.ownmcpShell.answering ? listenerOf(payload, "incoming") : undefined;
+      if (incoming === undefined) return Promise.reject("The engine is not ready.");
+      opened += 1;
+      connections.set(opened, incoming);
+      return opened;
+    }
     default:
       return Promise.reject(`The shell has no command ${command}.`);
   }
 });
+
+type Internals = { invoke: (command: string, payload?: unknown, options?: { readonly headers?: Readonly<Record<string, string>> }) => Promise<unknown> };
+
+const internals = (window as unknown as { __TAURI_INTERNALS__: Internals }).__TAURI_INTERNALS__;
+const mocked = internals.invoke;
+internals.invoke = (command, payload, options) => {
+  if (command !== "rpc_send") return mocked(command, payload, options);
+  reply(payload, Number(options?.headers?.["ownmcp-connection"]));
+  return Promise.resolve(null);
+};
