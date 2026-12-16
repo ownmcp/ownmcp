@@ -4,7 +4,7 @@ type Navigation = { readonly location: string; readonly heading: string | undefi
 
 const done = (navigation: Navigation, now: Rendered) =>
   now.visit > navigation.from &&
-  (now.location === navigation.location ? now.settled && (navigation.heading === undefined || now.heading === navigation.heading) : now.arrivals > navigation.arrivals);
+  (now.arrivals > navigation.arrivals || (now.location === navigation.location && now.settled && (navigation.heading === undefined || now.heading === navigation.heading)));
 
 export const renderCommits = (read: () => Rendered, later: (next: () => void) => void) => {
   let chain = Promise.resolve();

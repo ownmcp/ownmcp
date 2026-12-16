@@ -101,6 +101,16 @@ describe("a shell link", () => {
     expect(app.log).toEqual(["applied 1", "shown /apps"]);
   });
 
+  test("whose destination the user left and returned to between two samples is acknowledged", async () => {
+    const app = shell();
+    app.send([1, "ownmcp://settings"]);
+    app.move("/settings", false);
+    app.move("/apps");
+    app.move("/settings", false);
+    await app.check();
+    expect(app.log).toEqual(["applied 1", "shown /settings"]);
+  });
+
   test("repeated while its destination still loads waits with the repeat for the settled page", async () => {
     const app = shell();
     app.send([1, "ownmcp://settings"]);
