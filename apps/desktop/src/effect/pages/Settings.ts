@@ -1,0 +1,151 @@
+import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
+import { Effect, Schema, Stream } from "effect";
+import { Command, Component, Subscription, UiSchema } from "effect/ui";
+import { Html } from "effect/ui/html";
+import { mac } from "$lib/platform.ts";
+import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
+import { readings } from "$lib/setting.ts";
+import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
+import { Button } from "../ui/button.ts";
+import { Icon } from "../ui/icon.ts";
+import { RotateCwIcon } from "../ui/icons.ts";
+import { Label } from "../ui/label.ts";
+import { Switch } from "../ui/switch.ts";
+
+const EngineState = Schema.Struct({ phase: Schema.String, since: Schema.Number, episode: Schema.Number, version: Schema.String });
+
+const RestartState = Schema.Struct({ pending: Schema.optionalKey(Schema.Number), refused: Schema.optionalKey(Schema.Number) });
+
+const SettingsMessage = UiSchema.TaggedEnum({
+  ChangedEngine: { state: EngineState },
+  ReadSettings: { autostart: Schema.Boolean, version: Schema.String },
+  FailedRead: { failure: Schema.String },
+  ToggledAutostart: { wanted: Schema.Boolean },
+  SucceededAutostart: { autostart: Schema.Boolean },
+  FailedAutostart: { failure: Schema.String },
+  ClickedRestart: { episode: Schema.Number },
+  AnsweredRestart: { episode: Schema.Number, accepted: Schema.Boolean },
+});
+
+const summary = (error: CatalogError) => catalog[error._tag].summary;
+
+const read = Effect.scoped(
+  Effect.flatMap(engine, (client) =>
+    Effect.all({ setting: client["settings show"]({}), status: client["status show"]({}) }).pipe(
+      Effect.map(({ setting, status }) => ({ autostart: setting.autostart, version: status.version })),
+    ),
+  ),
+);
+
+class SetAutostart extends Command.Service<SetAutostart>()("ownmcp/SetAutostart", {
+  args: { wanted: Schema.Boolean },
+  success: SettingsMessage,
+}) {
+  static readonly layer = this.toLayer(({ wanted }) =>
+    Effect.scoped(Effect.flatMap(engine, (client) => client["settings set"]({ autostart: wanted }))).pipe(
+      Effect.match({
+        onFailure: (error) => SettingsMessage.FailedAutostart({ failure: summary(error) }),
+        onSuccess: ({ autostart }) => SettingsMessage.SucceededAutostart({ autostart }),
+      }),
+    ),
+  );
+}
+
+class RestartEngine extends Command.Service<RestartEngine>()("ownmcp/RestartEngine", {
+  args: { episode: Schema.Number },
+  success: SettingsMessage,
+}) {
+  static readonly layer = this.toLayer(({ episode }) =>
+    Effect.promise(() =>
+      restartEngine(episode).then(
+        () => true,
+        () => false,
+      ),
+    ).pipe(Effect.map((accepted) => SettingsMessage.AnsweredRestart({ episode, accepted }))),
+  );
+}
+
+const waits = mac ? "OwnMCP starts with your Mac and waits in the menu bar" : "OwnMCP starts when you sign in and waits in the system tray";
+
+const toRestart = (restart: Restart): typeof RestartState.Type => ({
+  ...(restart.pending === undefined ? {} : { pending: restart.pending }),
+  ...(restart.refused === undefined ? {} : { refused: restart.refused }),
+});
+
+const row = <Msg>(h: Html.H<Msg>) => h.div.class("flex h-14 items-center gap-3 px-4");
+
+export const SettingsNoDeps = Html.component({
+  name: "Settings",
+  model: Schema.Struct({
+    autostart: Schema.NullOr(Schema.Boolean),
+    version: Schema.NullOr(Schema.String),
+    failure: Schema.NullOr(Schema.String),
+    pending: Schema.Boolean,
+    current: Schema.NullOr(EngineState),
+    restart: RestartState,
+  }),
+  message: SettingsMessage,
+}).make({
+  init: () => ({ autostart: null, version: null, failure: null, pending: false, current: null, restart: {} }),
+  update: ($, message) =>
+    SettingsMessage.match(message, {
+      ChangedEngine: ({ state }) => $.evolve({ current: state, restart: toRestart(observed($.model.restart, state)) }),
+      ReadSettings: ({ autostart, version }) => $.evolve({ autostart, version, failure: null }),
+      FailedRead: ({ failure }) => $.evolve({ failure }),
+      ToggledAutostart: ({ wanted }) => $.evolve({ pending: true }).run(SetAutostart.make({ wanted })),
+      SucceededAutostart: ({ autostart }) => $.evolve({ autostart, pending: false, failure: null }),
+      FailedAutostart: ({ failure }) => $.evolve({ pending: false, failure }),
+      ClickedRestart: ({ episode }) => $.evolve({ restart: { pending: episode } }).run(RestartEngine.make({ episode })),
+      AnsweredRestart: ({ episode, accepted }) => $.evolve({ restart: toRestart(answered($.model.restart, episode, accepted)) }),
+    }),
+  subscriptions: () => [
+    Subscription.make(
+      "engine",
+      engineStates.pipe(Stream.map((state) => SettingsMessage.ChangedEngine({ state }))),
+    ),
+    Subscription.make(
+      "readings",
+      readings(enginePhases, read).pipe(
+        Stream.map((reading) => ("failure" in reading ? SettingsMessage.FailedRead({ failure: reading.failure }) : SettingsMessage.ReadSettings(reading.answer))),
+      ),
+    ),
+  ],
+  view: (h, model) => {
+    const recovery = model.current === null ? undefined : recoveryRow(model.current, model.restart);
+    const episode = model.current?.episode ?? 0;
+    return h.div.class("contents").children(
+      h.section.class("flex flex-col gap-2").children(
+        h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children("This device"),
+        h.div.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
+          row(h).children(
+            h.div.class("flex min-w-0 grow flex-col").children(
+              Label(h, { class: "truncate text-sm leading-5 font-medium" }).attr("for", "autostart").children("Open at login"),
+              h.p.class("text-muted-foreground truncate text-xs leading-4").children(waits),
+            ),
+            Switch(h, {
+              props: { checked: model.autostart ?? false, disabled: model.autostart === null || model.pending || model.current?.phase !== "running" },
+              onToggle: ({ checked }) => SettingsMessage.ToggledAutostart({ wanted: checked }),
+            }).attr("id", "autostart"),
+          ),
+          recovery !== undefined
+            ? row(h).children(
+                h.div.class("flex min-w-0 grow flex-col").children(
+                  h.p.class("truncate text-sm leading-5 font-medium").children(recovery.title),
+                  h.p.class("text-muted-foreground truncate text-xs leading-4").children(recovery.sentence),
+                ),
+                Button(h, { class: "h-7 gap-1.5 rounded-lg px-2.5", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
+                  .attr("data-test", "restart-engine")
+                  .children(Icon(h, RotateCwIcon), "Restart engine"),
+              )
+            : model.version !== null
+              ? row(h).children(h.p.class("truncate text-sm leading-5 font-medium").children(`OwnMCP ${model.version}`))
+              : null,
+        ),
+      ),
+      recovery?.failed === true ? h.p.attrs({ role: "alert" }).class("text-destructive text-sm").children("OwnMCP could not restart the engine. Try again.") : null,
+      model.failure !== null ? h.p.attrs({ role: "alert" }).class("text-destructive text-sm").children(model.failure) : null,
+    );
+  },
+});
+
+export const Settings = SettingsNoDeps.pipe(Component.provide([SetAutostart.layer, RestartEngine.layer]));
