@@ -464,12 +464,10 @@ test.describe("T27 the motion", () => {
   });
 
   test("no shell animation runs at rest after a toggle in either motion mode", async ({ page }) => {
-    await shell(page).opener.click();
-    await page.waitForTimeout(1000);
+    await toggle(page);
     expect(await shellRunning(page)).toBe(0);
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await shell(page).opener.click();
-    await page.waitForTimeout(1000);
+    await toggle(page);
     expect(await shellRunning(page)).toBe(0);
   });
 });
