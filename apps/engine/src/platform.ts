@@ -61,10 +61,11 @@ const sameIdentity = (recorded: Identity, now: Identity) => {
 const fixed = (readiness: "absent" | "unknown"): Device => ({ status: Effect.succeed({ readiness }), use: () => Effect.fail(storeLocked) });
 
 const deviceOf = (file: string, exit: Exit.Exit<Journal, unknown>, identity: Identity): Device => {
-  const status = Effect.sync((): JournalStatus => {
+  const once = ((): JournalStatus => {
     const readiness = storeStateOf(exit, sameIdentity(identity, identityOf(file)));
     return Exit.isFailure(exit) ? { readiness, cause: Cause.squash(exit.cause) } : { readiness };
-  });
+  })();
+  const status = Effect.succeed(once);
   return {
     status,
     use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) =>
