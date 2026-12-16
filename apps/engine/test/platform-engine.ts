@@ -4,7 +4,9 @@ import { actions } from "@ownmcp/actions/registry";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
+import { Unicode } from "@ownmcp/mirror/unicode";
 import { type Duration, Effect, Fiber, Layer, Logger } from "effect";
+import { Reactivity } from "effect/reactivity";
 import { type MirrorPlace, storesFor } from "../src/daemon.ts";
 import { fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
@@ -15,7 +17,7 @@ import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/s
 import { makeToolbox } from "../src/tools.ts";
 import { connect, Transport } from "../src/transport.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
-import { fileCredentials, nativeCarrier, servicesAt } from "./mirror-start.ts";
+import { fileCredentials, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 
 export const fixtureStores = storesFor("linux");
 
@@ -27,6 +29,7 @@ export interface FixtureOptions {
   readonly unavailable?: (ref: CredentialRef) => boolean;
   readonly journalLookup?: Effect.Effect<void>;
   readonly afterOpen?: (file: string, connection: Connection) => void;
+  readonly unicode?: Layer.Layer<Unicode, unknown>;
 }
 
 export const platformAt = (root: string, options: FixtureOptions = {}) => {
@@ -61,7 +64,8 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
         return refused(ref) ? Effect.succeed(unavailable("Denied")) : base.create(ref, key);
       }),
   });
-  const place: MirrorPlace = { installation: root, stores: storesFor(options.platform ?? "linux"), services: Layer.merge(servicesAt(root, carrier), Layer.succeed(Credentials)(credentials)) };
+  const journalServices = Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(credentials), Reactivity.layer);
+  const place: MirrorPlace = { installation: root, stores: storesFor(options.platform ?? "linux"), journalServices, services: Layer.merge(journalServices, options.unicode ?? Layer.succeed(Unicode)(unicode)) };
   return {
     place,
     platform: layerPlatform(place),

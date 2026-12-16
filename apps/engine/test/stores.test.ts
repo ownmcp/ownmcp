@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -9,8 +9,8 @@ import { Credentials, layerHeld, storeStateOf } from "@ownmcp/mirror/credential"
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import { search } from "@ownmcp/mirror/search";
 import { StoreRefused } from "@ownmcp/mirror/store";
-import type { Unicode } from "@ownmcp/mirror/unicode";
-import { Cause, Context, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
+import { Cause, Context, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { platformToolOf } from "../src/actions.ts";
 import { Accounts, PlatformDispatch, PlatformTools, WriteJournal } from "../src/admission.ts";
@@ -18,7 +18,7 @@ import { Mirror, type MirrorState, mirrorLayout, openFence } from "../src/daemon
 import { EngineFenced } from "../src/errors.ts";
 import { DeviceJournal, journalFile } from "../src/platform.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "../src/profiles.ts";
-import { keyFile, markerBody, markerId, nativeCarrier, servicesAt } from "./mirror-start.ts";
+import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import { callAction, type Connection, platformAt, runDaemon, seedAccounts, testEndpoint, withJournal } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
@@ -75,7 +75,7 @@ type Fixture = ReturnType<typeof platformAt>;
 type Platform = Context.Context<Mirror | DeviceJournal | WriteJournal>;
 
 const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode>) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provide(fixture.place.services)));
+  Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));
 
 const pragma = (connection: Connection, statement: string) => {
   const prepared = nativeCarrier.prepare(connection, statement);
@@ -96,6 +96,8 @@ const dropHistory = (root: string) => {
 };
 
 const tagOf = (error: unknown) => (typeof error === "object" && error !== null && "_tag" in error ? error._tag : undefined);
+
+const codeOf = (error: unknown) => (typeof error === "object" && error !== null && "code" in error ? error.code : undefined);
 
 const errorOf = (exit: Exit.Exit<unknown, unknown>) => (Exit.isFailure(exit) ? Cause.squash(exit.cause) : undefined);
 
@@ -144,7 +146,7 @@ describe("the engine opens its stores behind the fence", () => {
     const loser = platformAt(root);
     const first = runDaemon(winner.place, testEndpoint(installation()));
     await first.announced;
-    const second = runDaemon(loser.place, testEndpoint(installation()));
+    const second = runDaemon(loser.place, testEndpoint(installation()), Duration.zero);
     const exit = await second.exit;
     await first.stop();
     expect({
@@ -422,3 +424,73 @@ describe("the engine opens its stores behind the fence", () => {
   });
 });
 
+const sealable = process.platform !== "win32" && process.getuid?.() !== 0;
+
+const unicodeMissing = Layer.effect(Unicode)(Effect.fail(new UnicodeUnavailable({ reason: "Absent", path: "/missing/libownmcp-icu", detail: "no file exists at this path" })));
+
+describe("the device journal keeps its own failure classes", () => {
+  for (const accounts of [true, false]) {
+    test.skipIf(!sealable)(`S4d: an unreadable journal directory ${accounts ? "with" : "without"} accounts is unknown and gets no new key`, async () => {
+      const root = installation();
+      if (accounts) await seedAccounts(root);
+      const id = await seedClaim(root, true);
+      const storage = path.dirname(journalFile(root));
+      const fixture = platformAt(root);
+      chmodSync(storage, 0o000);
+      const seen = await built(fixture, (context) =>
+        Effect.gen(function* () {
+          const status = yield* statusOf(context);
+          const journal = Context.get(context, WriteJournal);
+          return {
+            mirror: Context.get(context, Mirror)._tag,
+            readiness: status.readiness,
+            cause: codeOf(status.cause),
+            used: yield* usedOf(context),
+            find: (yield* Effect.flip(journal.find(sendAuthority(), "i-1")))._tag,
+            resolve: (yield* Effect.flip(journal.resolve(scope, id)))._tag,
+          };
+        }),
+      ).finally(() => chmodSync(storage, 0o700));
+      const reopened = await withJournal(root, "retained", (journal) => Effect.map(journal.attemptInScope(scope, id), Option.map(({ attempt }) => attempt.state)));
+      expect({ ...seen, keyCreations: fixture.keyCreations(), reopened }).toEqual({
+        mirror: accounts ? "Started" : "Absent",
+        readiness: "unknown",
+        cause: "EACCES",
+        used: locked,
+        find: "StoreLocked",
+        resolve: "StoreLocked",
+        keyCreations: 0,
+        reopened: Option.some("committed"),
+      });
+    });
+  }
+
+  test("S4e: a mirror without its Unicode library leaves the journal to recover", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    const id = await seedClaim(root, false);
+    const seen = await built(platformAt(root, { unicode: unicodeMissing }), (context) =>
+      Effect.gen(function* () {
+        const mirror = Context.get(context, Mirror);
+        const found = yield* Context.get(context, WriteJournal).resolve(scope, id);
+        return { mirror: mirror._tag === "Unavailable" && mirror.detail.startsWith("UnicodeUnavailable"), readiness: (yield* statusOf(context)).readiness, state: Option.map(found, ({ record }) => record.state) };
+      }),
+    );
+    expect(seen).toEqual({ mirror: true, readiness: "ready", state: Option.some("maybe_committed") });
+  });
+
+  test("S4f: a mirror without its Unicode library leaves a journal without key key_missing", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    await seedClaim(root, false);
+    rmSync(keyFile(root, journalRef));
+    const seen = await built(platformAt(root, { unicode: unicodeMissing }), (context) =>
+      Effect.gen(function* () {
+        const mirror = Context.get(context, Mirror);
+        const status = yield* statusOf(context);
+        return { mirror: mirror._tag === "Unavailable" && mirror.detail.startsWith("UnicodeUnavailable"), readiness: status.readiness, cause: refusalOf(Exit.fail(status.cause)) };
+      }),
+    );
+    expect(seen).toEqual({ mirror: true, readiness: "key_missing", cause: "StoreRefused KeyMissing" });
+  });
+});

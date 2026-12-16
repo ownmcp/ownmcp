@@ -33,7 +33,9 @@ import { version } from "./version.ts";
 
 const shutdownGrace = "5 seconds";
 
-export type MirrorServices = Carrier | Credentials | Unicode | Reactivity.Reactivity;
+export type JournalServices = Carrier | Credentials | Reactivity.Reactivity;
+
+export type MirrorServices = JournalServices | Unicode;
 
 const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
 
@@ -53,6 +55,7 @@ export type Stores = ReturnType<typeof storesFor>;
 export interface MirrorPlace {
   readonly installation: string;
   readonly stores: Stores;
+  readonly journalServices: Layer.Layer<JournalServices, unknown>;
   readonly services: Layer.Layer<MirrorServices, unknown>;
 }
 

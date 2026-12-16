@@ -73,11 +73,10 @@ const probe = Command.make("probe").pipe(Command.withSubcommands([probeTime, pro
 
 const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
-const installedMirror = (installation: string): MirrorPlace => ({
-  installation,
-  stores: storesFor(process.platform),
-  services: Layer.mergeAll(layerFor(), carrierInstalled, unicodeInstalled, Reactivity.layer),
-});
+const installedMirror = (installation: string): MirrorPlace => {
+  const journalServices = Layer.mergeAll(layerFor(), carrierInstalled, Reactivity.layer);
+  return { installation, stores: storesFor(process.platform), journalServices, services: Layer.merge(journalServices, unicodeInstalled) };
+};
 
 const fenceWait = Duration.seconds(15);
 

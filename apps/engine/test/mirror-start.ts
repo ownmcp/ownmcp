@@ -17,7 +17,7 @@ const addon = process.env["OWNMCP_TEST_ADDON"] ?? path.join(import.meta.dir, "..
 
 export const nativeCarrier = Effect.runSync(carrierAt(addon));
 
-const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
+export const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
 
 export const keyFile = (root: string, ref: CredentialRef) => path.join(root, "keys", `${ref.purpose}-${ref.account}-${ref.generation}.key`);
 
@@ -66,14 +66,17 @@ export const countedCarrier = () => {
   return { carrier, live: () => live };
 };
 
-export const servicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) =>
-  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+export const journalServicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) =>
+  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Reactivity.layer);
+
+export const servicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) => Layer.merge(journalServicesAt(root, carrier, hold), Layer.succeed(Unicode)(unicode));
 
 export const systemServices = Layer.mergeAll(Layer.succeed(Carrier)(nativeCarrier), layerFor(), Layer.succeed(Unicode)(unicode), Reactivity.layer);
 
 export const placeAt = (root: string, options: { readonly carrier?: Native; readonly hold?: Effect.Effect<void> } = {}): MirrorPlace => ({
   installation: root,
   stores: storesFor(process.platform),
+  journalServices: journalServicesAt(root, options.carrier, options.hold),
   services: servicesAt(root, options.carrier, options.hold),
 });
 

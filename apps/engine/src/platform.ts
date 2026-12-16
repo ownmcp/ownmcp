@@ -8,7 +8,7 @@ import { storageFull } from "@ownmcp/mirror/storage-authority";
 import { diagnosed } from "@ownmcp/mirror/storage-limit";
 import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
 import { WriteJournal } from "./admission.ts";
-import { described, layerMirror, Mirror, type MirrorPlace, type MirrorServices, type MirrorState } from "./daemon.ts";
+import { described, type JournalServices, layerMirror, Mirror, type MirrorPlace, type MirrorState } from "./daemon.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
 
@@ -34,22 +34,33 @@ export class DeviceJournal extends Context.Service<
 
 type Device = DeviceJournal["Service"];
 
-type Identity = { readonly dev: number; readonly ino: number };
+type Identity = { readonly _tag: "Present"; readonly dev: number; readonly ino: number } | { readonly _tag: "Absent" } | { readonly _tag: "Unreadable"; readonly error: unknown };
 
-const identityOf = (file: string): Identity | undefined => {
+const absentFile: Identity = { _tag: "Absent" };
+
+const identityOf = (file: string): Identity => {
   try {
     const stats = lstatSync(file, { throwIfNoEntry: false });
-    return stats === undefined ? undefined : { dev: stats.dev, ino: stats.ino };
-  } catch {
-    return undefined;
+    return stats === undefined ? absentFile : { _tag: "Present", dev: stats.dev, ino: stats.ino };
+  } catch (error) {
+    return { _tag: "Unreadable", error };
   }
 };
 
-const sameIdentity = (recorded: Identity | undefined, now: Identity | undefined) => (recorded === undefined ? now === undefined : now !== undefined && recorded.dev === now.dev && recorded.ino === now.ino);
+const sameIdentity = (recorded: Identity, now: Identity) => {
+  switch (recorded._tag) {
+    case "Present":
+      return now._tag === "Present" && recorded.dev === now.dev && recorded.ino === now.ino;
+    case "Absent":
+      return now._tag === "Absent";
+    case "Unreadable":
+      return false;
+  }
+};
 
 const fixed = (readiness: "absent" | "unknown"): Device => ({ status: Effect.succeed({ readiness }), use: () => Effect.fail(storeLocked) });
 
-const deviceOf = (file: string, exit: Exit.Exit<Journal, unknown>, identity: Identity | undefined): Device => {
+const deviceOf = (file: string, exit: Exit.Exit<Journal, unknown>, identity: Identity): Device => {
   const status = Effect.sync((): JournalStatus => {
     const readiness = storeStateOf(exit, sameIdentity(identity, identityOf(file)));
     return Exit.isFailure(exit) ? { readiness, cause: Cause.squash(exit.cause) } : { readiness };
@@ -61,7 +72,7 @@ const deviceOf = (file: string, exit: Exit.Exit<Journal, unknown>, identity: Ide
   };
 };
 
-const opened = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<MirrorServices>, unknown, Scope.Scope>) =>
+const opened = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>) =>
   Effect.gen(function* () {
     const scope = yield* Scope.fork(yield* Effect.scope);
     const identity = identityOf(file);
@@ -69,7 +80,7 @@ const opened = (place: MirrorPlace, file: string, services: Effect.Effect<Contex
       Scope.provide(
         Effect.gen(function* () {
           const sql = yield* Effect.provideContext(place.stores.journal(file, "retained"), yield* services);
-          if (identity === undefined || !sameIdentity(identity, identityOf(file))) return yield* new JournalReplaced();
+          if (identity._tag !== "Present" || !sameIdentity(identity, identityOf(file))) return yield* new JournalReplaced();
           const journal = makeJournal(sql);
           const recovered = yield* Effect.exit(journal.recover);
           if (Exit.isSuccess(recovered)) return journal;
@@ -84,7 +95,7 @@ const opened = (place: MirrorPlace, file: string, services: Effect.Effect<Contex
     return deviceOf(file, exit, identity);
   });
 
-const created = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<MirrorServices>, unknown, Scope.Scope>) =>
+const created = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>) =>
   Effect.gen(function* () {
     const exit = yield* Effect.exit(
       Effect.gen(function* () {
@@ -92,7 +103,7 @@ const created = (place: MirrorPlace, file: string, services: Effect.Effect<Conte
         yield* Effect.scoped(Effect.provideContext(place.stores.journal(file, "fresh"), yield* services));
       }),
     );
-    return Exit.isSuccess(exit) ? yield* opened(place, file, services) : deviceOf(file, Exit.failCause(exit.cause), undefined);
+    return Exit.isSuccess(exit) ? yield* opened(place, file, services) : deviceOf(file, Exit.failCause(exit.cause), absentFile);
   });
 
 const lookup = <A>(device: Device, read: (journal: Journal) => Effect.Effect<Option.Option<A>, LookupFailure>) =>
@@ -124,8 +135,9 @@ export const layerPlatform = (place: MirrorPlace) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const file = journalFile(place.installation);
-      const services = yield* Effect.cached(Layer.build(place.services));
-      const retained = identityOf(file) === undefined ? undefined : yield* opened(place, file, services);
+      const services = yield* Effect.cached(Layer.build(place.journalServices));
+      const sample = identityOf(file);
+      const retained = sample._tag === "Present" ? yield* opened(place, file, services) : sample._tag === "Unreadable" ? deviceOf(file, Exit.fail(sample.error), sample) : undefined;
       const mirror = Context.get(yield* Layer.build(layerMirror(place)), Mirror);
       const missing = withoutFile(mirror);
       const device = retained ?? (missing === "create" ? yield* created(place, file, services) : fixed(missing));
