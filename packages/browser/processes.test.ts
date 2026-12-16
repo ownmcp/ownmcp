@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Effect } from "effect";
-import { holdersOf, processTable, type Row, windowsArgs } from "./processes.ts";
+import { darwinRows, holdersOf, processTable, type Row, windowsArgs } from "./processes.ts";
 import { longRunning } from "./test/support.ts";
 
 const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
@@ -74,6 +75,29 @@ describe("profile holders", () => {
       symlinkSync(profile, path.join(root, "link"));
       expect(held("linux", [row(40, { args: ["chrome", `--user-data-dir=${path.join(root, "link")}`] })], profile)).toEqual({ holders: [40], unreadable: [] });
     } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "darwin")("on macOS a process that ends after the listing holds nothing, and a running one still holds the profile", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    const profile = path.join(root, "profile");
+    mkdirSync(profile);
+    const running = longRunning([`--user-data-dir=${profile}`]);
+    const exited = longRunning([`--user-data-dir=${path.join(root, "other")}`]);
+    const zombie = longRunning([`--user-data-dir=${path.join(root, "other")}`]);
+    try {
+      await Bun.sleep(300);
+      const listing = execFileSync("ps", ["-ww", "-o", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command=", "-p", [running.pid, exited.pid, zombie.pid].join(",")], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+      exited.kill("SIGKILL");
+      await exited.exited;
+      zombie.kill("SIGKILL");
+      Bun.sleepSync(100);
+      const rows = darwinRows(listing);
+      expect({ ...held("darwin", rows, profile), listed: rows.map((row) => row.pid).toSorted((a, b) => a - b) }).toEqual({ holders: [running.pid], unreadable: [], listed: [running.pid, exited.pid, zombie.pid].toSorted((a, b) => a - b) });
+    } finally {
+      for (const child of [running, exited, zombie]) child.kill("SIGKILL");
+      await Promise.all([running.exited, exited.exited, zombie.exited]);
       await rm(root, { recursive: true, force: true });
     }
   });
