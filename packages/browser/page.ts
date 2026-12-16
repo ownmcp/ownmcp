@@ -18,7 +18,8 @@ export type PageOutcome =
   | { readonly kind: "originDenied" }
   | { readonly kind: "redirected" }
   | { readonly kind: "ceiling" }
-  | { readonly kind: "cookie"; readonly name: string; readonly header: string }
+  | { readonly kind: "cookie"; readonly name: string; readonly header: string; readonly url: string }
+  | { readonly kind: "header"; readonly header: string }
   | { readonly kind: "timeout" }
   | { readonly kind: "ready" }
   | { readonly kind: "stale" }
@@ -32,9 +33,11 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   const jar = document.cookie.split(";").map((pair) => pair.trim());
   for (const [header, cookie] of Object.entries(request.cookieHeaders)) {
     const pair = jar.find((entry) => entry.startsWith(`${cookie}=`));
-    if (pair === undefined) return { kind: "cookie", name: cookie, header };
+    if (pair === undefined) return { kind: "cookie", name: cookie, header, url: target.href };
     headers.set(header, decodeURIComponent(pair.slice(cookie.length + 1)));
   }
+  const settable = new Request(target.href, { headers, mode: "same-origin" }).headers;
+  for (const [header, value] of headers) if (settable.get(header) !== value) return { kind: "header", header };
   if (!request.send) return { kind: "ready" };
   const signal = AbortSignal.timeout(request.timeLimit);
   const lost = (error: unknown): PageOutcome => (signal.aborted ? { kind: "timeout" } : { kind: "failed", message: String(error) });

@@ -44,7 +44,8 @@ const isContext = Schema.is(ContextCreated);
 const PageOutcomeSchema = Schema.Union([
   Schema.Struct({ kind: Schema.Literal("reply"), status: Schema.Number, headers: Schema.Record(Schema.String, Schema.String), body: Schema.String }),
   Schema.Struct({ kind: Schema.Literals(["originDenied", "redirected", "ceiling", "ready", "stale", "timeout"]) }),
-  Schema.Struct({ kind: Schema.Literal("cookie"), name: Schema.String, header: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("cookie"), name: Schema.String, header: Schema.String, url: Schema.String }),
+  Schema.Struct({ kind: Schema.Literal("header"), header: Schema.String }),
   Schema.Struct({ kind: Schema.Literal("failed"), message: Schema.String }),
 ]);
 
@@ -157,8 +158,8 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         if (subjectOf(outcome.body, binding.proof.subject) !== binding.subject) return yield* changed;
       }).pipe(Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
-    const cookieFailure = (name: string, header: string, operation: string) =>
-      Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>
+    const cookieFailure = (name: string, header: string, url: string, operation: string) =>
+      Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) =>
         Effect.fail(cookies.some((cookie) => cookie.name === name && cookie.httpOnly) ? new UpstreamChanged({ operation, derived: header }) : unavailable),
       );
 
@@ -192,7 +193,9 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
           case "ceiling":
             return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
           case "cookie":
-            return yield* cookieFailure(outcome.name, outcome.header, request.operation);
+            return yield* cookieFailure(outcome.name, outcome.header, outcome.url, request.operation);
+          case "header":
+            return yield* new UpstreamChanged({ operation: request.operation, derived: outcome.header });
           case "failed":
             return yield* new ReplyLost({ operation: request.operation });
           case "timeout":
