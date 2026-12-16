@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { type Delivery, followLinks } from "$lib/links.ts";
 import { type Rendered, renderCommits } from "./commits.ts";
 
@@ -14,8 +14,8 @@ const shell = () => {
     () => screen,
     (next) => void waiting.push(next),
   );
-  const check = async () => {
-    for (let round = 0; round < 20; round++) {
+  const check = async (rounds = 20) => {
+    for (let round = 0; round < rounds; round++) {
       const due = waiting;
       waiting = [];
       for (const next of due) next();
@@ -50,10 +50,12 @@ const shell = () => {
 };
 
 describe("a shell link", () => {
-  test("is acknowledged only after its destination rendered", async () => {
+  test("is acknowledged only after its destination rendered, however long the render takes", async () => {
     const app = shell();
     app.send([1, "ownmcp://settings"]);
-    await app.check();
+    setSystemTime(new Date(Date.now() + 60_000));
+    await app.check(1_000);
+    setSystemTime();
     expect(app.log).toEqual([]);
     await app.render();
     expect(app.log).toEqual(["applied 1", "shown /settings"]);
