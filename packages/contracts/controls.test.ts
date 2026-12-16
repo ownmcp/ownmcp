@@ -5,11 +5,13 @@ import { splitControls } from "./controls.ts";
 const verdict = (input: unknown) => Result.match(splitControls(input), { onSuccess: ({ content, controls }) => ({ content, controls }), onFailure: ({ _tag, paths }) => ({ _tag, paths }) });
 
 describe("the write controls of a call", () => {
-  test("an intent id of 1 or 128 characters passes, and 0 or 129 characters, both controls, a nonfinite number and a lone surrogate are refused", () => {
+  test("an intent id of 1 or 128 ASCII letters, digits, - and _ passes, and 0 or 129 characters, other characters, both controls, a nonfinite number and a lone surrogate are refused", () => {
     expect(
       [
         { text: "a", intentId: "x" },
+        { text: "a", intentId: "A-z_9".repeat(25) + "abc" },
         { text: "a", intentId: "𝄞".repeat(128) },
+        { text: "a", intentId: " Ä-1\u00a0台北 " },
         { text: "a", intentId: "" },
         { text: "a", intentId: "x".repeat(129) },
         { text: "a", intentId: "x", repeatOf: "claim-1" },
@@ -19,7 +21,9 @@ describe("the write controls of a call", () => {
       ].map(verdict),
     ).toEqual([
       { content: { text: "a" }, controls: { intentId: "x" } },
-      { content: { text: "a" }, controls: { intentId: "𝄞".repeat(128) } },
+      { content: { text: "a" }, controls: { intentId: "A-z_9".repeat(25) + "abc" } },
+      { _tag: "InputInvalid", paths: ["/intentId"] },
+      { _tag: "InputInvalid", paths: ["/intentId"] },
       { _tag: "InputInvalid", paths: ["/intentId"] },
       { _tag: "InputInvalid", paths: ["/intentId"] },
       { _tag: "InputInvalid", paths: [""] },

@@ -1,0 +1,503 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
+import { type RecordedBody, type ReplayCase, validateCases } from "@ownmcp/format/cases";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
+import { matches } from "@ownmcp/format/request";
+import { summarizeTool } from "@ownmcp/format/summary";
+import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
+import { Digest } from "effect/crypto";
+import { makeDispatcher } from "./dispatcher.ts";
+import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
+import { type Journal } from "./journal.ts";
+import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
+import { layerZones } from "./schedule.ts";
+import { always, session } from "./test/dispatch.ts";
+import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
+import { periodWindow } from "./windows.ts";
+
+type Json = Schema.Json;
+const isRecord = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+type Operation = { readonly request?: { readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
+type Source = { readonly auth: object; readonly operations: { readonly [id: string]: Operation } };
+
+const site = new URL("../../fixtures/site/recipe/", import.meta.url);
+const source: Source = JSON.parse(readFileSync(new URL("recipe.json", site), "utf8"));
+const validated = (document: Source): CompiledRecipe => Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+const recipe = validated(source);
+const unconditioned = validated({
+  ...source,
+  operations: Object.fromEntries(Object.entries(source.operations).map(([id, operation]) => [id, Object.fromEntries(Object.entries(operation).filter(([name]) => name !== "condition"))])),
+});
+const withOperation = (id: string, change: (operation: Operation) => Operation): Source => ({
+  ...source,
+  operations: { ...source.operations, [id]: change(source.operations[id] ?? {}) },
+});
+const accountSent = (operation: Operation): Operation => ({
+  ...operation,
+  path: `/accounts/{subject}${String(operation["path"])}`,
+  request: { ...operation.request, slots: { ...operation.request?.slots, subject: { from: "binding", value: "subject" } } },
+});
+const unmapped = validated({ ...source, auth: { ...source.auth, errors: [{ status: 401, error: "SignedOut" }] } });
+const checkpointed = validated({ ...source, auth: { ...source.auth, checkpoint: [{ text: "Verify it is you" }, { selector: "#/challenge" }] } });
+const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", site)), recipe)).cases;
+const caseOf = (tool: string, id: string) => {
+  const found = cases.find((replayCase) => replayCase.tool === tool && replayCase.id === id);
+  if (found === undefined) throw new Error(`The fixture holds no case ${tool}/${id}.`);
+  return found;
+};
+
+const contextOf = (replayCase: ReplayCase): RecipeContext => ({
+  account: replayCase.binding?.account ?? "",
+  device: replayCase.binding?.device ?? "",
+  generation: replayCase.binding?.generation ?? 0,
+  subject: replayCase.binding?.subject,
+});
+const context: RecipeContext = { account: "a", device: "", generation: 0, subject: "a" };
+const cursorPaging = { kind: "cursor", next: "#/next", slot: "cursor" } as const;
+const continuationAt = (generation: number) => {
+  const issued = Result.getOrThrow(pageCodec.issue("listConversations", cursorPaging, { ...context, generation }, { limit: 2 }, { next: "2", request: { url: "http://127.0.0.1:8787/api/conversations?limit=2" } }));
+  if (issued === undefined) throw new Error("The codec issued no continuation for a next cursor.");
+  return issued;
+};
+const compiled = Result.getOrThrow(compileRecipe(recipe, context));
+
+const scratch = async <A>(use: (file: string) => Promise<A>) => {
+  const directory = await mkdtemp(path.join(tmpdir(), "ownmcp-recipe-test-"));
+  try {
+    return await use(path.join(directory, "dispatch.sqlite"));
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+};
+
+const bodyOf = (sent: string | undefined): RecordedBody | undefined => {
+  if (sent === undefined) return undefined;
+  try {
+    return { kind: "json", value: JSON.parse(sent) };
+  } catch {
+    return { kind: "form", fields: [...new URLSearchParams(sent)].map(([name, value]) => ({ name, value })) };
+  }
+};
+
+const unquote = (value: string) => (value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value);
+
+const methods = ["GET", "POST", "PUT", "PATCH", "DELETE"] as const;
+
+const recorded = (replayCase: ReplayCase) => {
+  let next = 0;
+  const sent: SessionRequest[] = [];
+  const strays: string[] = [];
+  const answer = (request: SessionRequest) =>
+    Effect.suspend((): Effect.Effect<SessionReply, ReplyLost | UpstreamChanged> => {
+      sent.push(request);
+      const cookies = Object.fromEntries(
+        Object.entries(request.cookieHeaders ?? {}).map(([header, { cookie, transform }]) => {
+          const value = replayCase.cookies?.[cookie] ?? "";
+          return [header, transform === "unquote" ? unquote(value) : value];
+        }),
+      );
+      const method = methods.find((known) => known === request.method);
+      const exchange = replayCase.exchanges[next];
+      next += 1;
+      const concrete = method === undefined ? undefined : { method, url: request.url, headers: { ...request.headers, ...cookies }, body: bodyOf(request.body) };
+      if (exchange === undefined || concrete === undefined || !matches(exchange.request, concrete)) {
+        strays.push(JSON.stringify(concrete));
+        return Effect.fail(new UpstreamChanged({ operation: request.operation }));
+      }
+      const { reply } = exchange;
+      if (reply === undefined) return Effect.fail(new ReplyLost({ operation: request.operation }));
+      const body = "text" in reply ? reply.text : "json" in reply ? JSON.stringify(reply.json) : "";
+      return Effect.succeed<SessionReply>({ status: reply.status, headers: reply.headers ?? {}, body });
+    });
+  const prepare = (request: SessionRequest) => {
+    const missing = Object.entries(request.cookieHeaders ?? {}).find(([, { cookie }]) => replayCase.cookies?.[cookie] === undefined);
+    return missing === undefined ? Effect.void : Effect.fail(new UpstreamChanged({ operation: request.operation, derived: missing[0] }));
+  };
+  const executor: Executor = { prepare, read: answer, write: answer };
+  return { executor, sent: () => [...sent], strays: () => [...strays] };
+};
+
+const dispatcherOf = (journal: Journal, executor: Executor, tools: CompiledTools = compiled) =>
+  makeDispatcher<never>(journal, tools.limits, always, tools.bindings, session).pipe(
+    Effect.provideService(ExecutorLease, fixedLease(executor)),
+    Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+  );
+
+type Called = { readonly result: Json } | { readonly error: unknown };
+
+const classOf = (result: Result.Result<Json, Parameters<typeof toToolResult>[0]>): Called =>
+  Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class };
+
+const inJournal = <A, E>(use: (journal: Journal) => Effect.Effect<A, E, Scope.Scope>) => scratch((file) => runAt(withJournal(file, use, { generation: "fresh" })));
+
+const sentWith = (replayCase: ReplayCase, input: Json = replayCase.input ?? {}, tools = compiled) =>
+  inJournal((journal) =>
+    Effect.gen(function* () {
+      const origin = recorded(replayCase);
+      const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
+      const outcome = classOf(yield* Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input })));
+      const claims = (yield* journal.claims).map(({ state, outcome: settled }) => `${state} ${settled ?? "open"}`);
+      return { outcome, sent: origin.sent().length, claims, subjects: origin.sent().flatMap(({ subject }) => (subject === undefined ? [] : [subject])) };
+    }),
+  );
+
+const replayed = async (replayCase: ReplayCase, input: Json = replayCase.input ?? {}, tools = compiled) => {
+  const { outcome, sent, claims } = await sentWith(replayCase, input, tools);
+  return { outcome, sent, claims };
+};
+
+const withReply = (replayCase: ReplayCase, index: number, reply: ReplayCase["exchanges"][number]["reply"]): ReplayCase => ({
+  ...replayCase,
+  exchanges: replayCase.exchanges.map((exchange, at) => (at === index ? (reply === undefined ? { request: exchange.request } : { ...exchange, reply }) : exchange)),
+});
+
+const coreCalls = (replayCase: ReplayCase) =>
+  inJournal((journal) =>
+    Effect.gen(function* () {
+      const origin = recorded(replayCase);
+      const tools = Result.getOrThrow(compileRecipe(recipe, contextOf(replayCase)));
+      const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
+      const writes = tools.bindings[replayCase.tool]?.task.kind === "tokenThenWrite";
+      const calls: CallVerdict[] = [];
+      let previous: Json | undefined;
+      for (const step of [replayCase, ...(replayCase.then ?? [])]) {
+        const continuation = "follow" in step && step.follow === true ? (isRecord(previous) ? previous["continuation"] : undefined) : step.continuation;
+        const given = step.input ?? replayCase.input;
+        const input = continuation === undefined || !isRecord(given) ? given : { ...given, continuation };
+        const result = yield* Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input }));
+        previous = Result.isSuccess(result) ? result.success : undefined;
+        const write = writes ? (yield* journal.claims).at(-1)?.outcome ?? undefined : undefined;
+        calls.push({
+          outcome: Result.isSuccess(result) ? { _tag: "result", value: result.success } : { _tag: "error", error: toToolResult(result.failure)._meta[errorMeta].class },
+          write: write === null ? undefined : write,
+        });
+      }
+      return { calls, exchanges: origin.sent().length, strays: origin.strays() };
+    }),
+  );
+
+describe("the core replay of the fixture site recipe", () => {
+  test("each of the 44 recorded cases gives the format replay's verdicts through the compiled bindings, with every exchange used once", async () => {
+    const observed: Record<string, unknown> = {};
+    const expected: Record<string, unknown> = {};
+    for (const replayCase of cases) {
+      const format = await Effect.runPromise(runCase(recipe, replayCase));
+      const core = await coreCalls(replayCase);
+      const name = `${replayCase.tool}/${replayCase.id}`;
+      expected[name] = { passed: true, calls: format.calls, exchanges: replayCase.exchanges.length, strays: [] };
+      observed[name] = { passed: format.passed, calls: JSON.parse(JSON.stringify(core.calls)), exchanges: core.exchanges, strays: core.strays };
+    }
+    expect(Object.keys(observed)).toHaveLength(44);
+    expect(observed).toEqual(expected);
+  });
+
+  test("each recorded case gives the caller's own expectation through the compiled bindings", async () => {
+    const firstContinuation = continuationAt(context.generation);
+    const observed = {
+      signedIn: await replayed(caseOf("whoami", "signed-in")),
+      signedOut: await replayed(caseOf("whoami", "signed-out")),
+      redirected: await replayed(caseOf("whoami", "redirected")),
+      pat: await replayed(caseOf("read_conversation", "pat")),
+      firstPage: await replayed(caseOf("list_conversations", "first-page")),
+      details: await replayed(caseOf("list_conversation_details", "two-details")),
+      committed: await replayed(caseOf("send_message", "committed")),
+    };
+    const read = (outcome: Called, sent: number) => ({ outcome, sent, claims: [`settled ${"error" in outcome ? "rejected" : "committed"}`] });
+    const titled = (id: string, title: string) => expect.objectContaining({ id, title });
+    expect(observed).toEqual({
+      signedIn: read({ result: { id: "a" } }, 1),
+      signedOut: read({ error: "SignedOut" }, 1),
+      redirected: read({ error: "Redirected" }, 1),
+      pat: read({ result: titled("c-1", "Pat and Ada") }, 2),
+      firstPage: read({ result: { items: [{ id: "c-1", title: "Pat and Ada" }, { id: "c-2", title: "Lee and Ada" }], continuation: firstContinuation } }, 1),
+      details: read({ result: [titled("c-1", "Pat and Ada"), titled("c-2", "Lee and Ada")] }, 3),
+      committed: { outcome: { result: { id: "c-1-m4" } }, sent: 3, claims: ["settled committed"] },
+    });
+  });
+
+  test("a missing reply leaves a read rejected and a write maybe committed, and both answer OutcomeUnknown", async () => {
+    const pat = caseOf("read_conversation", "pat");
+    const committed = caseOf("send_message", "committed");
+    const observed = { read: await replayed(withReply(pat, 1, undefined)), write: await replayed(withReply(committed, 2, undefined)) };
+    expect(observed).toEqual({
+      read: { outcome: { error: "OutcomeUnknown" }, sent: 2, claims: ["settled rejected"] },
+      write: { outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] },
+    });
+  });
+
+  test("a write whose committed predicate matches but whose reply misses the projected id settles committed and answers UpstreamChanged", async () => {
+    const unreadable = withReply(caseOf("send_message", "committed"), 2, { status: 201, json: { account: "a", conversationId: "c-1", token: "t-1" } });
+    expect(await replayed(unreadable)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 3, claims: ["settled committed"] });
+  });
+
+  test("a write whose committed predicate does not match its 2xx reply ends unknown", async () => {
+    const changed = withReply(caseOf("send_message", "committed"), 2, { status: 201, json: { account: "a", conversationId: "c-1", messageId: "c-1-m4", token: "other" } });
+    expect(await replayed(changed)).toEqual({ outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] });
+  });
+});
+
+describe("a rate-limited write", () => {
+  const rateLimited = (id: string) =>
+    inJournal((journal) =>
+      Effect.gen(function* () {
+        const replayCase = caseOf("send_message", id);
+        const origin = recorded(replayCase);
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const first = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: replayCase.input })));
+        const claims = (yield* journal.claims).map(({ outcome }) => outcome);
+        const later = yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } }));
+        const waited = Result.isFailure(later) ? toToolResult(later.failure)._meta[errorMeta].nextAction : undefined;
+        return { first, claims, later: waited?.kind === "wait_until" ? `${waited.untilOrigin} ${waited.until}` : (waited?.kind ?? "sent"), sent: origin.sent().length };
+      }),
+    );
+
+  test("is decided by the recipe's outcome predicate: a 429 that echoes this call's token is a rejected cooldown until its Retry-After, and the other three stay unknown", async () => {
+    const observed = await Promise.all(["rate-limited", "rate-limited-foreign-token", "rate-limited-tokenless", "rate-limited-bare"].map(rateLimited));
+    const unknown: (typeof observed)[number] = { first: { error: "OutcomeUnknown" }, claims: ["maybe_committed"], later: "provider 2026-12-10T09:00:02.000Z", sent: 3 };
+    expect(observed).toEqual([{ first: { error: "Cooldown" }, claims: ["rejected"], later: "provider 2026-12-10T09:00:02.000Z", sent: 3 }, unknown, unknown, unknown]);
+  });
+
+  test("ignores the x-effect header that the dispatcher read before", async () => {
+    const bare = caseOf("send_message", "rate-limited-bare");
+    const headed = withReply(bare, 2, { status: 429, headers: { "retry-after": "2", "x-effect": "none" }, text: "" });
+    expect(await replayed(headed)).toEqual({ outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] });
+  });
+});
+
+describe("the write condition", () => {
+  test("a write with a condition carries its provider and mismatch status, and the mismatch status rejects it as SessionChanged", async () => {
+    const committed = caseOf("send_message", "committed");
+    const mismatched = withReply(committed, 2, { status: 412, json: { error: "account-mismatch" } });
+    const condition = { provider: "the site applies a write only for the account in x-account", mismatch: 412 };
+    const observed = { sent: await sentWith(committed), mismatched: await sentWith(mismatched) };
+    expect(observed).toEqual({
+      sent: { outcome: { result: { id: "c-1-m4" } }, sent: 3, claims: ["settled committed"], subjects: [{ reply: ["account"] }, { reply: ["account"] }, condition] },
+      mismatched: { outcome: { error: "SessionChanged" }, sent: 3, claims: ["settled rejected"], subjects: [{ reply: ["account"] }, { reply: ["account"] }, condition] },
+    });
+  });
+
+  test("a recipe with a write that declares no condition does not compile and names each operation's condition", () => {
+    expect(compileRecipe(unconditioned, context)).toEqual(Result.fail<CompileFailure>({ _tag: "ConditionMissing", pointers: ["/operations/sendMessage/condition", "/operations/transportWrite/condition"] }));
+  });
+
+  test("a write without a condition is refused before its claim and sends nothing", async () => {
+    const tools = Result.getOrThrow(compileTools(unconditioned, context));
+    const committed = caseOf("send_message", "committed");
+    expect(await sentWith(committed, committed.input, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
+  });
+});
+
+describe("the probe roles", () => {
+  const probesOf = (document: CompiledRecipe, subject: string | undefined) => Result.getOrThrow(compileRecipe(document, { ...context, subject })).probes;
+
+  test("the compiled recipe holds one probe role per declared origin with the probe's request, bound or not", () => {
+    const requests = (subject: string | undefined) => Object.fromEntries(Object.entries(probesOf(recipe, subject)).map(([origin, role]) => [origin, role.request()]));
+    const probe = (operation: string, url: string): SessionRequest => ({ account: "a", operation, method: "GET", url, subject: { reply: ["account", "id"] } });
+    const expected = { "http://127.0.0.1:8787": probe("session", "http://127.0.0.1:8787/session"), "http://127.0.0.1:8788": probe("transportSession", "http://127.0.0.1:8788/session") };
+    expect({ bound: requests("a"), unbound: requests(undefined) }).toEqual({ bound: expected, unbound: expected });
+  });
+
+  test("a probe role classifies a recorded reply like the probe read and yields the subject it names", async () => {
+    const decoded = (origin: string, status: number, body: Json | string, headers: Readonly<Record<string, string>> = {}) =>
+      runAt(
+        Effect.gen(function* () {
+          const role = probesOf(checkpointed, undefined)[origin];
+          if (role === undefined) return "no role";
+          const reply = { status, headers, body: typeof body === "string" ? body : JSON.stringify(body) };
+          const result = yield* Effect.result(role.decode(reply, undefined));
+          if (Result.isSuccess(result)) return result.success ?? "nothing";
+          return result.failure._tag === "Rejected" ? result.failure.error : result.failure._tag;
+        }),
+      );
+    const rows = async (origin: string) => ({
+      a: await decoded(origin, 200, { account: { id: "a", name: "Ada" } }),
+      b: await decoded(origin, 200, { account: { id: "b", name: "Bea" } }),
+      none: await decoded(origin, 200, { account: {} }),
+      signedOut: await decoded(origin, 401, { error: "signed-out" }),
+      redirected: await decoded(origin, 302, "", { location: "/login" }),
+      missing: await decoded(origin, 404, { error: "not-found" }),
+      text: await decoded(origin, 200, "<p>Verify it is you</p>"),
+      selector: await decoded(origin, 200, { account: { id: "a" }, challenge: { kind: "pin" } }),
+      throttled: await decoded(origin, 429, "", { "retry-after": "2" }),
+    });
+    const row = { a: "a", b: "b", none: "nothing", signedOut: "SignedOut", redirected: "Redirected", missing: "UpstreamChanged", text: "AccountCheckpoint", selector: "AccountCheckpoint", throttled: "Throttled" };
+    expect({ origin: await rows("http://127.0.0.1:8787"), transport: await rows("http://127.0.0.1:8788") }).toEqual({ origin: row, transport: row });
+  });
+
+  test("a probe read applies the text and selector markers before the status mapping, and a marker on another read is no checkpoint", async () => {
+    const tools = Result.getOrThrow(compileRecipe(checkpointed, context));
+    const signedIn = caseOf("whoami", "signed-in");
+    const found = caseOf("get_conversation", "found");
+    const observed = {
+      text: await replayed(withReply(signedIn, 0, { status: 401, text: "Verify it is you" }), {}, tools),
+      selector: await replayed(withReply(signedIn, 0, { status: 200, json: { account: { id: "a" }, challenge: {} } }), {}, tools),
+      other: await replayed(withReply(found, 0, { status: 401, text: "Verify it is you" }), found.input, tools),
+    };
+    expect(observed).toEqual({
+      text: { outcome: { error: "AccountCheckpoint" }, sent: 1, claims: ["settled rejected"] },
+      selector: { outcome: { error: "AccountCheckpoint" }, sent: 1, claims: ["settled rejected"] },
+      other: { outcome: { error: "SignedOut" }, sent: 1, claims: ["settled rejected"] },
+    });
+  });
+});
+
+describe("cursor continuations", () => {
+  test("a continuation bound to another generation is CursorExpired, and a bare cursor is InputInvalid, both with no claim and no request", async () => {
+    const stale = continuationAt(context.generation + 1);
+    const second = caseOf("list_conversations", "second-page");
+    const observed = [await replayed(second, { limit: 2, continuation: stale }), await replayed(second, { limit: 2, continuation: "listConversations:2" })];
+    expect(observed).toEqual([
+      { outcome: { error: "CursorExpired" }, sent: 0, claims: [] },
+      { outcome: { error: "InputInvalid" }, sent: 0, claims: [] },
+    ]);
+  });
+});
+
+describe("role values that leave the declared route", () => {
+  test("a lookup or list value that would move the request off its route is OriginDenied with no handoff of the next role", async () => {
+    const pat = caseOf("read_conversation", "pat");
+    const details = caseOf("list_conversation_details", "two-details");
+    const hostile = (id: string, replayCase: ReplayCase): ReplayCase => ({
+      ...replayCase,
+      exchanges: replayCase.exchanges.slice(0, 1).map((exchange) => ({
+        ...exchange,
+        reply: replayCase === pat ? { status: 200, json: { account: "a", match: { id } } } : { status: 200, json: { account: { id: "a" }, items: [{ id: "c-1", title: "Pat and Ada" }, { id, title: "Away" }], end: true, epoch: 1 } },
+      })),
+    });
+    const observed = await Promise.all(["..", "."].flatMap((id) => [replayed(hostile(id, pat)), replayed(hostile(id, details))]));
+    const denied = { outcome: { error: "OriginDenied" }, sent: 1, claims: ["settled rejected"] };
+    expect(observed).toEqual([denied, denied, denied, denied]);
+  });
+});
+
+describe("the compiled admission vector", () => {
+  test("a call reserves the summary's class sums, route units and day units before its first request", async () => {
+    const reserved = (replayCase: ReplayCase) =>
+      inJournal((journal) =>
+        Effect.gen(function* () {
+          const origin = recorded(replayCase);
+          const reached = yield* Deferred.make<void>();
+          const opened = yield* Deferred.make<void>();
+          const paused: Executor = { ...origin.executor, read: (request) => Effect.andThen(Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(opened)), origin.executor.read(request)) };
+          const dispatcher = yield* dispatcherOf(journal, paused);
+          const running = yield* Effect.forkChild(dispatcher.dispatch({ tool: replayCase.tool, input: replayCase.input }));
+          yield* Deferred.await(reached);
+          const summary = Result.getOrThrow(summarizeTool(recipe, replayCase.tool));
+          const budget = (name: string) => budgetOf({ classWindow: periodWindow(recipe.document.limits.classes[name]?.window ?? "utcDay"), routeLimit: 30 });
+          const routes = Object.keys(summary.cost.routes);
+          const classes = Object.keys(summary.cost.classes);
+          const balances = yield* Effect.forEach(classes, (name) => Effect.orDie(journal.balances(session.account, budget(name), { class: name, route: routes[0] ?? "" })));
+          const routed = yield* Effect.forEach(routes, (route) => Effect.orDie(journal.balances(session.account, budget(classes[0] ?? ""), { class: classes[0] ?? "", route })));
+          const spent = {
+            classes: Object.fromEntries(classes.map((name, index) => [name, balances[index]?.class.spent])),
+            routes: Object.fromEntries(routes.map((route, index) => [route, routed[index]?.route.spent])),
+            day: balances[0]?.day.spent,
+          };
+          yield* Deferred.succeed(opened, undefined);
+          yield* Effect.ignore(Fiber.join(running));
+          return { spent, cost: summary.cost };
+        }),
+      );
+    const observed = [await reserved(caseOf("send_message", "committed")), await reserved(caseOf("list_conversation_details", "two-details"))];
+    expect(observed.map(({ spent }) => spent)).toEqual(observed.map(({ cost }) => cost));
+    expect(observed.map(({ cost }) => cost)).toEqual([
+      { classes: { read: 2, message: 2 }, routes: { api: 2, send: 1 }, day: 3 },
+      { classes: { read: 3 }, routes: { api: 3 }, day: 3 },
+    ]);
+  });
+});
+
+describe("the read order without a context subject", () => {
+  test("an unbound read is SignedOut with no claim and no request, after an invalid input is refused as InputInvalid", async () => {
+    const unbound = Result.getOrThrow(compileRecipe(recipe, { ...context, subject: undefined }));
+    const found = caseOf("get_conversation", "found");
+    const thread = caseOf("list_messages", "thread-complete");
+    const observed = {
+      valid: await replayed(found, found.input, unbound),
+      invalid: await replayed(found, { id: 7 }, unbound),
+      emptyId: await replayed(found, { id: "" }, unbound),
+      emptyThread: await replayed(thread, { conversation: "" }, unbound),
+    };
+    const invalid = { outcome: { error: "InputInvalid" }, sent: 0, claims: [] };
+    expect(observed).toEqual({ valid: { outcome: { error: "SignedOut" }, sent: 0, claims: [] }, invalid, emptyId: invalid, emptyThread: invalid });
+  });
+
+  test("a read whose request names the context subject is SignedOut, not InputInvalid, without that subject", async () => {
+    const bound = validated({ ...withOperation("listConversations", accountSent), operations: { ...withOperation("listConversations", accountSent).operations, getConversation: accountSent(source.operations["getConversation"] ?? {}) } });
+    const unbound = Result.getOrThrow(compileRecipe(bound, { ...context, subject: undefined }));
+    const first = caseOf("list_conversations", "first-page");
+    const found = caseOf("get_conversation", "found");
+    const observed = {
+      list: await replayed(first, first.input, unbound),
+      listInvalid: await replayed(first, { limit: 0 }, unbound),
+      single: await replayed(found, found.input, unbound),
+      singleInvalid: await replayed(found, { id: 7 }, unbound),
+    };
+    const signedOut = { outcome: { error: "SignedOut" }, sent: 0, claims: [] };
+    const invalid = { outcome: { error: "InputInvalid" }, sent: 0, claims: [] };
+    expect(observed).toEqual({ list: signedOut, listInvalid: invalid, single: signedOut, singleInvalid: invalid });
+  });
+});
+
+describe("write identity and settlement", () => {
+  const twice = (second: { readonly tool: string; readonly input: Json }, first: Json = { conversation: "c-1", text: "hello" }) =>
+    inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded(caseOf("send_message", "committed"));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const sent = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: first })));
+        const again = classOf(yield* Effect.result(dispatcher.dispatch(second)));
+        const [claim] = yield* journal.claims;
+        const attempt = claim === undefined ? undefined : yield* Effect.orDie(journal.attemptOf(claim.id));
+        return { sent, again: "result" in again && isRecord(again.result) ? Object.keys(again.result) : again, requests: origin.sent().length, attempt };
+      }),
+    );
+
+  test("a call through an alias has the identity of the same call under the canonical names, so it is a duplicate with no second request", async () => {
+    const observed = [
+      await twice({ tool: "post_message", input: { thread: "c-1", body: "hello" } }),
+      await twice({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } }, { conversation: "c-1", text: "hello", intentId: "i-1" }),
+    ];
+    const duplicate = { sent: { result: { id: "c-1-m4" } }, again: ["duplicateOf", "outcome"], requests: 3 };
+    expect(observed.map(({ attempt: _, ...rest }) => rest)).toEqual([duplicate, duplicate]);
+  });
+
+  test("an intent reused with a changed extra field is InputInvalid, and with the same extra field a duplicate", async () => {
+    const first = { conversation: "c-1", text: "hello", extra: 1, intentId: "i-1" };
+    const observed = [await twice({ tool: "send_message", input: { ...first, extra: 2 } }, first), await twice({ tool: "send_message", input: first }, first)];
+    expect(observed.map(({ again, requests }) => ({ again, requests }))).toEqual([
+      { again: { error: "InputInvalid" }, requests: 3 },
+      { again: ["duplicateOf", "outcome"], requests: 3 },
+    ]);
+  });
+
+  test("a committed write stores its projected value in the attempt record", async () => {
+    const { attempt } = await twice({ tool: "send_message", input: { conversation: "c-1", text: "hello" } });
+    expect(attempt).toEqual(Option.some(expect.objectContaining({ state: "committed", value: { id: "c-1-m4" } })));
+  });
+});
+
+describe("a 429 write under a recipe that maps no 429", () => {
+  test("keeps the cooldown: a token echo is a rejected Cooldown, and a bare reply stays unknown with a stored deadline", async () => {
+    const tools = Result.getOrThrow(compileRecipe(unmapped, context));
+    const run = (id: string) =>
+      inJournal((journal) =>
+        Effect.gen(function* () {
+          const replayCase = caseOf("send_message", id);
+          const dispatcher = yield* dispatcherOf(journal, recorded(replayCase).executor, tools);
+          const first = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: replayCase.input })));
+          const later = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } })));
+          return { first, claims: (yield* journal.claims).map(({ outcome }) => outcome), later };
+        }),
+      );
+    expect([await run("rate-limited"), await run("rate-limited-bare")]).toEqual([
+      { first: { error: "Cooldown" }, claims: ["rejected"], later: { error: "Cooldown" } },
+      { first: { error: "OutcomeUnknown" }, claims: ["maybe_committed"], later: { error: "Cooldown" } },
+    ]);
+  });
+});

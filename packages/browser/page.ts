@@ -1,3 +1,5 @@
+import type { CookieHeader } from "@ownmcp/core/executor";
+
 declare const location: { readonly origin: string; readonly href: string };
 declare const document: { readonly cookie: string };
 
@@ -7,7 +9,7 @@ export type PageRequest = {
   readonly url: string;
   readonly body: string | undefined;
   readonly headers: Readonly<Record<string, string>>;
-  readonly cookieHeaders: Readonly<Record<string, string>>;
+  readonly cookieHeaders: Readonly<Record<string, CookieHeader>>;
   readonly ceiling: number;
   readonly timeLimit: number;
   readonly send: boolean;
@@ -40,10 +42,11 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   };
   for (const [header, value] of Object.entries(request.headers)) if (!set(header, () => value)) return { kind: "header", header };
   const jar = document.cookie.split(";").map((pair) => pair.trim());
-  for (const [header, cookie] of Object.entries(request.cookieHeaders)) {
+  for (const [header, { cookie, transform }] of Object.entries(request.cookieHeaders)) {
     const pair = jar.find((entry) => entry.startsWith(`${cookie}=`));
     if (pair === undefined) return { kind: "cookie", name: cookie, header, url: target.href };
-    if (!set(header, () => decodeURIComponent(pair.slice(cookie.length + 1)))) return { kind: "header", header };
+    const value = pair.slice(cookie.length + 1);
+    if (!set(header, () => (transform === "unquote" && value.length >= 2 && value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value))) return { kind: "header", header };
   }
   const settable = new Request(target.href, { headers, mode: "same-origin" }).headers;
   for (const [header, value] of headers) if (settable.get(header) !== value) return { kind: "header", header };

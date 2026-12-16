@@ -39,6 +39,6 @@ export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission
     const current = yield* callerAuthorities;
     const authority = yield* Effect.fromResult(checkGrant(current.grant, current.accounts, current.tools, { tool, account: controls.account }));
     if (!isWrite(authority) || controls.intentId === undefined) return { _tag: "Dispatch", authority } as const;
-    const recorded = yield* (yield* WriteJournal).find(authority, controls.intentId);
+    const recorded = yield* Effect.catch((yield* WriteJournal).find(authority, controls.intentId), () => Effect.succeed(Option.none<AttemptRecord>()));
     return Option.match(recorded, { onNone: (): Admission => ({ _tag: "Dispatch", authority }), onSome: (record): Admission => ({ _tag: "Recorded", authority, record }) });
   });

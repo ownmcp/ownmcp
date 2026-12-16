@@ -2,11 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
-import { type Executor, SessionExecutor } from "./executor.ts";
-import { answerOf, type EntityRef, type Held, MirrorAnswers } from "./mirror-answers.ts";
+import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
+import { answerOf, type EntityRef, filled, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, runAt, withJournal } from "./test/journal-store.ts";
@@ -61,11 +62,11 @@ const counter = () => {
   };
 };
 
-const memory = (pauses: Pauses) => {
+const memory = (pauses: Pauses, looked: () => void) => {
   const held = new Map<string, Held>();
   const nextFill = counter();
   return MirrorAnswers.of({
-    get: (account, entity, key) => Effect.sync(() => Option.flatMap(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), answerOf)),
+    get: (account, entity, key) => Effect.sync(() => (looked(), Option.flatMap(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), answerOf))),
     update: (account, entity, key, next) =>
       Effect.andThen(
         Effect.suspend(() => pauses.beforeFill?.[nextFill()]?.wait ?? Effect.void),
@@ -95,7 +96,9 @@ const paused = (inner: Executor, pauses: Pauses): Executor => {
 
 const conversationOne: ReadonlyArray<EntityRef> = [{ entity: "conversation", key: () => "c1" }];
 
-const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>, pauses: Pauses = {}, invalidates = conversationOne) =>
+type Parts = { readonly lookups: () => number; readonly claims: Effect.Effect<number>; readonly seed: (key: string, body: Schema.Json) => Effect.Effect<void> };
+
+const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effect.Effect<A>, pauses: Pauses = {}, invalidates = conversationOne, binding: ReadBinding = showBinding) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
     Effect.flatMap((directory) =>
       Effect.ensuring(
@@ -111,15 +114,21 @@ const staged = <A>(use: (call: Call, shown: () => number) => Effect.Effect<A>, p
                   return ok(JSON.stringify({ reads }));
                 }),
               );
+              let lookups = 0;
+              const mirror = memory(pauses, () => {
+                lookups += 1;
+              });
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
                 limitsOf(),
                 always,
-                { conversation_show: showBinding, message_send: { ...writeBinding, invalidates } },
+                { conversation_show: binding, message_send: { ...writeBinding, invalidates } },
                 session,
-              ).pipe(Effect.provideService(SessionExecutor, paused(origin.executor, pauses)), Effect.provideService(MirrorAnswers, memory(pauses)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+              ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
-              return yield* use(call, () => reads);
+              const seed = (key: string, body: Schema.Json) =>
+                Effect.flatMap(Clock.currentTimeMillis, (now) => mirror.update(session.account, "conversation", key, filled({ body, readAt: now, end: now, epoch: 0, maxAgeMs })));
+              return yield* use(call, () => reads, { lookups: () => lookups, claims: Effect.map(Effect.orDie(journal.claims), (claims) => claims.length), seed });
             }),
           { generation: "fresh" },
         ),
@@ -351,5 +360,26 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ older: { reads: 1 }, sent: { text: "sent" }, newer: { reads: 2 }, next: { reads: 2 }, requests: 2 });
+  });
+
+  test("a read with no context subject returns an eligible mirror row with no claim, is SignedOut without one, and refuses an invalid input before the lookup", async () => {
+    const signedOut: ReadBinding = { ...showBinding, signedOut: true, screen: (input): Result.Result<void, ToolResultError> => (Schema.is(Shown)(input) ? Result.succeed(undefined) : Result.fail<ToolResultError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "The input names no conversation." }] })) };
+    const observed = await runAt(
+      staged(
+        (call, shown, { lookups, claims, seed }) =>
+          Effect.gen(function* () {
+            yield* seed("c1", { reads: 7 });
+            const row = yield* call("conversation_show", { conversation: "c1" });
+            const none = yield* call("conversation_show", { conversation: "c2" });
+            const looked = lookups();
+            const invalid = yield* call("conversation_show", { other: "c1" });
+            return { row, none, invalid, lookups: { valid: looked, after: lookups() }, requests: shown(), claims: yield* claims };
+          }),
+        {},
+        conversationOne,
+        signedOut,
+      ),
+    );
+    expect(observed).toEqual({ row: { reads: 7 }, none: "SignedOut", invalid: "InputInvalid", lookups: { valid: 2, after: 2 }, requests: 0, claims: 0 });
   });
 });

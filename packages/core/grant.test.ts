@@ -1,7 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { Result } from "effect";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
-import { type Account, type Call, checkGrant, type CurrentTool, listed, managesAccount } from "./grant.ts";
+import { ProfileId } from "@ownmcp/contracts/profile";
+import { Schema } from "effect";
+import { type Account, type Call, checkGrant, type CurrentTool, listed, managesAccount, owner, ownerScope, scopeOf } from "./grant.ts";
 
 const principal = { entry: "stdio", profile: "default" } as const;
 const accounts: ReadonlyArray<Account> = [
@@ -72,5 +74,12 @@ describe("managesAccount", () => {
       both: managesAccount(both, shared, "a1"),
       unknown: managesAccount(allAccounts("readWrite"), shared, "a9"),
     }).toEqual({ everywhere: true, siteOnly: false, siteOnlyHeldOnce: true, both: true, unknown: false });
+  });
+});
+
+describe("scopeOf", () => {
+  test("gives the owner exactly local-user/local, which no profile id can spell, and each profile its own slug", () => {
+    const profiles = ["local", "local-user", "default"].map((profile) => scopeOf({ _tag: "profile", profile }));
+    expect({ owner: scopeOf(owner), profiles, spelled: Schema.is(ProfileId)(ownerScope) }).toEqual({ owner: "local-user/local", profiles: ["local", "local-user", "default"], spelled: false });
   });
 });

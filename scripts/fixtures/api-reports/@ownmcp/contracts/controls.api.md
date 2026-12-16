@@ -13,6 +13,7 @@ export const controlProperties: {
         readonly type: "string";
         readonly minLength: 1;
         readonly maxLength: 128;
+        readonly pattern: "^[A-Za-z0-9_-]{1,128}$";
     };
     readonly repeatOf: {
         readonly type: "string";

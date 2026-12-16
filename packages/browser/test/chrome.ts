@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
-import { accountHeader, FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
+import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Layer, Option, Schema, type Scope } from "effect";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
@@ -12,9 +12,14 @@ import { type Generation, generation } from "../supervisor.ts";
 
 export const account = "account-a";
 
-export const services = Layer.mergeAll(BunServices.layer, siteLayer);
+const servicesWith = (options: SiteOptions) => Layer.mergeAll(BunServices.layer, layerWith(options));
 
-export const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof services> | Scope.Scope>) => Effect.runPromise(Effect.provide(Effect.scoped(effect), services));
+export const runWith =
+  (options: SiteOptions) =>
+  <A, E>(effect: Effect.Effect<A, E, Layer.Success<ReturnType<typeof servicesWith>> | Scope.Scope>) =>
+    Effect.runPromise(Effect.provide(Effect.scoped(effect), servicesWith(options)));
+
+export const run = runWith({});
 
 const Created = Schema.Struct({ targetId: Schema.String });
 const Attached = Schema.Struct({ sessionId: Schema.String });

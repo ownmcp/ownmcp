@@ -14,4 +14,9 @@ describe("the identity of write content", () => {
     const [base, reordered, swapped, nulled] = await identities([{ a: 1, b: [1, 2] }, { b: [1, 2], a: 1 }, { a: 1, b: [2, 1] }, { a: 1, b: [1, 2], c: null }]);
     expect({ reordered: reordered === base, swapped: swapped === base, nulled: nulled === base }).toEqual({ reordered: true, swapped: false, nulled: false });
   });
+
+  test("an omitted field, its explicit default and null give three identities", async () => {
+    const [omitted, defaulted, nulled] = await identities([{ text: "hi" }, { text: "hi", priority: "normal" }, { text: "hi", priority: null }]);
+    expect(new Set([omitted, defaulted, nulled]).size).toBe(3);
+  });
 });

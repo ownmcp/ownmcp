@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
 import { makeDispatcher, type ReadBinding, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { SessionExecutor, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import type { FixtureSite } from "@ownmcp/fixture-site";
@@ -42,7 +42,7 @@ const accountChecked = { ...accountShow, name: "account_checked", description: "
 
 type Tools = typeof send | typeof accountShow | typeof accountChecked | typeof streamShow;
 
-const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, string>>): WriteBinding => ({
+const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, CookieHeader>>): WriteBinding => ({
   operation: "message.send",
   origin,
   class: "message",
@@ -92,7 +92,7 @@ type Parts = {
   readonly closeTab: Effect.Effect<void>;
 };
 
-const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, string>>, extra: Partial<Binding>, use: (parts: Parts) => Effect.Effect<A, E>) =>
+const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>, extra: Partial<Binding>, use: (parts: Parts) => Effect.Effect<A, E>) =>
   Effect.gen(function* () {
     const directory = yield* data;
     const { site, browser, page, executor } = yield* signedInAt("/", undefined, extra);
@@ -112,7 +112,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, string>>, extr
               stream_show: mirroredRead(site.origin, "stream.show", "/api/stream"),
             },
             session,
-          ).pipe(Effect.provideService(SessionExecutor, executor), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+          ).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
           return yield* use({
             site,
             page,
@@ -165,7 +165,7 @@ const switchedAway = {
 } as const;
 
 const lostTwice = (lose: (parts: Parts) => Effect.Effect<void>) =>
-  dispatching({ "x-csrf-token": "csrf" }, { timeLimit: 2_000 }, (parts) =>
+  dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { timeLimit: 2_000 }, (parts) =>
     Effect.gen(function* () {
       const { site, call, claims } = parts;
       const applied = yield* site.hold("send", "after");
@@ -191,7 +191,7 @@ const unknownOnce = {
 describe("the dispatcher over the Chrome executor", () => {
   test("a write whose header needs an HttpOnly cookie is released as not sent, names the header in its tool result, its two reads stay charged, and the site sees no send", async () => {
     const observed = await run(
-      dispatching({ "x-session": "sid" }, {}, ({ site, call, spent, claims }) =>
+      dispatching({ "x-session": { cookie: "sid", transform: "raw" } }, {}, ({ site, call, spent, claims }) =>
         Effect.gen(function* () {
           const result = yield* call("message_send", { text: "hello" });
           return {
@@ -231,7 +231,7 @@ describe("the dispatcher over the Chrome executor", () => {
 
   test("a write whose account switches behind its last proof is refused by the site and settles as rejected, and a write for the first account then applies once", async () => {
     const observed = await run(
-      dispatching({ "x-csrf-token": "csrf" }, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, claims }) =>
+      dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, { proof: { url: "/api/held", subject: ["account", "id"] } }, ({ site, page, call, claims }) =>
         Effect.gen(function* () {
           let proof = yield* site.hold("held", "before");
           const writing = yield* Effect.forkChild(call("message_send", { text: "switched" }));
@@ -266,7 +266,7 @@ describe("the dispatcher over the Chrome executor", () => {
 
   test.each(["bare-error", "refusal"] as const)("a write whose reply is a %s is neither settled as committed nor read as a session change", async (reply) => {
     const observed = await run(
-      dispatching({ "x-csrf-token": "csrf" }, {}, ({ site, call, claims }) =>
+      dispatching({ "x-csrf-token": { cookie: "csrf", transform: "raw" } }, {}, ({ site, call, claims }) =>
         Effect.gen(function* () {
           yield* site.reply("send", [reply]);
           return { result: yield* call("message_send", { text: "hello" }), claims: yield* claims };

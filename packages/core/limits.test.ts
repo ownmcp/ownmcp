@@ -5,7 +5,7 @@ import path from "node:path";
 import { DateTime, Effect, Option, Result } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher } from "./dispatcher.ts";
-import { SessionExecutor } from "./executor.ts";
+import { ExecutorLease, fixedLease, SessionExecutor } from "./executor.ts";
 import type { Budget } from "./journal.ts";
 import { admitTask, limitShow, type Role, showLimits, type Task } from "./limits.ts";
 import { type Classes, layerZones } from "./schedule.ts";
@@ -165,7 +165,7 @@ describe("limit show", () => {
               const budget = yield* budgetIn("Europe/Berlin", { classLimit: 10, classPeriod: "utcDay", routeLimit: 10, dayLimit: 100 });
               const origin = makeOrigin(site());
               const dispatcher = yield* makeDispatcher<typeof sendTool>(journal, limitsOf(), always, { message_send: writeBinding }, { ...session, zone: "Europe/Berlin" }).pipe(
-                Effect.provideService(SessionExecutor, origin.executor),
+                Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
                 Effect.provide(Digest.layerWebCrypto),
               );
               const sent = yield* Effect.result(dispatcher.dispatch({ tool: sendTool.name, input: { text: "hello" } }));
