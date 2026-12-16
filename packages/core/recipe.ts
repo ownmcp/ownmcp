@@ -1,12 +1,27 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
-import { buildRequest, sameJson } from "@ownmcp/format/request";
+import { pageCodec } from "@ownmcp/format/replay";
+import { buildRequest } from "@ownmcp/format/request";
 import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
 import type { Json } from "@ownmcp/format/source";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
-import { Clock, Effect, Result, Schema } from "effect";
-import { type Binding, type Limits, type ReadBinding, retryFallback, type WriteBinding } from "./dispatcher.ts";
-import { CommittedUnreadable, type DecodeFailure, OriginDenied, Redirected, Rejected, type Role, SessionChanged, type SessionReply, type SessionRequest, Throttled, UpstreamChanged } from "./executor.ts";
+import { Effect, Result, Schema } from "effect";
+import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
+import {
+  CommittedUnreadable,
+  type CookieHeader,
+  type DecodeFailure,
+  OriginDenied,
+  Redirected,
+  Rejected,
+  type Role,
+  SessionChanged,
+  type SessionReply,
+  type SessionRequest,
+  Throttled,
+  UpstreamChanged,
+} from "./executor.ts";
+import { sameJson } from "@ownmcp/format/request";
 
 export interface RecipeContext {
   readonly account: string;
@@ -19,16 +34,20 @@ export type CompileFailure =
   | SummaryFailure
   | { readonly _tag: "OriginsMixed"; readonly tool: string; readonly origins: ReadonlyArray<string> }
   | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName }
-  | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] };
+  | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] }
+  | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string };
+
+export type ProbeRole = Role<void, string | undefined>;
 
 export interface CompiledTools {
   readonly bindings: { readonly [tool: string]: Binding };
+  readonly probes: { readonly [origin: string]: ProbeRole };
   readonly limits: Limits;
 }
 
 type JsonObject = { readonly [name: string]: Json };
 type Token = { readonly value: Json; readonly request: SessionRequest };
-type Refused = "InputInvalid" | "OriginDenied" | "SignedOut";
+type Refused = "InputInvalid" | "OriginDenied";
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const own = <V>(record: { readonly [name: string]: V } | undefined, name: string): V | undefined => (record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined);
@@ -45,19 +64,6 @@ const selected = (body: Body | undefined, fragment: string): Json | undefined =>
 const refusalOf = (refused: Refused): ToolResultError =>
   refused === "InputInvalid" ? { _tag: "InputInvalid", details: [{ origin: "core", text: "The input does not fit the recipe's request for this tool." }] } : { _tag: refused };
 
-const decoded = (text: string): Result.Result<string, ToolResultError> => {
-  try {
-    return Result.succeed(decodeURIComponent(text));
-  } catch {
-    return Result.fail(refusalOf("InputInvalid"));
-  }
-};
-
-const LinkState = Schema.Struct({ account: Schema.String, device: Schema.String, generation: Schema.Int, input: Schema.Json, cursor: Schema.String });
-const decodeLinkState = Schema.decodeUnknownResult(Schema.fromJsonString(LinkState));
-
-export const continuationOf = (operation: string, state: typeof LinkState.Type) => `${operation}:${encodeURIComponent(JSON.stringify(state))}`;
-
 export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, policy: unknown = {}): Result.Result<CompiledTools, CompileFailure> => {
   const { document } = recipe;
 
@@ -67,6 +73,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return operation;
   };
 
+  const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
+  const none: ReadonlyMap<RoleName, Json> = new Map();
+
   const qualified = (operation: CompiledOperation) => operation.declaration.subject !== undefined || Object.values(operation.declaration.request?.slots ?? {}).some((slot) => slot.from === "binding");
 
   const requestOf = (operation: CompiledOperation, input: JsonObject, roles: ReadonlyMap<RoleName, Json>, cursor?: string): Result.Result<SessionRequest, "InputInvalid" | "OriginDenied"> => {
@@ -74,12 +83,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const slots = declaration.request?.slots ?? {};
     const derived = recipe.origins.get(operation.origin)?.derived ?? {};
     const headers: Record<string, string> = {};
-    const cookieHeaders: Record<string, string> = {};
+    const cookieHeaders: Record<string, CookieHeader> = {};
     for (const [name, template] of Object.entries(declaration.request?.headers ?? {})) {
       const slot = own(slots, whole.exec(template)?.[1] ?? "");
-      const cookie = slot?.from === "auth" ? own(derived, slot.value)?.cookie : undefined;
-      if (cookie === undefined) headers[name] = template;
-      else cookieHeaders[name.toLowerCase()] = cookie;
+      const value = slot?.from === "auth" ? own(derived, slot.value) : undefined;
+      if (value === undefined) headers[name] = template;
+      else cookieHeaders[name.toLowerCase()] = { cookie: value.cookie, transform: value.transform };
     }
     const valueOf = (name: string): Json | undefined => {
       const slot = own(slots, name);
@@ -123,14 +132,34 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const unchanged = (operation: CompiledOperation) => new UpstreamChanged({ operation: operation.id });
 
-  const mappedError = (operation: CompiledOperation, status: number, zeroEffect: boolean): Effect.Effect<never, DecodeFailure | Throttled> | undefined => {
-    const mapped = (document.auth.errors ?? []).find((entry) => entry.status === status)?.error;
+  const errorOf = (status: number) => (document.auth.errors ?? []).find((entry) => entry.status === status)?.error;
+
+  const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
+    Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: operation.id, until, zeroEffect })));
+
+  const mappedError = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean): Effect.Effect<never, DecodeFailure | Throttled> | undefined => {
+    const mapped = errorOf(reply.status);
     if (mapped === undefined) return undefined;
     if (mapped === "SignedOut") return Effect.fail(new Rejected({ operation: operation.id, error: "SignedOut" }));
     if (mapped === "RequestDenied") return Effect.fail(new Rejected({ operation: operation.id, error: "RequestDenied" }));
     if (mapped === "UpstreamChanged") return Effect.fail(zeroEffect ? new Rejected({ operation: operation.id, error: "UpstreamChanged" }) : unchanged(operation));
-    return Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Throttled({ operation: operation.id, until: now + retryFallback, zeroEffect })));
+    return throttled(operation, reply, zeroEffect);
   };
+
+  const checkpointed = (reply: SessionReply) => {
+    if (reply.status >= 300 && reply.status < 400) return false;
+    const body = readBody(reply.body);
+    return (document.auth.checkpoint ?? []).some((marker) => ("text" in marker ? reply.body.includes(marker.text) : "selector" in marker && selected(body, marker.selector) !== undefined));
+  };
+
+  const classified = (operation: CompiledOperation) => (reply: SessionReply) =>
+    Effect.gen(function* () {
+      if (probes.has(operation.id) && checkpointed(reply)) return yield* new Rejected({ operation: operation.id, error: "AccountCheckpoint" });
+      if (reply.status >= 300 && reply.status < 400) return yield* new Redirected({ operation: operation.id });
+      const mapped = mappedError(operation, reply, false);
+      if (mapped !== undefined) return yield* mapped;
+      if (reply.status < 200 || reply.status >= 300) return yield* unchanged(operation);
+    });
 
   const projected = (operation: CompiledOperation, reply: SessionReply): Effect.Effect<Json, UpstreamChanged> => {
     const value = evaluate(operation.projection, reply.body, operation.output.codec);
@@ -139,10 +168,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const decodeRead = (operation: CompiledOperation) => (reply: SessionReply) =>
     Effect.gen(function* () {
-      if (reply.status >= 300 && reply.status < 400) return yield* new Redirected({ operation: operation.id });
-      const mapped = mappedError(operation, reply.status, false);
-      if (mapped !== undefined) return yield* mapped;
-      if (reply.status < 200 || reply.status >= 300) return yield* unchanged(operation);
+      yield* classified(operation)(reply);
       const { subject } = operation.declaration;
       if (subject !== undefined && selected(readBody(reply.body), subject) !== context.subject) return yield* new SessionChanged({ account: context.account });
       return yield* projected(operation, reply);
@@ -179,8 +205,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       });
       const outcomes = new Set(matched.map(({ outcome }) => outcome));
       const [only] = outcomes;
-      if (outcomes.size !== 1 || only === undefined || only === "unknown") return yield* unchanged(operation);
-      if (only === "zeroEffect") return yield* mappedError(operation, reply.status, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
+      if (outcomes.size !== 1 || only === undefined || only === "unknown") {
+        const mapped = errorOf(reply.status);
+        return yield* mapped === "Cooldown" || mapped === "RateLimited" ? throttled(operation, reply, false) : Effect.fail(unchanged(operation));
+      }
+      if (only === "zeroEffect") return yield* mappedError(operation, reply, true) ?? Effect.fail(new Rejected({ operation: operation.id, error: "UpstreamChanged" }));
       return yield* Effect.mapError(projected(operation, reply), () => new CommittedUnreadable({ operation: operation.id }));
     });
 
@@ -221,16 +250,15 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       if (stray !== undefined) return Result.fail({ _tag: "RoleUnthreaded", tool: name, role, from: stray });
     }
     const inputFor = (raw: Json) => inputOf(tool, operations, raw);
-    const signedIn = operations.some(qualified) && context.subject === undefined ? Result.fail<Refused>("SignedOut") : Result.succeed(undefined);
+    const signedOut = operations.some(qualified) && context.subject === undefined;
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
-    const keysOf = (operation: CompiledOperation) => ({ operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary });
-    const none = new Map<RoleName, Json>();
+    const keysOf = (operation: CompiledOperation) => ({ operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
     const firstOf = (operation: CompiledOperation) => (raw: Json) => sure(Result.flatMap(inputFor(raw), (input) => requestOf(operation, input, none)), operation.id);
     const screenOf =
       (first: ReadonlyArray<CompiledOperation>) =>
       (raw: Json): Result.Result<void, ToolResultError> =>
         Result.mapError(
-          Result.flatMap(signedIn, () => Result.flatMap(inputFor(raw), (input) => Result.map(Result.all(first.map((operation) => requestOf(operation, input, none))), () => undefined))),
+          Result.flatMap(inputFor(raw), (input) => Result.map(Result.all(first.map((operation) => requestOf(operation, input, none))), () => undefined)),
           refusalOf,
         );
     const task = tool.task;
@@ -266,40 +294,36 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       }
       case "listPaged": {
         const operation = operationOf(task.list);
-        const paging = operation.declaration.paging;
-        const issue = (input: JsonObject, cursor: string) => continuationOf(operation.id, { account: context.account, device: context.device, generation: context.generation, input, cursor });
-        const cursorOf = (raw: Json): Result.Result<{ readonly input: JsonObject; readonly cursor: string | undefined }, ToolResultError> => {
+        const { paging } = operation.declaration;
+        const pageOf = (raw: Json) => {
           const continuation = isObject(raw) ? own(raw, "continuation") : undefined;
           const rest = isObject(raw) ? Object.fromEntries(Object.entries(raw).filter(([name]) => name !== "continuation")) : raw;
-          const input = Result.mapError(inputFor(rest), refusalOf);
-          if (continuation === undefined) return Result.map(input, (value) => ({ input: value, cursor: undefined }));
-          if (typeof continuation !== "string" || !continuation.startsWith(`${operation.id}:`) || paging?.kind !== "cursor") return Result.fail(refusalOf("InputInvalid"));
-          const text = decoded(continuation.slice(operation.id.length + 1));
-          return Result.flatMap(text, (encoded) =>
-            Result.flatMap(Result.mapError(decodeLinkState(encoded, { onExcessProperty: "error" }), () => refusalOf("InputInvalid")), (state) => {
-              if (state.account !== context.account || state.device !== context.device || state.generation !== context.generation) return Result.fail<ToolResultError>({ _tag: "CursorExpired" });
-              return Result.flatMap(input, (value) => (sameJson(state.input, value) ? Result.succeed({ input: value, cursor: state.cursor }) : Result.fail(refusalOf("InputInvalid"))));
-            }),
+          if ((paging?.kind !== "cursor" && paging?.kind !== "nextLink") || (continuation !== undefined && typeof continuation !== "string")) return Result.fail(refusalOf("InputInvalid"));
+          return Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
+            Result.flatMap(
+              Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), (error): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error })),
+              (position) =>
+                Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor), refusalOf), (built) => ({
+                  input,
+                  paging,
+                  request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
+                })),
+            ),
           );
         };
         const list: Role<Json, Json> = {
-          request: (raw) => {
-            const { input, cursor } = sure(cursorOf(raw), "the continuation");
-            return sure(requestOf(operation, input, none, cursor), operation.id);
-          },
+          request: (raw) => sure(pageOf(raw), "the current page").request,
           decode: (reply, raw) =>
-            Effect.flatMap(decodeRead(operation)(reply), (items): Effect.Effect<Json, UpstreamChanged> => {
-              const { input } = sure(cursorOf(raw), "the continuation");
-              if (paging?.kind !== "cursor") return Effect.succeed({ items });
-              const next = selected(readBody(reply.body), paging.next);
-              if (next === undefined || next === null) return Effect.succeed({ items });
-              if (typeof next === "number" || (typeof next === "string" && next.isWellFormed())) return Effect.succeed({ items, continuation: issue(input, String(next)) });
-              return Effect.fail(unchanged(operation));
+            Effect.flatMap(decodeRead(operation)(reply), (items): Effect.Effect<Json, UpstreamChanged | OriginDenied> => {
+              const { input, paging: declared, request } = sure(pageOf(raw), "the current page");
+              const next = pageCodec.select(readBody(reply.body), declared.next);
+              if (Result.isFailure(next)) return Effect.fail(unchanged(operation));
+              const issued = pageCodec.issue(operation.id, declared, context, input, { request, next: next.success });
+              if (Result.isFailure(issued)) return Effect.fail(issued.failure === "OriginDenied" ? new OriginDenied({ operation: operation.id }) : unchanged(operation));
+              return Effect.succeed(issued.success === undefined ? { items } : { items, continuation: issued.success });
             }),
         };
-        const screen = (raw: Json) =>
-          Result.flatMap(Result.mapError(signedIn, refusalOf), () => Result.flatMap(cursorOf(raw), ({ input, cursor }) => Result.mapError(Result.map(requestOf(operation, input, none, cursor), () => undefined), refusalOf)));
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen };
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => Result.map(pageOf(raw), () => undefined) };
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
@@ -336,9 +360,26 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
   };
 
+  const probeOf = (origin: string, operation: CompiledOperation): Result.Result<ProbeRole, CompileFailure> =>
+    Result.match(requestOf(operation, {}, none), {
+      onFailure: () => Result.fail({ _tag: "ProbeUnbuilt", origin, operation: operation.id }),
+      onSuccess: (request) =>
+        Result.succeed({
+          request: () => request,
+          decode: (reply) =>
+            Effect.map(classified(operation)(reply), () => {
+              const { subject } = operation.declaration;
+              const value = subject === undefined ? undefined : selected(readBody(reply.body), subject);
+              return typeof value === "string" ? value : undefined;
+            }),
+        }),
+    });
+
   const compiled = Result.all(Object.fromEntries(Object.entries(document.tools).map(([name, tool]) => [name, compileTool(name, tool)] as const)));
-  return Result.map(compiled, (bindings) => ({
+  const probed = Result.all(Object.fromEntries([...recipe.origins].map(([origin, { probe }]) => [origin, probeOf(origin, operationOf(probe))] as const)));
+  return Result.map(Result.all({ bindings: compiled, probes: probed }), ({ bindings, probes: roles }) => ({
     bindings,
+    probes: roles,
     limits: {
       classes: Object.fromEntries(Object.entries(document.limits.classes).map(([name, limit]) => [name, { window: limit.window, limit: limit.recommended }])),
       routes: Object.fromEntries(Object.entries(document.limits.routes).map(([name, route]) => [name, { perMinute: route.perMinute }])),

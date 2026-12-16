@@ -48,6 +48,7 @@ export const fixedPorts: Ports = { origin: 8787, transport: 8788 };
 
 export interface CsrfOptions {
   readonly quoted?: boolean;
+  readonly escaped?: boolean;
   readonly rotating?: boolean;
   readonly httpOnly?: boolean;
 }
@@ -115,7 +116,12 @@ const withSetCookies = (response: Answer, cookies: ReadonlyArray<string>) => {
   return HttpServerResponse.raw(new globalThis.Response(web.body, { status: web.status, headers }));
 };
 
-const csrfSetCookie = (csrf: CsrfOptions, value: string) => `${csrfCookie}=${csrf.quoted === true ? `"${value}"` : value}; Path=/; SameSite=Lax${csrf.httpOnly === true ? "; HttpOnly" : ""}`;
+const csrfText = (csrf: CsrfOptions, value: string) => (csrf.escaped === true ? `${value}%2B` : value);
+
+const csrfSetCookie = (csrf: CsrfOptions, value: string) => {
+  const text = csrfText(csrf, value);
+  return `${csrfCookie}=${csrf.quoted === true ? `"${text}"` : text}; Path=/; SameSite=Lax${csrf.httpOnly === true ? "; HttpOnly" : ""}`;
+};
 
 const located = (request: HttpServerRequest.HttpServerRequest) => Option.getOrElse(HttpServerRequest.toURL(request), () => new URL(request.url, `http://${hostname}`));
 
@@ -240,7 +246,7 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
     const session = yield* state.session(sessionId);
     if (sessionId === undefined || Option.isNone(session)) return { response: failure(401, "signed-out"), applied: false };
     if (input.account !== undefined && input.account !== session.value.account) return { response: failure(412, "account-mismatch"), applied: false };
-    if (input.csrf !== session.value.csrf) return { response: failure(403, "csrf"), applied: false };
+    if (input.csrf !== csrfText(csrf, session.value.csrf)) return { response: failure(403, "csrf"), applied: false };
     const body = decodeWrite(input.body);
     if (Option.isNone(body)) return { response: failure(400, "invalid-body"), applied: false };
     const token = body.value.token ?? "";

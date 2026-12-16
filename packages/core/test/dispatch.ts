@@ -1,8 +1,8 @@
 import { Effect, Schema } from "effect";
 import type { Authorities } from "../attempt.ts";
-import type { Limits, Session, WriteBinding } from "../dispatcher.ts";
+import { cooldownUntil, type Limits, type Session, type WriteBinding } from "../dispatcher.ts";
 import type { Role, SessionReply, SessionRequest } from "../executor.ts";
-import { UpstreamChanged } from "../executor.ts";
+import { Throttled, UpstreamChanged } from "../executor.ts";
 import type { Schedule } from "../schedule.ts";
 import type { WriteTool } from "../tool.ts";
 import type { Period } from "../windows.ts";
@@ -42,6 +42,11 @@ export const requestOf =
 
 export const decoded = (operation: string) => (reply: SessionReply) => Effect.mapError(parse(reply.body), () => new UpstreamChanged({ operation }));
 
+const sent = (reply: SessionReply) =>
+  reply.status === 429
+    ? Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: "message.send", until, zeroEffect: reply.headers["x-effect"] === "none" })))
+    : decoded("message.send")(reply);
+
 export const jsonRole = (operation: string): Role<Json, Json> => ({ request: requestOf(operation), decode: decoded(operation) });
 
 export const Text = Schema.Struct({ text: Schema.String });
@@ -66,7 +71,7 @@ export const writeBinding: WriteBinding = {
     kind: "tokenThenWrite",
     live: { request: requestOf("conversation.live"), decode: (reply) => Effect.succeed(reply.body) },
     token: jsonRole("csrf.token"),
-    write: { request: ({ input }) => ({ ...requestOf("message.send", "POST")(input), body: JSON.stringify(input) }), decode: decoded("message.send") },
+    write: { request: ({ input }) => ({ ...requestOf("message.send", "POST")(input), body: JSON.stringify(input) }), decode: sent },
     target: () => "c1",
   },
 };

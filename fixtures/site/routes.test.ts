@@ -336,6 +336,14 @@ describe("fixture site options", () => {
     expect((await write(site.origin, ada.headers, await composeToken(site.origin, ada.cookie, "c-1"))).status).toBe(201);
   });
 
+  test("escapes the CSRF cookie with a literal %2B and takes the cookie text in the header", async () => {
+    const { site } = await start({ csrf: { escaped: true } });
+    const ada = await signIn(site.origin, "a");
+    expect(ada.csrf.endsWith("%2B")).toBe(true);
+    expect((await write(site.origin, { ...ada.headers, [csrfHeader]: decodeURIComponent(ada.csrf) }, await composeToken(site.origin, ada.cookie, "c-1"))).status).toBe(403);
+    expect((await write(site.origin, ada.headers, await composeToken(site.origin, ada.cookie, "c-1"))).status).toBe(201);
+  });
+
   test("marks the CSRF cookie HttpOnly on request", async () => {
     const { site } = await start({ csrf: { httpOnly: true } });
     const ada = await signIn(site.origin, "a");

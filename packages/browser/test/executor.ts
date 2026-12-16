@@ -1,9 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import type { SessionReply } from "@ownmcp/core/executor";
+import type { CookieTransform, SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -108,10 +108,10 @@ describe("the Chrome executor against the fixture site", () => {
       Effect.gen(function* () {
         const { site, executor } = yield* signedIn;
         const sessions = (yield* site.count("session")).requests;
-        const hidden = yield* outcome(executor.read(get("session", "/session", { cookieHeaders: { "x-session": "sid" } })));
+        const hidden = yield* outcome(executor.read(get("session", "/session", { cookieHeaders: { "x-session": { cookie: "sid", transform: "raw" } } })));
         const after = (yield* site.count("session")).requests;
         const token = yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn);
-        const sent = yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": "csrf" } })));
+        const sent = yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } })));
         return { hidden, proofsOnly: after - sessions, sent, effects: (yield* site.count("send")).effects };
       }),
     );
@@ -160,7 +160,7 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, executor } = yield* signedIn;
         const sessions = (yield* site.count("session")).requests;
         const message = { text: "hello" };
-        const csrf = { cookieHeaders: { "x-csrf-token": "csrf" } };
+        const csrf = { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } } as const;
         const refused = {
           bareRead: yield* outcome(executor.read({ account, operation: "conversation.list", method: "GET", url: "/api/conversations" })),
           replyWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", message, { ...csrf, subject: subjectInReply }))),
@@ -323,4 +323,25 @@ describe("the Chrome executor against the fixture site", () => {
     );
     expect(observed).toEqual({ first: { failure: "SessionUnavailable" }, second: { failure: "SessionUnavailable" }, retired: "QueueOverflow", reads: 0 });
   }, 60_000);
+
+  test("a cookie header carries the cookie text by its transform: raw keeps a literal %2B and unquote strips the quotes, across three writes with a rotating cookie", async () => {
+    const writes = (transform: CookieTransform) =>
+      Effect.gen(function* () {
+        const { executor } = yield* signedIn;
+        const sent: Array<{ readonly status: number } | { readonly failure: string }> = [];
+        for (const text of ["one", "two", "three"]) {
+          const token = yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn);
+          sent.push(yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { text, token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform } } }))));
+        }
+        return sent;
+      });
+    const observed = {
+      raw: await runWith({ csrf: { escaped: true, rotating: true } })(writes("raw")),
+      unquote: await runWith({ csrf: { quoted: true, rotating: true } })(writes("unquote")),
+      quotedRaw: await runWith({ csrf: { quoted: true, rotating: true } })(writes("raw")),
+    };
+    const created = { status: 201 };
+    const refused = { status: 403 };
+    expect(observed).toEqual({ raw: [created, created, created], unquote: [created, created, created], quotedRaw: [refused, refused, refused] });
+  }, 120_000);
 });

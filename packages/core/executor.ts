@@ -4,6 +4,10 @@ import type { Admitted } from "./journal.ts";
 export const TaskKind = Schema.Literals(["single", "listPaged", "lookupThenRead", "listThenDetail", "tokenThenWrite"]);
 export type TaskKind = typeof TaskKind.Type;
 
+export type CookieTransform = "raw" | "unquote";
+
+export type CookieHeader = { readonly cookie: string; readonly transform: CookieTransform };
+
 export type SubjectCheck = { readonly provider: string; readonly mismatch: number } | { readonly reply: ReadonlyArray<string> };
 
 export interface SessionRequest {
@@ -13,7 +17,7 @@ export interface SessionRequest {
   readonly url: string;
   readonly body?: string;
   readonly headers?: Readonly<Record<string, string>>;
-  readonly cookieHeaders?: Readonly<Record<string, string>>;
+  readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
 }
 
@@ -50,7 +54,7 @@ export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acq
 
 export const fixedLease = (executor: Executor): ExecutorLease["Service"] => ({ acquire: () => Effect.succeed(executor) });
 
-export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied"]) }) {}
+export class Rejected extends Schema.TaggedError<Rejected>()("Rejected", { operation: Schema.String, error: Schema.Literals(["SignedOut", "UpstreamChanged", "RequestDenied", "AccountCheckpoint"]) }) {}
 
 export class CommittedUnreadable extends Schema.TaggedError<CommittedUnreadable>()("CommittedUnreadable", { operation: Schema.String }) {}
 

@@ -70,6 +70,7 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
   readonly task: Task;
   readonly summary?: ToolSummary;
   readonly screen?: (input: Json) => Result.Result<void, ToolResultError>;
+  readonly signedOut?: boolean;
 };
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
@@ -171,14 +172,16 @@ const rowsOf = (value: Json) => {
 const fitted = (value: Json): Effect.Effect<Json, ToolResultError> =>
   rowsOf(value) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
 
-const screened = (request: SessionRequest, reply: SessionReply) =>
+export const cooldownUntil = (reply: SessionReply) =>
+  Effect.map(Clock.currentTimeMillis, (receipt) => {
+    const header = reply.headers["retry-after"];
+    return receipt + (header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback }));
+  });
+
+const screened = (request: SessionRequest, reply: SessionReply, mutation: boolean) =>
   Effect.gen(function* () {
-    if (reply.status === 429) {
-      const receipt = yield* Clock.currentTimeMillis;
-      const header = reply.headers["retry-after"];
-      const wait = header === undefined ? retryFallback : Result.match(retryAfter(header, receipt), { onSuccess: Duration.toMillis, onFailure: () => retryFallback });
-      return yield* new Throttled({ operation: request.operation, until: receipt + wait, zeroEffect: reply.headers["x-effect"] === "none" });
-    }
+    if (reply.status === 429 && mutation) return reply;
+    if (reply.status === 429) return yield* new Throttled({ operation: request.operation, until: yield* cooldownUntil(reply), zeroEffect: false });
     if (bytesOf(reply.body) > ceilings.bodyBytes) return yield* new CeilingReached({ operation: request.operation, ceiling: "body" });
     return reply;
   });
@@ -201,7 +204,7 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging): Execu
   const seen = new WeakSet<SessionRequest>();
   let total = 0;
   const pass =
-    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, counted: boolean) =>
+    <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>, mutation: boolean) =>
     (request: SessionRequest) =>
       Effect.suspend(() => {
         const used = spent.get(request.operation) ?? 0;
@@ -213,9 +216,9 @@ const gated = (inner: Executor, allowance: Allowance, charging: Charging): Execu
           seen.add(request);
           charging.performed.set(charge.role, (charging.performed.get(charge.role) ?? 0) + 1);
         }
-        return Effect.flatMap(Effect.andThen(counted ? charging.spend(charge) : Effect.void, timed(request, send(request))), (reply) => screened(request, reply));
+        return Effect.flatMap(Effect.andThen(mutation ? Effect.void : charging.spend(charge), timed(request, send(request))), (reply) => screened(request, reply, mutation));
       });
-  return { prepare: inner.prepare, read: pass(inner.read, true), write: pass(inner.write, false) };
+  return { prepare: inner.prepare, read: pass(inner.read, false), write: pass(inner.write, true) };
 };
 
 const reservationsOf = (binding: Bound<unknown>): ReadonlyArray<RoleReservation> =>
@@ -385,6 +388,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       return refusal !== undefined && Result.isFailure(refusal) ? Option.some(refusal.failure) : Option.none<ToolResultError>();
     };
 
+    const signedOut: ToolResultError = { _tag: "SignedOut" };
+
     const read = (binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
         const refusal = unfit(binding, input);
@@ -392,6 +397,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
         const answer = yield* answered(cached);
         if (Option.isSome(answer)) return yield* fitted(answer.value);
+        if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const readAt = yield* Clock.currentTimeMillis;
         const admitted = yield* sorted(journal.admit(budgetOf, admissionOf(binding, "read"), opened(binding)));
@@ -495,6 +501,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const { content, controls } = split.success;
         const refusal = unfit(binding, content);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
+        if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const { live, token } = binding.task;
         if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
