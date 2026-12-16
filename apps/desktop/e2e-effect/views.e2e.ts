@@ -86,7 +86,7 @@ test("a tool page fills one labelled field per input, in the order of its query"
   await expect(page.getByText("mail", { exact: true })).toBeVisible();
   const fields = page.locator("form input");
   await expect(fields).toHaveCount(4);
-  expect(await fields.evaluateAll((inputs) => inputs.map((input) => [(input as HTMLInputElement).name, (input as HTMLInputElement).value, input.labels?.[0]?.textContent]))).toEqual([
+  expect(await fields.evaluateAll((inputs: HTMLInputElement[]) => inputs.map((input) => [input.name, input.value, input.labels?.[0]?.textContent]))).toEqual([
     ["to", "a@b.example", "to"],
     ["to", "c@d.example", "to"],
     ["sum", "1+1", "sum"],
