@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
+import { Duration, Effect, Exit, Fiber, Option, PubSub, Ref, Schema, Scope } from "effect";
 import type { AppChromeExecutor, Proof } from "../executor.ts";
+import type { Event } from "../supervisor.ts";
 import { account, askedForA, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
 
 const proof = { url: "/session", subject: ["account", "id"] } as const;
+const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
+const redirectedTo = (events: PubSub.Subscription<Event>, path: string) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const event = yield* PubSub.take(events);
+      const sent = event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
+      if (Option.isSome(sent) && new URL(sent.value.request.url).pathname.startsWith(path)) return;
+    }
+  });
 const checkpoint = ["/checkpoint/"];
 
 describe("the Chrome executor against the fixture site", () => {
@@ -77,20 +87,22 @@ describe("the Chrome executor against the fixture site", () => {
     expect(observed).toEqual(["AccountCheckpoint", "SessionChanged"]);
   }, 60_000);
 
-  test("a proof redirected to another path after an interrupted proof's checkpoint redirect arrives gives SessionChanged", async () => {
+  test("a proof after a cancelled proof whose checkpoint redirect arrives later gives SessionChanged", async () => {
     const observed = await run(
       Effect.gen(function* () {
-        const { site, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
+        const { site, browser, executor } = yield* signedInAt("/", undefined, { proof: { ...proof, url: "/probe/alternate", checkpoint } });
+        const events = yield* browser.events;
         const read = outcome(executor.read(get("conversation.list", "/api/conversations")));
         const first = yield* site.hold("alternate", "before");
-        const interrupted = yield* Effect.forkChild(read);
+        const cancelled = yield* Effect.forkChild(read);
         yield* first.reached;
-        yield* Fiber.interrupt(interrupted);
+        yield* Fiber.interrupt(cancelled);
         const second = yield* site.hold("alternate", "before");
         const retry = yield* Effect.forkChild(read);
-        yield* second.reached;
+        yield* Effect.timeoutOption(second.reached, Duration.millis(500));
         yield* first.release;
-        yield* Effect.sleep(Duration.millis(200));
+        yield* redirectedTo(events, "/checkpoint/");
+        yield* second.reached;
         yield* second.release;
         return yield* Fiber.join(retry);
       }),

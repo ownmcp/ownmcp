@@ -12,7 +12,7 @@ import {
   SessionUnavailable,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
-import { Duration, Effect, Option, PubSub, Schema, type Scope, Semaphore } from "effect";
+import { Duration, Effect, Fiber, Option, PubSub, Schema, type Scope, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
@@ -51,9 +51,7 @@ const PageOutcomeSchema = Schema.Union([
 
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
 
-const decodeSent = Schema.decodeUnknownOption(
-  Schema.Struct({ requestId: Schema.String, request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.optionalKey(Schema.Struct({ url: Schema.String })) }),
-);
+const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 
@@ -95,7 +93,6 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const proofUrl = new URL(binding.proof.url, binding.origin).href;
     if (checkpoints.length > 0) yield* Effect.mapError(session.send("Network.enable", {}), () => unavailable);
     const oneProof = yield* Semaphore.make(1);
-    const exclusive = <A, E, R>(effect: Effect.Effect<A, E, R>) => (checkpoints.length > 0 ? Semaphore.withPermits(oneProof, 1)(effect) : effect);
 
     const target = Effect.mapError(browser("Target.getTargetInfo", { targetId: binding.target }), () => unavailable);
     const topFrame = Effect.map(Effect.mapError(session.send("Page.getFrameTree", {}), lost(account)), (tree) => tree.frameTree.frame);
@@ -158,14 +155,10 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const redirectTarget = (subscription: PubSub.Subscription<Event>) =>
       Effect.timeoutOption(
         Effect.gen(function* () {
-          const started = new Set<string>();
           for (;;) {
             const event = yield* PubSub.take(subscription);
-            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeSent(event.params) : Option.none();
-            if (Option.isNone(sent)) continue;
-            const { requestId, request, redirectResponse } = sent.value;
-            if (redirectResponse === undefined && request.url === proofUrl) started.add(requestId);
-            if (redirectResponse?.url === proofUrl && started.has(requestId)) return request.url;
+            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
+            if (Option.isSome(sent) && sent.value.redirectResponse.url === proofUrl) return sent.value.request.url;
           }
         }),
         Duration.seconds(1),
@@ -178,7 +171,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
 
     const observed: Effect.Effect<Option.Option<PubSub.Subscription<Event>>, never, Scope.Scope> = checkpoints.length > 0 ? Effect.asSome(binding.generation.events) : Effect.succeedNone;
 
-    const proved = (context: string) =>
+    const probed = (context: string) =>
       Effect.gen(function* () {
         const subscription = yield* observed;
         const outcome = yield* inPage(
@@ -193,7 +186,10 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         }
         if (outcome.kind !== "reply" || outcome.status !== 200) return yield* changed;
         if (subjectOf(outcome.body, binding.proof.subject) !== binding.subject) return yield* changed;
-      }).pipe(Effect.scoped, exclusive, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+      }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+
+    const proved = (context: string) =>
+      checkpoints.length > 0 ? Effect.flatMap(Effect.forkDetach(Semaphore.withPermits(oneProof, 1)(probed(context))), Fiber.join) : probed(context);
 
     const cookieFailure = (name: string, header: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [binding.origin] }), lost(account)), ({ cookies }) =>
