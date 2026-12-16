@@ -58,6 +58,11 @@ const linkedLibraries: Readonly<Record<string, RegExp>> = {
   win32: /^(api-ms-win-crt-[a-z-]+-l1-1-0|kernel32|bcrypt|vcruntime140|node)\.(dll|exe)$/iu,
 };
 
+const hasRichHeader = (bytes: Uint8Array) => {
+  const header = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(0x3c, true);
+  return Buffer.from(bytes.subarray(0x40, header)).includes("Rich");
+};
+
 const copySources = async (root: string) => {
   await Promise.all(["vendor", "native"].map((directory) => cp(path.join(packageRoot, directory), path.join(root, directory), { recursive: true })));
   await copyFile(path.join(packageRoot, "source-manifest.json"), path.join(root, "source-manifest.json"));
@@ -138,6 +143,10 @@ describe("built addon", () => {
     expect(observed).toEqual({ exports: record.exports, libraries: record.libraries });
     expect(observed.exports.toSorted()).toEqual(["napi_register_module_v1", "node_api_module_get_api_version_v1"]);
     expect(observed.libraries.filter((library) => !linkedLibraries[process.platform]?.test(library))).toEqual([]);
+  });
+
+  test.skipIf(process.platform !== "win32")("carries no Rich header, so a serviced link.exe leaves the Windows digest unchanged", async () => {
+    expect(hasRichHeader(await readFile(addonFile()))).toBe(false);
   });
 
   test("describes its build record, cache key, package member and loaded versions for the release record", async () => {
