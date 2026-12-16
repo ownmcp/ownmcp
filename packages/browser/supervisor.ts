@@ -1,8 +1,8 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Clock, Deferred, Duration, Effect, Option, Schema, type Scope, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
-import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, Refused, SetupFailed } from "./errors.ts";
+import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
@@ -18,6 +18,8 @@ export type Stopped = {
 
 export type Version = { readonly product: string; readonly revision: string; readonly protocolVersion: string };
 
+export type Event = { readonly method: string; readonly params?: unknown; readonly sessionId?: string };
+
 export type Generation = {
   readonly pid: number;
   readonly directory: string;
@@ -26,6 +28,7 @@ export type Generation = {
   readonly call: (method: string, params?: object, sessionId?: string, within?: Duration.Duration) => Effect.Effect<unknown, BrowserFailure>;
   readonly ended: Effect.Effect<BrowserFailure>;
   readonly stopped: Effect.Effect<Stopped>;
+  readonly events: Effect.Effect<PubSub.Subscription<Event>, never, Scope.Scope>;
 };
 
 export type Options<E> = {
@@ -34,7 +37,10 @@ export type Options<E> = {
   readonly admission: Effect.Effect<void, E>;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
+  readonly inFlight?: number;
 };
+
+export const inFlightLimit = 1024;
 
 export const stopSteps = { close: Duration.seconds(5), terminate: Duration.seconds(5), settle: Duration.seconds(25) } as const;
 
@@ -44,9 +50,9 @@ const Reply = Schema.Struct({
   error: Schema.optionalKey(Schema.Struct({ message: Schema.String })),
 });
 
-const Event = Schema.Struct({ method: Schema.String });
+const EventMessage = Schema.Struct({ method: Schema.String, params: Schema.optionalKey(Schema.Unknown), sessionId: Schema.optionalKey(Schema.String) });
 
-const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Reply, Event])));
+const decodeMessage = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Union([Reply, EventMessage])));
 
 const VersionReply = Schema.Struct({ product: Schema.String, revision: Schema.String, protocolVersion: Schema.String });
 
@@ -153,6 +159,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
     if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();
+    const published = yield* PubSub.unbounded<Event>();
     const stopped = yield* Deferred.make<Stopped>();
     const waiters = new Map<number, Deferred.Deferred<unknown, BrowserFailure>>();
     const settle = (failure: BrowserFailure) =>
@@ -166,7 +173,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.gen(function* () {
         const message = Option.flatMap(Option.fromUndefinedOr(textOf(frame)), decodeMessage);
         if (Option.isNone(message)) return yield* settle(new PipeEnded({ detail: "a frame that is neither a reply nor an event" }));
-        if (!("id" in message.value)) return;
+        if (!("id" in message.value)) return yield* Effect.asVoid(PubSub.publish(published, message.value));
         const reply = message.value;
         const waiter = waiters.get(reply.id);
         if (waiter === undefined) return;
@@ -185,6 +192,12 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       Effect.gen(function* () {
         const finished = yield* Deferred.poll(ended);
         if (Option.isSome(finished)) return yield* finished.value;
+        const limit = options.inFlight ?? inFlightLimit;
+        if (waiters.size >= limit) {
+          const overflow = new QueueOverflow({ limit });
+          yield* settle(overflow);
+          return yield* overflow;
+        }
         const id = ++next;
         const frame = nulFrame({ id, method, ...(params === undefined ? {} : { params }), ...(sessionId === undefined ? {} : { sessionId }) });
         if (frame.length > budget) return yield* new FrameTooLarge({ budget });
@@ -224,5 +237,6 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       call,
       ended: Effect.flip(Deferred.await(ended)),
       stopped: Deferred.await(stopped),
+      events: PubSub.subscribe(published),
     } satisfies Generation;
   });

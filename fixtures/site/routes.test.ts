@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { startSite } from "./harness.ts";
+import { streamChunk, streamChunks } from "./site.ts";
 
 let fixture: Awaited<ReturnType<typeof startSite>>;
 
@@ -85,4 +86,23 @@ describe("fixture site routes", () => {
     expect(await page.text()).toContain(`navigator.serviceWorker.register("/sw.js", { scope: "/" })`);
     expect(await fixture.run(fixture.site.count("worker"))).toEqual({ requests: 2, effects: 0, misdirected: 0 });
   });
+});
+
+describe("fixture site stream", () => {
+  test("records a stream the client cancels apart from one the client reads to the end", async () => {
+    const { origin } = fixture.site;
+    const reader = (await fetch(`${origin}/api/stream`)).body?.getReader();
+    await reader?.read();
+    await reader?.cancel();
+    await Bun.sleep(300);
+    const cancelled = await fixture.run(fixture.site.streamEnds);
+    const whole = await (await fetch(`${origin}/api/stream`)).arrayBuffer();
+    await Bun.sleep(100);
+    expect({ cancelled, whole: whole.byteLength, ends: await fixture.run(fixture.site.streamEnds), requests: (await fixture.run(fixture.site.count("stream"))).requests }).toEqual({
+      cancelled: { cancelled: 1, completed: 0 },
+      whole: streamChunk * streamChunks,
+      ends: { cancelled: 1, completed: 1 },
+      requests: 2,
+    });
+  }, 30_000);
 });

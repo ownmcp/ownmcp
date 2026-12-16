@@ -29,6 +29,12 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider" };
     case "CeilingReached":
       return { _tag: "ResultTooLarge" };
+    case "OriginDenied":
+      return { _tag: "OriginDenied" };
+    case "Redirected":
+      return { _tag: "Redirected" };
+    case "UpstreamChanged":
+      return failure.derived === undefined ? { _tag: "UpstreamChanged" } : { _tag: "UpstreamChanged", derived: failure.derived };
   }
 };
 

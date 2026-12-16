@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Duration, Effect, Exit, Stream } from "effect";
+import { Duration, Effect, Exit, Result, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { catalogErrorOf } from "./errors.ts";
 import { processTable } from "./processes.ts";
 import { type Layout, writeRecord } from "./profile.ts";
@@ -122,6 +123,35 @@ describe("ChromeSupervisor with a stand-in browser", () => {
         ),
       );
       expect(failure._tag).toBe("PipeEnded");
+    });
+  }, 40_000);
+
+  test("an unanswered call stays pending for 14999 ms and fails with NoAnswer at 15000 ms by default", async () => {
+    await withData(async (data, layout) => {
+      const observed = await run(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const opened = yield* generation({ executable: standInExecutable(data, "holds-requests"), layout, admission: Effect.void });
+            return yield* Effect.gen(function* () {
+              yield* TestClock.setTime(0);
+              const call = yield* Effect.forkChild(Effect.result(opened.call("Target.createTarget", { url: "about:blank", background: true })));
+              const outcome = () => {
+                const exit = call.pollUnsafe();
+                if (!exit) return "pending";
+                if (Exit.isFailure(exit)) return "fiber failed";
+                if (Result.isSuccess(exit.value)) return "answered";
+                const failure = exit.value.failure;
+                return failure._tag === "NoAnswer" ? { _tag: failure._tag, method: failure.method } : failure._tag;
+              };
+              yield* TestClock.adjust(14_999);
+              const at14999 = outcome();
+              yield* TestClock.adjust(1);
+              return { at14999, at15000: outcome() };
+            }).pipe(Effect.provide(TestClock.layer()));
+          }),
+        ),
+      );
+      expect(observed).toEqual({ at14999: "pending", at15000: { _tag: "NoAnswer", method: "Target.createTarget" } });
     });
   }, 40_000);
 
