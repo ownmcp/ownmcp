@@ -4,8 +4,8 @@ import Ajv2020 from "ajv/dist/2020";
 import { casesSchemaFile, recipeSchemaFile, renderCasesSchema, renderRecipeSchema } from "./schema.ts";
 
 const read = (url: URL) => readFileSync(url, "utf8").replaceAll("\r\n", "\n");
-const recipe = JSON.parse(read(new URL("./fixture-recipe.json", import.meta.url)));
-const cases = JSON.parse(read(new URL("./fixture-cases.json", import.meta.url)));
+const recipe = JSON.parse(read(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url)));
+const cases = JSON.parse(read(new URL("../../fixtures/site/recipe/cases.json", import.meta.url)));
 const ajv = new Ajv2020({ strict: false, allowUnionTypes: true });
 const validateRecipe = ajv.compile(JSON.parse(read(recipeSchemaFile)));
 const validateCases = ajv.compile(JSON.parse(read(casesSchemaFile)));

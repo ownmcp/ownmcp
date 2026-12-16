@@ -6,7 +6,7 @@ import { spentClasses, summarizeTool } from "./summary.ts";
 
 type Node = { [name: string]: unknown };
 
-const source = readFileSync(new URL("./fixture-recipe.json", import.meta.url));
+const source = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url));
 const recipe = Result.getOrThrow(validateRecipe(source));
 
 const variant = (edit: (document: Node) => void) => {
@@ -59,14 +59,14 @@ describe("summarizeTool", () => {
       effect: "write",
       sends: 3,
       mutations: 1,
-      cost: { classes: { read: 2, message: 2 }, routes: { api: 3 }, day: 3 },
+      cost: { classes: { read: 2, message: 2 }, routes: { api: 2, send: 1 }, day: 3 },
     });
   });
 
   test("refuses a dispatcher retry of a mutation and multiplies its origin requests by transport retries alone", () => {
     expect(failureOf(summarizeTool(recipe, "send_message", { retries: { write: 1 } }))).toEqual({ _tag: "MutationRetried", tool: "send_message", role: "write" });
     expect(failureOf(summarizeTool(recipe, "send_message", { retries: { write: 0, live: 1 } }))).toBeUndefined();
-    const summary = summaryOf("send_message", { transportRetries: { api: 1 } });
+    const summary = summaryOf("send_message", { transportRetries: { api: 1, send: 1 } });
     expect({ mutations: summary.maxMutationHandoffs, sends: summary.maxOriginRequests }).toEqual({ mutations: 1, sends: 6 });
   });
 
@@ -107,9 +107,9 @@ describe("summarizeTool", () => {
     });
   });
 
-  test("reserves the class weight of every role, so the write costs the weight-2 vector 2, 3, 3 beside its two reads", () => {
+  test("reserves the class weight of every role, so the write costs message 2, read 2, three route units and three day units", () => {
     const { cost } = summaryOf("send_message");
-    expect({ message: cost.classes["message"], route: cost.routes["api"], day: cost.day, read: cost.classes["read"] }).toEqual({ message: 2, route: 3, day: 3, read: 2 });
+    expect({ message: cost.classes["message"], routes: cost.routes, day: cost.day, read: cost.classes["read"] }).toEqual({ message: 2, routes: { api: 2, send: 1 }, day: 3, read: 2 });
   });
 
   test("reserves D detail weights for the cap D, for caps 1, 2 and 3, and refuses the cap 0", () => {

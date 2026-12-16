@@ -2,7 +2,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import type { SessionReply, SessionRequest } from "@ownmcp/core/executor";
+import { type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { accountHeader, FixtureSite, layer as siteLayer } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Layer, Option, Schema, type Scope } from "effect";
 import { type Binding, bindAppChrome } from "../executor.ts";
@@ -97,6 +97,16 @@ export const get = (operation: string, url: string, extra: Partial<SessionReques
 
 export const post = (operation: string, url: string, body: unknown, extra: Partial<SessionRequest> = {}): SessionRequest =>
   get(operation, url, { method: "POST", body: JSON.stringify(body), ...writtenForA, ...extra });
+
+export const composeRead = (conversation: string) => get("compose", `/api/compose?conversation=${conversation}`, { subject: { reply: ["account"] } });
+
+const Composed = Schema.fromJsonString(Schema.Struct({ token: Schema.String }));
+
+export const tokenIn = (reply: SessionReply) =>
+  Schema.decodeUnknownEffect(Composed)(reply.body).pipe(
+    Effect.map(({ token }) => token),
+    Effect.mapError(() => new UpstreamChanged({ operation: "compose" })),
+  );
 
 type Outcome = { readonly status: number } | { readonly failure: string; readonly derived?: string };
 

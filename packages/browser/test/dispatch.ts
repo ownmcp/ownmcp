@@ -12,7 +12,7 @@ import { layerZones } from "../../core/schedule.ts";
 import { always, decoded, limitsOf, session } from "../../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../../core/test/journal-store.ts";
 import type { Binding } from "../executor.ts";
-import { account, askedForA, data, get, type opened, post, run, signedInAt, signIn, waitFor } from "./chrome.ts";
+import { account, askedForA, composeRead, data, get, type opened, post, run, signedInAt, signIn, tokenIn, waitFor } from "./chrome.ts";
 
 const send = {
   name: "message_send",
@@ -48,16 +48,16 @@ const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, stri
   class: "message",
   route: "send",
   weight: 1,
-  allowance: { invocation: 3, roles: { "conversation.list": 1, session: 1, "message.send": 1 } },
+  allowance: { invocation: 3, roles: { "conversation.list": 1, compose: 1, "message.send": 1 } },
   task: {
     kind: "tokenThenWrite",
-    live: { request: () => get("conversation.list", "/api/conversations"), decode: () => Effect.succeed("a-1") },
-    token: { request: () => get("session", "/session"), decode: () => Effect.succeed("token") },
+    live: { request: () => get("conversation.list", "/api/conversations"), decode: () => Effect.succeed("c-1") },
+    token: { request: () => composeRead("c-1"), decode: tokenIn },
     write: {
-      request: ({ input }) => post("message.send", "/api/conversations/a-1/messages", input, { cookieHeaders }),
+      request: ({ input, token }) => post("message.send", "/api/conversations/c-1/messages", { ...Schema.decodeUnknownSync(send.input)(input), token }, { cookieHeaders }),
       decode: (reply) => (reply.status >= 200 && reply.status < 300 ? Effect.succeed({ status: reply.status }) : Effect.fail(new UpstreamChanged({ operation: "message.send" }))),
     },
-    target: () => "a-1",
+    target: () => "c-1",
   },
 });
 

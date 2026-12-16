@@ -3,7 +3,7 @@ import type { SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Scope } from "effect";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, askedForA, bound, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, run, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -86,7 +86,7 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, page, executor } = yield* signedIn;
         const cache: Array<SessionReply> = [];
         yield* signIn(page, "b");
-        const result = yield* outcome(Effect.tap(executor.read(get("message.list", "/api/conversations/b-1/messages")), (reply) => Effect.sync(() => cache.push(reply))));
+        const result = yield* outcome(Effect.tap(executor.read(get("message.list", "/api/conversations/c-1/messages")), (reply) => Effect.sync(() => cache.push(reply))));
         return { result, cache: cache.length, reads: (yield* site.count("messages")).requests };
       }),
     );
@@ -110,7 +110,8 @@ describe("the Chrome executor against the fixture site", () => {
         const sessions = (yield* site.count("session")).requests;
         const hidden = yield* outcome(executor.read(get("session", "/session", { cookieHeaders: { "x-session": "sid" } })));
         const after = (yield* site.count("session")).requests;
-        const sent = yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": "csrf" } })));
+        const token = yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn);
+        const sent = yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": "csrf" } })));
         return { hidden, proofsOnly: after - sessions, sent, effects: (yield* site.count("send")).effects };
       }),
     );
@@ -162,8 +163,8 @@ describe("the Chrome executor against the fixture site", () => {
         const csrf = { cookieHeaders: { "x-csrf-token": "csrf" } };
         const refused = {
           bareRead: yield* outcome(executor.read({ account, operation: "conversation.list", method: "GET", url: "/api/conversations" })),
-          replyWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", message, { ...csrf, subject: subjectInReply }))),
-          replyPrepare: tagOf(yield* Effect.exit(executor.prepare(post("message.send", "/api/conversations/a-1/messages", message, { ...csrf, subject: subjectInReply })))),
+          replyWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", message, { ...csrf, subject: subjectInReply }))),
+          replyPrepare: tagOf(yield* Effect.exit(executor.prepare(post("message.send", "/api/conversations/c-1/messages", message, { ...csrf, subject: subjectInReply })))),
         };
         const refusedReads = (yield* site.count("conversations")).requests;
         const refusedSends = (yield* site.count("send")).requests;
@@ -175,7 +176,7 @@ describe("the Chrome executor against the fixture site", () => {
           refusedProofs,
           providerRead: yield* outcome(executor.read(get("held", "/api/held", askedForA))),
           replyRead: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
-          providerWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", message, csrf))),
+          providerWrite: yield* outcome(executor.write(post("message.send", "/api/conversations/c-1/messages", { ...message, token: yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn) }, csrf))),
           sends: (yield* site.count("send")).requests,
         };
       }),
