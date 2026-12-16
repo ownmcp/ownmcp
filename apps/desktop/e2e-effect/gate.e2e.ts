@@ -18,6 +18,28 @@ const mockedShell = async () => {
 
 const running = { phase: "running", since: 0, episode: 1, version: "0.1.0" };
 
+const mac = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+const narrow = { width: 600, height: 480 };
+
+type Shell = { deliver?: (entry: string | { place: string }) => void };
+
+const listenForLinks = (page: Page) =>
+  page.addInitScript(() => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, payload: { listener?: { onmessage: (message: unknown) => void } }, ...rest: unknown[]) => unknown } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    internals.invoke = (command, payload, ...rest) => {
+      if (command === "links") (window as Shell).deliver = (entry) => payload.listener?.onmessage([1, [[1, entry]]]);
+      return invoke(command, payload, ...rest);
+    };
+  });
+
+const deliver = async (page: Page, entry: string | { place: string }, location: string) => {
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate((link) => (window as Shell).deliver?.(link), entry);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", location);
+};
+
 const test = base.extend<object, { ipc: string }>({
   ipc: [async ({}, use) => use(await mockedShell()), { scope: "worker" }],
   page: async ({ page, ipc }, use) => {
@@ -128,13 +150,69 @@ test("End reaches the last message again after the user scrolls back to the top"
   await expect(page.locator('[role="option"][data-id="m0500"]')).toBeFocused();
 });
 
-test("a deep link over a saved selection puts the linked message in the tab order", async ({ page }) => {
-  await page.locator('[role="option"][data-id="m0001"]').click();
-  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0001");
-  await page.addInitScript(() => (window.ownmcpShell.links = [[1, "ownmcp://inbox/m0500"]]));
-  await page.goto("/");
-  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0500");
+for (const linked of ["m0003", "m0500"]) {
+  test(`a deep link to ${linked} over a saved selection puts the linked message in the tab order`, async ({ page }) => {
+    await page.locator('[role="option"][data-id="m0001"]').click();
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox/m0001");
+    await page.addInitScript((id) => (window.ownmcpShell.links = [[1, `ownmcp://inbox/${id}`]]), linked);
+    await page.goto("/");
+    await expect(page.locator("[data-location]")).toHaveAttribute("data-location", `/inbox/${linked}`);
+    await expect(page.locator('[role="option"][tabindex="0"]')).toHaveAttribute("data-id", linked);
+  });
+}
+
+test("a deep link after a keyboard move selects and renders the linked message", async ({ page }) => {
+  await listenForLinks(page);
+  await page.goto("/inbox/m0001");
+  await page.locator('[role="option"][data-id="m0001"]').focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.locator('[role="option"][data-id="m0002"]')).toBeFocused();
+  await deliver(page, "ownmcp://inbox/m0500", "/inbox/m0500");
+  await expect(page.locator('[role="option"][aria-selected="true"]')).toHaveAttribute("data-id", "m0500");
   await expect(page.locator('[role="option"][tabindex="0"]')).toHaveAttribute("data-id", "m0500");
+});
+
+for (const entry of ["ownmcp://settings", { place: "settings" }]) {
+  test(`a shell navigation to ${JSON.stringify(entry)} closes the narrow sheet and focuses the page heading`, async ({ page }) => {
+    await listenForLinks(page);
+    await page.setViewportSize(narrow);
+    await page.goto("/inbox");
+    await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+    await page.locator('[data-sidebar="trigger"]').click();
+    await expect(page.locator('[role="dialog"]')).toBeFocused();
+    await deliver(page, entry, "/settings");
+    expect(await page.evaluate(() => document.querySelector('[data-slot="sidebar-inset"]')?.hasAttribute("inert"))).toBe(false);
+    await expect(page.locator("h1")).toBeFocused();
+  });
+}
+
+test("the sidebar toggle stays clear of the macOS window buttons in a narrow window", async ({ browser, ipc }) => {
+  const page = await browser.newPage({ viewport: narrow, userAgent: mac });
+  await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
+  await page.goto("/settings");
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+  const box = await page.locator('[data-sidebar="trigger"]').boundingBox();
+  expect(box?.x).toBeGreaterThanOrEqual(80);
+  await page.close();
+});
+
+test("the sidebar toggle takes the focus when a resize or the shortcut hides the focused entry", async ({ page }) => {
+  const trigger = page.locator('[data-sidebar="trigger"]');
+  await page.setViewportSize(narrow);
+  await expect(page.locator('[data-mobile="true"]')).toBeAttached();
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[role="dialog"]')).toBeFocused();
+  await page.setViewportSize({ width: 1120, height: 720 });
+  await expect(trigger).toBeFocused();
+  await page.locator('nav[aria-label="Sections"] a').first().focus();
+  await page.setViewportSize(narrow);
+  await expect(trigger).toBeFocused();
+  await page.setViewportSize({ width: 1120, height: 720 });
+  await page.locator('nav[aria-label="Sections"] a').first().focus();
+  await page.keyboard.press("Control+b");
+  await expect(trigger).toHaveAttribute("aria-expanded", "false");
+  await expect(trigger).toBeFocused();
 });
 
 test("the narrow sidebar sheet takes the focus, keeps the page behind it out of reach and closes on Escape", async ({ page }) => {

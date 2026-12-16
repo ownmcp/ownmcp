@@ -119,7 +119,7 @@ export const App = Html.component({
     const section = sectionOf(model.route);
     const location = AppRoute.print(model.route);
     return SidebarProvider(h, {
-      props: { open: sidebarOpen(model) },
+      props: { open: sidebarOpen(model), closeOn: location },
       onEmit: { Changed: ({ open }) => AppMessage.ChangedSidebar({ open }) },
       view: (sidebar) =>
         SidebarWrapper(h, sidebar, { class: "h-svh min-h-0 overflow-hidden" }).children(
@@ -169,7 +169,7 @@ export const App = Html.component({
             ),
           ),
           SidebarInset(h, { class: "min-h-0" }).attr("inert", sidebar.isMobile && sidebar.openMobile ? "" : undefined).children(
-            h.header.class(mac && !sidebar.open ? "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[88px]" : "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
+            h.header.class(mac && (!sidebar.open || sidebar.isMobile) ? "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[88px]" : "flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
               SidebarTrigger(h, sidebar),
               Separator(h, { orientation: "vertical", class: "data-vertical:h-4 data-vertical:self-center" }),
               h.h1.class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "" }).children(titleOf(model.route)),

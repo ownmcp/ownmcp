@@ -63,25 +63,48 @@ type WatchedEvent =
   | { readonly _tag: "Shortcut" }
   | { readonly _tag: "Viewport"; readonly mobile: boolean }
 
+const restoreFocus = (node: HTMLElement, frames: number): void => {
+  if (frames === 0) return
+  requestAnimationFrame(() => {
+    if (document.activeElement === null || document.activeElement === document.body) {
+      node.querySelector<HTMLElement>("[data-sidebar=trigger]")?.focus()
+    } else if (!node.querySelector("[data-sidebar=trigger]")?.contains(document.activeElement)) {
+      restoreFocus(node, frames - 1)
+    }
+  })
+}
+
 /** Watches the window for the shortcut and the viewport for the mobile breakpoint. */
-const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (_node: HTMLElement) =>
+const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
   Stream.callback<WatchedEvent>((queue) =>
     Effect.acquireRelease(
       Effect.sync(() => {
         const media = window.matchMedia(MOBILE_QUERY)
-        const onMedia = () => Queue.offerUnsafe(queue, { _tag: "Viewport", mobile: media.matches })
+        let held: Element | null = null
+        const onFocusIn = (event: FocusEvent) => {
+          held = event.target instanceof Element && event.target.closest("[data-slot=sidebar]") !== null ? event.target : null
+        }
+        const offer = (event: WatchedEvent) => {
+          const focused = document.activeElement
+          const inside = held !== null && (focused === null || focused === document.body || held === focused)
+          Queue.offerUnsafe(queue, event)
+          if (inside) restoreFocus(node, 10)
+        }
+        const onMedia = () => offer({ _tag: "Viewport", mobile: media.matches })
         const onKeyDown = (event: KeyboardEvent) => {
           if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
-            Queue.offerUnsafe(queue, { _tag: "Shortcut" })
+            offer({ _tag: "Shortcut" })
           }
         }
         media.addEventListener("change", onMedia)
         window.addEventListener("keydown", onKeyDown)
+        node.addEventListener("focusin", onFocusIn)
         onMedia()
         return () => {
           media.removeEventListener("change", onMedia)
           window.removeEventListener("keydown", onKeyDown)
+          node.removeEventListener("focusin", onFocusIn)
         }
       }),
       (detach) => Effect.sync(detach)
@@ -94,24 +117,29 @@ const saveState = (open: boolean) => {
   }
 }
 
+const sheetOpen = (model: { readonly openMobile: boolean; readonly openedWith: string | null }, props: { readonly closeOn?: string | undefined }) =>
+  model.openMobile && model.openedWith === (props.closeOn ?? null)
+
 export const SidebarProvider = Html.component({
   name: "SidebarProvider",
   props: Schema.Struct({
     /** Whether the sidebar starts open on desktop. `true` by default. */
     defaultOpen: Schema.optional(Schema.Boolean),
     /** Controls the desktop sidebar: pair it with `Changed`. */
-    open: Schema.optional(Schema.Boolean)
+    open: Schema.optional(Schema.Boolean),
+    /** Closes the mobile sheet whenever this value changes, such as the current location. */
+    closeOn: Schema.optional(Schema.String)
   }),
-  model: Schema.Struct({ open: Schema.Boolean, openMobile: Schema.Boolean, mobile: Schema.Boolean }),
+  model: Schema.Struct({ open: Schema.Boolean, openMobile: Schema.Boolean, openedWith: Schema.NullOr(Schema.String), mobile: Schema.Boolean }),
   message: SidebarMessage,
   events: SidebarEvents
 }).make({
-  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, mobile: false }),
+  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: false }),
   update: ($, message) => {
     const toggle = () => {
       if ($.model.mobile) {
-        const openMobile = !$.model.openMobile
-        return $.evolve({ openMobile }).run(openMobile ? HtmlCommand.focus(Sheet, () => SidebarMessage.Focused()) : HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
+        const openMobile = !sheetOpen($.model, $.props)
+        return $.evolve({ openMobile, openedWith: $.props.closeOn ?? null }).run(openMobile ? HtmlCommand.focus(Sheet, () => SidebarMessage.Focused()) : HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
       }
       const open = !($.props.open ?? $.model.open)
       saveState(open)
@@ -128,9 +156,10 @@ export const SidebarProvider = Html.component({
   },
   parts: (p, model) => {
     const open = p.props.open ?? model.open
+    const openMobile = sheetOpen(model, p.props)
     return {
       open,
-      openMobile: model.openMobile,
+      openMobile,
       isMobile: model.mobile,
       state: open ? ("expanded" as const) : ("collapsed" as const),
       wrapper: p.part("div", (b) =>
@@ -142,7 +171,7 @@ export const SidebarProvider = Html.component({
           )
         )),
       toggle: p.part("button", (b) =>
-        b.ref(Trigger).attrs({ type: "button", "aria-expanded": (model.mobile ? model.openMobile : open) ? "true" : "false" }).on(
+        b.ref(Trigger).attrs({ type: "button", "aria-expanded": (model.mobile ? openMobile : open) ? "true" : "false" }).on(
           "click",
           () => SidebarMessage.ClickedToggle()
         )),
