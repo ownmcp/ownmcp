@@ -97,6 +97,44 @@ test("a revocation clears the rows and ends the subscription before the next fra
   expect(report["rowsBefore"]).toBeGreaterThan(0);
 });
 
+test("a revocation forgets the unconfirmed intent, also after a reload", async ({ page }) => {
+  expect(await gate(page, "prepare-reopen")).toMatchObject({ intent: "Not confirmed: unread" });
+  expect(await gate(page, "revoke")).toMatchObject({ intentsBefore: 1, intentsAtNextFrame: 0 });
+  await load(page, "/inbox/m0003");
+  await expect(page.locator('[data-test="message"]')).toBeVisible();
+  await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
+});
+
+test("a write answered after a revocation stores no intent", async ({ page }) => {
+  expect(await gate(page, "revoke-during-write")).toEqual({ writes: 1, stored: 0 });
+  await load(page, "/inbox/m0003");
+  await expect(page.locator('[data-test="message"]')).toBeVisible();
+  await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
+});
+
+test("a retry clicked as the revocation arrives stores no intent", async ({ page }) => {
+  expect(await gate(page, "revoke-in-click")).toEqual({ stored: 0 });
+  await load(page, "/inbox/m0003");
+  await expect(page.locator('[data-test="message"]')).toBeVisible();
+  await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
+});
+
+test("a retry clicked as access is revoked and granted again stores no earlier intent", async ({ page }) => {
+  expect(await gate(page, "regrant-in-click")).toEqual({ stored: 0 });
+  await load(page, "/inbox/m0003");
+  await expect(page.locator('[data-test="message"]')).toBeVisible();
+  await expect(page.locator('[data-test="intent"]')).toHaveCount(0);
+});
+
+test("a write answered after a revocation and a new grant stores no intent", async ({ page }) => {
+  expect(await gate(page, "regrant-during-write")).toEqual({ writes: 1, stored: 0 });
+});
+
+test("a revocation away from the inbox forgets the unconfirmed intent", async ({ page }) => {
+  expect(await gate(page, "prepare-reopen")).toMatchObject({ intent: "Not confirmed: unread" });
+  expect(await gate(page, "revoke-elsewhere")).toEqual({ subscribers: 0, storedBefore: 1, stored: 0 });
+});
+
 test("a revision gap reloads the snapshot", async ({ page }) => {
   const report = await gate(page, "gap");
   expect(report).toMatchObject({ reloads: 1, skippedShown: true, deliveredShown: true });

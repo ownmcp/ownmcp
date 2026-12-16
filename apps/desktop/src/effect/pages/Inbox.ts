@@ -3,9 +3,9 @@ import { AsyncResult } from "effect/reactivity";
 import { Command, Component, Router, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { VirtualList } from "effect/ui/kit";
-import { Inbox as InboxQuery, type InboxState, MarkItem, WriteOutcome } from "../inbox/feed.ts";
+import { Inbox as InboxQuery, type InboxState, MarkItem, rememberIntents, revocations, WriteOutcome } from "../inbox/feed.ts";
 import { AppRoute } from "../routes.ts";
-import { Intent, loadSaved, save } from "../saved.ts";
+import { Intent, loadSaved } from "../saved.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { cn } from "../ui/utils.ts";
@@ -47,6 +47,8 @@ const stepTo = (key: string, at: number, last: number) => {
 
 const time = new Intl.DateTimeFormat("en", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
 
+const heldIntents = (model: { readonly intents: ReadonlyArray<Intent>; readonly revocations: number }) => (model.revocations === revocations() ? model.intents : []);
+
 const withIntent = (intents: ReadonlyArray<Intent>, next: Intent) => [...intents.filter((intent) => intent.id !== next.id), next];
 
 export const InboxNoDeps = Html.component({
@@ -56,12 +58,13 @@ export const InboxNoDeps = Html.component({
     active: Schema.NullOr(Schema.String),
     activeFor: Schema.Number,
     intents: Schema.Array(Intent),
+    revocations: Schema.Number,
     scrollTo: Schema.NullOr(Schema.Struct({ index: Schema.Number, request: Schema.Number })),
   }),
   message: InboxMessage,
   queries: { inbox: { query: InboxQuery, args: () => ({ account: "fixture" }) } },
 }).make({
-  init: ($) => ({ active: $.props.selected, activeFor: $.props.visit, intents: loadSaved().intents, scrollTo: null }),
+  init: ($) => ({ active: $.props.selected, activeFor: $.props.visit, intents: loadSaved().intents, revocations: revocations(), scrollTo: null }),
   update: ($, message) =>
     InboxMessage.match(message, {
       PressedKey: ({ key, from }) => {
@@ -80,15 +83,19 @@ export const InboxNoDeps = Html.component({
           : $.run(HtmlCommand.focus(Row.at(id), (result) => InboxMessage.Focused({ found: result.found, id, attempt: attempt + 1 }))),
       ClickedRow: ({ id }) => $.evolve({ active: id }).run(Router.push(AppRoute, AppRoute.Message({ params: { id } })).pipe(Command.asNoop)),
       ToggledRead: ({ id, unread }) => {
-        const intents = withIntent($.model.intents, { id, unread, state: "sending" });
-        save({ intents });
-        return $.evolve({ intents }).run(Command.map(MarkItem.make({ id, unread }), (outcome) => InboxMessage.AnsweredWrite({ id, unread, outcome })));
+        const intents = withIntent(heldIntents($.model), { id, unread, state: "sending" });
+        rememberIntents(intents);
+        return $.evolve({ intents, revocations: revocations() }).run(Command.map(MarkItem.make({ id, unread }), (outcome) => InboxMessage.AnsweredWrite({ id, unread, outcome })));
       },
       AnsweredWrite: ({ id, unread, outcome }) => {
         const intents =
-          outcome === "stored" ? $.model.intents.filter((intent) => intent.id !== id) : withIntent($.model.intents, { id, unread, state: "unconfirmed" });
-        save({ intents });
-        return $.evolve({ intents });
+          outcome === "revoked"
+            ? []
+            : outcome === "stored"
+              ? heldIntents($.model).filter((intent) => intent.id !== id)
+              : withIntent(heldIntents($.model), { id, unread, state: "unconfirmed" });
+        rememberIntents(intents);
+        return $.evolve({ intents, revocations: revocations() });
       },
     }),
   view: (h, model) =>

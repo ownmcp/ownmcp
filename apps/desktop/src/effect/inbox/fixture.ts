@@ -37,7 +37,9 @@ export class FixtureFeed {
   private items: Map<string, Item>;
   private revision = 1;
   private readonly listeners = new Set<Listener>();
+  private readonly revocationListeners = new Set<() => void>();
   private granted = true;
+  private revocations = 0;
   answer: Answer = "stored";
   snapshots = 0;
   writes = 0;
@@ -65,6 +67,15 @@ export class FixtureFeed {
     return this.listeners.size;
   }
 
+  onRevoked(listener: () => void): () => void {
+    this.revocationListeners.add(listener);
+    return () => this.revocationListeners.delete(listener);
+  }
+
+  revocationCount(): number {
+    return this.revocations;
+  }
+
   hasGrant(): boolean {
     return this.granted;
   }
@@ -78,6 +89,8 @@ export class FixtureFeed {
 
   revoke(): void {
     this.granted = false;
+    this.revocations += 1;
+    for (const listener of [...this.revocationListeners]) listener();
     this.broadcast({ _tag: "Revoked" });
   }
 

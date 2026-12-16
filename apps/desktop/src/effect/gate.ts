@@ -2,6 +2,7 @@ import { Effect } from "effect";
 import { engine, shown } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
 import { fixtureItems } from "./inbox/fixture.ts";
+import { loadSaved } from "./saved.ts";
 
 type Report = Readonly<Record<string, unknown>>;
 
@@ -230,12 +231,77 @@ const checks: Record<string, () => Promise<Report>> = {
     return { stopped, recovered: answered && alerts.length === 0, answered, alerts, millis, version: document.querySelector("section p.font-medium")?.textContent ?? null };
   },
 
+  "revoke-during-write": async () => {
+    await visit("/inbox/m0003");
+    await until(() => document.querySelector('[data-test="toggle-read"]'));
+    feed.answer = "lost";
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    feed.revoke();
+    await settle();
+    await settle();
+    return { writes: feed.writes, stored: loadSaved().intents.length };
+  },
+
+  "revoke-in-click": async () => {
+    await visit("/inbox/m0003");
+    feed.answer = "lost";
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
+    feed.answer = "stored";
+    const revokeFirst = () => feed.revoke();
+    document.addEventListener("click", revokeFirst, { capture: true, once: true });
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    await settle();
+    await settle();
+    return { stored: loadSaved().intents.length };
+  },
+
+  "regrant-in-click": async () => {
+    feed.answer = "lost";
+    for (const id of ["m0003", "m0004"]) {
+      await visit(`/inbox/${id}`);
+      document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+      await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
+    }
+    feed.answer = "stored";
+    const regrantFirst = () => {
+      feed.revoke();
+      feed.grant();
+    };
+    document.addEventListener("click", regrantFirst, { capture: true, once: true });
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    await settle();
+    await settle();
+    return { stored: loadSaved().intents.length };
+  },
+
+  "regrant-during-write": async () => {
+    await visit("/inbox/m0003");
+    await until(() => document.querySelector('[data-test="toggle-read"]'));
+    feed.answer = "lost";
+    document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
+    feed.revoke();
+    feed.grant();
+    await settle();
+    await settle();
+    return { writes: feed.writes, stored: loadSaved().intents.length };
+  },
+
+  "revoke-elsewhere": async () => {
+    await visit("/settings");
+    await until(() => feed.subscribers() === 0);
+    const storedBefore = loadSaved().intents.length;
+    feed.revoke();
+    return { subscribers: feed.subscribers(), storedBefore, stored: loadSaved().intents.length };
+  },
+
   revoke: async () => {
     await visit("/inbox/m0001");
     await until(() => options().length > 0);
     await settle();
     const rowsBefore = options().length;
     const subscribersBefore = feed.subscribers();
+    const intentsBefore = loadSaved().intents.length;
     await task();
     let observed = 0;
     const checked = new Promise<Report>((resolve) => {
@@ -246,6 +312,7 @@ const checks: Record<string, () => Promise<Report>> = {
           subjectsAtNextFrame: shownSubjects().length,
           revokedShown: document.querySelector('[data-test="inbox-revoked"]') !== null,
           subscribersAtNextFrame: feed.subscribers(),
+          intentsAtNextFrame: loadSaved().intents.length,
         });
       });
     });
@@ -253,7 +320,7 @@ const checks: Record<string, () => Promise<Report>> = {
     feed.revoke();
     const report = await checked;
     await settle();
-    return { rowsBefore, subscribersBefore, ...report, subscribersAfter: feed.subscribers() };
+    return { rowsBefore, subscribersBefore, intentsBefore, ...report, subscribersAfter: feed.subscribers() };
   },
 };
 

@@ -4,6 +4,7 @@ import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import "./app.css";
 import { App } from "./App.ts";
 import { installGate } from "./gate.ts";
+import { forgetIntentsOnRevocation } from "./inbox/feed.ts";
 import { AppRoute } from "./routes.ts";
 import { schedulerLayer } from "./runtime.ts";
 import { loadSaved } from "./saved.ts";
@@ -17,6 +18,7 @@ const saved = loadSaved();
 if (window.location.pathname === "/") history.replaceState(null, "", saved.location);
 
 installGate();
+forgetIntentsOnRevocation();
 
 const target = document.getElementById("app");
 if (target !== null) {
