@@ -71,7 +71,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -117,6 +117,7 @@ describe("attempt show", () => {
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({
+        ready: Effect.void,
         find: () => Effect.succeed(Option.none()),
         resolve: (scope, attemptId) =>
           Effect.sync(() => {
@@ -156,7 +157,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -190,6 +191,7 @@ describe("attempt show", () => {
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({
+        ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
         find: ({ principal }, intentId) => Effect.succeed(principal.entry === "stdio" && intentId === "k1" ? Option.some({ record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
       }),

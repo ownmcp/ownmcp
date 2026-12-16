@@ -1,0 +1,147 @@
+import { lstatSync, mkdirSync } from "node:fs";
+import path from "node:path";
+import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
+import { principalOf, scopeOf } from "@ownmcp/core/grant";
+import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
+import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import { storageFull } from "@ownmcp/mirror/storage-authority";
+import { diagnosed } from "@ownmcp/mirror/storage-limit";
+import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope } from "effect";
+import { WriteJournal } from "./admission.ts";
+import { described, type JournalServices, layerMirror, Mirror, type MirrorPlace, type MirrorState } from "./daemon.ts";
+
+export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
+
+export class JournalReplaced extends Schema.TaggedError<JournalReplaced>()("JournalReplaced", {}) {}
+
+export type Readiness = StoreState | "absent";
+
+export type JournalStatus = { readonly readiness: Readiness; readonly cause?: unknown };
+
+type StoreLocked = Extract<LookupFailure, { readonly _tag: "StoreLocked" }>;
+
+const storeLocked: StoreLocked = { _tag: "StoreLocked" };
+
+const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
+
+export class DeviceJournal extends Context.Service<
+  DeviceJournal,
+  {
+    readonly status: Effect.Effect<JournalStatus>;
+    readonly use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
+  }
+>()("ownmcp/engine/DeviceJournal") {}
+
+type Device = DeviceJournal["Service"];
+
+type Identity = { readonly _tag: "Present"; readonly dev: number; readonly ino: number } | { readonly _tag: "Absent" } | { readonly _tag: "Unreadable"; readonly error: unknown };
+
+const absentFile: Identity = { _tag: "Absent" };
+
+const identityOf = (file: string): Identity => {
+  try {
+    const stats = lstatSync(file, { throwIfNoEntry: false });
+    return stats === undefined ? absentFile : { _tag: "Present", dev: stats.dev, ino: stats.ino };
+  } catch (error) {
+    return { _tag: "Unreadable", error };
+  }
+};
+
+const sameIdentity = (recorded: Identity, now: Identity) => {
+  switch (recorded._tag) {
+    case "Present":
+      return now._tag === "Present" && recorded.dev === now.dev && recorded.ino === now.ino;
+    case "Absent":
+      return now._tag === "Absent";
+    case "Unreadable":
+      return false;
+  }
+};
+
+const fixed = (readiness: "absent" | "unknown"): Device => ({ status: Effect.succeed({ readiness }), use: () => Effect.fail(storeLocked) });
+
+const deviceOf = (file: string, exit: Exit.Exit<Journal, unknown>, identity: Identity): Device => {
+  const status = Effect.sync((): JournalStatus => {
+    const readiness = storeStateOf(exit, sameIdentity(identity, identityOf(file)));
+    return Exit.isFailure(exit) ? { readiness, cause: Cause.squash(exit.cause) } : { readiness };
+  });
+  return {
+    status,
+    use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) =>
+      Effect.flatMap(status, ({ readiness }): Effect.Effect<A, E | StoreLocked, R> => (readiness === "ready" && Exit.isSuccess(exit) ? work(exit.value) : Effect.fail(storeLocked))),
+  };
+};
+
+const opened = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>) =>
+  Effect.gen(function* () {
+    const scope = yield* Scope.fork(yield* Effect.scope);
+    const identity = identityOf(file);
+    const exit = yield* Effect.exit(
+      Scope.provide(
+        Effect.gen(function* () {
+          const sql = yield* Effect.provideContext(place.stores.journal(file, "retained"), yield* services);
+          if (identity._tag !== "Present" || !sameIdentity(identity, identityOf(file))) return yield* new JournalReplaced();
+          const journal = makeJournal(sql);
+          const recovered = yield* Effect.exit(journal.recover);
+          if (Exit.isSuccess(recovered)) return journal;
+          const error = Cause.squash(recovered.cause);
+          const limit = yield* diagnosed(sql, file, error);
+          return yield* Effect.fail(limit === undefined ? error : storageFull("the device journal", limit));
+        }),
+        scope,
+      ),
+    );
+    if (Exit.isFailure(exit)) yield* Scope.close(scope, exit);
+    return deviceOf(file, exit, identity);
+  });
+
+const created = (place: MirrorPlace, file: string, services: Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>) =>
+  Effect.gen(function* () {
+    const exit = yield* Effect.exit(
+      Effect.gen(function* () {
+        yield* Effect.try(() => mkdirSync(path.dirname(file), { recursive: true }));
+        yield* Effect.scoped(Effect.provideContext(place.stores.journal(file, "fresh"), yield* services));
+      }),
+    );
+    return Exit.isSuccess(exit) ? yield* opened(place, file, services) : deviceOf(file, Exit.failCause(exit.cause), absentFile);
+  });
+
+const lookup = <A>(device: Device, read: (journal: Journal) => Effect.Effect<Option.Option<A>, LookupFailure>) =>
+  Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(Option.none<A>()) : device.use(read)));
+
+const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Option<A>) =>
+  Option.match(row, {
+    onNone: () => Effect.succeed(Option.none<Omit<A, "attempt"> & { readonly record: AttemptRecord }>()),
+    onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
+  });
+
+const adapterOf = (device: Device): WriteJournal["Service"] => ({
+  ready: device.use(() => Effect.void),
+  find: (authority, intentId) =>
+    lookup(device, (journal) =>
+      Effect.flatMap(
+        Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(principalOf(authority.principal)), intentId), () => outcomeUnknown),
+        recorded,
+      ),
+    ),
+  resolve: (scope, attemptId) => lookup(device, (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
+});
+
+const journalLine = ({ readiness, cause }: JournalStatus) => (readiness === "ready" || readiness === "absent" || cause === undefined ? `journal: ${readiness}` : `journal ${readiness}: ${described(cause)}`);
+
+const withoutFile = (mirror: MirrorState) => (mirror._tag === "Started" && mirror.accounts.length > 0 ? "create" : mirror._tag === "Unavailable" ? "unknown" : "absent");
+
+export const layerPlatform = (place: MirrorPlace) =>
+  Layer.effectContext(
+    Effect.gen(function* () {
+      const file = journalFile(place.installation);
+      const services = yield* Effect.cached(Layer.build(place.journalServices));
+      const sample = identityOf(file);
+      const retained = sample._tag === "Present" ? yield* opened(place, file, services) : sample._tag === "Unreadable" ? deviceOf(file, Exit.fail(sample.error), sample) : undefined;
+      const mirror = Context.get(yield* Layer.build(layerMirror(place)), Mirror);
+      const missing = withoutFile(mirror);
+      const device = retained ?? (missing === "create" ? yield* created(place, file, services) : fixed(missing));
+      yield* Effect.logInfo(journalLine(yield* device.status));
+      return Context.make(Mirror, mirror).pipe(Context.add(DeviceJournal, device), Context.add(WriteJournal, adapterOf(device)));
+    }),
+  );

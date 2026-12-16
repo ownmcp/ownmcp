@@ -71,7 +71,7 @@ const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("defaul
 const heldAccounts = Layer.mergeAll(
   Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
 );
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries });

@@ -9,15 +9,15 @@ import { Unicode, unicodeAt } from "@ownmcp/mirror/unicode";
 import { Effect, Layer } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
-import { type MirrorPlace, mirrorLayout } from "../src/daemon.ts";
+import { type MirrorPlace, mirrorLayout, storesFor } from "../src/daemon.ts";
 
 type Native = Carrier["Service"];
 
 const addon = process.env["OWNMCP_TEST_ADDON"] ?? path.join(import.meta.dir, "..", "..", "..", "packages", "sqlcipher", "build", `${process.platform}-${process.arch}`, "sqlcipher.node");
 
-const native = Effect.runSync(carrierAt(addon));
+export const nativeCarrier = Effect.runSync(carrierAt(addon));
 
-const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
+export const unicode = Effect.runSync(unicodeAt({ library: libraryFile(), data: dataFile() }));
 
 export const keyFile = (root: string, ref: CredentialRef) => path.join(root, "keys", `${ref.purpose}-${ref.account}-${ref.generation}.key`);
 
@@ -47,32 +47,36 @@ export const fileCredentials = (root: string, hold: Effect.Effect<void> = Effect
 export const countedCarrier = () => {
   let live = 0;
   const carrier: Native = {
-    ...native,
+    ...nativeCarrier,
     openExisting: (file, key) => {
-      const connection = native.openExisting(file, key);
+      const connection = nativeCarrier.openExisting(file, key);
       live++;
       return connection;
     },
     create: (file, key) => {
-      const connection = native.create(file, key);
+      const connection = nativeCarrier.create(file, key);
       live++;
       return connection;
     },
     close: (connection) => {
-      native.close(connection);
+      nativeCarrier.close(connection);
       live--;
     },
   };
   return { carrier, live: () => live };
 };
 
-export const servicesAt = (root: string, carrier: Native = native, hold: Effect.Effect<void> = Effect.void) =>
-  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+export const journalServicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) =>
+  Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(fileCredentials(root, hold)), Reactivity.layer);
 
-export const systemServices = Layer.mergeAll(Layer.succeed(Carrier)(native), layerFor(), Layer.succeed(Unicode)(unicode), Reactivity.layer);
+export const servicesAt = (root: string, carrier: Native = nativeCarrier, hold: Effect.Effect<void> = Effect.void) => Layer.merge(journalServicesAt(root, carrier, hold), Layer.succeed(Unicode)(unicode));
+
+export const systemServices = Layer.mergeAll(Layer.succeed(Carrier)(nativeCarrier), layerFor(), Layer.succeed(Unicode)(unicode), Reactivity.layer);
 
 export const placeAt = (root: string, options: { readonly carrier?: Native; readonly hold?: Effect.Effect<void> } = {}): MirrorPlace => ({
   installation: root,
+  stores: storesFor(process.platform),
+  journalServices: journalServicesAt(root, options.carrier, options.hold),
   services: servicesAt(root, options.carrier, options.hold),
 });
 

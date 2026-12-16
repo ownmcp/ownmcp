@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import type { AttemptRecord } from "@ownmcp/core/attempt";
+import type { AttemptRecord, LookupFailure } from "@ownmcp/core/attempt";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import type { CurrentTool } from "@ownmcp/core/grant";
 import type { ToolDefinition } from "@ownmcp/core/tool";
@@ -35,19 +35,23 @@ const store = () => {
 
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
 
-const engine = Effect.gen(function* () {
+const engineWith = (journal: { readonly ready?: LookupFailure; readonly find?: LookupFailure } = {}) => Effect.gen(function* () {
   const dispatched: string[] = [];
   let lookups = 0;
   const current = yield* Ref.make<ReadonlyArray<CurrentTool>>([list, send, post]);
   const seams = Layer.mergeAll(
     Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
     Layer.succeed(PlatformTools)({ current: Ref.get(current) }),
-    Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
+    Layer.succeed(WriteJournal)({
+      ready: journal.ready === undefined ? Effect.void : Effect.fail(journal.ready),
+      resolve: () => Effect.succeed(Option.none()),
       find: (authority, intentId) =>
-        Effect.sync(() => {
-          lookups += 1;
-          return authority.tool === send.name && intentId === "k1" ? Option.some({ record: committed, settledAt: null }) : Option.none();
-        }),
+        journal.find === undefined
+          ? Effect.sync(() => {
+              lookups += 1;
+              return authority.tool === send.name && intentId === "k1" ? Option.some({ record: committed, settledAt: null }) : Option.none();
+            })
+          : Effect.fail(journal.find),
     }),
     Layer.succeed(PlatformDispatch)({
       dispatch: (authority) =>
@@ -64,6 +68,8 @@ const engine = Effect.gen(function* () {
   const grant = (profile: string, level: Level) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(grantOf(profile, level)));
   return { listTool, sendTool, postTool, call, admitted, grant, current, dispatched, lookups: () => lookups };
 });
+
+const engine = engineWith();
 
 const run = <A, E>(program: Effect.Effect<A, E>) => Effect.runPromise(Effect.provide(program, layerProfiles(store())));
 
@@ -154,5 +160,35 @@ describe("platform admission", () => {
       }),
     );
     expect(seen).toEqual({ closed: true, set: { autostart: true }, show: { autostart: false } });
+  });
+
+  test("A1: a write whose intent lookup fails is refused with that failure and reaches no handler", async () => {
+    const seen = await run(
+      Effect.forEach(["StoreLocked", "OutcomeUnknown"] as const, (failure) =>
+        Effect.gen(function* () {
+          const { sendTool, call, grant, dispatched } = yield* engineWith({ find: { _tag: failure } });
+          yield* grant("default", "readWrite");
+          return { answer: yield* call(actingAs("default"), sendTool, { account: "a1", intentId: "k1" }), dispatched: dispatched.length };
+        }),
+      ),
+    );
+    expect(seen).toEqual([
+      { answer: "StoreLocked", dispatched: 0 },
+      { answer: "OutcomeUnknown", dispatched: 0 },
+    ]);
+  });
+
+  test("A2: a locked journal refuses every granted platform call before dispatch and leaves an ungranted call unlisted", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { listTool, sendTool, call, admitted, grant, dispatched } = yield* engineWith({ ready: { _tag: "StoreLocked" } });
+        yield* grant("default", "readWrite");
+        const read = yield* call(actingAs("default"), listTool, { account: "a1" });
+        const write = yield* call(actingAs("default"), sendTool, { account: "a1" });
+        yield* grant("default", "none");
+        return { read, write, ungranted: yield* admitted("default", list.name, { account: "a1" }), dispatched: dispatched.length };
+      }),
+    );
+    expect(seen).toEqual({ read: "StoreLocked", write: "StoreLocked", ungranted: "Unlisted", dispatched: 0 });
   });
 });
