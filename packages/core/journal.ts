@@ -95,6 +95,10 @@ export const journalMigrations = {
     yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs, used, charged)
       SELECT id, 'operation', operation, class, class_start, route, weight, 1, weight, requests, requests, spent, charged FROM claim`;
   }),
+  "5_tool": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`ALTER TABLE claim ADD COLUMN tool TEXT`;
+  }),
 };
 
 export { LimitKey };
@@ -144,6 +148,7 @@ export interface Budget {
 export interface Admission {
   readonly account: string;
   readonly scope: string;
+  readonly tool: string;
   readonly operation: string;
   readonly effect: "read" | "write";
   readonly origin: string;
@@ -433,8 +438,8 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         yield* at("route");
         yield* debit(account, "day", "", dayWindow.start, requests);
         yield* at("day");
-        yield* sql`INSERT INTO claim (id, account, scope, operation, effect, identity, intent, repeat_of, origin, class, route, weight, requests, held, class_start, day_start, state, created_at, attempt)
-          VALUES (${id}, ${account}, ${admission.scope}, ${admission.operation}, ${admission.effect}, ${admission.identity ?? null}, ${admission.intent ?? null}, ${admission.repeatOf ?? null}, ${origin}, ${primary.class}, ${primary.route}, ${primary.weight}, ${requests}, ${requests}, ${startOf(primary.class)}, ${dayWindow.start}, 'claimed', ${now}, ${encodeAttempt(pending)})`;
+        yield* sql`INSERT INTO claim (id, account, scope, tool, operation, effect, identity, intent, repeat_of, origin, class, route, weight, requests, held, class_start, day_start, state, created_at, attempt)
+          VALUES (${id}, ${account}, ${admission.scope}, ${admission.tool}, ${admission.operation}, ${admission.effect}, ${admission.identity ?? null}, ${admission.intent ?? null}, ${admission.repeatOf ?? null}, ${origin}, ${primary.class}, ${primary.route}, ${primary.weight}, ${requests}, ${requests}, ${startOf(primary.class)}, ${dayWindow.start}, 'claimed', ${now}, ${encodeAttempt(pending)})`;
         for (const role of roles) {
           yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs)
             VALUES (${id}, ${role.role}, ${role.operation}, ${role.class}, ${startOf(role.class)}, ${role.route}, ${role.weight}, ${role.multiplicity}, ${classUnitsOf(role)}, ${role.attempts}, ${role.handoffs})`;
@@ -460,6 +465,11 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const attemptOf = (claim: string) =>
     Effect.map(sql<{ readonly attempt: string }>`SELECT attempt FROM claim WHERE id = ${claim}`, ([row]) => Option.map(Option.fromNullishOr(row), ({ attempt }) => decodeAttempt(attempt)));
+
+  const attemptInScope = (scope: string, claim: string) =>
+    Effect.map(sql<{ readonly tool: string | null; readonly account: string; readonly attempt: string }>`SELECT tool, account, attempt FROM claim WHERE id = ${claim} AND scope = ${scope}`, ([row]) =>
+      Option.map(Option.fromNullishOr(row), ({ tool, account, attempt }) => ({ tool, account, attempt: decodeAttempt(attempt) })),
+    );
 
   const attemptByIntent = (account: string, scope: string, intent: string) =>
     Effect.map(sql<{ readonly attempt: string }>`SELECT attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND intent = ${intent}`, ([row]) =>
@@ -533,13 +543,13 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       if (row !== undefined) yield* cooling(row.account, row.origin, now);
     });
 
-  const resume = <G = never>(claim: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
+  const resume = <G = never>(claim: string, tool: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
     Effect.gen(function* () {
       const now = yield* Clock.currentTimeMillis;
       yield* opened(now);
       yield* waited(claim, now);
       yield* sql.withTransaction(accounted(claim, "outcomeUnknown", now));
-      yield* sql.withTransaction(replenished(claim, budget, requests, now));
+      yield* sql.withTransaction(Effect.andThen(replenished(claim, budget, requests, now), sql`UPDATE claim SET tool = ${tool} WHERE id = ${claim}`));
     });
 
   const account = (claim: string, result: HistoryResult) => sql.withTransaction(Effect.flatMap(Clock.currentTimeMillis, (now) => accounted(claim, result, now)));
@@ -631,7 +641,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const claims = Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim ORDER BY created_at, id`, (rows) => rows.map(claimOf));
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptByIntent, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

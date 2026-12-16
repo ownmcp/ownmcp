@@ -16,9 +16,9 @@ export class ActionFailed extends Schema.TaggedError<ActionFailed>()("ActionFail
 
 const isCatalogError = Schema.is(CatalogError);
 
-const Fields = Schema.Struct({
-  properties: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json) }))),
-});
+const Properties = Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ type: Schema.optionalKey(Schema.Json) })));
+
+const Fields = Schema.Struct({ properties: Properties, anyOf: Schema.optionalKey(Schema.Array(Schema.Struct({ properties: Properties }))) });
 
 type Scalar = "string" | "boolean" | "number";
 
@@ -31,11 +31,15 @@ const scalarOf = (type: Schema.Json | undefined): Scalar | undefined => {
 
 const scalarFields = (rpc: Declared): ReadonlyArray<readonly [string, Scalar]> => {
   const { schema } = Schema.toJsonSchemaDocument(Schema.toCodecJson(rpc.payloadSchema));
-  const { properties = {} } = Schema.decodeUnknownSync(Fields)(schema);
-  return Object.entries(properties).flatMap(([name, property]) => {
-    const scalar = scalarOf(property.type);
-    return scalar === undefined ? [] : [[name, scalar] as const];
-  });
+  const { properties = {}, anyOf = [] } = Schema.decodeUnknownSync(Fields)(schema);
+  const candidates = [properties, ...anyOf.map((member) => member.properties ?? {})].flatMap((held) =>
+    Object.entries(held).flatMap(([name, property]) => {
+      const scalar = scalarOf(property.type);
+      return scalar === undefined ? [] : [[name, scalar] as const];
+    }),
+  );
+  const scalars = Map.groupBy(candidates, ([name]) => name);
+  return [...scalars].flatMap(([name, [first, ...rest]]) => (first !== undefined && rest.every(([, scalar]) => scalar === first[1]) ? [first] : []));
 };
 
 const invalid = (diagnostic: string, ...input: ReadonlyArray<string>) =>

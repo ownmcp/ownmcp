@@ -20,6 +20,10 @@ export const SettingsRead = Schema.Literals(["schedule show", "limit show"]);
 
 export type SettingsRead = typeof SettingsRead.Type;
 
+export const InputInvalidReason = Schema.Literals(["intentConflict"]);
+
+export type InputInvalidReason = typeof InputInvalidReason.Type;
+
 const ReadCurrent = { read: SettingsRead };
 
 export const NextAction = Schema.Union([
@@ -41,7 +45,7 @@ export const CatalogError = Schema.Union([
   Schema.TaggedStruct("OutsideSchedule", { reason: Schema.Literals(["noRule", "noJointOpening"]) }),
   Schema.TaggedUnion({
     SignedOut: {},
-    InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead) },
+    InputInvalid: { details: Schema.NonEmptyArray(Detail), paths: Schema.optionalKey(Schema.Array(JsonPointer)), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) },
     Cooldown: Deadline,
     OriginDenied: {},
     UpstreamChanged: { derived: Schema.optionalKey(Schema.String) },
@@ -224,7 +228,7 @@ const toolResultClasses = Record.keys(catalog).filter((errorClass): errorClass i
 const metaFields = <C extends ToolResultClass>(errorClass: C) => ({ class: Schema.Literal(errorClass), code: Schema.Literal(catalog[errorClass].code), nextAction: NextAction });
 
 export const ErrorMeta = Schema.Union([
-  Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer), read: Schema.optionalKey(SettingsRead) }) }),
+  Schema.Struct({ ...metaFields("InputInvalid"), details: Schema.Struct({ paths: Schema.Array(JsonPointer), read: Schema.optionalKey(SettingsRead), reason: Schema.optionalKey(InputInvalidReason) }) }),
   ...toolResultClasses.filter((errorClass): errorClass is Exclude<ToolResultClass, "InputInvalid"> => errorClass !== "InputInvalid").map((errorClass) => Schema.Struct(metaFields(errorClass))),
 ]);
 
@@ -245,7 +249,7 @@ export const toToolResult = (error: ToolResultError): ToolResult => {
   return {
     isError: true,
     content: [{ type: "text", text: lines.join("\n") }],
-    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [], ...(error.read === undefined ? {} : { read: error.read }) } } : { class: error._tag, code, nextAction }) },
+    _meta: { [errorMeta]: encodeErrorMeta(error._tag === "InputInvalid" ? { class: error._tag, code: catalog.InputInvalid.code, nextAction, details: { paths: error.paths ?? [], ...(error.read === undefined ? {} : { read: error.read }), ...(error.reason === undefined ? {} : { reason: error.reason }) } } : { class: error._tag, code, nextAction }) },
   };
 };
 

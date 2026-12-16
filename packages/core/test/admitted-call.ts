@@ -29,6 +29,7 @@ export const dispatchTask = <E>(journal: Journal, budget: Budget, task: Task, sc
         {
           account: task.account,
           scope: "profile-1",
+          tool: `${role.class}.${role.route}`,
           operation: `${role.class}.${role.route}`,
           effect: "write",
           origin: "https://fixture.test",

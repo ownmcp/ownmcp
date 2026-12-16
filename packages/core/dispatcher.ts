@@ -333,9 +333,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return yield* Effect.fail(decision.failure);
       });
 
-    const admissionOf = (binding: Binding, effect: Admission["effect"]): Admission => ({
+    const admissionOf = (tool: string, binding: Binding, effect: Admission["effect"]): Admission => ({
       account: session.account,
       scope: session.scope,
+      tool,
       effect,
       operation: binding.operation,
       origin: binding.origin,
@@ -390,7 +391,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const signedOut: ToolResultError = { _tag: "SignedOut" };
 
-    const read = (binding: ReadBinding, input: Json) =>
+    const read = (tool: string, binding: ReadBinding, input: Json) =>
       Effect.gen(function* () {
         const refusal = unfit(binding, input);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
@@ -400,7 +401,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const readAt = yield* Clock.currentTimeMillis;
-        const admitted = yield* sorted(journal.admit(budgetOf, admissionOf(binding, "read"), opened(binding)));
+        const admitted = yield* sorted(journal.admit(budgetOf, admissionOf(tool, binding, "read"), opened(binding)));
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
@@ -479,7 +480,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       Effect.gen(function* () {
         if (resuming) {
           if (!(yield* permitted(tool, claim))) return yield* Effect.fail(grantDenied);
-          const replenished = yield* sorted(journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding)));
+          const replenished = yield* sorted(journal.resume(claim.id, tool, budgetOf, binding.allowance.invocation, opened(binding)));
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
         return yield* leased(binding, claim.id, (gate, spent) => dispatched(binding, claim.id, content, gate, spent));
@@ -505,7 +506,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const { live, token } = binding.task;
         if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
-          ...admissionOf(binding, "write"),
+          ...admissionOf(tool, binding, "write"),
           identity: yield* identityOf(binding.canonical?.(content) ?? content),
           ...(binding.invalidates === undefined ? {} : { invalidates: [...new Set(binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))))] }),
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
@@ -536,7 +537,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
       dispatch: ({ tool, input }) => {
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
-        return Effect.provideContext(isWrite(binding) ? write(tool, binding, input) : read(binding, input), context);
+        return Effect.provideContext(isWrite(binding) ? write(tool, binding, input) : read(tool, binding, input), context);
       },
     };
     return dispatcher;

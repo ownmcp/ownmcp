@@ -501,3 +501,50 @@ describe("a 429 write under a recipe that maps no 429", () => {
     ]);
   });
 });
+
+describe("writes through two aliases of one operation", () => {
+  const metaOf = (result: Result.Result<Json, Parameters<typeof toToolResult>[0]>) => (Result.isSuccess(result) ? result.success : toToolResult(result.failure)._meta[errorMeta]);
+
+  test("a changed intent through the alias names the conflict, and a changed repeat through the alias is InputInvalid without a reason", async () => {
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded(caseOf("send_message", "committed"));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        yield* dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "hello", intentId: "i-1" } });
+        const [claim] = yield* journal.claims;
+        const intent = metaOf(yield* Effect.result(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", intentId: "i-1" } })));
+        const repeat = metaOf(yield* Effect.result(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", repeatOf: claim?.id ?? "" } })));
+        return { intent, repeat, requests: origin.sent().length };
+      }),
+    );
+    const invalid = { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } };
+    expect(observed).toEqual({ intent: { ...invalid, details: { paths: [], reason: "intentConflict" } }, repeat: { ...invalid, details: { paths: [] } }, requests: 3 });
+  });
+
+  test("a claim admitted through one alias and resumed through the other records the resuming tool, which its scope alone resolves", async () => {
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded(caseOf("send_message", "committed"));
+        const resources = [{ kind: "account", account: session.account, integration: "site" }] as const;
+        const tools = ["send_message", "post_message"].map((name) => ({ name, integration: "site", effect: "write" }) as const);
+        const authorities = { grant: { principal: { entry: "stdio", profile: session.scope }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] }, accounts: resources, tools } as const;
+        const under = (store: Journal) =>
+          makeDispatcher<never>(store, compiled.limits, always, compiled.bindings, { ...session, authorities: Effect.succeed(authorities) }).pipe(
+            Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+            Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+          );
+        const stopped = yield* under({ ...journal, admit: (...args) => Effect.andThen(journal.admit(...args), Effect.die("stopped after admission")) });
+        yield* Effect.exit(stopped.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "hello", intentId: "i-1" } }));
+        const [claim] = yield* journal.claims;
+        const id = claim?.id ?? "";
+        const admitted = Option.map(yield* journal.attemptInScope(session.scope, id), ({ tool }) => tool);
+        yield* journal.recover;
+        const resumed = yield* (yield* under(journal)).dispatch({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } });
+        const stored = Option.map(yield* journal.attemptInScope(session.scope, id), ({ tool, attempt }) => [tool, attempt.state]);
+        const elsewhere = Option.isSome(yield* journal.attemptInScope("other", id));
+        return { admitted, resumed, recorded: stored, elsewhere };
+      }),
+    );
+    expect(observed).toEqual({ admitted: Option.some("send_message"), resumed: { id: "c-1-m4" }, recorded: Option.some(["post_message", "committed"]), elsewhere: false });
+  });
+});

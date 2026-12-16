@@ -206,7 +206,7 @@ const resumedUnder = (current: Authorities) => {
       Effect.gen(function* () {
         const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
         yield* Effect.orDie(
-          journal.admit(counted, { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: "intent-1" }),
+          journal.admit(counted, { ...session, tool: "message_send", operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: "intent-1" }),
         );
         yield* advance(day);
         live = current;
@@ -231,7 +231,7 @@ describe("the dispatcher over the journal and the session executor", () => {
     );
     expect(observed).toEqual({
       first: { result: { text: "sent" } },
-      second: { error: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } } },
+      second: { error: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [], reason: "intentConflict" } } },
       mutations: 1,
     });
   });
@@ -256,7 +256,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         const [claim] = yield* Effect.orDie(journal.claims);
         const identity = yield* identityOf({ text: "hello" }).pipe(Effect.provide(Digest.layerWebCrypto));
         const entry = yield* Effect.orDie(
-          journal.admit(counted, { ...session, operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: intentId }),
+          journal.admit(counted, { ...session, tool: "message_send", operation: "message.send", effect: "write", origin: fixture, class: "message", route: "send", weight: 1, requests: 3, identity, intent: intentId }),
         );
         return { tag: entry._tag, same: entry.claim.id === claim?.id };
       }),
@@ -664,7 +664,7 @@ describe("the dispatcher over the journal and the session executor", () => {
   });
 
   test("a resumed write whose account no longer belongs to the caller is refused, sends nothing and leaves its claim and ledger as they were", async () => {
-    expect(await resumedUnder({ ...granted, accounts: [{ account: "account-b", integration: "fixture" }] })).toEqual({ outcome: denied, sent: 0, mutations: 0, claims: [["claimed", null]], untouched: true });
+    expect(await resumedUnder({ ...granted, accounts: [{ kind: "account", account: "account-b", integration: "fixture" }] })).toEqual({ outcome: denied, sent: 0, mutations: 0, claims: [["claimed", null]], untouched: true });
   });
 
   test("a write whose claim the journal marked meanwhile returns that claim's receipt and neither settles nor releases it", async () => {

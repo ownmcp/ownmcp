@@ -11,7 +11,7 @@ import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
+import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
 
 const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
@@ -47,7 +47,7 @@ describe("client grant", () => {
         unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
       }),
     );
-    const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant("work")).pipe(Effect.provide(layerProfiles(file))));
+    const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("work"))).pipe(Effect.provide(layerProfiles(file))));
     const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
     const listed = tools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant");
     expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknown: ["/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
@@ -59,9 +59,9 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }, { account: "a2", integration: "site" }]) }),
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({
+      Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -69,7 +69,7 @@ describe("attempt show", () => {
           }),
       }),
     );
-    const onlyA2: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ account: "a2", integration: "site", level: "readWrite", exceptions: [] }] };
+    const onlyA2: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a2", integration: "site", level: "readWrite", exceptions: [] }] };
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* actionTools;
@@ -100,13 +100,53 @@ describe("attempt show", () => {
     });
   });
 
+  test("answers an attempt id over MCP from the caller's own scope after one lookup, and denies it once the recorded account lost write while another kept it", async () => {
+    const file = store();
+    let lookups = 0;
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({
+        find: () => Effect.succeed(Option.none()),
+        resolve: (scope, attemptId) =>
+          Effect.sync(() => {
+            lookups += 1;
+            return scope === "default" && attemptId === "h1" ? Option.some({ tool: send.name, account: "a1", record: committed }) : Option.none();
+          }),
+      }),
+    );
+    const reduced: Grant = {
+      principal: { entry: "stdio", profile: "default" },
+      selection: { kind: "namedAccounts" },
+      tools: { kind: "all" },
+      entries: [
+        { kind: "account", account: "a1", integration: "site", level: "read", exceptions: [] },
+        { kind: "account", account: "a2", integration: "site", level: "readWrite", exceptions: [] },
+      ],
+    };
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
+        const show = Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { attemptId: "h1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
+        const profiles = yield* Profiles;
+        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        const granted = yield* show;
+        const lookupsGranted = lookups;
+        yield* profiles.setGrant(reduced);
+        const denied = yield* show;
+        return { granted, lookupsGranted, denied, lookupsDenied: lookups - lookupsGranted };
+      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+    );
+    expect(observed).toEqual({ granted: committed, lookupsGranted: 1, denied: "GrantDenied", lookupsDenied: 1 });
+  });
+
   test("reads a committed write and a verified absence under the caller's write grant, denies without a lookup after a reduction, and denies a caller without a profile", async () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }]) }),
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({
+      Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;

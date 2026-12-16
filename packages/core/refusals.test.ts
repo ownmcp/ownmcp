@@ -52,9 +52,9 @@ describe("a journal or executor refusal as the caller sees it", () => {
     );
   });
 
-  test("an intent id reused with other content asks for a corrected input", () => {
+  test("an intent id reused with other content asks for a corrected input and names the conflict", () => {
     expect(observed(catalogErrorOf(new IntentConflict({ claim: "claim-1" })))).toEqual({
-      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [] } },
+      meta: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" }, details: { paths: [], reason: "intentConflict" } },
       headline: "InputInvalid (input_invalid): The input is invalid.",
     });
   });

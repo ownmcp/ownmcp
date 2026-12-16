@@ -7,7 +7,7 @@ import type { Actor, Off, ScheduleStore } from "@ownmcp/core/schedule-store";
 import { Context, Effect, Option } from "effect";
 import type { SqlError } from "effect/sql";
 import { Accounts } from "./admission.ts";
-import { Principal, Profiles } from "./profiles.ts";
+import { Principal, Profiles, stdio } from "./profiles.ts";
 
 export interface Stores {
   readonly schedule: ScheduleStore<Rule, typeof Rule.Encoded>;
@@ -27,13 +27,13 @@ const authorized = (account: string) =>
     const accounts = yield* (yield* Accounts).current;
     const principal = yield* Principal;
     if (principal._tag === "Owner") {
-      if (!accounts.some((held) => held.account === account)) return yield* Effect.fail(unknownAccount(account));
+      if (!accounts.some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
       const owner: Actor = { principal: "local-user", entry: "local" };
       return owner;
     }
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(principal.profile);
-    const grant = yield* profiles.grant(principal.profile);
+    const grant = yield* profiles.grant(stdio(principal.profile));
     if (Option.isNone(profile) || !profile.value.desktopControl || !managesAccount(grant, accounts, account)) return yield* Effect.fail(grantDenied);
     const client: Actor = { principal: principal.profile, entry: "stdio" };
     return client;

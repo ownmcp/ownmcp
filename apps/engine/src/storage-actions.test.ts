@@ -69,14 +69,14 @@ const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("defaul
   });
 
 const heldAccounts = Layer.mergeAll(
-  Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a", integration: "site" }, { account: "b", integration: "site" }]) }),
+  Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
 );
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries });
 
-const writesOnA = grantOn({ kind: "namedAccounts" }, [{ account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
+const writesOnA = grantOn({ kind: "namedAccounts" }, [{ kind: "account", account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
 
 const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices | Mirror>, caller: Caller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
   Effect.runPromise(

@@ -7,11 +7,20 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
-export const AttemptRequest: Schema.Struct<{
+export const AttemptId: Schema.String;
+
+// @public (undocumented)
+export const AttemptRequest: Schema.Union<readonly [Schema.Struct<{
     readonly tool: Schema.String;
     readonly account: Schema.String;
     readonly intentId: Schema.String;
-}>;
+    readonly attemptId: Schema.optionalKey<Schema.Never>;
+}>, Schema.Struct<{
+    readonly attemptId: Schema.String;
+    readonly tool: Schema.optionalKey<Schema.Never>;
+    readonly account: Schema.optionalKey<Schema.Never>;
+    readonly intentId: Schema.optionalKey<Schema.Never>;
+}>]>;
 
 // @public (undocumented)
 export type AttemptRequest = typeof AttemptRequest.Type;

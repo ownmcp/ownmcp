@@ -50,6 +50,19 @@ describe("the command line projected from declarations", () => {
     expect({ refused: local.exitCode !== 0, offered: local.stdout.includes("--intent-id") }).toEqual({ refused: true, offered: false });
   });
 
+  test("offers the fields of each form of a request union as flags, and refuses flags of both forms before the call", async () => {
+    const outputs = await Promise.all([
+      run(["attempt", "echo", "--tool", "site_message_send", "--account", "a1", "--intentId", "k1", "--json"]),
+      run(["attempt", "echo", "--attemptId", "h1", "--json"]),
+      run(["attempt", "echo", "--attemptId", "h1", "--tool", "site_message_send", "--json"]),
+    ]);
+    expect(outputs.map(({ exitCode, output }) => ({ exitCode, output: output?.error?._tag ?? output }))).toEqual([
+      { exitCode: 0, output: { tool: "site_message_send", account: "a1", intentId: "k1" } },
+      { exitCode: 0, output: { attemptId: "h1" } },
+      { exitCode: 1, output: "InputInvalid" },
+    ]);
+  });
+
   test("reaches a three-word command path and takes its nested, open input from standard input", async () => {
     const input = { filter: { kinds: ["a", "b"] }, labels: { team: "x", any: "y" } };
     expect(await run(["app", "records", "export", "--input", "-", "--json"], JSON.stringify(input))).toEqual({ exitCode: 0, output: input });

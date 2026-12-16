@@ -11,7 +11,7 @@ import { layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { actionTools, platformToolOf } from "./actions.ts";
 import { Accounts, admit, PlatformDispatch, PlatformTools, WriteJournal } from "./admission.ts";
-import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
+import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { ShellControl } from "./supervised.ts";
 
 const list: CurrentTool = { name: "site_messages_list", effect: "read", integration: "site" };
@@ -40,9 +40,9 @@ const engine = Effect.gen(function* () {
   let lookups = 0;
   const current = yield* Ref.make<ReadonlyArray<CurrentTool>>([list, send, post]);
   const seams = Layer.mergeAll(
-    Layer.succeed(Accounts)({ current: Effect.succeed([{ account: "a1", integration: "site" }]) }),
+    Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
     Layer.succeed(PlatformTools)({ current: Ref.get(current) }),
-    Layer.succeed(WriteJournal)({
+    Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()),
       find: (authority, intentId) =>
         Effect.sync(() => {
           lookups += 1;
@@ -147,7 +147,7 @@ describe("platform admission", () => {
     };
     const seen = await run(
       Effect.gen(function* () {
-        const grant = yield* (yield* Profiles).grant("default");
+        const grant = yield* (yield* Profiles).grant(stdio("default"));
         const answer = (name: string, input: Schema.Json) =>
           Effect.map(Effect.result(local(name).run(input).pipe(Effect.provideService(Principal, actingAs("default")), Effect.provideService(ShellControl, shell))), outcome);
         return { closed: grant.selection.kind === "namedAccounts" && grant.entries.length === 0, set: yield* answer("ownmcp_settings_set", { autostart: true }), show: yield* answer("ownmcp_settings_show", {}) };

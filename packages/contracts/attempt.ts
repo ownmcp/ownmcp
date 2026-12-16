@@ -2,7 +2,14 @@ import { Schema } from "effect";
 
 export const IntentId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/u));
 
-export const AttemptRequest = Schema.Struct({ tool: Schema.String, account: Schema.String, intentId: IntentId });
+export const AttemptId = IntentId;
+
+const absent = Schema.optionalKey(Schema.Never);
+
+export const AttemptRequest = Schema.Union([
+  Schema.Struct({ tool: Schema.String, account: Schema.String, intentId: IntentId, attemptId: absent }),
+  Schema.Struct({ attemptId: AttemptId, tool: absent, account: absent, intentId: absent }),
+]);
 
 export type AttemptRequest = typeof AttemptRequest.Type;
 
