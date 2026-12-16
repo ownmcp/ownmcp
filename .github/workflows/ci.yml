@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.pull_request.number || github.sha) || github.run_id }}
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && (github.event.action != 'edited' || github.event.changes.base) && (github.event.pull_request.number || github.sha) || github.run_id }}
   cancel-in-progress: true
 
 permissions:
@@ -23,6 +23,7 @@ defaults:
 jobs:
   check_windows:
     name: windows-latest
+    if: &work github.event.action != 'edited' || github.event.changes.base
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -226,6 +227,7 @@ jobs:
 
   desktop_windows:
     name: desktop windows-latest
+    if: *work
     runs-on: windows-latest
     timeout-minutes: 40
     env: &desktop-env
@@ -392,6 +394,7 @@ jobs:
 
   platform_linux:
     name: platform ubuntu-latest
+    if: *work
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env: *desktop-env
@@ -458,6 +461,7 @@ jobs:
 
   platform_macos:
     name: platform macos-latest
+    if: *work
     runs-on: macos-latest
     timeout-minutes: 45
     env: *desktop-env
@@ -465,6 +469,7 @@ jobs:
 
   desktop_sessions:
     name: desktop sessions ubuntu-24.04
+    if: *work
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env: *desktop-env
@@ -501,6 +506,7 @@ jobs:
 
   workflow_lint:
     name: workflow lint
+    if: *work
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

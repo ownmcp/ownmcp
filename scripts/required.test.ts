@@ -185,6 +185,54 @@ describe("the status required on the head commit", () => {
     expect(posted).toEqual([status("pending", ".github/workflows/ci.yml run 2 is in_progress.", 2)]);
   });
 
+  const skippedAll = (jobs: readonly Job[]): readonly Job[] => jobs.map((job) => ({ ...job, conclusion: "skipped" }));
+
+  test.each([
+    ["passed", passing, status("success", bothPassed, 20)],
+    ["failed", passing.map((job) => (job.name === "windows-latest" ? { ...job, conclusion: "failure" } : job)), status("failure", "windows-latest ended with failure.", 20)],
+  ])("keeps the verdict of a run that %s when a newer run on the head skipped every job", async (_, jobs, expected) => {
+    const { posted, run } = github(
+      [
+        { id: 21, status: "completed" },
+        { id: 20, status: "completed" },
+      ],
+      { 20: jobs, 21: skippedAll(passing) },
+    );
+    await run();
+    expect(posted).toEqual([expected]);
+  });
+
+  test("fails a newer run that skipped one job, whatever an older run did", async () => {
+    const { posted, run } = github(
+      [
+        { id: 23, status: "completed" },
+        { id: 22, status: "completed" },
+      ],
+      { 22: passing, 23: passing.map((job) => (job.name === "macos-latest" ? { ...job, conclusion: "skipped" } : job)) },
+    );
+    await run();
+    expect(posted).toEqual([status("failure", "macos-latest ended with skipped.", 23)]);
+  });
+
+  test("keeps the head pending when every run on it skipped every job", async () => {
+    const { posted, run } = github([{ id: 24, status: "completed" }], { 24: skippedAll(passing) });
+    await run();
+    expect(posted).toEqual([status("pending", ".github/workflows/ci.yml has no run on this commit yet.")]);
+  });
+
+  test("keeps the verdict of a dependency review that ran when a newer one skipped its job", async () => {
+    const { posted, run } = github(
+      [{ id: 25, status: "completed" }],
+      { 25: passing, 9: [{ name: "dependency review", conclusion: "failure" }], 10: skippedAll(reviewed) },
+      [
+        { id: 9, status: "completed" },
+        { id: 10, status: "completed" },
+      ],
+    );
+    await run();
+    expect(posted).toEqual([status("failure", "dependency review ended with failure.", 9)]);
+  });
+
   test("keeps the head pending before ci starts on it", async () => {
     const { posted, run } = github([]);
     await run();
