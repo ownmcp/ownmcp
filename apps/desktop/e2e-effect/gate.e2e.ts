@@ -24,7 +24,7 @@ const narrow = { width: 600, height: 480 };
 
 type Shown = { readonly inert: boolean; readonly scroll: number | null };
 
-type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[] };
+type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[] };
 
 const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
@@ -33,8 +33,10 @@ const listenForLinks = (page: Page) =>
     let number = 0;
     const shell = window as Shell;
     shell.shown = [];
+    shell.applied = [];
     internals.invoke = (command, payload, ...rest) => {
       if (command === "links") shell.deliver = (entry) => payload.listener?.onmessage([1, [[++number, entry]]]);
+      if (command === "links_applied") shell.applied?.push((payload as unknown as { number: number }).number);
       if (command === "shown")
         shell.shown?.push({
           inert: document.querySelector('[data-slot="sidebar-inset"]')?.hasAttribute("inert") ?? false,
@@ -295,6 +297,14 @@ test("choosing the open place in the narrow sheet closes it and returns the focu
   await page.locator('[role="dialog"] nav[aria-label="Sections"] a', { hasText: "Settings" }).click();
   await expect(page.locator('[role="dialog"]')).toBeHidden();
   await expect(page.locator('[data-sidebar="trigger"]')).toBeFocused();
+});
+
+test("a rejected shell link retires and reports the unchanged destination", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await deliver(page, "ownmcp://unknown/route", "/settings");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1]);
+  await expect(page.locator("h1")).toHaveText("Settings");
 });
 
 for (const entry of ["ownmcp://settings", { place: "settings" }]) {
