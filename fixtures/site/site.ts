@@ -21,13 +21,14 @@ import {
   pageSizes,
   type Reply,
   writeRetryAfter,
+  type OriginName,
   type Side,
   type State,
   type StreamEnds,
   type WriteOperation,
 } from "./state.ts";
 
-export type { AccountId, Counts, HeldOperation, Hold, Message, Operation, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
+export type { AccountId, Counts, HeldOperation, Hold, Message, Operation, OriginName, Reply, Side, StreamEnds, WriteOperation } from "./state.ts";
 export { type RetryAfterForm, retryAfterForms, retryAfterSeconds } from "./retry-after.ts";
 
 export const sessionCookie = "sid";
@@ -65,6 +66,7 @@ export class FixtureSite extends Context.Service<
     readonly secondOrigin: string;
     readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
+    readonly requestsAt: (server: OriginName, operation: Operation) => Effect.Effect<number>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
@@ -422,7 +424,7 @@ const requestText = (request: IncomingMessage) => Effect.promise(() => text(requ
 
 const transportWrite = (state: State, csrf: CsrfOptions, origin: string, request: IncomingMessage, conversationId: string, reused: boolean) =>
   Effect.gen(function* () {
-    yield* state.request("transport");
+    yield* state.request("transport", "transport");
     if (reused && (yield* state.takeMisdirection("transport"))) return { response: new globalThis.Response(null, { status: 421 }), drop: false };
     const written = yield* write(state, csrf, "transport", {
       origin,
@@ -446,23 +448,23 @@ const transportRoute = (state: State, csrf: CsrfOptions, request: IncomingMessag
     const receipt = /^\/api\/receipts\/([^/]+)$/u.exec(path)?.[1];
     const cookies = cookiesOf(request);
     if (request.method === "GET" && path === "/transport") {
-      yield* state.request("page");
+      yield* state.request("page", "transport");
       return kept(document("Transport", "<h1>Transport</h1>"));
     }
     if (path === "/session" && (request.method === "GET" || request.method === "POST")) {
-      yield* state.request("session");
+      yield* state.request("session", "transport");
       return kept(request.method === "GET" ? yield* signedIn(state, cookies, identity) : yield* signInWith(state, csrf, yield* requestText(request)));
     }
     if (request.method === "GET" && path === "/transport/compose") {
-      yield* state.request("compose");
+      yield* state.request("compose", "transport");
       return kept(yield* composeRead(state, cookies, url));
     }
     if (request.method === "GET" && target !== undefined) {
-      yield* state.request("conversation");
+      yield* state.request("conversation", "transport");
       return kept(yield* conversationRead(state, cookies, decodeURIComponent(target)));
     }
     if (request.method === "GET" && receipt !== undefined) {
-      yield* state.request("receipt");
+      yield* state.request("receipt", "transport");
       return kept(yield* receiptRead(state, cookies, decodeURIComponent(receipt)));
     }
     if (request.method === "POST" && target !== undefined) return yield* transportWrite(state, csrf, origin, request, decodeURIComponent(target), reused);
@@ -539,6 +541,7 @@ export const make = (options: SiteOptions = {}) =>
       secondOrigin,
       transportOrigin,
       count: state.count,
+      requestsAt: state.requestsAt,
       secondOriginRequests: state.secondOriginRequests,
       secondOriginPaths: state.secondOriginPaths,
       streamEnds: state.streamEnds,

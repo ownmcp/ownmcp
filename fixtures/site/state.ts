@@ -26,6 +26,8 @@ export type StreamEnds = { readonly cancelled: number; readonly completed: numbe
 
 export type Side = "before" | "after";
 
+export type OriginName = "origin" | "transport";
+
 export type Reply =
   | "receipt"
   | "accepted"
@@ -104,6 +106,7 @@ export const makeState = Effect.sync(() => {
   const conversations = seed();
   const sessions = new Map<string, Session>();
   const counts = new Map<Operation, Counts>();
+  const served = new Map<`${OriginName}:${Operation}`, number>();
   const holds = new Map<`${HeldOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
@@ -146,7 +149,12 @@ export const makeState = Effect.sync(() => {
   return {
     count: (operation: Operation) => Effect.sync(() => counts.get(operation) ?? zero),
     secondOriginRequests: Effect.sync(() => armed.secondOriginRequests),
-    request: (operation: Operation) => Effect.sync(() => bump(operation, "requests")),
+    requestsAt: (server: OriginName, operation: Operation) => Effect.sync(() => served.get(`${server}:${operation}`) ?? 0),
+    request: (operation: Operation, server: OriginName = "origin") =>
+      Effect.sync(() => {
+        bump(operation, "requests");
+        served.set(`${server}:${operation}`, (served.get(`${server}:${operation}`) ?? 0) + 1);
+      }),
     secondOriginPaths: Effect.sync((): readonly string[] => [...secondOriginPaths]),
     secondOriginRequest: (path: string) =>
       Effect.sync(() => {

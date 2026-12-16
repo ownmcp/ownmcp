@@ -176,6 +176,25 @@ const projected = (declared: Declared, body: unknown) => {
 };
 
 describe("fixture site route contract", () => {
+  test("answers GET /session on both origins with the signed-in account or 401, and counts each request at its own origin", async () => {
+    const { origin, transportOrigin } = fixture.site;
+    const ada = await signIn(origin, "a");
+    const session = async (at: string, cookie: string) => {
+      const response = await fetch(`${at}/session`, { headers: { cookie } });
+      return { status: response.status, body: (await response.json()) as unknown };
+    };
+    const observed = {
+      origin: [await session(origin, ada.cookie), await session(origin, "")],
+      transport: [await session(transportOrigin, ada.cookie), await session(transportOrigin, "")],
+      counted: await fixture.run(Effect.all([fixture.site.requestsAt("origin", "session"), fixture.site.requestsAt("transport", "session"), Effect.map(fixture.site.count("session"), ({ requests }) => requests)])),
+    };
+    const answers = [
+      { status: 200, body: { account: { id: "a", name: "Ada" } } },
+      { status: 401, body: { error: "signed-out" } },
+    ];
+    expect(observed).toEqual({ origin: answers, transport: answers, counted: [3, 2, 5] });
+  });
+
   test("answers each operation of the fixture recipe on its declared origin, path and request with its declared subject, projection, page and outcome fields", async () => {
     const ada = await signIn(fixture.site.origin, "a");
     const receiptToken = await composeToken(fixture.site.origin, ada.cookie, "c-1");
