@@ -1,4 +1,5 @@
 import { connect } from "@ownmcp/actions/client";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Effect, Queue, Stream } from "effect";
 import { Socket } from "effect/socket";
@@ -43,4 +44,9 @@ const engineStreams = Effect.acquireRelease(
   ({ id }) => Effect.promise(() => invoke("rpc_close", { id }).catch(() => undefined)),
 );
 
-export const engine = Effect.flatMap(Socket.fromTransformStream(engineStreams), (socket) => connect(socket));
+const unopened: CatalogError = { _tag: "OutcomeUnknown" };
+
+export const engine = Effect.flatMap(
+  Effect.mapError(engineStreams, () => unopened),
+  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => connect(socket)),
+);
