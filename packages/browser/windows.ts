@@ -135,9 +135,9 @@ export const terminateCreated = (pid: number, created: string) => {
   if (!opened) return false;
   const handle = BigInt(opened);
   try {
-    const times = new BigUint64Array(4);
-    if (!kernel.GetProcessTimes(handle, ptr(times), ptr(times.subarray(1)), ptr(times.subarray(2)), ptr(times.subarray(3)))) return false;
-    if ((times[0] ?? 0n) / 10n !== BigInt(created) / 10n) return false;
+    const [creation, exit, system, user] = [view(8), view(8), view(8), view(8)];
+    if (!kernel.GetProcessTimes(handle, ptr(creation), ptr(exit), ptr(system), ptr(user))) return false;
+    if (creation.getBigUint64(0, true) / 10n !== BigInt(created) / 10n) return false;
     return kernel.TerminateProcess(handle, 1) !== 0;
   } finally {
     kernel.CloseHandle(handle);
