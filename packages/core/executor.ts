@@ -25,6 +25,7 @@ export interface SessionReply {
 
 export class SessionChanged extends Schema.TaggedError<SessionChanged>()("SessionChanged", { account: Schema.String }) {}
 export class SessionUnavailable extends Schema.TaggedError<SessionUnavailable>()("SessionUnavailable", { account: Schema.String }) {}
+export class AccountCheckpoint extends Schema.TaggedError<AccountCheckpoint>()("AccountCheckpoint", { account: Schema.String }) {}
 export class ReplyLost extends Schema.TaggedError<ReplyLost>()("ReplyLost", { operation: Schema.String }) {}
 export class UpstreamChanged extends Schema.TaggedError<UpstreamChanged>()("UpstreamChanged", { operation: Schema.String, derived: Schema.optionalKey(Schema.String) }) {}
 export class OriginDenied extends Schema.TaggedError<OriginDenied>()("OriginDenied", { operation: Schema.String }) {}
@@ -34,7 +35,7 @@ export class TargetMismatch extends Schema.TaggedError<TargetMismatch>()("Target
 export class Throttled extends Schema.TaggedError<Throttled>()("Throttled", { operation: Schema.String, until: Schema.Number, zeroEffect: Schema.Boolean }) {}
 export class CeilingReached extends Schema.TaggedError<CeilingReached>()("CeilingReached", { operation: Schema.String, ceiling: Schema.Literals(["requests", "body"]) }) {}
 
-export type ExecutorFailure = SessionChanged | SessionUnavailable | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
+export type ExecutorFailure = SessionChanged | SessionUnavailable | AccountCheckpoint | ReplyLost | Throttled | CeilingReached | OriginDenied | Redirected | UpstreamChanged;
 
 export interface Executor {
   readonly prepare: (request: SessionRequest) => Effect.Effect<void, ExecutorFailure>;

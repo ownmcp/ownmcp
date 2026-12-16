@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { errorMeta, type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { CeilingReached, ReplyLost, SessionChanged, SessionUnavailable, Throttled } from "./executor.ts";
+import { AccountCheckpoint, CeilingReached, ReplyLost, SessionChanged, SessionUnavailable, Throttled } from "./executor.ts";
 import { CoolingDown, IntentConflict, LimitReached, RepeatInvalid, ShareExpired } from "./journal.ts";
 import { catalogErrorOf, outcomeErrorOf } from "./refusals.ts";
 
@@ -82,6 +82,13 @@ describe("a journal or executor refusal as the caller sees it", () => {
     expect(observed(catalogErrorOf(new SessionChanged({ account: "account-a" })))).toEqual({
       meta: { class: "SessionChanged", code: "session_changed", nextAction: { kind: "ask_the_user" } },
       headline: "SessionChanged (session_changed): The browser session no longer matches this call.",
+    });
+  });
+
+  test("an account held at a security check asks the user", () => {
+    expect(observed(catalogErrorOf(new AccountCheckpoint({ account: "account-a" })))).toEqual({
+      meta: { class: "AccountCheckpoint", code: "account_checkpoint", nextAction: { kind: "ask_the_user" } },
+      headline: "AccountCheckpoint (account_checkpoint): The site holds the account at a security check that the user passes at the device.",
     });
   });
 

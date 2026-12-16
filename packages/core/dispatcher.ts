@@ -105,6 +105,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "RepeatInvalid",
   "SessionChanged",
   "SessionUnavailable",
+  "AccountCheckpoint",
   "ReplyLost",
   "Throttled",
   "CeilingReached",
@@ -132,7 +133,7 @@ const toolErrorOf = (failure: Failure): ToolResultError => {
 
 const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "Throttled") return "cooldown";
-  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable") return "sessionLost";
+  if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountCheckpoint") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
 
@@ -351,7 +352,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           yield* settled(claim, { outcome: "maybe_committed", cooldownUntil: failure.until }, "cooldown");
           return yield* Effect.fail(outcomeUnknown);
         }
-        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
+        if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountCheckpoint" || failure._tag === "OriginDenied" || (failure._tag === "CeilingReached" && failure.ceiling === "requests")) {
           yield* settled(claim, { outcome: "rejected" }, historyOf(failure));
           return yield* Effect.fail(toolErrorOf(failure));
         }

@@ -25,6 +25,8 @@ export const catalogErrorOf = (failure: JournalRefusal | ExecutorFailure): ToolR
       return { _tag: "SessionChanged" };
     case "SessionUnavailable":
       return { _tag: "SessionUnavailable" };
+    case "AccountCheckpoint":
+      return { _tag: "AccountCheckpoint" };
     case "Throttled":
       return { _tag: "Cooldown", until: instant(failure.until), untilOrigin: "provider" };
     case "CeilingReached":
