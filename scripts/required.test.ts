@@ -53,22 +53,23 @@ describe("the verdict of ci", () => {
 const head = "cf3d491018c5112192f5f4ba53c311c90213f064";
 const runsUrl = (file: string) => `repos/ownmcp/ownmcp/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`;
 
-type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string; readonly event?: string; readonly branch?: string; readonly repository?: string };
+type Run = { readonly id: number; readonly status: string; readonly conclusion?: string; readonly path?: string; readonly head_sha?: string; readonly event?: string; readonly branch?: string; readonly repository?: string };
 const runOf =
   (path: string) =>
-  ({ id, status, path: listed = path, head_sha = head, event = "pull_request", branch = event === "push" ? "main" : "feature", repository = "ownmcp/ownmcp" }: Run) => ({
+  ({ id, status, conclusion = status === "completed" ? "success" : undefined, path: listed = path, head_sha = head, event = "pull_request", branch = event === "push" ? "main" : "feature", repository = "ownmcp/ownmcp" }: Run) => ({
     id,
     path: listed,
     head_sha,
     head_branch: branch,
     head_repository: { full_name: repository },
     status,
-    conclusion: status === "completed" ? "success" : null,
+    conclusion: conclusion ?? null,
     event,
     run_attempt: 1,
     html_url: `https://github.com/ownmcp/ownmcp/actions/runs/${id}`,
   });
-const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: index + 1, run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
+const jobId = (run: number, index: number) => run * 100 + index + 1;
+const jobsPage = (id: number, jobs: readonly Job[]) => ({ total_count: jobs.length, jobs: jobs.map(({ name, conclusion }, index) => ({ id: jobId(id, index), run_id: id, run_attempt: 1, name, status: "completed", conclusion })) });
 
 const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "success" }];
 
@@ -88,7 +89,15 @@ const ciBefore = workflowWith(jobsBefore);
 const ciNow = workflowWith([...jobsBefore, sessionsJob]);
 const passingBefore = passing.filter((job) => job.name !== sessionsJob[1]);
 
-const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }], committedCi?: string, onMain = "ahead") => {
+const annotation = (level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${head}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level: level, title: "", message, raw_details: "" });
+const takenOver = annotation("failure", "Canceling since a higher priority waiting request for ci-245 exists");
+const stopped = annotation("failure", "The operation was canceled.");
+const cancelledBy = annotation("failure", "The run was canceled by @stickerdaniel.");
+const capacity = annotation("notice", "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.");
+
+type Annotated = Job & { readonly annotations?: readonly unknown[] };
+
+const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Annotated[]>> = {}, reviews: readonly Run[] = [{ id: 9, status: "completed" }], committedCi?: string, onMain = "ahead") => {
   const posted: unknown[] = [];
   const listed: Readonly<Record<string, readonly unknown[]>> = {
     [runsUrl("ci.yml")]: runs.map(runOf(".github/workflows/ci.yml")),
@@ -101,6 +110,9 @@ const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Job
     if (committedCi !== undefined && url === `repos/ownmcp/ownmcp/contents/.github/workflows/ci.yml?ref=${head}`) {
       return { body: { type: "file", encoding: "base64", path: ".github/workflows/ci.yml", content: Buffer.from(committedCi).toString("base64").replace(/(.{60})/gu, "$1\n") }, next: undefined };
     }
+    const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
+    const notes = Object.entries(jobs).flatMap(([run, list]) => list.flatMap((job, index) => (jobId(Number(run), index) === check && job.annotations ? [job.annotations] : [])))[0];
+    if (notes !== undefined) return { body: notes, next: undefined };
     const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
     const list = id === 9 && jobs[id] === undefined ? reviewed : jobs[id];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
@@ -137,6 +149,49 @@ describe("the status required on the head commit", () => {
     );
     await run();
     expect(posted).toEqual([status("success", bothPassed, 2)]);
+  });
+
+  const twin = 49780130388;
+  const original = 49780129575;
+  const cancelled = (notes: (index: number) => readonly unknown[]): readonly Annotated[] => merged.map((name, index) => ({ name, conclusion: "cancelled", annotations: notes(index) }));
+  const twins = (jobs: readonly Annotated[], status = "completed") =>
+    github(
+      [
+        { id: twin, status: "completed", conclusion: "cancelled" },
+        { id: original, status },
+      ],
+      { [twin]: jobs, [original]: succeeded(merged) },
+    );
+
+  test("judges the run that a twin on the same head took over from, not the cancelled twin", async () => {
+    const { posted, run } = twins(cancelled((index) => (index % 2 ? [takenOver, stopped] : [takenOver, capacity])));
+    await run();
+    expect(posted).toEqual([status("success", bothPassed, original)]);
+  });
+
+  test("keeps the head pending while the run that a twin took over from still runs", async () => {
+    const { posted, run } = twins(cancelled(() => [takenOver]), "in_progress");
+    await run();
+    expect(posted).toEqual([status("pending", `.github/workflows/ci.yml run ${original} is in_progress.`, original)]);
+  });
+
+  test.each([
+    ["a person cancelled the latest run", cancelled(() => [cancelledBy, stopped])],
+    ["a person cancelled one job of the latest run", cancelled((index) => (index === 0 ? [cancelledBy] : [takenOver]))],
+    ["GitHub cancelled the latest run without a takeover", cancelled(() => [stopped])],
+    ["a job of the latest run failed before a twin took over", cancelled(() => [takenOver]).map((job, index) => (index === 0 ? { name: job.name, conclusion: "failure" } : job))],
+  ])("fails the head when %s", async (_, jobs) => {
+    const { posted, run } = twins(jobs);
+    await run();
+    const [{ body }] = posted as [{ body: { state: string; target_url: string } }];
+    expect(body).toMatchObject({ state: "failure", target_url: `https://github.com/ownmcp/ownmcp/actions/runs/${twin}` });
+  });
+
+  test("fails the head when a newer run took over its only run", async () => {
+    const { posted, run } = github([{ id: twin, status: "completed", conclusion: "cancelled" }], { [twin]: cancelled(() => [takenOver]) });
+    await run();
+    const [{ body }] = posted as [{ body: { state: string } }];
+    expect(body.state).toBe("failure");
   });
 
   test("passes a push to main on ci alone", async () => {

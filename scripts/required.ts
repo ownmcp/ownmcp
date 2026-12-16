@@ -41,9 +41,12 @@ export const headOf = (event: unknown): string => {
   return sha;
 };
 
-type Run = { readonly id: number; readonly status: string; readonly event: string; readonly url: string; readonly branch: unknown; readonly repository: unknown };
+type Run = { readonly id: number; readonly status: string; readonly conclusion: unknown; readonly event: string; readonly url: string; readonly branch: unknown; readonly repository: unknown };
+type Listed = Job & { readonly id: number };
 
-const latestRun = async (get: Get, repo: string, head: string, { workflow }: Check): Promise<Run | undefined> => {
+const takenOver = /^Canceling since a higher priority waiting request for .+ exists$/u;
+
+const runsOf = async (get: Get, repo: string, head: string, { workflow }: Check): Promise<readonly Run[]> => {
   const file = workflow.slice(workflow.lastIndexOf("/") + 1);
   const runs = (await pages(get, `repos/${repo}/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`, (body) => field(body, "workflow_runs"))).flatMap((run) => {
     const id = field(run, "id");
@@ -52,21 +55,38 @@ const latestRun = async (get: Get, repo: string, head: string, { workflow }: Che
     const url = field(run, "html_url");
     const branch = field(run, "head_branch");
     const repository = field(field(run, "head_repository"), "full_name");
-    return typeof id === "number" && typeof status === "string" && typeof event === "string" && typeof url === "string" && field(run, "path") === workflow && field(run, "head_sha") === head ? [{ id, status, event, url, branch, repository }] : [];
+    return typeof id === "number" && typeof status === "string" && typeof event === "string" && typeof url === "string" && field(run, "path") === workflow && field(run, "head_sha") === head ? [{ id, status, conclusion: field(run, "conclusion"), event, url, branch, repository }] : [];
   });
-  return runs.toSorted((a, b) => b.id - a.id)[0];
+  return runs.toSorted((a, b) => b.id - a.id);
+};
+
+const jobsOf = async (get: Get, repo: string, run: number): Promise<readonly Listed[]> =>
+  (await pages(get, `repos/${repo}/actions/runs/${run}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Listed => {
+    const id = field(job, "id");
+    const name = field(job, "name");
+    const conclusion = field(job, "conclusion");
+    if (typeof id !== "number" || typeof name !== "string" || (typeof conclusion !== "string" && conclusion !== null)) throw new GitHubError(`GitHub returned a job of run ${run} without an id, name or conclusion.`);
+    return { id, name, conclusion };
+  });
+
+const superseded = async (get: Get, repo: string, run: Run): Promise<boolean> => {
+  if (run.conclusion !== "cancelled") return false;
+  const lost = (await jobsOf(get, repo, run.id)).filter((job) => job.conclusion !== "success");
+  if (lost.length === 0 || lost.some((job) => job.conclusion !== "cancelled")) return false;
+  const reasons = await Promise.all(lost.map((job) => pages(get, `repos/${repo}/check-runs/${job.id}/annotations?per_page=100`)));
+  return reasons.every((annotations) => annotations.some((annotation) => takenOver.test(String(field(annotation, "message")))));
+};
+
+const latestRun = async (get: Get, repo: string, head: string, check: Check): Promise<Run | undefined> => {
+  const runs = await runsOf(get, repo, head, check);
+  for (const run of runs) if (!(await superseded(get, repo, run))) return run;
+  return runs[0];
 };
 
 const evaluateRun = async (get: Get, repo: string, check: Check, run: Run | undefined): Promise<Verdict> => {
   if (run === undefined) return { state: "pending", summary: `${check.workflow} has no run on this commit yet.` };
   if (run.status !== "completed") return { state: "pending", summary: `${check.workflow} run ${run.id} is ${run.status}.`, url: run.url };
-  const jobs = (await pages(get, `repos/${repo}/actions/runs/${run.id}/jobs?filter=latest&per_page=100`, (body) => field(body, "jobs"))).map((job): Job => {
-    const name = field(job, "name");
-    const conclusion = field(job, "conclusion");
-    if (typeof name !== "string" || (typeof conclusion !== "string" && conclusion !== null)) throw new GitHubError(`GitHub returned a job of run ${run.id} without a name or conclusion.`);
-    return { name, conclusion };
-  });
-  return { ...verdict(check, jobs), url: run.url };
+  return { ...verdict(check, await jobsOf(get, repo, run.id)), url: run.url };
 };
 
 const jobNames = (workflow: unknown): readonly string[] => {
