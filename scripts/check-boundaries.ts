@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readdir, rm } from "node:fs/promises";
+import { builtinModules } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Extractor, ExtractorConfig, ExtractorLogLevel, ExtractorMessageCategory } from "@microsoft/api-extractor";
@@ -54,7 +55,83 @@ type Violation =
   | { readonly kind: "declaration-failed"; readonly unit: string; readonly specifier: string; readonly output: string }
   | { readonly kind: "declaration-changed"; readonly unit: string; readonly specifier: string; readonly removed: readonly string[]; readonly added: readonly string[] }
   | { readonly kind: "declaration-unrecorded"; readonly unit: string; readonly specifier: string }
-  | { readonly kind: "declaration-stale"; readonly unit: string | undefined; readonly specifier: string };
+  | { readonly kind: "declaration-stale"; readonly unit: string | undefined; readonly specifier: string }
+  | { readonly kind: "layer-missing"; readonly unit: string }
+  | { readonly kind: "layer-unknown"; readonly unit: string }
+  | { readonly kind: "lock-unlisted"; readonly unit: string; readonly chain: readonly string[] }
+  | { readonly kind: "lock-unresolved"; readonly unit: string; readonly chain: readonly string[] }
+  | { readonly kind: "lock-patched"; readonly unit: string; readonly chain: readonly string[] }
+  | { readonly kind: "lock-pin"; readonly unit: string; readonly name: string; readonly listed: string; readonly locked: string | undefined }
+  | { readonly kind: "import-undeclared"; readonly unit: string; readonly specifier: string }
+  | { readonly kind: "import-unlisted"; readonly file: string; readonly specifier: string }
+  | { readonly kind: "import-type-package"; readonly file: string; readonly specifier: string }
+  | { readonly kind: "import-test"; readonly file: string; readonly specifier: string }
+  | { readonly kind: "build-shipped"; readonly file: string; readonly specifier: string }
+  | { readonly kind: "manifest-unread"; readonly file: string; readonly field: string }
+  | { readonly kind: "import-unread"; readonly file: string; readonly specifier: string };
+
+type Version = `${number}.${number}.${number}` | `${number}.${number}.${number}-${string}`;
+
+export type Layer = {
+  readonly imports: Readonly<Record<string, Version | "workspace">>;
+  readonly builtins: readonly string[];
+  readonly transitive: Readonly<Record<string, Version>>;
+  readonly types: Readonly<Record<string, Version>>;
+  readonly build: Readonly<Record<string, { readonly pin: Version; readonly files: readonly string[] }>>;
+};
+
+export type Line = { readonly clients: readonly string[]; readonly layers: Readonly<Record<string, Layer>> };
+
+const effect = (...subpaths: readonly string[]) => Object.fromEntries(subpaths.map((subpath) => [subpath === "" ? "effect" : `effect/${subpath}`, "4.2.0" as const]));
+
+const workspace = (...names: readonly string[]) => Object.fromEntries(names.map((name) => [`@ownmcp/${name}`, "workspace" as const]));
+
+const none = { builtins: [], transitive: {}, types: {}, build: {} } as const;
+
+export const line: Line = {
+  clients: ["apps/desktop"],
+  layers: {
+    "apps/engine": {
+      imports: {
+        ...workspace("actions", "browser", "contracts", "core", "format", "front", "icu", "mirror", "protocol"),
+        ...effect("", "ai", "cli", "devtools", "net", "process", "reactivity", "rpc", "socket", "sql"),
+        "@effect/platform-bun/BunServices": "4.2.0",
+        "clockworktz/tzdb": "1.0.2",
+      },
+      builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:module", "node:net", "node:os", "node:path"],
+      transitive: { "@effect/platform-node-shared": "4.2.0", ws: "8.23.1" },
+      types: { "@types/ws": "8.18.2", "@types/node": "26.6.11", "undici-types": "8.9.0" },
+      build: {},
+    },
+    "packages/actions": { ...none, imports: { ...workspace("contracts"), ...effect("", "cli", "rpc", "socket") } },
+    "packages/browser": {
+      ...none,
+      imports: { ...workspace("contracts", "core"), ...effect("", "process") },
+      builtins: ["bun:ffi", "node:child_process", "node:fs", "node:os", "node:path"],
+    },
+    "packages/contracts": { ...none, imports: effect("") },
+    "packages/core": {
+      ...none,
+      imports: { ...workspace("contracts"), ...effect("", "crypto", "sql"), canonicalize: "5.1.0", clockworktz: "1.0.2", "clockworktz/tzdb": "1.0.2" },
+    },
+    "packages/format": { ...none, imports: { ...workspace("contracts"), ...effect("") } },
+    "packages/front": { ...none, imports: { ...workspace("contracts", "core"), ...effect("", "ai") } },
+    "packages/icu": { ...none, imports: {}, builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path", "node:zlib"] },
+    "packages/mirror": {
+      ...none,
+      imports: { ...workspace("contracts", "icu", "sqlcipher"), ...effect("", "reactivity", "sql") },
+      builtins: ["bun:ffi", "node:crypto", "node:fs", "node:fs/promises", "node:os", "node:path"],
+    },
+    "packages/protocol": { ...none, imports: { ...workspace("contracts"), ...effect("") } },
+    "packages/sqlcipher": { ...none, imports: {}, builtins: ["node:crypto", "node:fs/promises", "node:os", "node:path"] },
+    "packages/views": {
+      ...none,
+      imports: workspace("format"),
+      builtins: ["node:crypto", "node:path"],
+      build: { typescript: { pin: "6.0.3", files: ["packages/views/generate-style-keys.ts"] } },
+    },
+  },
+};
 
 type Manifest = {
   readonly name: string | undefined;
@@ -238,6 +315,31 @@ const acquiresCreateRequire = (node: ts.Node) =>
   (ts.isPropertyAccessExpression(node) && hasName(node.name, "createRequire")) ||
   (ts.isElementAccessExpression(node) && hasKey(node.argumentExpression, "createRequire"));
 
+const erased = (node: ts.Node) =>
+  (ts.isImportDeclaration(node) && node.importClause?.isTypeOnly === true) ||
+  (ts.isExportDeclaration(node) && node.isTypeOnly) ||
+  (ts.isImportEqualsDeclaration(node) && node.isTypeOnly) ||
+  inType(node);
+
+const attributeType = (attributes: ts.ImportAttributes | undefined) => {
+  if (attributes === undefined) return undefined;
+  const [only, ...rest] = attributes.elements;
+  return only !== undefined && rest.length === 0 && hasName(only.name, "type") && ts.isStringLiteralLike(only.value) ? only.value.text : "unknown";
+};
+
+const soleProperty = (node: ts.Node | undefined, name: string) => {
+  if (node === undefined || !ts.isObjectLiteralExpression(node)) return undefined;
+  const [only, ...rest] = node.properties;
+  return only !== undefined && rest.length === 0 && ts.isPropertyAssignment(only) && !ts.isComputedPropertyName(only.name) && hasName(only.name, name) ? only.initializer : undefined;
+};
+
+const loaderOf = (node: ts.Node) => {
+  if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) return attributeType(node.attributes);
+  if (!isLoaderCall(node) || node.arguments[1] === undefined) return undefined;
+  const type = soleProperty(soleProperty(node.arguments[1], "with"), "type");
+  return type !== undefined && ts.isStringLiteralLike(type) ? type.text : "unknown";
+};
+
 const scanLoads = (file: string, source: string) => {
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
   const nodes: ts.Node[] = [];
@@ -255,8 +357,13 @@ const scanLoads = (file: string, source: string) => {
         acquiresCreateRequire(node)),
   );
   const lines = (found: readonly ts.Node[]) => [...new Set(found.map((node) => tree.getLineAndCharacterOfPosition(node.getStart(tree)).line + 1))];
+  const loads = nodes.flatMap((node) => {
+    const specifier = literalTarget(node);
+    return specifier === undefined ? [] : [{ specifier, typeOnly: erased(node), loader: loaderOf(node) }];
+  });
   return {
-    specifiers: nodes.flatMap((node) => literalTarget(node) ?? []),
+    loads,
+    specifiers: loads.map((load) => load.specifier),
     opaqueLines: lines(opaque),
     unreadLines: lines(opaque.filter((node) => !importsBuiltinNamesOnly(node))),
   };
@@ -604,6 +711,252 @@ export const checkDeclarations = async (repository: string, options: Options & {
   return violations;
 };
 
+type Edge = { readonly range: string; readonly optional: boolean };
+
+type LockEntry = { readonly id: string; readonly edges: ReadonlyMap<string, Edge> };
+
+type Lock = { readonly workspaces: ReadonlyMap<string, LockEntry>; readonly packages: ReadonlyMap<string, LockEntry>; readonly patched: ReadonlySet<string> };
+
+const runtimeFields = ["dependencies", "optionalDependencies", "peerDependencies"] as const;
+
+const entriesOf = (value: unknown) => new Map<string, unknown>(typeof value === "object" && value !== null ? Object.entries(value) : []);
+
+const edgesOf = (meta: unknown) => {
+  const fields = entriesOf(meta);
+  const optionalPeers = new Set(leavesOf(fields.get("optionalPeers")));
+  return new Map(
+    runtimeFields.flatMap((field) =>
+      [...entriesOf(fields.get(field))].flatMap(([name, range]) =>
+        typeof range === "string" ? [[name, { range, optional: field === "peerDependencies" && optionalPeers.has(name) }] as const] : [],
+      ),
+    ),
+  );
+};
+
+const parseLock = (text: string): Lock => {
+  const lock = entriesOf(Bun.JSONC.parse(text));
+  const workspaces = [...entriesOf(lock.get("workspaces"))].map(([directory, value]) => {
+    const name = entriesOf(value).get("name");
+    return [directory, { id: typeof name === "string" ? name : directory, edges: edgesOf(value) }] as const;
+  });
+  const packages = [...entriesOf(lock.get("packages"))].flatMap(([key, value]) => {
+    if (!Array.isArray(value)) return [];
+    const [id, , meta]: unknown[] = value;
+    return typeof id === "string" ? [[key, { id, edges: edgesOf(meta) }] as const] : [];
+  });
+  return { workspaces: new Map(workspaces), packages: new Map(packages), patched: new Set(entriesOf(lock.get("patchedDependencies")).keys()) };
+};
+
+const splitId = (id: string) => {
+  const at = id.lastIndexOf("@");
+  return { name: id.slice(0, at), version: id.slice(at + 1) };
+};
+
+const keySegments = (key: string) =>
+  key.split("/").reduce<string[]>((segments, part) => {
+    const last = segments.at(-1);
+    return last?.startsWith("@") === true && !last.includes("/") ? [...segments.slice(0, -1), `${last}/${part}`] : [...segments, part];
+  }, []);
+
+const resolveKey = (packages: Lock["packages"], from: string, name: string) => {
+  const segments = keySegments(from);
+  for (let depth = segments.length; depth >= 0; depth -= 1) {
+    const key = [...segments.slice(0, depth), name].join("/");
+    if (packages.has(key)) return key;
+  }
+  return undefined;
+};
+
+const isBuiltin = (specifier: string) => specifier === "bun" || specifier.startsWith("bun:") || specifier.startsWith("node:") || builtinModules.includes(specifier);
+
+const separators = /[\\/]/u;
+
+const installedPackage = (file: string) => {
+  const segments = file.split(separators);
+  const at = segments.lastIndexOf("node_modules");
+  const [scope, name] = segments.slice(at + 1);
+  if (at < 0 || scope === undefined) return undefined;
+  return scope.startsWith("@") ? `${scope}/${name ?? ""}` : scope;
+};
+
+const entryFields = ["imports", "browser", "main", "module", "bin"] as const;
+
+const unreadEntries = (text: string) => {
+  const manifest = entriesOf(JSON.parse(text));
+  const exports = manifest.get("exports");
+  const targets = typeof exports === "string" ? [exports] : [...entriesOf(exports).values()];
+  const keys = typeof exports === "string" || exports === undefined ? [] : [...entriesOf(exports).keys()];
+  const plain =
+    !Array.isArray(exports) &&
+    keys.every((key) => key.startsWith(".") && !key.includes("*")) &&
+    targets.every((target) => typeof target === "string" && !target.includes("*"));
+  return {
+    exported: plain ? targets.flatMap((target) => (typeof target === "string" ? [target] : [])) : [],
+    unread: [...entryFields.filter((field) => manifest.has(field)), ...(plain ? [] : ["exports"])],
+  };
+};
+
+const jsxFile = /\.(?:jsx|tsx|js)$/u;
+
+const jsxRuntimes = (specifier: string) => {
+  const [base, runtime] = [specifier.replace(/\/jsx(?:-dev)?-runtime$/u, ""), specifier.match(/\/jsx(?:-dev)?-runtime$/u)];
+  return runtime === null ? [specifier] : [`${base}/jsx-runtime`, `${base}/jsx-dev-runtime`];
+};
+
+const hasJsx = (file: string, text: string) => {
+  const tree = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, false, file.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.JSX);
+  const visit = (node: ts.Node): boolean => ts.isJsxElement(node) || ts.isJsxSelfClosingElement(node) || ts.isJsxFragment(node) || ts.forEachChild(node, visit) === true;
+  return visit(tree);
+};
+
+const compiledLoads = async (absolute: string) => {
+  const build = await Bun.build({ entrypoints: [absolute], target: "bun", external: ["*"], metafile: true, throw: false });
+  const input = Object.entries(build.success ? (build.metafile?.inputs ?? {}) : {}).find(([key]) => realpathSync(path.resolve(key)) === absolute)?.[1];
+  return input?.imports.every((load) => load.external === true) === true ? input.imports.flatMap((load) => jsxRuntimes(load.path)) : undefined;
+};
+
+export const checkNamedDependencies = async (repository: string, { clients, layers }: Line, options: Options = {}): Promise<Violation[]> => {
+  const timeoutMs = options.timeoutMs ?? 120_000;
+  const root = realpathSync(repository);
+  const files = await listFiles(root, timeoutMs);
+  const lock = parseLock(await Bun.file(path.join(root, "bun.lock")).text());
+  const packageUnits = [...new Set(files.flatMap((file) => unitOf(path.posix.dirname(file)) ?? []))].filter(
+    (unit) => isPackageUnit(unit) && files.includes(`${unit}/package.json`),
+  );
+  const below = packageUnits.filter((unit) => !clients.includes(unit));
+  const violations: Violation[] = [];
+  for (const unit of below) if (layers[unit] === undefined) violations.push({ kind: "layer-missing", unit });
+  for (const unit of Object.keys(layers)) if (!below.includes(unit)) violations.push({ kind: "layer-unknown", unit });
+
+  const inventory = new Set(files);
+  const readable = (file: string) => inventory.has(file) && (sourceFile.test(file) || file.endsWith(".json"));
+  const nameOf = (unit: string) => lock.workspaces.get(unit)?.id;
+  const belowNames = new Set(below.flatMap((unit) => nameOf(unit) ?? []));
+  const optionsFor = compilerOptionsFor(root);
+  const loaded = new Set<string>();
+  const shipped = new Set<string>();
+  const buildLoads: { readonly file: string; readonly specifier: string; readonly listed: boolean }[] = [];
+
+  for (const [unit, layer] of Object.entries(layers)) {
+    if (!below.includes(unit)) continue;
+    const listedWorkspace = (name: string) => layer.imports[name] === "workspace" && belowNames.has(name);
+
+    const own = lock.workspaces.get(unit);
+    if (own === undefined) violations.push({ kind: "lock-unresolved", unit, chain: [unit] });
+    else {
+      const listedPin = (name: string) => Object.entries(layer.imports).find(([specifier, pin]) => pin !== "workspace" && packageName(specifier) === name)?.[1];
+      const locked = (name: string) => {
+        const key = resolveKey(lock.packages, own.id, name);
+        const entry = key === undefined ? undefined : lock.packages.get(key);
+        const locked = entry === undefined ? undefined : splitId(entry.id);
+        return locked?.name === name ? locked.version : undefined;
+      };
+
+      for (const [specifier, pin] of Object.entries(layer.imports)) {
+        const name = packageName(specifier);
+        if (!own.edges.has(name)) violations.push({ kind: "import-undeclared", unit, specifier });
+        else if (pin !== "workspace" && locked(name) !== pin) violations.push({ kind: "lock-pin", unit, name: specifier, listed: pin, locked: locked(name) });
+      }
+      for (const [name, { pin }] of Object.entries(layer.build)) {
+        if (locked(name) !== pin) violations.push({ kind: "lock-pin", unit, name, listed: pin, locked: locked(name) });
+      }
+
+      const seen = new Set<string>();
+      const walk = (from: string, edges: ReadonlyMap<string, Edge>, chain: readonly string[]): void => {
+        for (const [dependency, { range, optional }] of edges) {
+          const key = resolveKey(lock.packages, from, dependency);
+          const entry = key === undefined ? undefined : lock.packages.get(key);
+          if (range.startsWith("workspace:") || entry?.id.startsWith(`${dependency}@workspace:`) === true) {
+            if (!listedWorkspace(dependency)) violations.push({ kind: "lock-unlisted", unit, chain: [...chain, dependency] });
+            continue;
+          }
+          if (key === undefined || entry === undefined) {
+            if (!optional) violations.push({ kind: "lock-unresolved", unit, chain: [...chain, dependency] });
+            continue;
+          }
+          if (seen.has(key)) continue;
+          seen.add(key);
+          const { name, version } = splitId(entry.id);
+          const listed = listedPin(name) ?? layer.transitive[name] ?? layer.types[name];
+          if (listed === undefined) {
+            violations.push({ kind: "lock-unlisted", unit, chain: [...chain, entry.id] });
+            continue;
+          }
+          if (listed !== version) violations.push({ kind: "lock-pin", unit, name, listed, locked: version });
+          if (lock.patched.has(entry.id)) violations.push({ kind: "lock-patched", unit, chain: [...chain, entry.id] });
+          walk(key, entry.edges, [...chain, entry.id]);
+        }
+      };
+      walk(own.id, own.edges, []);
+    }
+
+    const checkLoad = (file: string, specifier: string, typeOnly: boolean, loader?: string) => {
+      if (loader !== undefined && loader !== "json") {
+        violations.push({ kind: "import-unread", file, specifier });
+        return;
+      }
+      const absolute = path.join(root, file);
+      const typed = typeOnly ? ts.resolveModuleName(specifier, absolute, optionsFor(path.dirname(absolute)), ts.sys).resolvedModule : undefined;
+      const declared = typed?.packageId;
+      if (declared !== undefined && layer.types[declared.name] !== undefined && layer.types[declared.name] === declared.version) return;
+      if (isBuiltin(specifier)) {
+        if (!layer.builtins.includes(specifier)) violations.push({ kind: "import-unlisted", file, specifier });
+        return;
+      }
+      const resolved = typeOnly ? typed?.resolvedFileName : resolvedFile(specifier, absolute);
+      const owner = resolved === undefined ? undefined : installedPackage(resolved);
+      if (resolved !== undefined && owner === undefined) {
+        const target = path.relative(root, resolved).split(separators).join("/");
+        const targetUnit = unitOf(target);
+        const targetName = targetUnit === undefined ? undefined : nameOf(targetUnit);
+        if (targetUnit !== unit && (targetName === undefined || !listedWorkspace(targetName))) violations.push({ kind: "import-unlisted", file, specifier });
+        else if (isTestFile(target)) violations.push({ kind: "import-test", file, specifier });
+        else if (!readable(target)) violations.push({ kind: "import-unread", file, specifier });
+        if (!typeOnly) loaded.add(target);
+        return;
+      }
+      const name = packageName(specifier);
+      if ((resolved === undefined && specifier.startsWith(".")) || (owner !== undefined && owner !== name)) {
+        violations.push({ kind: "import-unlisted", file, specifier });
+      } else if (layer.types[name] !== undefined) {
+        const version = typed?.packageId?.version;
+        if (!typeOnly) violations.push({ kind: "import-type-package", file, specifier });
+        else if (resolved !== undefined && version !== layer.types[name]) violations.push({ kind: "lock-pin", unit, name: specifier, listed: layer.types[name], locked: version });
+      } else if (layer.build[name] !== undefined) {
+        buildLoads.push({ file, specifier, listed: layer.build[name].files.includes(file) });
+      } else if ((layer.imports[specifier] ?? "workspace") === "workspace") {
+        violations.push({ kind: "import-unlisted", file, specifier });
+      }
+    };
+
+    for (const file of files.filter((entry) => unitOf(path.posix.dirname(entry)) === unit && path.posix.basename(entry) === "package.json")) {
+      const { exported, unread } = unreadEntries(await Bun.file(path.join(root, file)).text());
+      for (const field of unread) violations.push({ kind: "manifest-unread", file, field });
+      for (const target of exported) {
+        const resolved = resolvedFile(target.startsWith(".") ? target : `./${target}`, path.join(root, file));
+        const entry = resolved === undefined ? path.posix.join(path.posix.dirname(file), target) : path.relative(root, resolved).split(separators).join("/");
+        shipped.add(entry);
+        if (isTestFile(entry)) violations.push({ kind: "import-test", file, specifier: target });
+        else if (!readable(entry)) violations.push({ kind: "import-unread", file, specifier: target });
+      }
+    }
+    for (const file of files.filter((entry) => unitOf(path.posix.dirname(entry)) === unit && sourceFile.test(entry) && !isTestFile(entry))) {
+      const text = await Bun.file(path.join(root, file)).text();
+      const { loads } = scanLoads(file, text);
+      for (const { specifier, typeOnly, loader } of loads) checkLoad(file, specifier, typeOnly, loader);
+      if (!jsxFile.test(file) || !hasJsx(file, text) || loads.some((load) => load.loader !== undefined && load.loader !== "json")) continue;
+      const compiled = await compiledLoads(path.join(root, file));
+      if (compiled === undefined) violations.push({ kind: "import-unread", file, specifier: file });
+      const explicit = new Set(loads.flatMap((load) => (load.typeOnly ? [] : [load.specifier])));
+      for (const specifier of new Set(compiled ?? [])) if (!explicit.has(specifier)) checkLoad(file, specifier, false);
+    }
+  }
+  for (const { file, specifier, listed } of buildLoads) {
+    if (!listed || loaded.has(file) || shipped.has(file)) violations.push({ kind: "build-shipped", file, specifier });
+  }
+  return violations;
+};
+
 export const writeFlag = "--write-api-reports";
 
 export const describeViolation = (violation: Violation): string => {
@@ -648,11 +1001,37 @@ export const describeViolation = (violation: Violation): string => {
       return violation.unit === undefined
         ? `a baseline declaration report names ${violation.specifier}, an entry of no author-facing package`
         : `${violation.unit}: a baseline declaration report names ${violation.specifier}, an entry the packed package does not export`;
+    case "layer-missing":
+      return `${violation.unit}: a package below the API line has no dependency lists. Add its layer to line in scripts/check-boundaries.ts.`;
+    case "layer-unknown":
+      return `${violation.unit}: line in scripts/check-boundaries.ts lists a layer that is no package below the API line`;
+    case "lock-unlisted":
+      return `${violation.unit}: its bun.lock closure reaches ${violation.chain.join(" > ")}, which no list of the layer names`;
+    case "lock-unresolved":
+      return `${violation.unit}: bun.lock resolves no package for ${violation.chain.join(" > ")}`;
+    case "lock-patched":
+      return `${violation.unit}: bun.lock patches ${violation.chain.join(" > ")}, and the dependency check does not read the loads of a patch`;
+    case "lock-pin":
+      return `${violation.unit}: the layer pins ${violation.name} at ${violation.listed}, bun.lock resolves ${violation.locked ?? "nothing"}`;
+    case "import-undeclared":
+      return `${violation.unit}: the layer lists ${violation.specifier}, which is no runtime dependency of its manifest`;
+    case "import-unlisted":
+      return `${violation.file}: "${violation.specifier}" is a dependency that no list of the layer names`;
+    case "import-type-package":
+      return `${violation.file}: "${violation.specifier}" names a type-only package in a load that is not type-only`;
+    case "import-test":
+      return `${violation.file}: "${violation.specifier}" loads a test file, whose dependencies no list names`;
+    case "import-unread":
+      return `${violation.file}: "${violation.specifier}" loads code that the dependency check does not read. Below the API line a load reaches a source file or a JSON file, with no import attribute other than type json.`;
+    case "manifest-unread":
+      return `${violation.file}: the dependency check does not read "${violation.field}" in this form. Below the API line a manifest names its entries only in exports, as plain paths without conditions or patterns.`;
+    case "build-shipped":
+      return `${violation.file}: "${violation.specifier}" loads a build tool outside the build files of its layer, or in a file that a package exports or another file loads`;
   }
 };
 
 if (import.meta.main) {
-  const violations = await checkBoundaries(process.cwd());
+  const violations = [...(await checkBoundaries(process.cwd())), ...(await checkNamedDependencies(process.cwd(), line))];
   for (const violation of violations) console.error(describeViolation(violation));
   process.exitCode = violations.length === 0 ? 0 : 1;
 }
