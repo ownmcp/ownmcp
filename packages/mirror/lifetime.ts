@@ -284,7 +284,7 @@ export const mirrorAcquire =
     Effect.gen(function* () {
       const locked = lockOf(platform);
       if (locked !== undefined) return yield* locked;
-      const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "retained");
+      const value = yield* keyFor({ purpose: "mirror", account: key.account, generation: key.generation }, "fresh");
       const file = pathOf(key.account, key.generation);
       const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
