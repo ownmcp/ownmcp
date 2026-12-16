@@ -64,21 +64,24 @@ export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", { step: Sc
 
 const stalled = (step: string, since: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Stalled({ step, waitedMs: now - since })));
 
-const named =
+export const named =
   (step: string) =>
   <A, E extends { readonly _tag: string }>(effect: Effect.Effect<A, E | NoAnswer>) =>
     Effect.flatMap(Clock.currentTimeMillis, (since) => Effect.catchTag(effect, "NoAnswer", () => stalled(step, since)));
 
-export const waitFor = <A>(step: string, read: Effect.Effect<A>, holds: (value: A) => boolean, within: Duration.Duration = Duration.seconds(5)) =>
-  Effect.gen(function* () {
-    const since = yield* Clock.currentTimeMillis;
-    for (;;) {
-      const value = yield* read;
-      if (holds(value)) return value;
-      if ((yield* Clock.currentTimeMillis) - since >= Duration.toMillis(within)) return yield* stalled(step, since);
-      yield* Effect.sleep(Duration.millis(100));
-    }
-  });
+export const waitFor = <A, E>(step: string, read: Effect.Effect<A, E>, holds: (value: A) => boolean, within: Duration.Duration = Duration.seconds(5)) =>
+  Effect.flatMap(Clock.currentTimeMillis, (since) =>
+    Effect.gen(function* () {
+      for (;;) {
+        const value = yield* read;
+        if (holds(value)) return value;
+        yield* Effect.sleep(Duration.millis(100));
+      }
+    }).pipe(
+      Effect.timeoutOption(within),
+      Effect.flatMap(Option.match({ onNone: () => stalled(step, since), onSome: Effect.succeed })),
+    ),
+  );
 
 export const opened = (browser: Generation, origin: string) =>
   Effect.gen(function* () {
@@ -93,7 +96,7 @@ export const opened = (browser: Generation, origin: string) =>
         (evaluated) => evaluated.result.value,
       );
     const until = (expression: string) =>
-      Effect.asVoid(waitFor(`until ${expression}`, Effect.map(Effect.option(evaluate(expression)), Option.getOrUndefined), (value) => value === true, Duration.seconds(10)));
+      Effect.asVoid(waitFor(`until ${expression}`, Effect.catchTag(evaluate(expression), "Refused", () => Effect.succeed(undefined)), (value) => value === true, Duration.seconds(10)));
     yield* until(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`);
     return { targetId, evaluate, until };
   });
@@ -167,4 +170,3 @@ export const outcome = (effect: Effect.Effect<SessionReply, { readonly _tag: str
   Effect.map(Effect.exit(effect), (exit): Outcome =>
     Exit.isSuccess(exit) ? { status: exit.value.status } : Option.getOrElse(Option.map(Exit.findErrorOption(exit), failureOf), () => ({ failure: "defect" })),
   );
-

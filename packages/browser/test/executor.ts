@@ -4,7 +4,7 @@ import { FixtureSite } from "@ownmcp/fixture-site";
 import { Duration, Effect, Exit, Fiber, Option, Ref, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, askedForA, bound, composeRead, data, get, opened, outcome, post, probeAt, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, named, opened, outcome, post, probeAt, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
 
 const proven = (effect: Effect.Effect<SessionReply, ExecutorFailure>) =>
   Effect.map(Effect.exit(effect), (exit) => {
@@ -282,7 +282,9 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, browser, page, executor } = yield* signedIn;
         const observer = yield* attach(browser, page.targetId);
         yield* browser.call("Page.enable", {}, observer.id);
-        yield* observer.after(page.evaluate(`globalThis.kept = true; location.href = "/download"`), "Page.frameStoppedLoading", Schema.is(Schema.Struct({ frameId: Schema.Literal(page.targetId) })), Duration.seconds(45));
+        yield* named("Page.frameStoppedLoading after the download navigation")(
+          observer.after(page.evaluate(`globalThis.kept = true; location.href = "/download"`), "Page.frameStoppedLoading", Schema.is(Schema.Struct({ frameId: Schema.Literal(page.targetId) })), Duration.seconds(30)),
+        );
         return {
           kept: yield* page.evaluate(`globalThis.kept === true && location.pathname === "/"`),
           result: yield* outcome(executor.read(get("conversation.list", "/api/conversations"))),
@@ -291,7 +293,7 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ kept: true, result: { status: 200 }, downloads: 1 });
-  }, 60_000);
+  }, 90_000);
 
   test("a closed bound tab gives SessionUnavailable, and a second tab on the origin receives nothing", async () => {
     const observed = await run(
