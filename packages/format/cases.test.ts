@@ -48,7 +48,7 @@ describe("validateCases", () => {
   });
 
   test("refuses a recorded header that differs from another only in letter case", () => {
-    const recorded = (side: "request" | "reply", headers: Node) => ({ ...hello, exchanges: (hello["exchanges"] as Array<Node>).map((exchange, index) => (index === 2 ? { ...exchange, [side]: { ...(exchange[side] as Node), headers } } : exchange)) });
+    const recorded = (side: "request" | "reply", headers: Node) => ({ ...committed, exchanges: (committed["exchanges"] as Array<Node>).map((exchange, index) => (index === 2 ? { ...exchange, [side]: { ...(exchange[side] as Node), headers } } : exchange)) });
     expect(pointersOf([recorded("request", { "x-csrf": "stale", "X-Csrf": "tok" })])).toEqual(["/cases/0/exchanges/2/request/headers/X-Csrf"]);
     expect(pointersOf([recorded("request", { "X-Csrf": "tok", "x-csrf": "stale" })])).toEqual(["/cases/0/exchanges/2/request/headers/x-csrf"]);
     expect(pointersOf([recorded("reply", { Location: "/login", location: "/checkpoint/challenge" })])).toEqual(["/cases/0/exchanges/2/reply/headers/location"]);

@@ -332,8 +332,8 @@ describe("the format mechanisms", () => {
   });
 
   test("refuse a request header that differs from another only in letter case", () => {
-    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "X-Expected-Account"], "a"])).toEqual(["/operations/sendMessage/request/headers/X-Expected-Account"]);
-    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "x-account"], "a"])).toEqual([]);
+    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "X-Account"], "a"])).toEqual(["/operations/sendMessage/request/headers/X-Account"]);
+    expect(withMechanisms([["operations", "sendMessage", "request", "headers", "x-accounts"], "a"])).toEqual([]);
   });
 
   test("bind a write outcome to the reply status and to comparisons with the call", () => {
