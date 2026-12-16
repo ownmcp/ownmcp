@@ -11,7 +11,7 @@ import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-s
 import { unicode } from "../test/mirror-start.ts";
 import { cacheRow, type CommitFailure, type FixtureOptions, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
 import { makeAnswers } from "./answers.ts";
-import { Mirror } from "./daemon.ts";
+import { Mirror, mirrorLayout } from "./daemon.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
 
 const directories: Array<string> = [];
@@ -145,6 +145,36 @@ describe("answers", () => {
       }),
     );
     expect(seen).toEqual({ overlapped: { tag: "Withheld", rows: 0, got: false }, later: [JSON.stringify("Z")] });
+  });
+
+  test("N13 a fill interrupted while its put commits keeps its Held entry", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const store = mirrorLayout(root).fileOf("a", "g1");
+    let target: Fiber.Fiber<void> | undefined;
+    const options: FixtureOptions = {
+      executed: (file, statement) => {
+        if (file !== store || statement !== "COMMIT" || target === undefined) return;
+        const interrupted = target;
+        target = undefined;
+        Effect.runFork(Fiber.interrupt(interrupted));
+      },
+    };
+    const seen = await opened(
+      root,
+      ({ answers, rows, fill, tags }) =>
+        Effect.gen(function* () {
+          const filling = yield* Effect.forkChild(fill("k", "A", base + 10, base + 20, 0), { startImmediately: false });
+          target = filling;
+          const exit = yield* Fiber.await(filling);
+          yield* Effect.sleep("50 millis");
+          const committed = Option.map(yield* answers.get("a", "message", "k"), (answer) => answer.body);
+          yield* fill("k", "B", base + 15, base + 25, 0);
+          return { interrupted: Exit.isFailure(exit) && Cause.hasInterrupts(exit.cause), committed, tag: tags.at(-1), rows: (yield* rows("k")).length, got: Option.isSome(yield* answers.get("a", "message", "k")) };
+        }),
+      options,
+    );
+    expect(seen).toEqual({ interrupted: true, committed: Option.some("A"), tag: "Withheld", rows: 0, got: false });
   });
 
   test("N3 a later fill of one epoch replaces the row without a conflict", async () => {

@@ -64,7 +64,8 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
             const storable = yield* Effect.orElseSucceed(device.use((journal) => journal.storable(account, fence, held.epoch)), () => false);
             if (!storable) return;
             yield* atFill;
-            const stored = yield* Effect.exit(
+            table.set(index, held);
+            yield* Effect.ignore(
               handles.borrow(account, ({ mirror }) =>
                 held._tag === "Withheld"
                   ? mirror.invalidate(entity, key)
@@ -82,7 +83,6 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
                     }),
               ),
             );
-            if (Exit.isSuccess(stored)) table.set(index, held);
           }),
         ),
       ),
