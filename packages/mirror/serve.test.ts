@@ -588,12 +588,30 @@ describe("late changes over a journal", () => {
             (journal) =>
               Effect.gen(function* () {
                 const claim = yield* claimOf(journal);
-                const { mirror } = yield* fencedAt(`${dir}/m`, ledger(journal));
+                const statements = new Set<"journal" | "presence">();
+                let between: Effect.Effect<void> = Effect.void;
+                const second = (statement: "journal" | "presence") =>
+                  Effect.suspend(() => {
+                    const other = statement === "journal" ? "presence" : "journal";
+                    const fire = statements.has(other) ? between : Effect.void;
+                    statements.add(statement);
+                    return fire;
+                  });
+                const check: FenceCheck = (rows) => Effect.andThen(second("journal"), ledger(journal)(rows));
+                const { mirror } = yield* fencedAt(`${dir}/m`, check);
                 yield* mirror.put(row("k", "zebra-long"));
                 yield* mirror.put(row("q"));
                 const write = yield* heldWrite(journal, mirror, claim);
-                const first = once();
-                const during: Mirror = { ...mirror, present: (candidates) => Effect.andThen(first(write.start), mirror.present(candidates)) };
+                between = once()(write.start);
+                const during: Mirror = {
+                  ...aroundBody(mirror, (_, read) =>
+                    Effect.tap(
+                      read,
+                      Effect.sync(() => statements.clear()),
+                    ),
+                  ),
+                  present: (candidates) => Effect.andThen(second("presence"), mirror.present(candidates)),
+                };
                 const request = { query: "zebra", accounts: [{ account: "a", scopes, mirror: during }], bytes };
                 const late = yield* search(request);
                 const state = yield* journal.stateOf(claim);
