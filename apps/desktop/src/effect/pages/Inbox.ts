@@ -127,10 +127,10 @@ export const InboxNoDeps = Html.component({
               const rendered = (id: string | null) => id !== null && list.items.some((index) => items[index]?.id === id);
               const entry = rendered(active) ? active : rendered(h.props.selected) ? h.props.selected : items[list.items[0] ?? -1]?.id;
               return list
-                .viewport(h.div.class("bg-background relative w-80 shrink-0 overflow-y-auto rounded-[10px] border [scrollbar-width:thin]"))
-                .attrs({ "data-slot": "virtual-list-viewport" })
+                .viewport(h.div.class("bg-background relative w-80 shrink-0 overflow-y-auto rounded-[10px] border"))
+                .attrs({ "data-slot": "virtual-list-viewport", role: "listbox", "aria-label": "Messages" })
                 .children(
-                  list.list(h.div.class("flex flex-col")).attrs({ role: "listbox", "aria-label": "Messages" }).children(
+                  list.list(h.div.class("flex flex-col")).children(
                     list.items.map((index) => {
                       const item = items[index];
                       if (item === undefined) return null;

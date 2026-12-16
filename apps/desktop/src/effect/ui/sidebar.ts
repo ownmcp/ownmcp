@@ -297,7 +297,7 @@ export const Sidebar = <Msg>(
 /** The button that opens and closes the sidebar. */
 export const SidebarTrigger = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption = {}) =>
   sidebar
-    .toggle(h.button.class(cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "", options.class)))
+    .toggle(h.button.class(cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50", options.class)))
     .attrs({ "data-sidebar": "trigger", "data-slot": "sidebar-trigger" })
     .children(Icon(h, PanelLeftIcon, { class: "rtl:rotate-180" }), h.span.class("sr-only").children("Toggle Sidebar"))
 
@@ -350,7 +350,7 @@ export const SidebarContent = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =
   h.div
     .class(
       cn(
-        "no-scrollbar gap-0 flex min-h-0 flex-1 flex-col overflow-auto group-data-[collapsible=icon]:overflow-hidden",
+        "no-scrollbar gap-2 flex min-h-0 flex-1 flex-col overflow-auto group-data-[collapsible=icon]:overflow-hidden",
         options.class
       )
     )
@@ -391,7 +391,7 @@ export const SidebarGroupContent = <Msg>(h: Html.H<Msg>, options: ClassOption = 
   })
 
 export const SidebarMenu = <Msg>(h: Html.H<Msg>, options: ClassOption = {}) =>
-  h.ul.class(cn("gap-0 flex w-full min-w-0 flex-col", options.class)).attrs({
+  h.ul.class(cn("gap-1 flex w-full min-w-0 flex-col", options.class)).attrs({
     "data-slot": "sidebar-menu",
     "data-sidebar": "menu"
   })
@@ -417,7 +417,7 @@ export const sidebarMenuButtonVariants = (
   options: { readonly variant?: SidebarMenuButtonVariant | undefined; readonly size?: SidebarMenuButtonSize | undefined } = {}
 ) =>
   cn(
-    "ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground active:bg-sidebar-accent active:text-sidebar-accent-foreground data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground gap-2 rounded-md p-2 text-left text-sm transition-[width,height,padding] group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! focus-visible:ring-2 data-active:font-medium peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-hidden disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
+    "ring-sidebar-ring hover:bg-sidebar-accent hover:text-sidebar-accent-foreground not-data-active:hover:bg-sidebar-accent/65 active:bg-sidebar-accent active:text-sidebar-accent-foreground active:translate-y-px data-active:bg-sidebar-accent data-active:text-sidebar-accent-foreground data-open:hover:bg-sidebar-accent data-open:hover:text-sidebar-accent-foreground gap-2 rounded-md p-2 text-left text-sm transition-[width,height,padding] motion-reduce:transition-non-spatial group-has-data-[sidebar=menu-action]/menu-item:pr-8 group-data-[collapsible=icon]:size-8! group-data-[collapsible=icon]:p-2! focus-visible:ring-2 data-active:font-medium peer/menu-button group/menu-button flex w-full items-center overflow-hidden outline-hidden disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50 [&_svg]:size-4 [&_svg]:shrink-0 [&>span:last-child]:truncate",
     menuButtonVariant[options.variant ?? "default"],
     menuButtonSize[options.size ?? "default"]
   )
