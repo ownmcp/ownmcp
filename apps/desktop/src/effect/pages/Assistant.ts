@@ -18,7 +18,7 @@ const AssistantMessage = UiSchema.TaggedEnum({
 });
 
 const AssistantEvents = UiSchema.TaggedEnum({
-  Named: { label: Schema.String },
+  Named: { label: Schema.NullOr(Schema.String) },
 });
 
 const profileOf = (id: string) =>
@@ -55,7 +55,7 @@ export const AssistantNoDeps = Html.component({
   update: ($, message) =>
     AssistantMessage.match(message, {
       Read: ({ profile, at }) => $.evolve({ profile, failure: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
-      Failed: ({ failure, at }) => $.evolve({ failure, now: at }),
+      Failed: ({ failure, at }) => $.evolve({ failure, now: at }).emit(AssistantEvents.Named({ label: null })),
       Toggled: ({ desktopControl }) => $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.id, desktopControl })),
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),

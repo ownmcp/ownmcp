@@ -5,7 +5,7 @@ import { type Rendered, renderCommits } from "./commits.ts";
 const titles: Record<string, string> = { "/inbox": "Inbox", "/settings": "Settings", "/apps": "Apps" };
 
 const shell = () => {
-  let screen: Rendered = { location: "/inbox", visit: 0, heading: "Inbox" };
+  let screen: Rendered = { location: "/inbox", visit: 0, arrivals: 0, heading: "Inbox", settled: true };
   let waiting: Array<() => void> = [];
   let target = "";
   let send: (delivery: Delivery) => void = () => undefined;
@@ -41,8 +41,11 @@ const shell = () => {
   return {
     log,
     send: (...links: Array<readonly [number, string]>) => send([1, links]),
-    render: async (location = target) => {
-      screen = { location, visit: screen.visit + 1, heading: titles[location] ?? "" };
+    move: (location: string, settled = true) => {
+      screen = { location, visit: screen.visit + 1, arrivals: screen.arrivals + (location === screen.location ? 0 : 1), heading: titles[location] ?? "", settled };
+    },
+    render: async (location = target, settled = true) => {
+      screen = { location, visit: screen.visit + 1, arrivals: screen.arrivals + (location === screen.location ? 0 : 1), heading: titles[location] ?? "", settled };
       await check();
     },
     check,
@@ -78,6 +81,36 @@ describe("a shell link", () => {
     expect(app.log).toContain("applied 2");
     expect(app.log.indexOf("shown /settings")).toBeGreaterThan(-1);
     expect(app.log.filter((line) => line === "shown /inbox")).toEqual([]);
+  });
+
+  test("whose destination the user left before it settled is acknowledged on the page the user chose", async () => {
+    const app = shell();
+    app.send([1, "ownmcp://settings"]);
+    await app.render("/settings", false);
+    expect(app.log).toEqual([]);
+    await app.render("/apps");
+    expect(app.log).toEqual(["applied 1", "shown /apps"]);
+  });
+
+  test("whose destination the user left between two samples is acknowledged on the page the user chose", async () => {
+    const app = shell();
+    app.send([1, "ownmcp://settings"]);
+    app.move("/settings", false);
+    app.move("/apps");
+    await app.check();
+    expect(app.log).toEqual(["applied 1", "shown /apps"]);
+  });
+
+  test("repeated while its destination still loads waits with the repeat for the settled page", async () => {
+    const app = shell();
+    app.send([1, "ownmcp://settings"]);
+    await app.render("/settings", false);
+    app.send([1, "ownmcp://settings"], [2, "ownmcp://settings"]);
+    await app.render("/settings", false);
+    expect(app.log).toEqual([]);
+    await app.render("/settings");
+    expect(app.log).toContain("applied 2");
+    expect(app.log[0]).not.toBe("shown /settings");
   });
 
   test("whose destination a later link replaced is acknowledged after the later render", async () => {

@@ -38,6 +38,31 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
   await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
 });
 
+test("the link of the open page moves focus back to its heading", async ({ page }) => {
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "Sidebar" }).focus();
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+});
+
+test("a docked sidebar link focuses only the heading of the page it opens, and a modified click on the open page's link leaves focus alone", async ({ page }) => {
+  await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
+  await page.evaluate(() => {
+    const focused: string[] = [];
+    (window as unknown as { focused: string[] }).focused = focused;
+    document.addEventListener("focusin", (event) => {
+      if (event.target instanceof HTMLHeadingElement) focused.push(event.target.textContent ?? "");
+    });
+  });
+  await page.getByRole("link", { name: "Assistants" }).press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Assistants" })).toBeFocused();
+  await page.getByRole("button", { name: "Sidebar" }).focus();
+  await page.getByRole("link", { name: "Assistants" }).click({ modifiers: ["Shift"] });
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(await page.evaluate(() => (window as unknown as { focused: string[] }).focused)).toEqual(["Assistants"]);
+});
+
 test("a page chosen in the floating sidebar closes it and takes focus on its heading", async ({ page }) => {
   await page.setViewportSize({ width: 600, height: 720 });
   await page.getByRole("button", { name: "Sidebar" }).click();

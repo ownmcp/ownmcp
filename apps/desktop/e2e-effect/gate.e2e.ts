@@ -360,11 +360,62 @@ for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect", "own
   });
 }
 
-test("the tray's default place opens Inbox", async ({ page }) => {
+test("the tray's default place opens Inbox over the saved place, live and at launch", async ({ page }) => {
   await listenForLinks(page);
-  await load(page, "/settings");
+  await load(page, "/inbox");
+  await deliver(page, "ownmcp://settings", "/settings");
   await deliver(page, { place: "default" }, "/inbox");
   await expect(page.locator("h1")).toHaveText("Inbox");
+  await deliver(page, "ownmcp://settings", "/settings");
+  await page.addInitScript(() => {
+    window.ownmcpShell.links = [[1, { place: "default" }]];
+  });
+  await page.goto("/");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+});
+
+test("a link to an assistant the user leaves while it loads retires with the link behind it", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = ["client list"];
+    (window as Shell).deliver?.("ownmcp://assistant/claude-desktop");
+  });
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
+  await page.getByRole("link", { name: "Activity" }).click();
+  await deliver(page, "ownmcp://unknown/route", "/activity");
+  await expect.poll(() => page.evaluate(() => (window as Shell).applied)).toEqual([1, 2]);
+});
+
+test("another spelling of the open integration and a rejected link behind it both retire", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/integration/github");
+  await deliver(page, "ownmcp://integration/%67ithub", "/integration/github");
+  await deliver(page, "ownmcp://unknown/route", "/integration/github");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2]);
+});
+
+test("an assistant link and its repeat retire only once the heading names the assistant or the read fails", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  const before = await page.evaluate(() => (window as Shell).shown?.length);
+  await page.evaluate(() => {
+    window.ownmcpShell.holding = ["client list"];
+    (window as Shell).deliver?.("ownmcp://assistant/claude-desktop");
+  });
+  await page.waitForFunction(() => window.ownmcpShell.held() > 0);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
+  await page.evaluate(() => (window as Shell).deliver?.("ownmcp://assistant/claude-desktop"));
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(await page.evaluate(() => [(window as Shell).applied, (window as Shell).shown?.length])).toEqual([[], before]);
+  await page.evaluate(() => window.ownmcpShell.release());
+  await expect.poll(() => page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(2);
+  await expect(page.locator("h1")).toHaveText("Claude Desktop");
+  await deliver(page, "ownmcp://assistant/nobody", "/assistant/nobody");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect.poll(() => page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(3);
 });
 
 for (const entry of ["ownmcp://settings", { place: "settings" }]) {

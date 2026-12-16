@@ -48,6 +48,7 @@ const SidebarMessage = UiSchema.TaggedEnum({
   ChangedViewport: { mobile: Schema.Boolean },
   DismissedMobile: {},
   ChoseLink: {},
+  ChoseOpenLink: { plain: Schema.Boolean },
   Focused: {}
 })
 
@@ -56,7 +57,9 @@ const Trigger = Html.ref("Sidebar.trigger", "button")
 
 const SidebarEvents = UiSchema.TaggedEnum({
   /** The desktop sidebar opened or closed. */
-  Changed: { open: Schema.Boolean }
+  Changed: { open: Schema.Boolean },
+  /** The user chose the link of the open page in the docked sidebar, without a modifier key. */
+  ChoseOpenLink: {}
 })
 
 type WatchedEvent =
@@ -150,12 +153,14 @@ export const SidebarProvider = Html.component({
       saveState(open)
       return $.evolve({ open }).emit(SidebarEvents.Changed({ open }))
     }
+    const closeSheet = () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused()))
     return SidebarMessage.match(message, {
       ClickedToggle: toggle,
       PressedShortcut: toggle,
       ChangedViewport: ({ mobile }) => $.evolve({ mobile, openMobile: mobile ? $.model.openMobile : false }),
       DismissedMobile: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
-      ChoseLink: () => $.evolve({ openMobile: false }).run(HtmlCommand.focus(Trigger, () => SidebarMessage.Focused())),
+      ChoseLink: () => ($.model.mobile ? closeSheet() : $.model),
+      ChoseOpenLink: ({ plain }) => ($.model.mobile ? closeSheet() : plain ? $.evolve({}).emit(SidebarEvents.ChoseOpenLink()) : $.model),
       Focused: () => $.model
     })
   },
@@ -181,6 +186,8 @@ export const SidebarProvider = Html.component({
           () => SidebarMessage.ClickedToggle()
         )),
       link: p.part("a", (b) => b.on("click", () => SidebarMessage.ChoseLink())),
+      openLink: p.part("a", (b) =>
+        b.on("click", ({ button, ctrl, meta, shift, alt }) => SidebarMessage.ChoseOpenLink({ plain: button === 0 && !ctrl && !meta && !shift && !alt }))),
       backdrop: p.part("div", (b) => b.attr("aria-hidden", "true").on("click", () => SidebarMessage.DismissedMobile())),
       sheet: p.part("div", (b) =>
         b.ref(Sheet).attrs({ role: "dialog", "aria-modal": "true", "aria-label": "Sidebar", tabindex: "-1" }).on(

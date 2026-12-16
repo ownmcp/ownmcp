@@ -1,25 +1,25 @@
-export type Rendered = { readonly location: string; readonly visit: number; readonly heading: string };
+export type Rendered = { readonly location: string; readonly visit: number; readonly arrivals: number; readonly heading: string; readonly settled: boolean };
 
-type Navigation = { readonly location: string; readonly heading: string | undefined; readonly from: number; readonly order: number };
+type Navigation = { readonly location: string; readonly heading: string | undefined; readonly from: number; readonly arrivals: number };
+
+const done = (navigation: Navigation, now: Rendered) =>
+  now.visit > navigation.from &&
+  (now.location === navigation.location ? now.settled && (navigation.heading === undefined || now.heading === navigation.heading) : now.arrivals > navigation.arrivals);
 
 export const renderCommits = (read: () => Rendered, later: (next: () => void) => void) => {
   let chain = Promise.resolve();
   let started: Navigation | undefined;
-  let navigations = 0;
+  let latest: Navigation | undefined;
   const rendered = (navigation: Navigation) =>
     new Promise<void>((resolve) => {
-      const check = () => {
-        const now = read();
-        const superseded = navigation.order < navigations;
-        if (now.visit > navigation.from && (superseded || (now.location === navigation.location && (navigation.heading === undefined || now.heading === navigation.heading)))) resolve();
-        else later(check);
-      };
+      const check = () => (done(latest ?? navigation, read()) ? resolve() : later(check));
       check();
     });
   return {
     go: (location: string, heading: string | undefined) => {
-      navigations += 1;
-      started = { location, heading, from: read().visit, order: navigations };
+      const now = read();
+      started = { location, heading, from: now.visit, arrivals: now.arrivals + (now.location === location ? 0 : 1) };
+      latest = started;
     },
     committed: () => {
       const navigation = started;

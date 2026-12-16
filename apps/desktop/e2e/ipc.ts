@@ -8,11 +8,14 @@ type Restart = { readonly episode: number; readonly settle: (accepted: boolean) 
 
 export type MockedShell = {
   answering: boolean;
+  holding: readonly string[];
   links: readonly Link[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
   readonly answer: (index: number, accepted: boolean) => void;
+  readonly held: () => number;
+  readonly release: () => void;
 };
 
 declare global {
@@ -43,6 +46,7 @@ const answers: Readonly<Record<string, unknown>> = {
 };
 
 const phases: Listener[] = [];
+const held: Array<() => void> = [];
 const restarts: Restart[] = [];
 let engine: Listener | undefined;
 
@@ -52,13 +56,18 @@ const reply = (body: unknown) => {
     if (line === "") continue;
     const request: unknown = JSON.parse(line);
     if (typeof request !== "object" || request === null || !("_tag" in request) || request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
-    const value = answers[String(request.tag)];
-    if (value !== undefined) engine.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer);
+    const tag = String(request.tag);
+    const value = answers[tag];
+    if (value === undefined) continue;
+    const send = () => engine?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer);
+    if (window.ownmcpShell.holding.includes(tag)) held.push(send);
+    else send();
   }
 };
 
 window.ownmcpShell = {
   answering: false,
+  holding: [],
   links: [],
   phase: (state) => {
     for (const listener of phases) listener.onmessage(state);
@@ -66,6 +75,11 @@ window.ownmcpShell = {
   listeners: () => phases.length,
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
+  held: () => held.length,
+  release: () => {
+    window.ownmcpShell.holding = [];
+    for (const send of held.splice(0)) send();
+  },
 };
 
 mockIPC((command, payload) => {

@@ -39,7 +39,8 @@ const AppMessage = UiSchema.TaggedEnum({
   ChangedRoute: { route: AppRoute, location: Schema.String },
   ChangedSidebar: { open: Schema.Boolean },
   FollowedLink: { location: Schema.String, replace: Schema.Boolean },
-  NamedAssistant: { label: Schema.String },
+  NamedAssistant: { label: Schema.NullOr(Schema.String) },
+  ChoseOpenLink: {},
   Focused: {},
 });
 
@@ -67,15 +68,23 @@ const report = () => shown(rendered());
 
 const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   const commits = renderCommits(
-    () => ({ location: rendered(), visit: Number(page()?.["visit"] ?? -1), heading: document.querySelector("h1")?.textContent ?? "" }),
+    () => ({
+      location: rendered(),
+      visit: Number(page()?.["visit"] ?? -1),
+      arrivals: Number(page()?.["arrivals"] ?? -1),
+      heading: document.querySelector("h1")?.textContent ?? "",
+      settled: document.querySelector("h1")?.getAttribute("aria-busy") !== "true",
+    }),
     (next) => setTimeout(next, 10),
   );
   return Effect.promise(() =>
     followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
       path: (url) => linkPath(url, noInstalledTools),
       go: (path, replace) =>
-        Option.map(AppRoute.resolve(path), ({ route, redirected }) => {
-          const location = redirected ? AppRoute.print(route) : path;
+        Option.map(AppRoute.resolve(path), (found) => {
+          const route = found.redirected ? AppRoute.Inbox() : found.route;
+          const query = path.indexOf("?");
+          const location = AppRoute.print(route) + (route._tag === "Tool" && query >= 0 ? path.slice(query) : "");
           commits.go(location, route._tag === "Assistant" ? undefined : titleOf(route, location, null));
           Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, replace }));
         }),
@@ -126,11 +135,11 @@ const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolea
 export const App = Html.component({
   name: "App",
   props: Schema.Struct({ route: AppRoute, location: Schema.String, sidebar: Schema.Boolean, apps: SavedView.fields.apps }),
-  model: Schema.Struct({ route: AppRoute, location: Schema.String, assistant: Schema.NullOr(Schema.String), sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
+  model: Schema.Struct({ route: AppRoute, location: Schema.String, assistant: Schema.NullOr(Schema.String), naming: Schema.Boolean, arrivals: Schema.Number, sidebar: Schema.Boolean, apps: SavedView.fields.apps, visit: Schema.Number }),
   message: AppMessage,
 }).make({
   init: ($) => {
-    const model = { route: $.props.route, location: $.props.location, assistant: null, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 };
+    const model = { route: $.props.route, location: $.props.location, assistant: null, naming: $.props.route._tag === "Assistant", arrivals: 0, sidebar: $.props.sidebar, apps: $.props.apps, visit: 0 };
     return strays(model.route, model.location) ? $.set(model).run(home) : model;
   },
   update: ($, message) => {
@@ -138,7 +147,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
+        return $.evolve({ route, location, assistant: null, naming: route._tag === "Assistant", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -149,7 +158,8 @@ export const App = Html.component({
         $.evolve({ visit: $.model.visit + 1 }).run(
           location === $.model.location ? HtmlCommand.focus(Heading, () => AppMessage.Focused()) : Navigate.make({ href: location, replace }).pipe(Command.asNoop),
         ),
-      NamedAssistant: ({ label }) => $.evolve({ assistant: label }),
+      NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
+      ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
     });
   },
@@ -161,7 +171,7 @@ export const App = Html.component({
     const title = titleOf(model.route, location, model.assistant);
     return SidebarProvider(h, {
       props: { open: sidebarOpen(model), closeOn: model.visit },
-      onEmit: { Changed: ({ open }) => AppMessage.ChangedSidebar({ open }) },
+      onEmit: { Changed: ({ open }) => AppMessage.ChangedSidebar({ open }), ChoseOpenLink: () => AppMessage.ChoseOpenLink() },
       view: (sidebar) =>
         SidebarWrapper(h, sidebar, { class: "h-svh min-h-0 overflow-hidden" }).children(
           Sidebar(h, sidebar, { variant: "inset", id: "sidebar" }).children(
@@ -177,7 +187,10 @@ export const App = Html.component({
                         SidebarMenuItem(h)
                           .key(entry.tag)
                           .children(
-                            SidebarMenuButton(h, { element: sidebar.link(h.a).attrs({ href: entry.href, "aria-current": section === entry.tag ? "page" : undefined }), isActive: section === entry.tag }).children(
+                            SidebarMenuButton(h, {
+                              element: (location === entry.href ? sidebar.openLink : sidebar.link)(h.a).attrs({ href: entry.href, "aria-current": section === entry.tag ? "page" : undefined }),
+                              isActive: section === entry.tag,
+                            }).children(
                               Icon(h, entry.icon),
                               h.span.children(entry.label),
                             ),
@@ -198,7 +211,7 @@ export const App = Html.component({
                           .key(app.id)
                           .children(
                             SidebarMenuButton(h, {
-                              element: sidebar.link(h.a).attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
+                              element: (open ? sidebar.openLink : sidebar.link)(h.a).attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
                               isActive: open,
                             }).children(Icon(h, LayoutGridIcon), h.span.children(app.name)),
                           );
@@ -219,10 +232,10 @@ export const App = Html.component({
                   : null,
                 SidebarTrigger(h, sidebar).attrs({ "aria-label": "Sidebar", "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
-                h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "", "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "", "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
-              h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit) }).children(
+              h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
                 AppRoute.match(model.route, {
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
