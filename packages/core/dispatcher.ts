@@ -75,7 +75,7 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
-export type WriteBinding = Bound<WriteTask> & { readonly invalidates?: ReadonlyArray<EntityRef> };
+export type WriteBinding = Bound<WriteTask> & { readonly invalidates?: ReadonlyArray<EntityRef>; readonly canonical?: (input: Json) => Schema.JsonObject };
 
 export type Binding = ReadBinding | WriteBinding;
 
@@ -438,7 +438,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           Effect.onError(() => kept(claim)),
         );
         if (Result.isSuccess(ran)) {
-          yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+          yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
           return yield* fitted(ran.success);
         }
         const failure = ran.failure;
@@ -506,7 +506,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (!carries(binding.allowance, [live.request(content).operation, token.request(content).operation, binding.operation])) return yield* unroutable;
         const admission: Admission = {
           ...admissionOf(binding, "write"),
-          identity: yield* identityOf(content),
+          identity: yield* identityOf(binding.canonical?.(content) ?? content),
           ...(binding.invalidates === undefined ? {} : { invalidates: [...new Set(binding.invalidates.map(({ entity, key }) => fenceOf(entity, key(content))))] }),
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
           ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),

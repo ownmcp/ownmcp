@@ -9,7 +9,7 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
 import { matches } from "@ownmcp/format/request";
 import { summarizeTool } from "@ownmcp/format/summary";
-import { Deferred, Effect, Fiber, Layer, Result, type Schema, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, UpstreamChanged } from "./executor.ts";
@@ -22,7 +22,8 @@ import { periodWindow } from "./windows.ts";
 
 type Json = Schema.Json;
 const isRecord = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
-type Source = { readonly auth: object; readonly operations: { readonly [id: string]: object } };
+type Operation = { readonly request?: { readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
+type Source = { readonly auth: object; readonly operations: { readonly [id: string]: Operation } };
 
 const site = new URL("../../fixtures/site/recipe/", import.meta.url);
 const source: Source = JSON.parse(readFileSync(new URL("recipe.json", site), "utf8"));
@@ -32,6 +33,16 @@ const unconditioned = validated({
   ...source,
   operations: Object.fromEntries(Object.entries(source.operations).map(([id, operation]) => [id, Object.fromEntries(Object.entries(operation).filter(([name]) => name !== "condition"))])),
 });
+const withOperation = (id: string, change: (operation: Operation) => Operation): Source => ({
+  ...source,
+  operations: { ...source.operations, [id]: change(source.operations[id] ?? {}) },
+});
+const accountSent = (operation: Operation): Operation => ({
+  ...operation,
+  path: `/accounts/{subject}${String(operation["path"])}`,
+  request: { ...operation.request, slots: { ...operation.request?.slots, subject: { from: "binding", value: "subject" } } },
+});
+const unmapped = validated({ ...source, auth: { ...source.auth, errors: [{ status: 401, error: "SignedOut" }] } });
 const checkpointed = validated({ ...source, auth: { ...source.auth, checkpoint: [{ text: "Verify it is you" }, { selector: "#/challenge" }] } });
 const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", site)), recipe)).cases;
 const caseOf = (tool: string, id: string) => {
@@ -410,5 +421,70 @@ describe("the read order without a context subject", () => {
       valid: { outcome: { error: "SignedOut" }, sent: 0, claims: [] },
       invalid: { outcome: { error: "InputInvalid" }, sent: 0, claims: [] },
     });
+  });
+
+  test("a read whose request names the context subject is SignedOut, not InputInvalid, without that subject", async () => {
+    const bound = validated({ ...withOperation("listConversations", accountSent), operations: { ...withOperation("listConversations", accountSent).operations, getConversation: accountSent(source.operations["getConversation"] ?? {}) } });
+    const unbound = Result.getOrThrow(compileRecipe(bound, { ...context, subject: undefined }));
+    const first = caseOf("list_conversations", "first-page");
+    const found = caseOf("get_conversation", "found");
+    const observed = {
+      list: await replayed(first, first.input, unbound),
+      listInvalid: await replayed(first, { limit: 0 }, unbound),
+      single: await replayed(found, found.input, unbound),
+      singleInvalid: await replayed(found, { id: 7 }, unbound),
+    };
+    const signedOut = { outcome: { error: "SignedOut" }, sent: 0, claims: [] };
+    const invalid = { outcome: { error: "InputInvalid" }, sent: 0, claims: [] };
+    expect(observed).toEqual({ list: signedOut, listInvalid: invalid, single: signedOut, singleInvalid: invalid });
+  });
+});
+
+describe("write identity and settlement", () => {
+  const twice = (second: { readonly tool: string; readonly input: Json }, first: Json = { conversation: "c-1", text: "hello" }) =>
+    inJournal((journal) =>
+      Effect.gen(function* () {
+        const origin = recorded(caseOf("send_message", "committed"));
+        const dispatcher = yield* dispatcherOf(journal, origin.executor);
+        const sent = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: first })));
+        const again = classOf(yield* Effect.result(dispatcher.dispatch(second)));
+        const [claim] = yield* journal.claims;
+        const attempt = claim === undefined ? undefined : yield* Effect.orDie(journal.attemptOf(claim.id));
+        return { sent, again: "result" in again && isRecord(again.result) ? Object.keys(again.result) : again, requests: origin.sent().length, attempt };
+      }),
+    );
+
+  test("a call through an alias has the identity of the same call under the canonical names, so it is a duplicate with no second request", async () => {
+    const observed = [
+      await twice({ tool: "post_message", input: { thread: "c-1", body: "hello" } }),
+      await twice({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } }, { conversation: "c-1", text: "hello", intentId: "i-1" }),
+    ];
+    const duplicate = { sent: { result: { id: "c-1-m4" } }, again: ["duplicateOf", "outcome"], requests: 3 };
+    expect(observed.map(({ attempt: _, ...rest }) => rest)).toEqual([duplicate, duplicate]);
+  });
+
+  test("a committed write stores its projected value in the attempt record", async () => {
+    const { attempt } = await twice({ tool: "send_message", input: { conversation: "c-1", text: "hello" } });
+    expect(attempt).toEqual(Option.some(expect.objectContaining({ state: "committed", value: { id: "c-1-m4" } })));
+  });
+});
+
+describe("a 429 write under a recipe that maps no 429", () => {
+  test("keeps the cooldown: a token echo is a rejected Cooldown, and a bare reply stays unknown with a stored deadline", async () => {
+    const tools = Result.getOrThrow(compileRecipe(unmapped, context));
+    const run = (id: string) =>
+      inJournal((journal) =>
+        Effect.gen(function* () {
+          const replayCase = caseOf("send_message", id);
+          const dispatcher = yield* dispatcherOf(journal, recorded(replayCase).executor, tools);
+          const first = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: replayCase.input })));
+          const later = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } })));
+          return { first, claims: (yield* journal.claims).map(({ outcome }) => outcome), later };
+        }),
+      );
+    expect([await run("rate-limited"), await run("rate-limited-bare")]).toEqual([
+      { first: { error: "Cooldown" }, claims: ["rejected"], later: { error: "Cooldown" } },
+      { first: { error: "OutcomeUnknown" }, claims: ["maybe_committed"], later: { error: "Cooldown" } },
+    ]);
   });
 });

@@ -132,7 +132,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
 
   const unchanged = (operation: CompiledOperation) => new UpstreamChanged({ operation: operation.id });
 
-  const errorOf = (status: number) => (document.auth.errors ?? []).find((entry) => entry.status === status)?.error;
+  const errorOf = (status: number) => (document.auth.errors ?? []).find((entry) => entry.status === status)?.error ?? (status === 429 ? "Cooldown" : undefined);
 
   const throttled = (operation: CompiledOperation, reply: SessionReply, zeroEffect: boolean) =>
     Effect.flatMap(cooldownUntil(reply), (until) => Effect.fail(new Throttled({ operation: operation.id, until, zeroEffect })));
@@ -258,7 +258,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       (first: ReadonlyArray<CompiledOperation>) =>
       (raw: Json): Result.Result<void, ToolResultError> =>
         Result.mapError(
-          Result.flatMap(inputFor(raw), (input) => Result.map(Result.all(first.map((operation) => requestOf(operation, input, none))), () => undefined)),
+          Result.flatMap(inputFor(raw), (input) => (signedOut ? Result.succeed(undefined) : Result.map(Result.all(first.map((operation) => requestOf(operation, input, none))), () => undefined))),
           refusalOf,
         );
     const task = tool.task;
@@ -295,22 +295,25 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       case "listPaged": {
         const operation = operationOf(task.list);
         const { paging } = operation.declaration;
-        const pageOf = (raw: Json) => {
+        const positionOf = (raw: Json) => {
           const continuation = isObject(raw) ? own(raw, "continuation") : undefined;
           const rest = isObject(raw) ? Object.fromEntries(Object.entries(raw).filter(([name]) => name !== "continuation")) : raw;
           if ((paging?.kind !== "cursor" && paging?.kind !== "nextLink") || (continuation !== undefined && typeof continuation !== "string")) return Result.fail(refusalOf("InputInvalid"));
           return Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
-            Result.flatMap(
+            Result.map(
               Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), (error): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error })),
-              (position) =>
-                Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor), refusalOf), (built) => ({
-                  input,
-                  paging,
-                  request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
-                })),
+              (position) => ({ input, paging, position }),
             ),
           );
         };
+        const pageOf = (raw: Json) =>
+          Result.flatMap(positionOf(raw), ({ input, paging: declared, position }) =>
+            Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor), refusalOf), (built) => ({
+              input,
+              paging: declared,
+              request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
+            })),
+          );
         const list: Role<Json, Json> = {
           request: (raw) => sure(pageOf(raw), "the current page").request,
           decode: (reply, raw) =>
@@ -323,7 +326,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
               return Effect.succeed(issued.success === undefined ? { items } : { items, continuation: issued.success });
             }),
         };
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => Result.map(pageOf(raw), () => undefined) };
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => (signedOut ? Result.map(positionOf(raw), () => undefined) : Result.map(pageOf(raw), () => undefined)) };
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
@@ -351,6 +354,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           ...keysOf(writeOperation),
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
+          canonical: (raw) => sure(inputFor(raw), "the input"),
           ...(writeOperation.declaration.invalidates === undefined
             ? {}
             : { invalidates: writeOperation.declaration.invalidates.map(({ entity, key: field }) => ({ entity, key: (raw: Json) => textOf(own(sure(inputFor(raw), "the input"), field) ?? null) })) }),
