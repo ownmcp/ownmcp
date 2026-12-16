@@ -40,6 +40,7 @@ test("a sidebar link moves focus to the heading of the page it opens", async ({ 
 
 test("the link of the open page moves focus back to its heading", async ({ page }) => {
   await page.goto("/settings");
+  await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
   await page.getByRole("button", { name: "Sidebar" }).focus();
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();

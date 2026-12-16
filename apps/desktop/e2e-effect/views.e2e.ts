@@ -56,6 +56,7 @@ test("a tool page fills one labelled field per input, in the order of its query"
 
 test("a tool draft survives an edit, a section visit and a return", async ({ page }) => {
   await page.goto("/tool/mail/send?to=a%40b.example&subject=Hi");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
   const subject = page.getByRole("textbox", { name: "subject" });
   await subject.fill("Hello again");
   await page.getByRole("link", { name: "Settings" }).click();
