@@ -124,7 +124,7 @@ describe("the Chrome executor against the fixture site", () => {
         const { site, browser, executor } = yield* signedInAt("/api/held");
         yield* browser.call("Storage.setCookies", { cookies: [{ name: "scoped", value: "hidden", url: `${site.origin}/api/`, path: "/api", httpOnly: true }] });
         return {
-          result: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { cookieHeaders: { "x-scoped": "scoped" } }))),
+          result: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { cookieHeaders: { "x-scoped": { cookie: "scoped", transform: "raw" } } }))),
           reads: (yield* site.count("conversations")).requests,
         };
       }),
@@ -139,7 +139,7 @@ describe("the Chrome executor against the fixture site", () => {
         return {
           read: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "accept-encoding": "identity" } }))),
           value: yield* outcome(executor.read(get("conversation.list", "/api/conversations", { headers: { "x-unicode": "東京" } }))),
-          write: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": "csrf", "sec-fetch-site": "csrf" } }))),
+          write: yield* outcome(executor.write(post("message.send", "/api/conversations/a-1/messages", { text: "hello" }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" }, "sec-fetch-site": { cookie: "csrf", transform: "raw" } } }))),
           reads: (yield* site.count("conversations")).requests,
           sends: (yield* site.count("send")).requests,
         };
