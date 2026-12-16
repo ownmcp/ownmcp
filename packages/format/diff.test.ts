@@ -279,7 +279,7 @@ describe("diffRecipes", () => {
 
   test("replays each released case on the candidate and requires a major for a changed result, error or task behaviour", () => {
     const callers = ({ level, changes, notes }: RecipeDiff) => ({ level, callers: changes.filter(({ direction }) => direction === "caller").map(({ witness }) => witness), notes: notes.map((note) => note.case) });
-    const projected = compare(unchanged, (document) => void (at(document, "operations", "session").projection = { id: "#/name" }));
+    const projected = compare(unchanged, (document) => void (at(document, "operations", "session").projection = { id: "#/account/name" }));
     const capped = compare(unchanged, (document) => void (at(document, "tools", "list_conversation_details", "task").cap = 1));
     const remapped = compare(unchanged, (document) => void (at(document, "auth").errors = [{ status: 401, error: "UpstreamChanged" }, { status: 429, error: "Cooldown" }]));
     const repaired = compare(unchanged, (document) => void (at(document, "operations", "listConversations").path = "/api/conversation-list"));
@@ -478,13 +478,17 @@ describe("diffRecipes", () => {
       at(document, "operations", "sendMessage", "request", "headers")["x-account"] = "{subject}";
       at(document, "operations", "sendMessage", "request", "slots")["subject"] = { from: "binding", value: "subject" };
     };
+    const unconditioned = (document: Node) => {
+      bound(document);
+      delete at(document, "operations", "sendMessage")["condition"];
+    };
     const conditioned = (mismatch: number) => (document: Node) => {
       bound(document);
       at(document, "operations", "sendMessage").condition = { provider: "the acting account in x-account", mismatch };
     };
     const major = { level: "major", changes: [{ level: "major", direction: "operation", path: "/operations/sendMessage/condition", reason: "the candidate changes the declared condition of the operation" }] } as const;
     expect(
-      [compare(bound, conditioned(403), none), compare(conditioned(403), conditioned(999), none), compare(conditioned(403), (document) => void delete at(document, "operations", "sendMessage")["condition"], none), compare(conditioned(403), unchanged, none)].map(classified),
+      [compare(unconditioned, conditioned(403), none), compare(conditioned(403), conditioned(999), none), compare(conditioned(403), (document) => void delete at(document, "operations", "sendMessage")["condition"], none), compare(conditioned(403), unchanged, none)].map(classified),
     ).toEqual([major, major, major, { level: "none", changes: [] } as const]);
   });
 

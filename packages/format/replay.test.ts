@@ -925,11 +925,20 @@ describe("a denial and a checkpoint by the site", () => {
   });
 
   test("resolves a relative probe redirect against the request path before matching a location", async () => {
-    const nested = compiled((document) => void (at(document, "auth").checkpoint = [{ location: "/api/checkpoint/" }]));
-    const reply = { status: 302, redirect: "api/checkpoint/challenge" };
+    const probedAt = (markers: ReadonlyArray<Node>) =>
+      compiled((document) => {
+        at(document, "auth").checkpoint = markers;
+        at(document, "operations", "session").path = "/api/session";
+      });
+    const nestedCase = (outcome: Node) =>
+      caseOf("signed-in", (replayCase) => {
+        at(replayCase, "exchanges", 0).request = { method: "GET", url: "http://127.0.0.1:8787/api/session" };
+        at(replayCase, "exchanges", 0).reply = { status: 302, redirect: "checkpoint/challenge" };
+        replayCase.expect = outcome;
+      });
     const verdicts = await Promise.all([
-      run(replying("signed-in", reply, { error: "Redirected" }), guarded),
-      run(replying("signed-in", reply, { error: "AccountCheckpoint" }), nested),
+      run(nestedCase({ error: "Redirected" }), probedAt([{ location: "/checkpoint/" }])),
+      run(nestedCase({ error: "AccountCheckpoint" }), probedAt([{ location: "/api/checkpoint/" }])),
     ]);
     expect(verdicts.map(summary)).toEqual(verdicts.map(() => ({ passed: true, attempts: 1, claims: 1, failures: [] })));
   });

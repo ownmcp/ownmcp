@@ -98,7 +98,7 @@ export const get = (operation: string, url: string, extra: Partial<SessionReques
 export const post = (operation: string, url: string, body: unknown, extra: Partial<SessionRequest> = {}): SessionRequest =>
   get(operation, url, { method: "POST", body: JSON.stringify(body), ...writtenForA, ...extra });
 
-export const composeRead = (conversation: string) => get("compose", `/api/compose?conversation=${conversation}`, askedForA);
+export const composeRead = (conversation: string) => get("compose", `/api/compose?conversation=${conversation}`, { subject: { reply: ["account"] } });
 
 const Composed = Schema.fromJsonString(Schema.Struct({ token: Schema.String }));
 
