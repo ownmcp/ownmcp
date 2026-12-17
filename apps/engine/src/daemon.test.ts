@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -151,6 +151,12 @@ while not done:
 sys.stdout.buffer.write(bytes(received))
 `;
 
+const python = process.platform === "win32" ? "python" : "python3";
+
+beforeAll(async () => {
+  expect(await Bun.spawn([python, "-c", ""]).exited).toBe(0);
+}, 120_000);
+
 const system = process.platform === "darwin" || process.platform === "win32" ? process.platform : "linux";
 
 const quantum = { darwin: 4 * 1024, linux: 160 * 1024, win32: 8 * 1024 }[system];
@@ -164,7 +170,7 @@ const readPaced = async (target: Endpoint, request: Uint8Array, stopAfter = 0) =
   cleanups.push(() => rm(directory, { recursive: true, force: true }));
   const script = path.join(directory, "reader.py");
   await writeFile(script, reader);
-  const child = Bun.spawn([process.platform === "win32" ? "python" : "python3", script, target.path, String(buffered), String(quantum), String(pause / 1000), String(stopAfter), String((3 * grace) / 1000)], {
+  const child = Bun.spawn([python, script, target.path, String(buffered), String(quantum), String(pause / 1000), String(stopAfter), String((3 * grace) / 1000)], {
     stdin: new Blob([request]),
     stdout: "pipe",
     stderr: "inherit",
