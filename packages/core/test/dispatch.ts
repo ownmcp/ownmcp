@@ -69,6 +69,7 @@ export const send = {
 } as const satisfies WriteTool;
 
 export const writeBinding: WriteBinding = {
+  output: send.output,
   operation: "message.send",
   origin: fixture,
   class: "message",

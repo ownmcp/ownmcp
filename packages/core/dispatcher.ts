@@ -36,7 +36,7 @@ import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import { admit, layerZones, type OutsideSchedule, type Schedule, Zones } from "./schedule.ts";
 import type { TimeZone } from "./time.ts";
-import type { Receipt, ToolDefinition, WriteTool } from "./tool.ts";
+import type { JsonObject, Receipt, ToolDefinition, WriteTool } from "./tool.ts";
 import { type Period, zonedBudget } from "./windows.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
@@ -77,7 +77,11 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
-export type WriteBinding = Bound<WriteTask> & { readonly invalidates?: ReadonlyArray<EntityRef>; readonly canonical?: (input: Json) => Schema.JsonObject };
+export type WriteBinding = Bound<WriteTask> & {
+  readonly output: Schema.Codec<unknown, JsonObject>;
+  readonly invalidates?: ReadonlyArray<EntityRef>;
+  readonly canonical?: (input: Json) => Schema.JsonObject;
+};
 
 export type Binding = ReadBinding | WriteBinding;
 
@@ -303,6 +307,8 @@ const unroutable = Effect.fail<ToolResultError>({ _tag: "RateLimited", reason: "
 const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind === "tokenThenWrite";
 
 const withSpent = <S extends Settlement & { readonly outcome: "committed" | "rejected" }>(settlement: S, classes: SpentClasses | undefined): S => (classes === undefined ? settlement : { ...settlement, classes });
+
+const outputOf = (binding: WriteBinding) => Schema.decodeUnknownResult(Schema.toCodecJson(binding.output), { onExcessProperty: "error" });
 
 const accountPaused: ToolResultError = { _tag: "AccountPaused" };
 
@@ -530,6 +536,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           Effect.onError(() => kept(claim)),
         );
         if (Result.isSuccess(ran)) {
+          if (Result.isFailure(outputOf(binding)(ran.success))) {
+            yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
+            return yield* Effect.fail(outcomeUnknown);
+          }
           yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
           return { value: yield* fitted(ran.success), attemptId: claim };
         }

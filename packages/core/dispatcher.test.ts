@@ -9,7 +9,7 @@ import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { AccountPaused, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
-import type { Authorities } from "./attempt.ts";
+import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
@@ -1603,7 +1603,19 @@ const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failu
   ).pipe(Effect.provideService(Carrier, switched), Effect.provide(Reactivity.layer));
 };
 
-describe("a marker commit that fails", () => {
+const attemptsIn = (journal: Journal): AttemptJournal => ({
+  find: () => Effect.succeedNone,
+  list: () => Effect.succeed([]),
+  resolve: (scope, attemptId) =>
+    Effect.flatMap(Effect.orDie(journal.attemptInScope(scope, attemptId)), (row) =>
+      Option.match(row, {
+        onNone: () => Effect.succeedNone,
+        onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
+      }),
+    ),
+});
+
+describe("a marker commit that fails and a committed value outside the output", () => {
   for (const [failure, state, outcome] of [
     ["before", "released", "not_sent"],
     ["after", "dispatched", null],
@@ -1643,4 +1655,32 @@ describe("a marker commit that fails", () => {
           ),
         ),
       ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, mutations: 0, claims: [[state, outcome]] })));
+
+  test("a write that commits with a value outside its output is unknown to the caller, and its attempt reads committed with its receipt and no value", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site((sent) => (sent.request.operation === "message.send" ? ok(JSON.stringify({ text: ["outside-output"] })) : undefined)));
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+              const [claim] = yield* Effect.orDie(journal.claims);
+              const attemptId = claim?.id ?? "";
+              const shown = yield* Effect.result(readAttempt(session.authorities, { attemptId }, attemptsIn(journal)));
+              const stored = yield* Effect.orDie(journal.attemptOf(attemptId));
+              return {
+                outcome,
+                mutations: origin.mutations(),
+                shown: Result.map(shown, (state) => (state.state === "committed" ? { state: state.state, receipt: state.receipt === attemptId, value: state.value } : state)),
+                stored: JSON.stringify(stored).includes("outside-output"),
+              };
+            }),
+          { generation: "fresh" },
+        ),
+      ),
+    );
+    expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, shown: Result.succeed({ state: "committed", receipt: true, value: null }), stored: false });
+  });
 });
