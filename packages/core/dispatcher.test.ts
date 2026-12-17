@@ -332,7 +332,7 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ outcome: denied, sent: 0, claims: [] });
   });
 
-  test("D6: a denied read of a tool with a mirror rule looks up no stored answer", async () => {
+  test("D6: a denied read whose mirror holds a fresh answer looks up no stored answer", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site());
@@ -341,7 +341,7 @@ describe("the current authority at the four points of a dispatch", () => {
           get: () =>
             Effect.sync(() => {
               lookups += 1;
-              return Option.none();
+              return Option.some({ body: { id: "stored" }, readAt: start, epoch: 0 });
             }),
           update: () => Effect.void,
         });
