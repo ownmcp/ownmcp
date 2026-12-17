@@ -208,6 +208,7 @@ const send = {
 } as const satisfies WriteTool;
 
 const sendBinding: WriteBinding = {
+  output: send.output,
   operation: "message.send",
   origin,
   class: "message",

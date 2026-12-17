@@ -44,6 +44,7 @@ type Tools = typeof send | typeof accountShow | typeof accountChecked | typeof s
 const granted = grantedFor({ [send.name]: "write", [accountShow.name]: "read", [accountChecked.name]: "read", [streamShow.name]: "read" });
 
 const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, CookieHeader>>): WriteBinding => ({
+  output: send.output,
   operation: "message.send",
   origin,
   class: "message",
@@ -294,6 +295,7 @@ describe("the dispatcher over the Chrome executor", () => {
 const sendTransport = { ...send, name: "send_transport", description: "Sends a message through the transport origin." } as const satisfies WriteTool;
 
 const transportBinding = (origin: string): WriteBinding => ({
+  output: sendTransport.output,
   operation: "transport.send",
   origin,
   class: "message",
