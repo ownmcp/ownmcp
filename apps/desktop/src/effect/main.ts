@@ -3,7 +3,7 @@ import { Router } from "effect/ui";
 import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import "./app.css";
 import { App } from "./App.ts";
-import { installGate } from "./gate.ts";
+import { installGate } from "#gate";
 import { forgetIntentsOnRevocation } from "./inbox/feed.ts";
 import { AppRoute } from "./routes.ts";
 import { schedulerLayer } from "./runtime.ts";

@@ -104,6 +104,7 @@ export const InboxNoDeps = Html.component({
       onFailure: () => h.p.attrs({ role: "alert" }).class("text-destructive text-sm").children("OwnMCP could not load the inbox."),
       onSuccess: ({ value }) => {
         if (value.revoked) return h.p.attrs({ role: "status", "data-test": "inbox-revoked" }).class("text-muted-foreground text-sm").children("OwnMCP no longer has access to this inbox.");
+        if (value.items.length === 0) return h.p.attrs({ "data-test": "inbox-empty" }).class("text-muted-foreground text-sm").children("No messages yet.");
         const intents = new Map(model.intents.map((intent) => [intent.id, intent]));
         const items = value.items.map((item) => {
           const intent = intents.get(item.id);

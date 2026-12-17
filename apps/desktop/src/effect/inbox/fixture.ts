@@ -16,21 +16,6 @@ export type Answer = "stored" | "lost" | "refused";
 
 export type Written = { readonly _tag: "Stored"; readonly revision: number; readonly item: Item } | { readonly _tag: "Lost" } | { readonly _tag: "Refused" };
 
-const senders = ["Ada Park", "Bilal Osei", "Chen Wu", "Dana Ruiz", "Emil Novak", "Farah Haddad", "Gus Lind", "Hana Mori"];
-const subjects = ["Invoice for November", "Draft agreement", "Meeting notes", "Release checklist", "Travel plan", "Design review", "Quarterly numbers", "Access request"];
-
-const start = Date.UTC(2026, 11, 16, 9, 0);
-
-export const fixtureItems = (count: number): ReadonlyArray<Item> =>
-  Array.from({ length: count }, (_, index) => ({
-    id: `m${String(index + 1).padStart(4, "0")}`,
-    sender: senders[index % senders.length] ?? "",
-    subject: `${subjects[index % subjects.length] ?? ""} ${index + 1}`,
-    preview: `Message ${index + 1} of the fixture inbox, written for the client gate.`,
-    received: start - index * 7 * 60_000,
-    unread: index % 3 === 0,
-  }));
-
 type Listener = (change: Change) => void;
 
 export class FixtureFeed {

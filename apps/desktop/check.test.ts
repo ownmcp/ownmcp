@@ -20,7 +20,7 @@ const tree = (fault?: Fault) => {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-desktop-check-"));
   trees.push(scratch);
   const copy = path.join(scratch, "apps", "desktop");
-  for (const name of ["src", "e2e", "e2e-effect", "tools"]) fs.cpSync(path.join(desktop, name), path.join(copy, name), { recursive: true });
+  for (const name of ["src", "e2e", "tools"]) fs.cpSync(path.join(desktop, name), path.join(copy, name), { recursive: true });
   for (const entry of fs.readdirSync(desktop, { withFileTypes: true })) {
     if (entry.isFile() && /\.(ts|json)$/.test(entry.name)) fs.copyFileSync(path.join(desktop, entry.name), path.join(copy, entry.name));
   }
@@ -31,7 +31,7 @@ const tree = (fault?: Fault) => {
 };
 
 const check = async (fault?: Fault) => {
-  const run = Bun.spawn([process.execPath, "run", "check:types"], { cwd: tree(fault), stdout: "pipe", stderr: "pipe" });
+  const run = Bun.spawn([process.execPath, "run", "check"], { cwd: tree(fault), stdout: "pipe", stderr: "pipe" });
   const [output, exitCode] = await Promise.all([new Response(run.stdout).text(), run.exited]);
   return { exitCode, output };
 };

@@ -91,31 +91,23 @@ describe("lint", () => {
   });
 
   describe("in the desktop interface", () => {
-    const view = "apps/desktop/src/views/Planted.svelte";
+    const view = "apps/desktop/src/effect/pages/Planted.ts";
 
     test.each([
-      ["an import in the script of a view", '<script lang="ts">\n  import { invoke } from "@tauri-apps/api/core";\n  void invoke;\n</script>\n', view, "no-restricted-imports"],
-      ["an import() in an event handler of a view", '<button onclick={async () => { const { invoke } = await import("@tauri-apps/api/core"); await invoke("shown", { heading: "x" }); }}>Test</button>\n', view, "no-restricted-syntax"],
-      ["an import() of a parenthesized name in the markup of a view", '<button onclick={() => import(("@tauri-apps/api/core"))}>Test</button>\n', view, "no-restricted-syntax"],
-      ["an import() of a called name in the markup of a view", '<script lang="ts">\n  const resolve = (name: string) => name;\n</script>\n<button onclick={() => import(resolve("planted"))}>Test</button>\n', view, "no-restricted-syntax"],
-      ["an import() by a computed name in the markup of a view", '<script lang="ts">\n  const name = "planted";\n</script>\n<button onclick={() => import(name)}>Test</button>\n', view, "no-restricted-syntax"],
+      ["an import of the Tauri core in a view", 'import { invoke } from "@tauri-apps/api/core";\nexport const call = invoke;\n', view, "no-restricted-imports"],
+      ["an import() in an event handler of a view", 'export const onClick = async () => (await import("@tauri-apps/api/core")).invoke("shown");\n', view, "no-restricted-syntax"],
+      ["an import() of a parenthesized name in a view", 'export const late = () => import(("@tauri-apps/api/core"));\n', view, "no-restricted-syntax"],
+      ["an import() of a called name in a view", 'const resolve = (name: string) => name;\nexport const late = () => import(resolve("planted"));\n', view, "no-restricted-syntax"],
+      ["an import() by a computed name in a view", 'const name = "planted";\nexport const late = () => import(name);\n', view, "no-restricted-syntax"],
       ["an import() in a module", 'export const late = () => import("@tauri-apps/api/core");\n', "apps/desktop/src/lib/late.ts", "no-restricted-syntax"],
     ])("fails %s", (_, source, file, rule) => {
       expect(errorsOf(source, file)).toEqual([rule]);
     });
 
-    test("reports each import() of the markup at its line and column", () => {
-      const source = '<button onclick={() => import(\n  "@tauri-apps/api/core"\n)}>Test</button>\n<p>{count}</p>\n  <button onclick={() => import(name)}>Test</button>\n';
-      expect(failuresOf(source, view).map(({ line, column }) => [line, column])).toEqual([
-        [1, 24],
-        [5, 26],
-      ]);
-    });
-
     test("passes the Tauri core in shell.ts and a view with ordinary expressions", () => {
       expect([
         errorsOf('import { invoke } from "@tauri-apps/api/core";\nexport { invoke };\n', "apps/desktop/src/lib/shell.ts"),
-        errorsOf('<script lang="ts">\n  import { engine } from "../lib/shell.ts";\n  let count = $state(0);\n  void engine;\n</script>\n<button onclick={() => count++}>{count}</button>\n', view),
+        errorsOf('import { engine } from "$lib/shell.ts";\nlet count = 0;\nexport const press = () => [engine, (count += 1)];\n', view),
       ]).toEqual([[], []]);
     });
   });
@@ -129,7 +121,6 @@ describe("lint", () => {
       ["a raw img of a builder with another name", 'export const view = (tags: H) => tags.img.attrs({ src: "a.png" });\n', "no-restricted-syntax"],
       ["an img by a computed method key", 'export const view = (h: H) => h["el"]("img").attrs({ src: "a.png" });\n', "no-restricted-syntax"],
       ["an img by a computed key", 'export const view = (h: H) => h["img"].attrs({ src: "a.png" });\n', "no-restricted-syntax"],
-      ["an import() of the Tauri core", 'export const late = () => import("@tauri-apps/api/core");\n', "no-restricted-syntax"],
     ])("fails %s", (_, source, rule) => {
       expect(errorsOf(source, view)).toEqual([rule]);
     });

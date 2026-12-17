@@ -4,7 +4,8 @@ import { expect, settle, test } from "./fixture.ts";
 type Case = { readonly path: string; readonly phase?: string; readonly shown?: (page: Page) => readonly Locator[] };
 
 const cases: readonly Case[] = [
-  { path: "/" },
+  { path: "/inbox" },
+  { path: "/activity" },
   { path: "/assistants", phase: "running", shown: (page) => [page.getByRole("link", { name: /Claude Desktop/ })] },
   { path: "/assistant/claude-desktop", phase: "running", shown: (page) => [page.getByRole("switch", { name: "Change OwnMCP settings" })] },
   { path: "/settings", phase: "stopped", shown: (page) => [page.getByText("OwnMCP 0.1.0", { exact: true }), page.getByRole("button", { name: "Restart engine" })] },
@@ -16,7 +17,7 @@ const spill = (page: Page) =>
   page.evaluate(() => {
     const width = document.documentElement.clientWidth;
     const named = (element: Element) => `${element.tagName.toLowerCase()} "${(element.textContent ?? "").trim().slice(0, 30)}"`;
-    const visible = [...document.querySelectorAll("body *")].filter((element) => element.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }));
+    const visible = [...document.querySelectorAll("body *")].filter((element) => element.checkVisibility({ visibilityProperty: true, checkVisibilityCSS: true }) && getComputedStyle(element).clip !== "rect(0px, 0px, 0px, 0px)");
     const outside = visible.flatMap((element) => {
       const box = element.getBoundingClientRect();
       return box.width === 0 || box.height === 0 || (box.left >= -0.5 && box.right <= width + 0.5) ? [] : [`${named(element)} ${Math.round(box.left)}..${Math.round(box.right)}`];

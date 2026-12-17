@@ -200,26 +200,28 @@ export const App = Html.component({
                   ),
                 ),
               ),
-              SidebarGroup(h).children(
-                SidebarGroupLabel(h).children("Apps"),
-                SidebarGroupContent(h).children(
-                  h.nav.attrs({ "aria-label": "Apps" }).children(
-                    SidebarMenu(h).children(
-                      installedApps.map((app) => {
-                        const open = model.route._tag === "OpenApp" && model.route.params.id === app.id;
-                        return SidebarMenuItem(h)
-                          .key(app.id)
-                          .children(
-                            SidebarMenuButton(h, {
-                              element: (open ? sidebar.openLink : sidebar.link)(h.a).attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
-                              isActive: open,
-                            }).children(Icon(h, LayoutGridIcon), h.span.children(app.name)),
-                          );
-                      }),
+              installedApps.length === 0
+                ? []
+                : SidebarGroup(h).children(
+                    SidebarGroupLabel(h).children("Apps"),
+                    SidebarGroupContent(h).children(
+                      h.nav.attrs({ "aria-label": "Apps" }).children(
+                        SidebarMenu(h).children(
+                          installedApps.map((app) => {
+                            const open = model.route._tag === "OpenApp" && model.route.params.id === app.id;
+                            return SidebarMenuItem(h)
+                              .key(app.id)
+                              .children(
+                                SidebarMenuButton(h, {
+                                  element: (open ? sidebar.openLink : sidebar.link)(h.a).attrs({ href: AppRoute.OpenApp.href({ params: { id: app.id } }), "aria-current": open ? "page" : undefined, "data-app": app.id }),
+                                  isActive: open,
+                                }).children(Icon(h, LayoutGridIcon), h.span.children(app.name)),
+                              );
+                          }),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-              ),
             ),
           ),
           SidebarInset(h, { class: "min-h-0" }).attr("inert", sidebar.isMobile && sidebar.openMobile ? "" : undefined).children(

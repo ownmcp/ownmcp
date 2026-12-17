@@ -2,7 +2,6 @@ import { builtinModules } from "node:module";
 import { defineConfig } from "eslint/config";
 import tseslint from "typescript-eslint";
 import { noComments } from "./scripts/no-comments.ts";
-import { svelteScripts } from "./scripts/svelte-scripts.ts";
 
 const portable = "This package runs in a Worker too. Use effect or a web standard API.";
 const bundled = "The engine runs only the modules its bundle holds. Import a module by a literal path.";
@@ -18,10 +17,8 @@ const shellSyntax = [
 
 const imageOnly = "Draw an image with Image of apps/desktop/src/effect/ui/image.ts, which requires its alt text.";
 
-const registryOutput = ["apps/desktop/src/lib/components/ui/**", "apps/desktop/src/effect/ui/**", "apps/desktop/src/lib/hooks/**", "apps/desktop/src/lib/utils.ts"];
-
 export default defineConfig(
-  { ignores: [...registryOutput, "apps/desktop/dist/**", "apps/desktop/dist-effect/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
+  { ignores: ["apps/desktop/src/effect/ui/**", "apps/desktop/dist/**", "apps/desktop/target/**", "apps/desktop/src-tauri/gen/**"] },
   {
     files: ["**/*.{ts,tsx,mts,cts,js,jsx,mjs,cjs}"],
     languageOptions: { parser: tseslint.parser },
@@ -65,7 +62,6 @@ export default defineConfig(
       ],
     },
   },
-  { files: ["apps/desktop/src/**/*.svelte"], processor: svelteScripts },
   {
     files: ["apps/desktop/src/**"],
     ignores: ["apps/desktop/src/lib/shell.ts"],

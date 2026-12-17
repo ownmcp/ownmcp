@@ -7,7 +7,7 @@ const mockedShell = async () => {
   const result = await build({
     configFile: false,
     logLevel: "silent",
-    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("../e2e/ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
+    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("./ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
   });
   for (const output of Array.isArray(result) ? result : [result]) {
     if (!("output" in output)) continue;

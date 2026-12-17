@@ -21,5 +21,5 @@ export default defineConfig({
     { name: "webkit-macos", testMatch: macos, use: { ...devices["Desktop Safari"], viewport, userAgent: agents.macos } },
     { name: "chromium-macos", testMatch: macos, use: { ...devices["Desktop Chrome"], viewport, userAgent: agents.macos } },
   ],
-  webServer: { command: "bun run build && bun run preview", url: "http://localhost:4173", reuseExistingServer: false },
+  webServer: { command: "bun run build:gate && bun run preview:gate", url: "http://localhost:4173", reuseExistingServer: false },
 });
