@@ -1,7 +1,9 @@
+import { test } from "bun:test";
 import { copyFileSync, lstatSync, mkdtempSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+test("ino probe", () => {
 const directory = mkdtempSync(path.join(tmpdir(), "ino-probe-"));
 const file = path.join(directory, "journal.db");
 writeFileSync(file, new Uint8Array(64 * 1024).fill(7));
@@ -23,3 +25,4 @@ for (let round = 0; round < rounds; round++) {
 }
 console.log(JSON.stringify({ platform: process.platform, bun: Bun.version, rounds, numberSame, bigintSame }));
 rmSync(directory, { recursive: true, force: true });
+});
