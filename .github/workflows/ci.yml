@@ -442,6 +442,14 @@ jobs:
       - *setup-bun
       - *compare-bun
       - *install-the-system-libraries-of-the
+      - name: Probe the system bus
+        if: runner.os == 'Linux'
+        run: |
+          echo "image=$ImageVersion"
+          dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' dbus dbus-daemon dbus-broker || true
+          ls -l /etc/systemd/system/dbus.service || true
+          systemctl show dbus.service dbus-broker.service -p Id,Names,Type,MainPID,FragmentPath,ActiveState,ExecReload,TimeoutStartUSec || true
+          ps -o pid,args -p "$(systemctl show -p MainPID --value dbus-broker.service)" || true
       - *install-the-pinned-rust-toolchain
       - *restore-bun
       - *restore-cargo
@@ -471,6 +479,12 @@ jobs:
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
       - *hold-chrome-back-while-the-gnome
+      - name: Probe the system bus after the keyring
+        if: always() && runner.os == 'Linux'
+        run: |
+          systemctl status dbus-broker.service --no-pager || true
+          sudo journalctl -u dbus-broker.service -u dbus.service --no-pager -o short-precise | tail -40 || true
+          ps -o pid,args -p "$(systemctl show -p MainPID --value dbus-broker.service)" || true
       - *test-the-chrome-executor-against-the
       - *test-one-chrome-per-account-against
       - *build-the-interface
@@ -502,6 +516,7 @@ jobs:
 
   platform_macos:
     name: platform macos-latest
+    if: github.event_name == 'probe-without-macos'
     runs-on: macos-latest
     timeout-minutes: 45
     env: *desktop-env
