@@ -5,7 +5,7 @@ import path from "node:path";
 import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
+import { makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
 import { answerOf, type EntityRef, filled, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
@@ -120,8 +120,7 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
               });
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
-                limitsOf(),
-                always,
+                settingsOf(limitsOf(), always),
                 { conversation_show: binding, message_send: { ...writeBinding, invalidates } },
                 { ...session, authorities: fencedBy(Effect.succeed(grantedFor({ conversation_show: "read", message_send: "write" }))) },
               ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));

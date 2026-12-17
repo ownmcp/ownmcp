@@ -7,7 +7,7 @@ import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
-import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
+import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session, settingsOf } from "./dispatcher.ts";
 import { AccountPaused, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
@@ -18,6 +18,7 @@ import { type Admission, type Budgets, historySpan, type Journal, journalMigrati
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
+import type { TimeZone } from "./time.ts";
 import { periodWindow } from "./windows.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
 import { type Answer, makeOrigin, ok, type Sent } from "./test/origin.ts";
@@ -85,17 +86,24 @@ const scratch = async <A>(use: (file: string) => Promise<A>) => {
 
 type Called = { readonly result: Json } | { readonly error: unknown };
 
-const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowances = {}, bound: Session = session, limits: Limits = limitsOf(), schedule: Effect.Effect<Schedule> = always, lease: ExecutorLease["Service"] = fixedLease(executor)) =>
+const dispatcherOf = (
+  journal: Journal,
+  executor: Executor,
+  allowances: Allowances = {},
+  bound: Session & { readonly zone?: TimeZone } = session,
+  limits: Limits = limitsOf(),
+  schedule: Effect.Effect<Schedule> = always,
+  lease: ExecutorLease["Service"] = fixedLease(executor),
+) =>
   makeDispatcher<Tools>(
     journal,
-    limits,
-    schedule,
+    settingsOf(limits, schedule, bound.zone),
     {
       message_send: { ...writeBinding, allowance: allowances.send ?? writeBinding.allowance },
       conversation_list: listBinding(allowances.list ?? { invocation: 4, roles: { "conversation.list": 1, "conversation.read": 3 } }),
       conversation_read: readBinding(allowances.read ?? { invocation: 1, roles: { "conversation.read": 1 } }),
     },
-    bound,
+    { account: bound.account, scope: bound.scope, authorities: bound.authorities },
   ).pipe(Effect.provideService(ExecutorLease, lease), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
 
 const callOf =
@@ -156,34 +164,23 @@ const ledger = (journal: Journal, names: { readonly class: string; readonly rout
 
 const sends = { class: "message", route: "send" } as const;
 
-const crossing = (hours: Schedule) => {
-  let armed = false;
-  const arm = Effect.sync(() => {
-    armed = true;
-  });
-  const schedule = Effect.suspend(() => {
-    const passes = armed;
-    armed = false;
-    return Effect.as(passes ? advance(1) : Effect.void, hours);
-  });
-  return { arm, schedule };
-};
-
 const crossingAdmission = (real: Journal) => {
   let armed = false;
   const arm = Effect.sync(() => {
     armed = true;
   });
+  const crossed =
+    <G>(opened: (now: number) => Effect.Effect<void, G>) =>
+    (now: number) =>
+      Effect.suspend(() => {
+        const passes = armed;
+        armed = false;
+        return Effect.andThen(passes ? advance(1) : Effect.void, opened(now));
+      });
   const journal: Journal = {
     ...real,
-    admit: <G = never>(budget: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) =>
-      real.admit(budget, admission, (now) =>
-        Effect.suspend(() => {
-          const passes = armed;
-          armed = false;
-          return Effect.andThen(passes ? advance(1) : Effect.void, opened(now));
-        }),
-      ),
+    admit: <G = never>(budget: Budgets, admission: Admission, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) => real.admit(budget, admission, crossed(opened)),
+    resume: <G = never>(claim: string, budget: Budgets, requests: number, opened: (now: number) => Effect.Effect<void, G> = () => Effect.void) => real.resume(claim, budget, requests, crossed(opened)),
   };
   return { arm, journal };
 };
@@ -347,8 +344,7 @@ describe("the current authority at the four points of a dispatch", () => {
         });
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
-          limitsOf(),
-          always,
+          settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
             conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
@@ -908,14 +904,15 @@ describe("the dispatcher over the journal and the session executor", () => {
     });
   });
 
-  test("a resumed write one millisecond before the closing time is admitted and keeps its reservation in that day while the clock passes the closing time during the schedule read", async () => {
+  test("a resumed write one millisecond before the closing time is admitted and keeps its reservation in that day while the clock passes the closing time during the schedule check", async () => {
     const hours: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "23:00", end: "24:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
-    const clock = crossing(hours);
-    const observed = await fresh((journal) =>
+    const observed = await fresh((real) =>
       Effect.gen(function* () {
+        const clock = crossingAdmission(real);
+        const journal = clock.journal;
         const origin = makeOrigin(site());
         const paused = yield* pausing(origin.executor, "csrf.token");
-        const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, limitsOf(), clock.schedule));
+        const call = callOf(yield* dispatcherOf(journal, paused.executor, {}, session, limitsOf(), Effect.succeed(hours)));
         yield* advance(14 * hour + hour / 2);
         const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "n" }));
         yield* paused.reached;
@@ -1351,8 +1348,7 @@ describe("the executor lease", () => {
         };
         const dispatcher = yield* makeDispatcher<Tools>(
           journal,
-          limitsOf(),
-          always,
+          settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
             conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
@@ -1481,7 +1477,7 @@ const detailed: ReadBinding = {
 };
 
 const detailedOf = (journal: Journal, executor: Executor) =>
-  makeDispatcher<Tools>(journal, { ...limitsOf(), routes: { ...limitsOf().routes, detail: { perMinute: 10 } } }, always, { message_send: writeBinding, conversation_list: detailed }, session).pipe(
+  makeDispatcher<Tools>(journal, settingsOf({ ...limitsOf(), routes: { ...limitsOf().routes, detail: { perMinute: 10 } } }, always), { message_send: writeBinding, conversation_list: detailed }, session).pipe(
     Effect.provideService(ExecutorLease, fixedLease(executor)),
     Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
   );

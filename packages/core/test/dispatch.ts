@@ -25,7 +25,7 @@ export const granted = grantedFor({ message_send: "write", conversation_list: "r
 
 export const fencedBy = (authorities: Effect.Effect<Authorities>): Fenced => region((work) => work, authorities);
 
-export const session: Session = { account: "account-a", scope: scopeOf(principal), zone: "Etc/UTC", authorities: fencedBy(Effect.succeed(granted)) };
+export const session: Session = { account: "account-a", scope: scopeOf(principal), authorities: fencedBy(Effect.succeed(granted)) };
 
 export interface LimitValues {
   readonly classLimit?: number;
