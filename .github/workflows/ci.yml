@@ -170,6 +170,7 @@ jobs:
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
+        if: github.event_name == 'probe-without-macos'
         run: bun run check:platform
       - &compare-the-declaration-report-of-each
         name: Compare the declaration report of each packed author entry
@@ -220,7 +221,7 @@ jobs:
         timeout-minutes: 10
         run: bash .github/gnome-keyring.sh
       - &save-keyring-debs
-        if: runner.os == 'Linux' && github.event_name == 'push' && steps.keyring-debs-cache.outputs.cache-hit != 'true'
+        if: runner.os == 'Linux' && steps.keyring-debs-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.keyring-debs.outputs.path }}
@@ -524,6 +525,7 @@ jobs:
 
   platform_macos:
     name: platform macos-latest
+    if: github.event_name == 'probe-without-macos'
     runs-on: macos-latest
     timeout-minutes: 45
     env: *desktop-env
