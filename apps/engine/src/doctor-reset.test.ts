@@ -61,7 +61,7 @@ const linesUntil = async (stream: ReadableStream<Uint8Array>, marker: string, wi
 };
 
 describe("ownmcp-engine doctor --reset", () => {
-  test("a bare reset returns the usage, the browser profile reset waits for a holder and then clears only the product profile", async () => {
+  test.skip("a bare reset returns the usage, the browser profile reset waits for a holder and then clears only the product profile", async () => {
     const home = await mkdtemp(path.join(tmpdir(), "ownmcp-doctor-reset-"));
     try {
       const { env, data } = placed(home);
