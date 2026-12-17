@@ -119,7 +119,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
             page,
             fills,
             call: (tool, input) =>
-              Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure })),
+              Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure })),
             spent: (kind) => Effect.map(Effect.orDie(journal.balances(account, budgetOf(), kind)), (balances) => balances.route.spent),
             claims: Effect.map(Effect.orDie(journal.claims), (all) => all.map(({ state, outcome }) => ({ state, outcome }))),
             closeTab: Effect.asVoid(Effect.orDie(browser.call("Target.closeTarget", { targetId: page.targetId }))),
@@ -335,7 +335,7 @@ describe("the current authority around a write in Chrome", () => {
                 Effect.provideService(ExecutorLease, fixedLease(executor)),
                 Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
               );
-              const call = Effect.map(Effect.result(dispatcher.dispatch({ tool: "send_transport", input: { text: "hello" } })), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure }));
+              const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_transport", input: { text: "hello" } }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure }));
               const requests = Effect.map(Effect.all((["session", "compose", "transport"] as const).map((operation) => site.requestsAt("transport", operation))), (counts) => counts.reduce((sum, count) => sum + count, 0));
               const mutation = yield* site.hold("transport", "before");
               const writing = yield* Effect.forkChild(call);

@@ -125,7 +125,7 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
                 { conversation_show: binding, message_send: { ...writeBinding, invalidates } },
                 { ...session, authorities: fencedBy(Effect.succeed(grantedFor({ conversation_show: "read", message_send: "write" }))) },
               ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
-              const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
+              const call: Call = (tool, input) => Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               const seed = (key: string, body: Schema.Json) =>
                 Effect.flatMap(Clock.currentTimeMillis, (now) => mirror.update(session.account, "conversation", key, filled({ body, readAt: now, end: now, epoch: 0, maxAgeMs })));
               return yield* use(call, () => reads, { lookups: () => lookups, claims: Effect.map(Effect.orDie(journal.claims), (claims) => claims.length), seed });

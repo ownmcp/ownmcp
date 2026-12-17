@@ -40,7 +40,9 @@ import { type Period, zonedBudget } from "./windows.ts";
 
 export type ToolCall = { readonly tool: string; readonly input: Schema.Json };
 
-export type Dispatcher = { readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError> };
+export type Dispatched = { readonly value: Schema.Json; readonly attemptId?: string };
+
+export type Dispatcher = { readonly dispatch: (call: ToolCall) => Effect.Effect<Dispatched, ToolResultError> };
 
 export const ceilings = { bodyBytes: 786_432, rows: 5_000, resultBytes: 1_044_480, timeMs: 60_000 } as const;
 
@@ -305,8 +307,8 @@ const accountPaused: ToolResultError = { _tag: "AccountPaused" };
 
 const leaseLost = (failure: LeaseFailure): ToolResultError => (failure._tag === "AccountPaused" ? accountPaused : catalogErrorOf(failure));
 
-const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultError> =>
-  claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });
+const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResultError> =>
+  claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ value: { duplicateOf: claim.id, outcome: claim.outcome } satisfies Receipt });
 
 export const makeDispatcher = <Tools extends ToolDefinition>(
   journal: Journal,
@@ -508,7 +510,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         );
         if (Result.isSuccess(ran)) {
           yield* settled(claim, withSpent({ outcome: "committed", value: ran.success }, spent()), "succeeded");
-          return yield* fitted(ran.success);
+          return { value: yield* fitted(ran.success), attemptId: claim };
         }
         const failure = ran.failure;
         if (!marker.set) {
@@ -604,7 +606,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const binding = bound.get(tool);
         if (binding === undefined) return Effect.die(new Error(`The dispatcher holds no binding for the tool ${tool}.`));
         const effect = isWrite(binding) ? "write" : "read";
-        const running = isWrite(binding) ? write(tool, binding, input) : read(tool, binding, input);
+        const running = isWrite(binding) ? write(tool, binding, input) : Effect.map(read(tool, binding, input), (value): Dispatched => ({ value }));
         return Effect.provideContext(
           Effect.andThen(
             verified(tool, effect),

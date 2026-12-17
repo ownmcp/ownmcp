@@ -1,11 +1,12 @@
 import { splitControls } from "@ownmcp/contracts/controls";
-import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
-import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow, storageReclaim, storageShow } from "@ownmcp/actions/registry";
+import { type CatalogError, invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
+import { isJournaled, type JsonObject, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
+import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { readAttempt } from "@ownmcp/core/attempt";
+import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
+import { grantDenied } from "@ownmcp/core/grant";
 import { type AdmissionServices, WriteJournal } from "./admission.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
@@ -28,6 +29,43 @@ const describe = (name: string) => {
   if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: ["/action"] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
+
+const controlNames = ["account", "intentId", "repeatOf"] as const;
+
+const nestedControl = (name: string): CatalogError => ({
+  _tag: "InputInvalid",
+  details: [{ origin: "core", text: "The tool input takes no account, intentId or repeatOf; give account and intentId beside input." }],
+  paths: [`/input/${name}`],
+});
+
+const intentRequired: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A write through tool call takes an intent id." }], paths: ["/intentId"] };
+
+const toolInputOf = (definition: ToolDefinition, input: Schema.JsonObject) =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" })(input).pipe(
+    Effect.mapError((issue): CatalogError => {
+      const refused = invalidInput(issue);
+      return { ...refused, paths: (refused.paths ?? []).map((path) => `/input${path}`) };
+    }),
+  );
+
+const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
+  Schema.decodeUnknownEffect(Schema.toCodecJson(outputOf(definition)), { onExcessProperty: "error" })(value).pipe(
+    Effect.catch(() => Effect.die(new Error(`The tool ${definition.name} returned a value outside its output schema.`))),
+  );
+
+const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
+  Effect.gen(function* () {
+    const nested = controlNames.find((name) => Object.hasOwn(input, name));
+    if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
+    const platform = yield* PlatformDispatcher;
+    const definition = yield* platform.definitionOf(tool);
+    if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
+    if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
+    yield* toolInputOf(definition.value, input);
+    const { value, attemptId } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls: intentId === undefined ? {} : { intentId } }, yield* Principal);
+    yield* fittedOutput(definition.value, value);
+    return { result: value, ...(attemptId === undefined ? {} : { attemptId }) };
+  });
 
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
@@ -77,6 +115,12 @@ const handlers = {
       const fenced = yield* fencedFor(yield* Principal);
       return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
+  "attempt list": ({ tool, account, limit }) =>
+    Effect.gen(function* () {
+      const fenced = yield* fencedFor(yield* Principal);
+      return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
+    }),
+  "tool call": callTool,
   "schedule set": setSchedule,
   "schedule off": turnScheduleOff,
   "limit set": setLimit,
@@ -135,6 +179,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client grant": toolOf(clientGrant, handlers["client grant"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
+  "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
+  "tool call": toolOf(toolCall, handlers["tool call"]),
   "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),
   "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),

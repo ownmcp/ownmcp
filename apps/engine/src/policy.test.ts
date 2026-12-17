@@ -52,7 +52,7 @@ const settle = Effect.forEach(Array.from({ length: 60 }), () => Effect.yieldNow,
 const since = Effect.map(Clock.currentTimeMillis, (now) => now - start);
 
 const classOf = (dispatcher: Dispatcher) => (tool: Tools["name"], input: Schema.Json) =>
-  Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class }));
+  Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class }));
 
 type Note = (label: string) => Effect.Effect<void>;
 

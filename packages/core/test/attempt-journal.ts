@@ -43,6 +43,7 @@ export const journalOf = (records: ReadonlyArray<readonly [Scope, AttemptRecord]
           ([recorded, record]) => ({ ...foundOf(recorded, record), account: recorded.account }),
         ),
       ),
+    list: () => Effect.succeed([]),
   };
   return { journal, settle: (scope: Scope, record: AttemptRecord) => held.set(keyOf(scope), [scope, record]), lookups: () => lookups };
 };

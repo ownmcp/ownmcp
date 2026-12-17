@@ -168,7 +168,7 @@ describe("limit show", () => {
                 Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
                 Effect.provide(Digest.layerWebCrypto),
               );
-              const sent = yield* Effect.result(dispatcher.dispatch({ tool: sendTool.name, input: { text: "hello" } }));
+              const sent = yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: sendTool.name, input: { text: "hello" } }), ({ value }) => value));
               const rows = yield* showLimits(journal, budget, session.account, writeBinding, { class: "class-rev-1", route: "route-rev-1", day: "day-rev-1" });
               return { sent: Result.isSuccess(sent), mutations: origin.mutations(), rows: rows.map((row) => ({ key: row.key, remaining: row.remaining, revision: row.configured.revision, resetAt: iso(row.resetAt) })) };
             }).pipe(Effect.provide(layerZones)),

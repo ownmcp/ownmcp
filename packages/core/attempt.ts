@@ -2,9 +2,9 @@ import type { AttemptRecord, AttemptRequest, AttemptState, AttemptWriter } from 
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { DateTime, Effect, Option, Result } from "effect";
 import { type Authorities, type Authority, authorize, type Call, desktopScope, type Fenced, grantDenied, type GrantDenied, idOf, isWrite, ownerScope, type Scope, scopeOf, type Unlisted } from "./grant.ts";
-import type { StoredAttempt } from "./journal.ts";
+import type { ListedAttempt, StoredAttempt } from "./journal.ts";
 
-export type { AttemptRecord };
+export type { AttemptRecord, ListedAttempt };
 
 export type LookupFailure = Extract<CatalogError, { readonly _tag: "StoreLocked" | "OutcomeUnknown" }>;
 
@@ -15,6 +15,7 @@ export type Resolved = Found & { readonly account: string };
 export type Journal = {
   readonly find: (authority: Authority<"write">, intentId: string) => Effect.Effect<Option.Option<Found>, LookupFailure>;
   readonly resolve: (scope: Scope, attemptId: string) => Effect.Effect<Option.Option<Resolved>, LookupFailure>;
+  readonly list: (authority: Authority<"write">, limit: number) => Effect.Effect<ReadonlyArray<ListedAttempt>, LookupFailure>;
 };
 
 const outcomeUnknown: LookupFailure = { _tag: "OutcomeUnknown" };
@@ -83,6 +84,15 @@ const intended = (fenced: Fenced, request: Call & { readonly intentId: string },
     return yield* checked(fenced, (current) =>
       Option.isNone(found) ? Effect.as(Effect.fromResult(writeAuthority(current, request)), absent) : recorded(current, scopeOf(authority.principal), found.value, request.account),
     );
+  });
+
+export type ListRequest = Call & { readonly limit: number };
+
+export const listAttempts = (fenced: Fenced, request: ListRequest, journal: Journal): Effect.Effect<ReadonlyArray<ListedAttempt>, GrantDenied | LookupFailure> =>
+  Effect.gen(function* () {
+    const authority = yield* checked(fenced, (current) => Effect.fromResult(writeAuthority(current, request)));
+    const listed = yield* journal.list(authority, request.limit);
+    return yield* checked(fenced, (current) => Effect.as(Effect.fromResult(writeAuthority(current, request)), listed));
   });
 
 export const readAttempt = (fenced: Fenced, request: AttemptRequest, journal: Journal): Effect.Effect<AttemptState, GrantDenied | LookupFailure> =>

@@ -3,7 +3,7 @@ import type { AttemptRequest } from "@ownmcp/contracts/attempt";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { DateTime, Effect, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
-import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";
+import { type AttemptRecord, type Authorities, deliver, type Journal, listAttempts, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";
 import { type CurrentTool, owner as ownerPrincipal, principalOf, profileOf, scopeOf, type Scope as JournalScope } from "./grant.ts";
 import type { StoredAttempt } from "./journal.ts";
 import { journalOf, type Scope, settledAt } from "./test/attempt-journal.ts";
@@ -193,5 +193,48 @@ describe("the attempt read under the current authority", () => {
       { ...committed, receipt: "r-local-user/local", principal: { entry: "owner" } as const, settledAt: DateTime.makeUnsafe(settledAt) },
       ...["local", "local-user", "default"].map((profile) => stated({ ...committed, receipt: `r-${profile}` }, { entry: "stdio", profile })),
     ]);
+  });
+});
+
+describe("the attempt list under the current authority", () => {
+  const profile = { entry: "stdio", profile: "default" } as const;
+  const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
+  const show: CurrentTool = { name: "site_message_show", effect: "read", integration: "site" };
+  const current = (level: Level): Authorities => ({
+    principal: Result.getOrThrow(principalOf(profile)),
+    grant: { principal: profile, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }] } satisfies Grant,
+    accounts: [{ kind: "account", account: "a1", integration: "site" }],
+    tools: [send, show],
+  });
+  const counting = (during: Effect.Effect<void>) => {
+    let lookups = 0;
+    const journal: Journal = {
+      find: () => Effect.succeed(Option.none()),
+      resolve: () => Effect.succeed(Option.none()),
+      list: () => Effect.andThen(during, Effect.sync(() => ((lookups += 1), [{ attemptId: "h1", state: "committed" as const }]))),
+    };
+    return { journal, lookups: () => lookups };
+  };
+  const listed = (authorities: Effect.Effect<Authorities>, journal: Journal, tool = send) => {
+    const result = Effect.runSync(Effect.result(listAttempts(fencedBy(authorities), { tool: tool.name, account: "a1", limit: 20 }, journal)));
+    return Result.isSuccess(result) ? result.success : result.failure._tag;
+  };
+
+  test("L6: needs the write grant on a write tool before the lookup and again after it", () => {
+    const read = counting(Effect.void);
+    const readOnly = listed(Effect.succeed(current("read")), read.journal);
+    const reads = counting(Effect.void);
+    const readTool = listed(Effect.succeed(current("readWrite")), reads.journal, show);
+    let live = current("readWrite");
+    const revoked = counting(Effect.sync(() => void (live = current("read"))));
+    const duringLookup = listed(Effect.sync(() => live), revoked.journal);
+    const granted = counting(Effect.void);
+    const written = listed(Effect.succeed(current("readWrite")), granted.journal);
+    expect({ readOnly: [readOnly, read.lookups()], readTool: [readTool, reads.lookups()], duringLookup: [duringLookup, revoked.lookups()], written: [written, granted.lookups()] }).toEqual({
+      readOnly: ["GrantDenied", 0],
+      readTool: ["GrantDenied", 0],
+      duringLookup: ["GrantDenied", 1],
+      written: [[{ attemptId: "h1", state: "committed" }], 1],
+    });
   });
 });

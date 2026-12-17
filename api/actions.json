@@ -3,6 +3,7 @@
     "schema": {
       "effect": "read",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -63,6 +64,7 @@
     "status show": {
       "effect": "read",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "not": {
           "type": "null"
@@ -87,6 +89,7 @@
     "settings show": {
       "effect": "read",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -173,6 +176,7 @@
     "settings set": {
       "effect": "write",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -201,6 +205,7 @@
     "client list": {
       "effect": "read",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "not": {
           "type": "null"
@@ -245,6 +250,7 @@
     "client group": {
       "effect": "write",
       "mcp": "none",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -289,6 +295,7 @@
     "client grant": {
       "effect": "write",
       "mcp": "none",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -739,6 +746,7 @@
     "attempt show": {
       "effect": "read",
       "mcp": "client",
+      "audience": "client",
       "input": {
         "anyOf": [
           {
@@ -1221,9 +1229,114 @@
         ]
       }
     },
+    "attempt list": {
+      "effect": "read",
+      "mcp": "client",
+      "audience": "client",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "tool",
+          "account"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "attempts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "attemptId": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{1,128}$"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "pending",
+                    "not_sent",
+                    "maybe_committed",
+                    "committed",
+                    "rejected"
+                  ]
+                }
+              },
+              "required": [
+                "attemptId",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "attempts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "tool call": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "tool": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string"
+          },
+          "input": {
+            "type": "object"
+          },
+          "intentId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "tool",
+          "input"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "result": {},
+          "attemptId": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          }
+        },
+        "required": [
+          "result"
+        ],
+        "additionalProperties": false
+      }
+    },
     "schedule set": {
       "effect": "write",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "anyOf": [
           {
@@ -3202,6 +3315,7 @@
     "schedule off": {
       "effect": "write",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {
@@ -4267,6 +4381,7 @@
     "limit set": {
       "effect": "write",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "anyOf": [
           {
@@ -4478,6 +4593,7 @@
     "storage show": {
       "effect": "read",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "not": {
           "type": "null"
@@ -4838,6 +4954,7 @@
     "storage reclaim": {
       "effect": "write",
       "mcp": "desktopControl",
+      "audience": "owner",
       "input": {
         "type": "object",
         "properties": {

@@ -1,6 +1,6 @@
 import { invalidInputFor, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog, type Resource } from "@ownmcp/core/catalog";
-import type { ToolCall } from "@ownmcp/core/dispatcher";
+import type { Dispatched, ToolCall } from "@ownmcp/core/dispatcher";
 import type { ToolDefinition } from "@ownmcp/core/tool";
 import { Effect, Schema } from "effect";
 import type { Principal } from "./profiles.ts";
@@ -8,7 +8,7 @@ import type { Principal } from "./profiles.ts";
 export type EngineTool = {
   readonly definition: ToolDefinition;
   readonly desktopControl?: true;
-  readonly run: (input: Schema.Json) => Effect.Effect<Schema.Json, ToolResultError, Principal>;
+  readonly run: (input: Schema.Json) => Effect.Effect<Dispatched, ToolResultError, Principal>;
 };
 
 export const engineTool = <const Definition extends ToolDefinition>(
@@ -24,13 +24,14 @@ export const engineTool = <const Definition extends ToolDefinition>(
         Effect.mapError(invalidInputFor(definition.revisionRead)),
         Effect.flatMap(handler),
         Effect.flatMap((output) => Effect.orDie(encode(output))),
+        Effect.map((value): Dispatched => ({ value })),
       ),
   };
 };
 
 export type Toolbox = {
   readonly catalog: Catalog;
-  readonly dispatcher: { readonly dispatch: (call: ToolCall) => Effect.Effect<Schema.Json, ToolResultError, Principal> };
+  readonly dispatcher: { readonly dispatch: (call: ToolCall) => Effect.Effect<Dispatched, ToolResultError, Principal> };
   readonly add: (tool: EngineTool) => Effect.Effect<void>;
   readonly desktopControl: (name: string) => boolean;
 };

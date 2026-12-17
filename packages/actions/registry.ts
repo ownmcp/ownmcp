@@ -1,4 +1,4 @@
-import { AttemptRequest, AttemptState } from "@ownmcp/contracts/attempt";
+import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
@@ -11,6 +11,10 @@ export type EffectClass = "read" | "write";
 
 export type McpExposure = "desktopControl" | "client" | "none";
 
+export type Audience = "owner" | "client";
+
+export type Entry = "ipc" | "cli" | "mcp" | "mcpDesktopControl";
+
 export type Declared = Rpc.AnyWithProps & {
   readonly payloadSchema: Schema.Codec<unknown, unknown>;
   readonly successSchema: Schema.Codec<unknown, unknown>;
@@ -22,6 +26,10 @@ export const ActionEffect = Context.Reference<EffectClass>("ownmcp/actions/Actio
 export const ActionJournaled = Context.Reference<boolean>("ownmcp/actions/ActionJournaled", { defaultValue: () => false });
 
 export const ActionMcp = Context.Reference<McpExposure>("ownmcp/actions/ActionMcp", { defaultValue: () => "none" });
+
+export const ActionAudience = Context.Reference<Audience>("ownmcp/actions/ActionAudience", { defaultValue: () => "owner" });
+
+export const ActionEnvelope = Context.Reference<boolean>("ownmcp/actions/ActionEnvelope", { defaultValue: () => false });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
 
@@ -41,14 +49,16 @@ export type ActionNameForm<Name extends string> = Name extends "schema"
       : Name
     : never;
 
-export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top> = {
+type Exposure = { readonly audience: "client"; readonly mcp: "client" } | { readonly audience?: "owner"; readonly mcp: "desktopControl" | "none" };
+
+export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top> = Exposure & {
   readonly description: string;
   readonly effect: EffectClass;
-  readonly mcp: McpExposure;
   readonly payload: Payload;
   readonly success: Success;
   readonly error: Error;
   readonly journaled?: true;
+  readonly envelope?: true;
   readonly revisionRead?: SettingsRead;
 };
 
@@ -56,13 +66,15 @@ const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, mcp, payload, success, error, journaled, revisionRead }: ActionOptions<Payload, Success, Error>,
+  { description, effect, audience, mcp, payload, success, error, journaled, envelope, revisionRead }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
     .annotate(ActionEffect, effect)
     .annotate(ActionJournaled, effect === "write" && journaled === true)
     .annotate(ActionMcp, mcp)
+    .annotate(ActionAudience, audience ?? "owner")
+    .annotate(ActionEnvelope, envelope === true)
     .annotate(CommandPath, name.split(" "))
     .annotate(RevisionRead, revisionRead)
     .annotate(Rpc.ParseOptions, strict);
@@ -76,6 +88,17 @@ export const effectOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionEff
 export const isJournaledAction = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionJournaled);
 
 export const mcpOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionMcp);
+
+export const audienceOf = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionAudience);
+
+export const isEnvelope = (rpc: Rpc.Any) => Context.get(rpc.annotations, ActionEnvelope);
+
+const mcpEntryOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => {
+  if (audienceOf(rpc) === "client") return ["mcp"];
+  return mcpOf(rpc) === "desktopControl" ? ["mcpDesktopControl"] : [];
+};
+
+export const entriesOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => ["ipc", "cli", ...mcpEntryOf(rpc)];
 
 const prefixes = (path: readonly string[], other: readonly string[]) => path.length < other.length && path.every((word, index) => other[index] === word);
 
@@ -126,6 +149,7 @@ const Settings = Schema.Struct({ autostart: Schema.Boolean });
 export const schema = action("schema", {
   description: "Lists the names of the actions, or describes one action with its effect class and its input and output schemas.",
   effect: "read",
+  audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({ action: Schema.optionalKey(Schema.String) }),
   success: Schema.Union([
@@ -138,6 +162,7 @@ export const schema = action("schema", {
 export const statusShow = action("status show", {
   description: "Returns the version of the engine and, in an installed copy, the absolute path of its ownmcp command.",
   effect: "read",
+  audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: Schema.Struct({ version: Schema.String, command: Schema.optionalKey(Schema.String) }),
@@ -151,13 +176,22 @@ const Effective = Schema.Union([Schema.Struct({ state: Schema.Literal("available
 export const settingsShow = action("settings show", {
   description: "Returns the settings of the desktop app. With effectiveFor it also says whether a client's desktop-control group is available or blocked, and why.",
   effect: "read",
+  audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({ effectiveFor: Schema.optionalKey(EffectiveFor) }),
   success: Schema.Struct({ autostart: Schema.Boolean, effective: Schema.optionalKey(Effective) }),
   error: CatalogError,
 });
 
-export const settingsSet = action("settings set", { description: "Replaces the settings of the desktop app and returns them.", effect: "write", mcp: "desktopControl", payload: Settings, success: Settings, error: CatalogError });
+export const settingsSet = action("settings set", {
+  description: "Replaces the settings of the desktop app and returns them.",
+  effect: "write",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: Settings,
+  success: Settings,
+  error: CatalogError,
+});
 
 export const ClientProfile = Schema.Struct({ id: ProfileId, label: Schema.optionalKey(Schema.String), usedAt: Schema.optionalKey(Schema.DateTimeUtcFromString), desktopControl: Schema.Boolean });
 
@@ -166,6 +200,7 @@ export type ClientProfile = typeof ClientProfile.Type;
 export const clientList = action("client list", {
   description: "Lists the client profiles of this device, each with its label, its last use and its desktop-control switch.",
   effect: "read",
+  audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: Schema.Struct({ profiles: Schema.Array(ClientProfile) }),
@@ -175,6 +210,7 @@ export const clientList = action("client list", {
 export const clientGroup = action("client group", {
   description: "Turns the desktop-control tools on or off for one client profile and returns the profile.",
   effect: "write",
+  audience: "owner",
   mcp: "none",
   payload: Schema.Struct({ id: ProfileId, desktopControl: Schema.Boolean }),
   success: ClientProfile,
@@ -184,6 +220,7 @@ export const clientGroup = action("client group", {
 export const clientGrant = action("client grant", {
   description: "Replaces the grant of one client profile or of the desktop, which says which accounts, connections and tools that principal may read or write, and returns it.",
   effect: "write",
+  audience: "owner",
   mcp: "none",
   payload: Grant,
   success: Grant,
@@ -193,9 +230,33 @@ export const clientGrant = action("client grant", {
 export const attemptShow = action("attempt show", {
   description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform.",
   effect: "read",
+  audience: "client",
   mcp: "client",
   payload: AttemptRequest,
   success: AttemptState,
+  error: CatalogError,
+});
+
+export const attemptList = action("attempt list", {
+  description:
+    "Lists the caller's writes of one tool on one account, newest first, each with its attempt id and state, at most limit of them (20 when limit is absent). The caller needs its current write grant for the tool and account, and the read sends nothing to a platform.",
+  effect: "read",
+  audience: "client",
+  mcp: "client",
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.String, limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))) }),
+  success: Schema.Struct({ attempts: Schema.Array(Schema.Struct({ attemptId: AttemptId, state: Schema.Literals(["pending", "not_sent", "maybe_committed", "committed", "rejected"]) })) }),
+  error: CatalogError,
+});
+
+export const toolCall = action("tool call", {
+  description:
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  envelope: true,
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId) }),
+  success: Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId) }),
   error: CatalogError,
 });
 
@@ -203,6 +264,7 @@ export const scheduleSet = action("schedule set", {
   description:
     "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
   effect: "write",
+  audience: "owner",
   mcp: "desktopControl",
   revisionRead: "schedule show",
   payload: ScheduleSet,
@@ -213,6 +275,7 @@ export const scheduleSet = action("schedule set", {
 export const scheduleOff = action("schedule off", {
   description: "Turns the working times of one account off with the aggregate revision and keeps its rules and closed dates.",
   effect: "write",
+  audience: "owner",
   mcp: "desktopControl",
   revisionRead: "schedule show",
   payload: ScheduleOff,
@@ -224,6 +287,7 @@ export const limitSet = action("limit set", {
   description:
     "Sets the configured limit of an action class, a route or the day total of one account with its revision, up to the integration's maximum for that key, or restores an earlier value by the id of the change that replaced it.",
   effect: "write",
+  audience: "owner",
   mcp: "desktopControl",
   revisionRead: "limit show",
   payload: LimitSet,
@@ -234,6 +298,7 @@ export const limitSet = action("limit set", {
 export const storageShow = action("storage show", {
   description: "Returns the bytes of local storage per destination and category, and each temporary copy that storage reclaim can remove under an opaque selection id.",
   effect: "read",
+  audience: "owner",
   mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: StorageShown,
@@ -243,13 +308,14 @@ export const storageShow = action("storage show", {
 export const storageReclaim = action("storage reclaim", {
   description: "Removes temporary copies that OwnMCP rebuilds or fetches again, by the selection ids of one destination that storage show returns.",
   effect: "write",
+  audience: "owner",
   mcp: "desktopControl",
   payload: StorageReclaim,
   success: ReclaimReceipt,
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, scheduleSet, scheduleOff, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, attemptList, toolCall, scheduleSet, scheduleOff, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

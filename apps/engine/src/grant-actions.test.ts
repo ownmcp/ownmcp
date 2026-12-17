@@ -71,7 +71,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -85,7 +85,7 @@ describe("attempt show", () => {
         const tools = yield* actionTools;
         const toolbox = yield* makeToolbox({ tools, resources: [] });
         const call = (account: string) =>
-          Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
+          Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
         const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => !toolbox.desktopControl(name));
         yield* profiles.setGrant(grantOf("default", "read"));
@@ -100,7 +100,7 @@ describe("attempt show", () => {
       }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
     );
     expect(observed).toEqual({
-      withoutDesktopControl: ["ownmcp_attempt_show"],
+      withoutDesktopControl: ["ownmcp_attempt_show", "ownmcp_attempt_list"],
       readOnly: "GrantDenied",
       lookupsReadOnly: 0,
       granted: shown("default"),
@@ -116,7 +116,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         ready: Effect.void,
         find: () => Effect.succeed(Option.none()),
         resolve: (scope, attemptId) =>
@@ -138,7 +138,7 @@ describe("attempt show", () => {
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
-        const show = Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { attemptId: "h1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
+        const show = Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { attemptId: "h1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
         yield* profiles.setGrant(grantOf("default", "readWrite"));
         const granted = yield* show;
@@ -157,7 +157,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -190,7 +190,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
         find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
@@ -203,7 +203,7 @@ describe("attempt show", () => {
     const mcp = await Effect.runPromise(
       Effect.gen(function* () {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
-        return yield* Effect.forEach(profiles, (profile) => Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: read }).pipe(Effect.provideService(Principal, actingAs(profile)))), outcome));
+        return yield* Effect.forEach(profiles, (profile) => Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: read }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs(profile)))), outcome));
       }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
     );
     expect({ rpc, mcp }).toEqual({ rpc: profiles.map((profile) => stated(profile, `r-${profile}`)), mcp: profiles.map((profile) => shown(profile, `r-${profile}`)) });
@@ -215,7 +215,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
         find: () =>
@@ -230,7 +230,7 @@ describe("attempt show", () => {
       Effect.gen(function* () {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
         yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
-        const answer = yield* Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
+        const answer = yield* Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         return { answer, lookups };
       }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
     );
@@ -238,3 +238,15 @@ describe("attempt show", () => {
   });
 });
 
+describe("attempt list", () => {
+  test("L7: passes 20 rows as the limit when the call names none, and the named limit otherwise", async () => {
+    const limits: Array<number> = [];
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({ ready: Effect.void, find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
+    );
+    const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
+    expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
+  });
+});

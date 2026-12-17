@@ -1,6 +1,6 @@
 import type { Controls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { type Binding, type Dispatcher, layerDispatch, makeDispatcher } from "@ownmcp/core/dispatcher";
+import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher } from "@ownmcp/core/dispatcher";
 import { AccountPaused, ExecutorLease, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
@@ -21,9 +21,14 @@ export const layerNoLease = Layer.succeed(AccountLease)({ leaseOf: (account) => 
 
 export type PlatformCall = { readonly tool: string; readonly account?: string; readonly input: Schema.JsonObject; readonly controls: Controls };
 
-export class PlatformDispatcher extends Context.Service<PlatformDispatcher, { readonly call: (call: PlatformCall, caller: Caller) => Effect.Effect<Schema.Json, ToolResultError> }>()(
-  "ownmcp/engine/PlatformDispatcher",
-) {}
+type Platform = {
+  readonly call: (call: PlatformCall, caller: Caller) => Effect.Effect<Dispatched, ToolResultError>;
+  readonly definitionOf: (tool: string) => Effect.Effect<Option.Option<ToolDefinition>>;
+};
+
+export const PlatformDispatcher = Context.Reference<Platform>("ownmcp/engine/PlatformDispatcher", {
+  defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone }),
+});
 
 const open: Effect.Effect<Schedule> = Effect.succeed({ on: false, closedDates: [], rules: [] });
 
@@ -46,6 +51,13 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
     const bindings: { [tool: string]: Binding } = {};
     for (const [tool, binding] of Object.entries(first.bindings)) bindings[tool] = bySubject.get(subjectOf(binding.origin))?.bindings[tool] ?? binding;
     return { bindings, limits: first.limits };
+  });
+
+const definitionsOf = (source: AccountSource["Service"], recipes: Recipes["Service"]) =>
+  Effect.gen(function* () {
+    const held = integrationsOf(yield* source.current).flatMap((integration) => Option.toArray(recipes.of(integration)));
+    const tools = yield* Effect.forEach(held, (recipe) => Effect.map(compiled(recipe, "", source.device, undefined), ({ definitions }) => definitions));
+    return tools.flat();
   });
 
 const choicesOf = (current: Authorities, tool: string) =>
@@ -118,7 +130,10 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         );
       });
 
-    return { call };
+    const definitionOf = (tool: string) => Effect.map(definitionsOf(source, recipes), (held) => Option.fromUndefinedOr(held.find(({ name }) => name === tool)));
+
+    const platform: Platform = { call, definitionOf };
+    return platform;
   }),
 );
 
@@ -136,9 +151,6 @@ const selectable = (definition: ToolDefinition) =>
   });
 
 export const platformDefinitions = Effect.gen(function* () {
-  const source = yield* AccountSource;
-  const recipes = yield* Recipes;
-  const held = integrationsOf(yield* source.current).flatMap((integration) => Option.toArray(recipes.of(integration)));
-  const tools = yield* Effect.forEach(held, (recipe) => Effect.map(compiled(recipe, "", source.device, undefined), ({ definitions }) => definitions));
-  return yield* Effect.forEach(tools.flat(), selectable);
+  const definitions = yield* definitionsOf(yield* AccountSource, yield* Recipes);
+  return yield* Effect.forEach(definitions, selectable);
 });

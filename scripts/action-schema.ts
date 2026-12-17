@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { $ } from "bun";
 import { type JsonSchema, JsonPointer, Schema, SchemaAST } from "effect";
 import type { Rpc } from "effect/rpc";
-import { actions, effectOf, mcpOf } from "../packages/actions/registry.ts";
+import { actions, audienceOf, effectOf, mcpOf } from "../packages/actions/registry.ts";
 import { type Gap, within } from "../packages/format/inclusion.ts";
 import type { Json } from "../packages/format/source.ts";
 
@@ -13,6 +13,7 @@ const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
 const ActionSchema = Schema.Struct({
   effect: Schema.Literals(["read", "write"]),
   mcp: Schema.optionalKey(Schema.Literals(["desktopControl", "client", "none"])),
+  audience: Schema.optionalKey(Schema.Literals(["owner", "client"])),
   input: JsonSchemaDocument,
   output: JsonSchemaDocument,
 });
@@ -115,7 +116,7 @@ export const currentActions = (declared: ReadonlyMap<string, Declared> = actions
     (["input", "output"] as const).flatMap((side) => lossesOf(side === "input" ? rpc.payloadSchema : rpc.successSchema).map((loss) => `${name} ${side} ${loss}`)),
   );
   if (losses.length > 0) throw new Error(`The snapshot would lose these checks:\n${losses.join("\n")}`);
-  return Object.fromEntries(requests.map(([name, rpc]) => [name, { effect: effectOf(rpc), mcp: mcpOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
+  return Object.fromEntries(requests.map(([name, rpc]) => [name, { effect: effectOf(rpc), mcp: mcpOf(rpc), audience: audienceOf(rpc), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) }]));
 };
 
 export const render = (snapshot: Snapshot) => `${JSON.stringify(snapshot, null, 2)}\n`;

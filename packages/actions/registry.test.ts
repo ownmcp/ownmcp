@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
 import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
-import { action, actions, attemptShow, clientGrant, CommandPath, collisionsOf, effectOf, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
+import { action, actions, attemptShow, audienceOf, clientGrant, CommandPath, collisionsOf, effectOf, entriesOf, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
 
 const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
 
@@ -68,6 +68,31 @@ describe("the grant and attempt actions", () => {
       grant: [["client", "grant"], "ownmcp_client_grant", "write"],
       attempt: [["attempt", "show"], "ownmcp_attempt_show", "read"],
       collisions: [],
+    });
+  });
+});
+
+describe("the audience of each action", () => {
+  test("F6: names who calls each of the 15 actions and the entries it answers on", () => {
+    const owner = { audience: "owner", entries: ["ipc", "cli"] } as const;
+    const desktop = { audience: "owner", entries: ["ipc", "cli", "mcpDesktopControl"] } as const;
+    const client = { audience: "client", entries: ["ipc", "cli", "mcp"] } as const;
+    expect(Object.fromEntries([...actions.requests.values()].map((rpc) => [rpc._tag, { audience: audienceOf(rpc), entries: entriesOf(rpc) }]))).toEqual({
+      schema: desktop,
+      "status show": desktop,
+      "settings show": desktop,
+      "settings set": desktop,
+      "client list": desktop,
+      "client group": owner,
+      "client grant": owner,
+      "attempt show": client,
+      "attempt list": client,
+      "tool call": owner,
+      "schedule set": desktop,
+      "schedule off": desktop,
+      "limit set": desktop,
+      "storage show": desktop,
+      "storage reclaim": desktop,
     });
   });
 });

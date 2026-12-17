@@ -62,7 +62,14 @@ const inputSchemaOf = (input: ToolDefinition["input"], journaled: boolean) => {
   return Schema.decodeUnknownEffect(McpSchema.ToolJson)({ type: "object", ...document, ...controls }).pipe(Effect.orDie);
 };
 
-const succeeded = (output: Schema.Json) => new McpSchema.CallToolResult({ content: [{ type: "text", text: JSON.stringify(output) }], structuredContent: output });
+const attemptMeta = "ownmcp/attempt";
+
+const succeeded = (output: Schema.Json, attemptId: string | undefined) =>
+  new McpSchema.CallToolResult({
+    content: [{ type: "text", text: JSON.stringify(output) }],
+    structuredContent: output,
+    ...(attemptId === undefined ? {} : { _meta: { [attemptMeta]: { attemptId } } }),
+  });
 
 const failed = (error: ToolResultError) => {
   const { content, ...result } = toToolResult(error);
@@ -115,7 +122,10 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
                   Effect.flatMap(() => dispatcher.dispatch({ tool: name, input: { ...content, ...controls } })),
                 ),
             });
-        return call.pipe(Effect.flatMap(fitted), Effect.match({ onSuccess: succeeded, onFailure: failed }));
+        return call.pipe(
+          Effect.flatMap(({ value, attemptId }) => Effect.map(fitted(value), (output) => succeeded(output, attemptId))),
+          Effect.catch((error) => Effect.succeed(failed(error))),
+        );
       },
     };
   });
