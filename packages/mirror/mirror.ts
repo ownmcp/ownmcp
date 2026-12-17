@@ -272,7 +272,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const invalidate = (kind: string, id: string) =>
       written(
         Effect.gen(function* () {
-          const known = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE kind = ${kind} AND id = ${id} AND class = 'cache' AND removed_at IS NULL`;
+          const known = yield* sql<{ readonly entry: number }>`SELECT entry FROM entity WHERE kind = ${kind} AND id = ${id} AND removed_at IS NULL`;
           for (const { entry } of known) {
             yield* unindexed(sql, entry);
             yield* sql`DELETE FROM entity WHERE entry = ${entry}`;
