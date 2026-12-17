@@ -94,7 +94,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           yield* Scope.addFinalizer(
             scope,
             Effect.suspend(() =>
-              launched === undefined ? Effect.void : Effect.flatMap(launched.stopped, ({ step, resolved }) => Effect.logInfo(`chrome of account ${account} stopped at step ${step}${resolved ? "" : ", processes left"}`)),
+              launched === undefined ? Effect.void : Effect.flatMap(launched.stopped, ({ step, resolved }) => Effect.logInfo(`chrome of account ${[...live.keys()].at(-1) ?? account} stopped at step ${step}${resolved ? "" : ", processes left"}`)),
             ),
           );
           return yield* Effect.gen(function* () {
