@@ -6,7 +6,7 @@ import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow,
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
 import { launch, type Launched } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
-import { processTable } from "./processes.ts";
+import { processTable, type Row } from "./processes.ts";
 
 export type Stopped = {
   readonly step: 1 | 2 | 3;
@@ -38,6 +38,7 @@ export type Options<E> = {
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
+  readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
 };
 
 export const inFlightLimit = 1024;
@@ -112,10 +113,10 @@ export const stopBrowser = (launched: Launched, released: Effect.Effect<boolean>
     return { step, leaderMs, zeroMs, helpersKilled, resolved: zeroMs !== undefined } satisfies Stopped;
   });
 
-const creationOf = (pid: number) =>
+const creationOf = (pid: number, table: Effect.Effect<ReadonlyArray<Row>, SetupFailed>) =>
   Effect.gen(function* () {
     for (let attempt = 0; attempt < 50; attempt++) {
-      const row = (yield* processTable()).find((entry) => entry.pid === pid);
+      const row = (yield* table).find((entry) => entry.pid === pid);
       if (row?.created !== undefined) return row.created;
       yield* Effect.sleep(Duration.millis(100));
     }
@@ -141,8 +142,9 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
   Effect.gen(function* () {
     const { layout } = options;
     const budget = options.budget ?? frameBudget;
+    const table = options.table ?? processTable();
     yield* options.admission;
-    yield* clearLeftovers(layout);
+    yield* clearLeftovers(layout, process.platform, table);
     const directory = path.join(layout.generations, crypto.randomUUID());
     const crashDumps = path.join(directory, "crash-dumps");
     yield* Effect.acquireRelease(
@@ -157,6 +159,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
     );
     const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
+    yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile });
     if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();
     const published = yield* PubSub.unbounded<Event>();
@@ -216,7 +219,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
         if (Option.isNone(answer)) return yield* new NoAnswer({ method });
         return answer.value;
       }).pipe(Effect.mapError((failure) => (failure._tag === "Refused" ? new Refused({ method, detail: failure.detail }) : failure)));
-    const created = yield* creationOf(launched.pid);
+    const created = yield* creationOf(launched.pid, table);
     yield* writeRecord(layout, { pid: launched.pid, created, profile: layout.profile });
     yield* Effect.addFinalizer(() =>
       Effect.gen(function* () {
