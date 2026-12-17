@@ -59,7 +59,8 @@ jobs:
             echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
             exit 1
           fi
-      - name: Keep temporary files on the workspace volume
+      - &temp
+        name: Keep temporary files on the workspace volume
         run: |
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -215,15 +216,6 @@ jobs:
           else
             bun run e2e:executor
           fi
-      - &test-one-chrome-per-account-against
-        name: Test one Chrome per account against the fixture site
-        timeout-minutes: 20
-        run: |
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:fixture"
-          else
-            bun run e2e:fixture
-          fi
       - &save-bun
         if: github.event_name == 'push'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -241,6 +233,42 @@ jobs:
             echo "| --- | --- | --- | --- | --- | --- | --- |"
             echo "| $(git rev-parse HEAD) | $GITHUB_EVENT_NAME | $STATUS | $RUNNER_OS | $RUNNER_ARCH | ${ImageOS:-none} ${ImageVersion:-none} | $(bun --version 2>/dev/null || echo none) |"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  fixture_windows:
+    name: fixture windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *temp
+      - *setup-bun
+      - *compare-bun
+      - *restore-bun
+      - *install
+      - *sqlcipher
+      - *sqlcipher-cache
+      - *build-or-verify-the-sqlcipher-addon
+      - *icu-assets
+      - *icu-assets-cache
+      - *fetch-the-icu4c-assets-and-check
+      - *icu
+      - *icu-cache
+      - *build-or-verify-the-icu-library
+      - name: Install Google Chrome Stable
+        timeout-minutes: 10
+        run: bash .github/chrome-stable.sh
+      - &test-one-chrome-per-account-against
+        name: Test one Chrome per account against the fixture site
+        timeout-minutes: 20
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:fixture"
+          else
+            bun run e2e:fixture
+          fi
+      - *record
 
   desktop_windows:
     name: desktop windows-latest

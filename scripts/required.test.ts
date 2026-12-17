@@ -27,15 +27,16 @@ describe("the verdict of ci", () => {
   });
 
   test("passes a run that holds the merged platform jobs", () => {
-    expect(verdict(ci, succeeded(merged))).toEqual({ state: "success", summary: "The 6 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, succeeded(merged))).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
     ["the split shape without its desktop jobs", passing.filter((job) => !job.name.startsWith("desktop ubuntu") && !job.name.startsWith("desktop macos")), "desktop ubuntu-latest did not run. desktop macos-latest did not run."],
     ["the merged shape with a split desktop job", [...succeeded(merged), { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
     ["a mix of the two shapes", succeeded(merged.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "which the verdict does not expect."],
-    ...["platform ubuntu-latest", "platform macos-latest"].map((missing) => [`the merged shape without ${missing}`, succeeded(merged.filter((name) => name !== missing)), `${missing} did not run.`] as const),
+    ...["platform ubuntu-latest", "platform macos-latest", "fixture windows-latest"].map((missing) => [`the merged shape without ${missing}`, succeeded(merged.filter((name) => name !== missing)), `${missing} did not run.`] as const),
     ["a skipped merged job", succeeded(merged).map((job) => (job.name === "platform macos-latest" ? { ...job, conclusion: "skipped" } : job)), "platform macos-latest ended with skipped."],
+    ["a failed fixture job", succeeded(merged).map((job) => (job.name === "fixture windows-latest" ? { ...job, conclusion: "failure" } : job)), "fixture windows-latest ended with failure."],
   ])("fails %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
