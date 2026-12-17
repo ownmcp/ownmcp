@@ -1,9 +1,19 @@
 import references from "../../e2e/frames.json" with { type: "json" };
 
-type Reference = { readonly x?: number; readonly y?: number; readonly width?: number; readonly height?: number; readonly stretch?: string; readonly pin?: string };
+type Reference = {
+  readonly x?: number;
+  readonly y?: number;
+  readonly width?: number;
+  readonly height?: number;
+  readonly right?: number;
+  readonly stretch?: string;
+  readonly pin?: string;
+};
 
 type State = {
   readonly mode: string;
+  readonly route?: string;
+  readonly phase?: string;
   readonly viewport: { readonly width: number; readonly height: number };
   readonly parts: Readonly<Record<string, Reference>>;
 };
@@ -26,6 +36,16 @@ const selectors: Readonly<Record<string, string>> = {
   divider: '[data-slot="sidebar-panel"] header [data-slot="separator"]',
   title: '[data-slot="sidebar-panel"] header h1',
   backdrop: '[data-slot="sidebar-backdrop"]',
+  "settings heading": "section h2",
+  "settings list": "section > div",
+  "login row": "section > div > div:nth-child(1)",
+  "login label": 'label[for="autostart"]',
+  "login description": "section > div > div:nth-child(1) p",
+  "login switch": "#autostart",
+  "version row": "section > div > div:nth-child(2)",
+  "version label": "section > div > div:nth-child(2) p",
+  "version sentence": "section > div > div:nth-child(2) p:nth-of-type(2)",
+  restart: '[data-test="restart-engine"]',
 };
 
 const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
@@ -89,10 +109,12 @@ export const compare = (name: string): ReadonlyArray<string> => {
       y: reference.y === undefined ? undefined : reference.y + (reference.pin === "bottom" ? taller : 0),
       width: reference.width === undefined ? undefined : reference.width + (reference.stretch?.includes("x") ? wider : 0),
       height: reference.height === undefined ? undefined : reference.height + (reference.stretch?.includes("y") ? taller : 0),
+      right: reference.right,
     };
-    return (["x", "y", "width", "height"] as const).flatMap((side) => {
+    const edges = { x: found.x, y: found.y, width: found.width, height: found.height, right: found.right };
+    return (["x", "y", "width", "height", "right"] as const).flatMap((side) => {
       const value = wanted[side];
-      return value === undefined || Math.abs(found[side] - value) <= 1 ? [] : [`${part} ${side} ${round(found[side])} for ${value}`];
+      return value === undefined || Math.abs(edges[side] - value) <= 1 ? [] : [`${part} ${side} ${round(edges[side])} for ${value}`];
     });
   });
 };

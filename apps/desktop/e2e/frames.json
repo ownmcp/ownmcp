@@ -132,6 +132,38 @@
         "header": { "x": 0, "y": 0, "width": 720, "height": 48, "stretch": "x" },
         "trigger": { "x": 18, "y": 10, "width": 28, "height": 28 }
       }
+    },
+    "settings, engine running": {
+      "frame": "Settings / Normal",
+      "derived": "Without the update line of a later unit, the version title stands centered in its 56 px row at y 180.",
+      "mode": "docked",
+      "route": "/settings",
+      "phase": "running",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "settings heading": { "x": 312, "y": 81, "height": 16 },
+        "settings list": { "x": 312, "y": 105, "width": 776 },
+        "login row": { "x": 312, "y": 105, "width": 776, "height": 56 },
+        "login label": { "x": 328, "y": 115, "height": 20 },
+        "login description": { "x": 328, "y": 135, "height": 16 },
+        "login switch": { "x": 1040, "y": 124, "width": 32, "height": 18 },
+        "version row": { "x": 312, "y": 162, "width": 776, "height": 56 },
+        "version label": { "x": 328, "y": 180, "height": 20 }
+      }
+    },
+    "settings, engine stopped": {
+      "frame": "Settings / Engine stopped",
+      "mode": "docked",
+      "route": "/settings",
+      "phase": "stopped",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "login row": { "x": 312, "y": 105, "width": 776, "height": 56 },
+        "version row": { "x": 312, "y": 162, "width": 776, "height": 56 },
+        "version label": { "x": 328, "y": 172, "height": 20 },
+        "version sentence": { "x": 328, "y": 192, "height": 16 },
+        "restart": { "y": 176, "height": 28, "right": 1072 }
+      }
     }
   }
 }
