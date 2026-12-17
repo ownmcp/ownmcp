@@ -80,7 +80,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
                       readAt: held.readAt,
                       attribution: { author: null },
                       body: JSON.stringify(held.body),
-                      revision: held.readAt,
+                      revision: held.epoch,
                       fenceEpoch: held.epoch,
                       text: "",
                     }),
