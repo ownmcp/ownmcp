@@ -53,7 +53,7 @@ const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
     Effect.catch(() => Effect.die(new Error(`The tool ${definition.name} returned a value outside its output schema.`))),
   );
 
-const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
+const callTool = ({ tool, account, input, intentId, principal }: Input<"tool call"> & { readonly principal?: unknown }) =>
   Effect.gen(function* () {
     const nested = controlNames.find((name) => Object.hasOwn(input, name));
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
@@ -62,7 +62,7 @@ const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
     if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
     if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
-    const { value, attemptId } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls: intentId === undefined ? {} : { intentId } }, yield* Principal);
+    const { value, attemptId } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls: intentId === undefined ? {} : { intentId } }, principal === undefined ? yield* Principal : owner);
     yield* fittedOutput(definition.value, value);
     return { result: value, ...(attemptId === undefined ? {} : { attemptId }) };
   });

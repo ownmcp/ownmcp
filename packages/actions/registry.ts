@@ -255,7 +255,7 @@ export const toolCall = action("tool call", {
   audience: "owner",
   mcp: "none",
   envelope: true,
-  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId) }),
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId), principal: Schema.optionalKey(Schema.Json) }),
   success: Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId) }),
   error: CatalogError,
 });
