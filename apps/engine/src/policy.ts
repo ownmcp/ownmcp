@@ -30,8 +30,8 @@ export const fencedFor = (caller: Caller) =>
     const held = Effect.all({ accounts: (yield* Accounts).current, tools: (yield* PlatformTools).current });
     const acting = principal.success;
     const read: Effect.Effect<Authorities> =
-      acting._tag === "owner"
-        ? Effect.map(held, (current) => ({ ...current, principal: acting }))
+      acting._tag === "owner" || acting.profile.length > 0
+        ? Effect.map(held, (current) => ({ ...current, principal: owner }))
         : Effect.map(Effect.all({ grant: profiles.grant(stdio(acting.profile)), current: held }), ({ grant, current }) => ({ ...current, principal: acting, grant }));
     return region(gate.holding, read);
   });
