@@ -69,6 +69,22 @@ describe("toolSchemasOf", () => {
     expect(published["properties"]).toMatchObject({ conversation: { description: "The first role's conversation." } });
   });
 
+  test("C14: refuses a published input field account, at the operation field or at the alias that declares it", () => {
+    const field = compiled((document) => {
+      const operation = at(document, "operations", "getConversation");
+      at(operation, "input").properties = { account: { type: "string" } };
+      at(operation, "input").required = ["account"];
+      at(operation, "request", "slots", "id").field = "account";
+    });
+    const alias = compiled((document) => {
+      at(document, "tools", "post_message").aliases = { account: "conversation", body: "text" };
+    });
+    expect({ field: refusalsOf(field, "get_conversation"), alias: refusalsOf(alias, "post_message") }).toEqual({
+      field: [{ declaration: "operations.getConversation.input", field: "account", pointer: "/operations/getConversation/input/properties/account", reason: "the input field account names the account of a call" }],
+      alias: [{ declaration: "tools.post_message.aliases", field: "account", pointer: "/tools/post_message/aliases/account", reason: "the input field account names the account of a call" }],
+    });
+  });
+
   test("refuses a single tool whose operation returns an array, at the tool's task", () => {
     const listing = compiled((document) => {
       at(document, "tools", "whoami", "task").operation = "listConversations";
