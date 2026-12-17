@@ -238,3 +238,15 @@ describe("attempt show", () => {
   });
 });
 
+describe("attempt list", () => {
+  test("L7: passes 20 rows as the limit when the call names none, and the named limit otherwise", async () => {
+    const limits: Array<number> = [];
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({ ready: Effect.void, find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
+    );
+    const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
+    expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
+  });
+});

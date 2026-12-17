@@ -666,7 +666,7 @@ describe("the attempt record", () => {
     );
   });
 
-  test("L4: three writes of one tool list newest first beside a write of another tool and a read, and limit 2 gives the two newest", async () => {
+  test("L4: three writes of one tool a second apart list newest first beside a write of another tool and a read, and limit 2 gives the two newest", async () => {
     await scratch((file) =>
       runAt(
         withJournal(
@@ -676,9 +676,11 @@ describe("the attempt record", () => {
               const budget = budgetOf();
               const first = yield* journal.admit(budget, writeOf({ intent: "w1", identity: "w1" }));
               yield* committed(journal, first.claim.id);
+              yield* TestClock.adjust("1 second");
               const second = yield* journal.admit(budget, writeOf({ intent: "w2", identity: "w2" }));
               yield* sent(journal, second.claim.id);
               yield* journal.settle(second.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
+              yield* TestClock.adjust("1 second");
               const third = yield* journal.admit(budget, writeOf({ intent: "w3", identity: "w3" }));
               yield* journal.admit(budget, writeOf({ tool: "message_post", intent: "w4", identity: "w4" }));
               yield* journal.admit(budget, readOf());
