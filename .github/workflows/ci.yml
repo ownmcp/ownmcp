@@ -492,6 +492,8 @@ jobs:
       - *test-the-browser-supervisor-against-google
       - *keyring-debs
       - *keyring-debs-cache
+      - name: Slow apt to 100 kB/s
+        run: echo 'Acquire::http::Dl-Limit "100";' | sudo tee /etc/apt/apt.conf.d/99probe-slow
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
