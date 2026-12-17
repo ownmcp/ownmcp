@@ -8,7 +8,7 @@ import { Credentials } from "../../mirror/credential.ts";
 import { layerLinux } from "../../mirror/credential-linux.ts";
 import { handlesAt, makeLog, openFence, runLifetime, vaultCredentials, vaultOf } from "../../mirror/test/lifetime-support.ts";
 import { locate } from "../locator.ts";
-import { layoutIn } from "../profile.ts";
+import { legacyLayout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { holders, services } from "./support.ts";
 
@@ -133,7 +133,7 @@ const linuxKeyring = Effect.runSync(Effect.provide(Effect.map(Credentials, (cred
 const attempt = async (state: State) => {
   await prepare(state);
   const root = mkdtempSync(path.join(work, `${state}-`));
-  const layout = layoutIn(path.join(root, "browser-data"));
+  const layout = legacyLayout(path.join(root, "browser-data"));
   const log = makeLog();
   const vault = vaultOf([["a", "g1"]]);
   const site = page();

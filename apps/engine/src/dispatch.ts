@@ -1,7 +1,7 @@
 import type { Controls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { type Binding, type Dispatcher, layerDispatch, makeDispatcher } from "@ownmcp/core/dispatcher";
-import { AccountPaused, ExecutorLease, SessionUnavailable } from "@ownmcp/core/executor";
+import { AccountPaused, ExecutorLease } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -16,8 +16,6 @@ import { fencedFor, principalFor } from "./policy.ts";
 import type { Caller } from "./profiles.ts";
 
 export class AccountLease extends Context.Service<AccountLease, { readonly leaseOf: (account: string) => ExecutorLease["Service"] }>()("ownmcp/engine/AccountLease") {}
-
-export const layerNoLease = Layer.succeed(AccountLease)({ leaseOf: (account) => ({ acquire: () => Effect.fail(new SessionUnavailable({ account })) }) });
 
 export type PlatformCall = { readonly tool: string; readonly account?: string; readonly input: Schema.JsonObject; readonly controls: Controls };
 
