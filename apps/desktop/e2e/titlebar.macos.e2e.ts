@@ -9,13 +9,12 @@ type Box = { readonly x: number; readonly y: number; readonly width: number; rea
 
 const shell = (page: Page) => ({
   opener: page.getByRole("button", { name: "Sidebar" }),
-  inner: page.locator('[data-slot="sidebar-inner"]'),
+  sidebar: page.locator('[data-slot="sidebar"]'),
   titlebar: page.locator('[data-slot="sidebar-titlebar"]'),
   slot: page.locator('[data-slot="sidebar-window-controls"]'),
   header: page.locator('[data-slot="sidebar-panel"] header'),
   divider: page.locator('[data-slot="sidebar-panel"] header [data-slot="separator"]'),
   title: page.locator('[data-slot="sidebar-panel"] header h1'),
-  edge: page.locator('[data-slot="sidebar-edge"]'),
 });
 
 const box = async (locator: Locator) => {
@@ -68,39 +67,30 @@ const underButtons = (page: Page) =>
     [frames, controls.join(", ")] as const,
   );
 
-test.describe("T17 and T18 the macOS header", () => {
-  test("closed, the opener, divider and title sit right of a 67 px slot for the window buttons", async ({ page }) => {
+test.describe("the macOS header", () => {
+  test("closed, the opener, divider and title sit right of a 62 px slot for the window buttons", async ({ page }) => {
     await toggle(page);
     const { opener, slot, divider, title } = shell(page);
-    expect(await box(slot)).toEqual({ x: 17, y: 0, width: 67, height: 48 });
-    expect(await box(opener)).toEqual({ x: 92, y: 10, width: 28, height: 28 });
-    expect((await box(divider)).x).toBe(128);
-    expect((await box(title)).x).toBe(137);
+    expect(await box(slot)).toEqual({ x: 26, y: 8, width: 62, height: 48 });
+    expect(await box(opener)).toEqual({ x: 96, y: 16, width: 32, height: 32 });
+    expect((await box(divider)).x).toBe(136);
+    expect((await box(title)).x).toBe(145);
   });
 
-  test("open, the header starts 18 px right of the sidebar at its current width", async ({ page }) => {
-    const { opener, inner, edge, slot } = shell(page);
-    expect((await box(opener)).x).toBe((await box(inner)).width + 18);
+  test("open, the header starts 18 px right of the sidebar", async ({ page }) => {
+    const { opener, sidebar, slot } = shell(page);
+    expect((await box(opener)).x).toBe((await box(sidebar)).width + 18);
     expect((await box(slot)).width).toBe(0);
-    const grip = await box(edge);
-    await page.mouse.move(grip.x + grip.width / 2, grip.y + 200);
-    await page.mouse.down();
-    await page.mouse.move(grip.x + grip.width / 2 - 60, grip.y + 200, { steps: 6 });
-    await page.mouse.up();
-    await settle(page);
-    const width = (await box(inner)).width;
-    expect(width).toBe(228);
-    expect((await box(opener)).x).toBe(width + 18);
   });
 
   test("the sidebar's 40 px top bar is a blank drag region the pointer hits directly", async ({ page }) => {
     const { titlebar } = shell(page);
-    expect(await box(titlebar)).toEqual({ x: 0, y: 0, width: 288, height: 40 });
+    expect(await box(titlebar)).toEqual({ x: 8, y: 8, width: 240, height: 40 });
     expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
     await narrow(page);
     await toggle(page);
-    expect(await box(titlebar)).toEqual({ x: 9, y: 9, width: 286, height: 40 });
-    expect(await dragsAt(page, 150, 28)).toEqual({ slot: "sidebar-titlebar", drags: true });
+    expect(await box(titlebar)).toEqual({ x: 0, y: 0, width: 287, height: 40 });
+    expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
   });
 
   test("the header's empty area is a drag region open and closed, and the opener is not", async ({ page }) => {
@@ -133,11 +123,11 @@ test.describe("T17 and T18 the macOS header", () => {
 
   test("at 600 px the opener opens the sidebar from the keyboard", async ({ page }) => {
     await narrow(page);
-    const { opener, inner } = shell(page);
+    const { opener } = shell(page);
     await opener.focus();
     await page.keyboard.press("Enter");
     await settle(page);
     await expect(opener).toHaveAttribute("aria-expanded", "true");
-    await expect(inner).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeVisible();
   });
 });

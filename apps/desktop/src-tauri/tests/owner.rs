@@ -36,6 +36,7 @@ fn shell(home: &PathBuf) -> Command {
     command
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .stdin(Stdio::null())
@@ -273,6 +274,7 @@ fn answering(home: &Path) -> bool {
         .arg("doctor")
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .stdin(Stdio::null())
@@ -513,7 +515,7 @@ fn a_background_start_stays_hidden_until_a_plain_launch_opens_it() {
     );
     assert_eq!(
         seen.iter().find(|line| line.starts_with("shown /")).map(String::as_str),
-        Some("shown /"),
+        Some("shown /inbox"),
         "the window was visible at the first view report: {seen:?}"
     );
 

@@ -2,9 +2,10 @@ import { Effect, Queue, Schema, Stream } from "effect";
 import { Command, Query } from "effect/ui";
 import { flush } from "../runtime.ts";
 import { type Intent, save } from "../saved.ts";
-import { type Change, FixtureFeed, fixtureItems, type Item } from "./fixture.ts";
+import { items } from "#fixtures";
+import { type Change, FixtureFeed, type Item } from "./fixture.ts";
 
-export const feed = new FixtureFeed(fixtureItems(500));
+export const feed = new FixtureFeed(items);
 
 export const forgetIntentsOnRevocation = () => feed.onRevoked(() => save({ intents: [] }));
 
