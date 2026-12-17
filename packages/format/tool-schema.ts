@@ -1,0 +1,117 @@
+import { pointerOf } from "@ownmcp/contracts/errors";
+import { Result } from "effect";
+import { type CompiledOperation, type CompiledRecipe, contracts, type Refusals, rolesOf, type Tool } from "./document.ts";
+import { type AuthorSchema, importAuthorSchema, type Refusal, type Role } from "./profile.ts";
+import type { Json } from "./source.ts";
+
+export interface ToolSchemas {
+  readonly input: AuthorSchema;
+  readonly output: AuthorSchema;
+}
+
+type JsonObject = { readonly [name: string]: Json };
+type Path = ReadonlyArray<string>;
+type Declared = Map<string, { readonly schema: Json; readonly definitions: JsonObject }>;
+
+const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+const own = (value: JsonObject, name: string): Json | undefined => (Object.hasOwn(value, name) ? value[name] : undefined);
+const membersOf = (schema: JsonObject, name: string): JsonObject => {
+  const members = own(schema, name);
+  return isObject(members) ? members : {};
+};
+const requiredOf = (schema: JsonObject): ReadonlyArray<string> => {
+  const names = own(schema, "required");
+  return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
+};
+
+const refusalAt = (path: Path, reason: string): Refusal => ({
+  declaration: path.slice(0, Math.min(path.length - 1, 3)).join("."),
+  field: path.at(-1) ?? "",
+  pointer: pointerOf(path),
+  reason,
+});
+
+const refused = (path: Path, reason: string) => Result.fail<Refusals>([refusalAt(path, reason)]);
+
+const wrapped = (document: JsonObject, wrap: (root: JsonObject) => JsonObject): JsonObject => {
+  const root = Object.fromEntries(Object.entries(document).filter(([name]) => name !== "$defs" && name !== "$schema"));
+  const definitions = own(document, "$defs");
+  return definitions === undefined ? wrap(root) : { ...wrap(root), $defs: definitions };
+};
+
+const itemsOf = (properties: JsonObject): JsonObject => ({ type: "object", properties, required: ["items"], additionalProperties: false });
+
+export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool): Result.Result<ToolSchemas, Refusals> => {
+  const at: Path = ["tools", name, "task"];
+  const operationOf = (id: string): CompiledOperation => {
+    const operation = recipe.operations.get(id);
+    if (operation === undefined) throw new Error(`The compiled recipe holds no operation ${id}.`);
+    return operation;
+  };
+  const imported = (role: Role, document: JsonObject): Result.Result<AuthorSchema, Refusals> =>
+    Result.mapError(importAuthorSchema(`tools.${name}`, role, document), ([first, ...rest]): Refusals => {
+      const located = (refusal: Refusal): Refusal => ({ ...refusal, pointer: pointerOf(at) + refusal.pointer });
+      return [located(first), ...rest.map(located)];
+    });
+
+  const publishedName = new Map(Object.entries(tool.aliases ?? {}).map(([alias, field]) => [field, alias]));
+  const contractOf = contracts();
+  const declared: Declared = new Map();
+  const properties = new Map<string, Json>();
+  const definitions = new Map<string, Json>();
+  const agrees = (members: Declared, name: string, schema: Json, scope: JsonObject) => {
+    const earlier = members.get(name);
+    if (earlier === undefined) {
+      members.set(name, { schema, definitions: scope });
+      return true;
+    }
+    return contractOf(earlier.schema, earlier.definitions) === contractOf(schema, scope);
+  };
+  const declaredDefinitions: Declared = new Map();
+  const required = new Set<string>();
+  let extras: Json = false;
+  for (const [, id] of rolesOf(tool.task)) {
+    const { document } = operationOf(id).input;
+    const scope = membersOf(document, "$defs");
+    for (const [field, schema] of Object.entries(membersOf(document, "properties"))) {
+      const published = publishedName.get(field) ?? field;
+      if (!agrees(declared, published, schema, scope)) return refused(["operations", id, "input", "properties", field], `the input field ${field} differs from the field of an earlier role`);
+      if (!properties.has(published)) properties.set(published, schema);
+    }
+    for (const [definition, schema] of Object.entries(scope)) {
+      if (!agrees(declaredDefinitions, definition, schema, scope)) return refused(["operations", id, "input", "$defs", definition], `the definition ${definition} differs from the definition of an earlier role`);
+      if (!definitions.has(definition)) definitions.set(definition, schema);
+    }
+    for (const field of requiredOf(document)) required.add(publishedName.get(field) ?? field);
+    const additional = own(document, "additionalProperties");
+    if (isObject(additional) && Object.keys(additional).length > 0) extras = additional;
+  }
+  const { task } = tool;
+  const paging = task.kind === "listPaged" ? operationOf(task.list).declaration.paging?.kind : undefined;
+  if (paging === "cursor" || paging === "nextLink") properties.set("continuation", { type: "string" });
+
+  const input = imported("call", {
+    type: "object",
+    ...(properties.size === 0 ? {} : { properties: Object.fromEntries(properties) }),
+    ...(required.size === 0 ? {} : { required: [...required] }),
+    additionalProperties: extras,
+    ...(definitions.size === 0 ? {} : { $defs: Object.fromEntries(definitions) }),
+  });
+
+  const resultOf = (): Result.Result<AuthorSchema, Refusals> => {
+    switch (task.kind) {
+      case "single":
+        return Result.succeed(operationOf(task.operation).output);
+      case "lookupThenRead":
+        return Result.succeed(operationOf(task.read).output);
+      case "tokenThenWrite":
+        return Result.succeed(operationOf(task.write).output);
+      case "listPaged":
+        return imported("output", wrapped(operationOf(task.list).output.document, (items) => itemsOf({ items, continuation: { type: "string" } })));
+      case "listThenDetail":
+        return imported("output", wrapped(operationOf(task.detail).output.document, (item) => itemsOf({ items: { type: "array", items: item } })));
+    }
+  };
+
+  return Result.flatMap(Result.all({ input, output: resultOf() }), (schemas) => (schemas.output.document["type"] === "object" ? Result.succeed(schemas) : refused(at, "the result of a tool is an object")));
+};

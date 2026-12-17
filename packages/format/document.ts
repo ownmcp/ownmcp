@@ -276,7 +276,7 @@ const annotationNames = new Set(["title", "description", "examples", "default"])
 const unordered = new Set(["required", "enum"]);
 const referenceTarget = (reference: string) => JsonPointer.unescapeToken(reference.slice("#/$defs/".length));
 
-const contracts = () => {
+export const contracts = () => {
   const interned = new Map<string, number>();
   const definitionIds = new Map<JsonObject, Map<string, number>>();
   const intern = (content: string) => {

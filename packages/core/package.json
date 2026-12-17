@@ -14,6 +14,7 @@
     "./journal": "./journal.ts",
     "./limit-store": "./limit-store.ts",
     "./mirror-answers": "./mirror-answers.ts",
+    "./recipe": "./recipe.ts",
     "./retry-after": "./retry-after.ts",
     "./schedule": "./schedule.ts",
     "./schedule-store": "./schedule-store.ts",

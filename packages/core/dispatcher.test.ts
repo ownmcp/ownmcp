@@ -682,7 +682,7 @@ describe("the dispatcher over the journal and the session executor", () => {
     expect(observed).toEqual([
       { outcome: tooLarge, sent: 4 },
       { outcome: tooLarge, sent: 3 },
-      { outcome: { result: [{ id: "c" }, { id: "c" }, { id: "c" }] }, sent: 4 },
+      { outcome: { result: { items: [{ id: "c" }, { id: "c" }, { id: "c" }] } }, sent: 4 },
     ]);
   });
 
@@ -733,7 +733,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         site(({ request }) => {
           if (request.operation === "conversation.list") return ok(keys(2));
           if (request.operation !== "conversation.read") return undefined;
-          const length = request.url.endsWith(encodeURIComponent(JSON.stringify("c0"))) ? first : bytes - first - 7;
+          const length = request.url.endsWith(encodeURIComponent(JSON.stringify("c0"))) ? first : bytes - first - 17;
           return ok(JSON.stringify("x".repeat(length)));
         }),
         ({ call }) => Effect.map(call("conversation_list", {}), (outcome) => ("result" in outcome ? new TextEncoder().encode(JSON.stringify(outcome.result)).length : outcome)),
@@ -1470,7 +1470,7 @@ describe("the role vector in the dispatcher", () => {
       }),
     );
     expect(observed).toEqual({
-      outcome: { result: [{ id: "c" }] },
+      outcome: { result: { items: [{ id: "c" }] } },
       reserved: { class: 4, read: 1, detail: 6, day: 7 },
       settled: { class: 2, read: 1, detail: 2, day: 3 },
       sent: 2,

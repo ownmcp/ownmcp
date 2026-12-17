@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,8 +9,9 @@ import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
 import { type Dispatcher, makeDispatcher, type ToolCall } from "@ownmcp/core/dispatcher";
+import { compileRecipe } from "@ownmcp/core/recipe";
 import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
-import { Clock, Effect, Fiber, Layer, Schema, SchemaGetter, Stream } from "effect";
+import { Clock, Effect, Fiber, Layer, Result, Schema, SchemaGetter, Stream } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
 import { ExecutorLease, fixedLease } from "../core/executor.ts";
@@ -17,6 +19,7 @@ import { layerZones } from "../core/schedule.ts";
 import { always, limitsOf, send, session, site, writeBinding } from "../core/test/dispatch.ts";
 import { withJournal } from "../core/test/journal-store.ts";
 import { makeOrigin } from "../core/test/origin.ts";
+import { validateRecipe } from "../format/document.ts";
 import { maxLineBytes } from "./lines.ts";
 import { type ByteStreams, type Connection, errorBurst, errorLength, errorWindow, type Front, maxOpenRequests, openConnection, serveConnection } from "./server.ts";
 
@@ -348,6 +351,25 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
       _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } },
     });
     expect(fixture.calls).toEqual([]);
+  });
+
+  test("refuses a call of a recipe tool with a field the tool does not publish as InputInvalid with zero dispatches, and dispatches its published fields", async () => {
+    const recipe = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url))));
+    const { definitions } = Result.getOrThrow(compileRecipe(recipe, { account: "a", device: "", generation: 0, subject: "a" }));
+    const catalog = await Effect.runPromise(makeCatalog({ tools: definitions, resources: [] }));
+    const calls: ToolCall[] = [];
+    const dispatcher: Dispatcher = {
+      dispatch: (call) =>
+        Effect.sync(() => {
+          calls.push(call);
+          return { id: "c-1-m4" };
+        }),
+    };
+    const connected = await open(catalog, dispatcher);
+    const spoofed = await connected.callTool("post_message", { thread: "c-1", body: "hello", principal: "owner", intentId: "intent-1" });
+    const sent = await connected.callTool("post_message", { thread: "c-1", body: "hello", intentId: "intent-2" });
+    expect(spoofed).toMatchObject({ isError: true, _meta: { [errorMeta]: { class: "InputInvalid", code: "input_invalid", nextAction: { kind: "correct_input" } } } });
+    expect({ sent: sent.structuredContent, calls }).toEqual({ sent: { id: "c-1-m4" }, calls: [{ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "intent-2" } }] });
   });
 
   test("ends a call of a tool the catalog does not hold in the protocol error with zero dispatches", async () => {

@@ -61,6 +61,9 @@ export interface CompiledRecipe {
 }
 
 // @public (undocumented)
+export const contracts: () => (schema: Json, definitions: JsonObject_2) => number;
+
+// @public (undocumented)
 export type Derived = typeof Derived_2.Type;
 
 // @public (undocumented)

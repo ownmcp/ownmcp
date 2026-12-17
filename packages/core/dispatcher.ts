@@ -288,7 +288,7 @@ const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFail
     case "lookupThenRead":
       return lookupThenRead(task.lookup, task.read, input);
     case "listThenDetail":
-      return listThenDetail(task.list, task.detail, task.cap, input);
+      return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ items }));
   }
 };
 

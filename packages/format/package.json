@@ -18,6 +18,7 @@
     "./selector": "./selector.ts",
     "./source": "./source.ts",
     "./summary": "./summary.ts",
+    "./tool-schema": "./tool-schema.ts",
     "./view": "./view.ts"
   },
   "dependencies": {

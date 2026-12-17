@@ -141,7 +141,7 @@ describe("ownmcp-engine cli recipe", () => {
       level: "major",
       input: [
         { level: "major", path: "/tools/whoami/input/required", witness: {} },
-        { level: "major", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null } },
+        { level: "minor", path: "/tools/whoami/input/properties/verbose", witness: { verbose: true } },
       ],
       callers: ["signed-in", "signed-out", "redirected", "different-subject", "unbound"],
       structure: ["add /operations/session/input/properties", "add /operations/session/input/required"],
@@ -151,7 +151,7 @@ describe("ownmcp-engine cli recipe", () => {
     expect({ exitCode: plain.exitCode, first: lines[0], input: lines.filter((line) => line?.startsWith("major input /tools/")), structure: lines.filter((line) => line?.startsWith("structure ")) }).toEqual({
       exitCode: 0,
       first: "major",
-      input: ["major input /tools/whoami/input/required", "major input /tools/whoami/input/properties/verbose"],
+      input: ["major input /tools/whoami/input/required"],
       structure: ["structure add /operations/session/input/properties", "structure add /operations/session/input/required"],
     });
   });
