@@ -60,9 +60,9 @@ describe("diffRecipes", () => {
     expect(forTool(diff.changes, "read_conversation")).toEqual([{ level: "major", direction: "result", path: "/tools/read_conversation/result/properties/title", witness: { id: "", title: "Cy", messages: [] }, codecs: "confirmed" }]);
   });
 
-  test("requires a major for a typed optional input added to an open object", () => {
+  test("requires a minor for a typed optional input added to a closed tool input", () => {
     const diff = compare(unchanged, (document) => void (at(document, "operations", "session").input = { type: "object", properties: { verbose: { type: "boolean" } } }));
-    expect(forTool(diff.changes, "whoami")).toEqual([{ level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null }, codecs: "confirmed" }]);
+    expect(forTool(diff.changes, "whoami")).toEqual([{ level: "minor", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: true }, codecs: "confirmed" }]);
   });
 
   test("requires a major for an optional output added to a closed object", () => {
@@ -219,7 +219,7 @@ describe("diffRecipes", () => {
       changes: [{ level: "minor", direction: "result", path: "/tools/list_conversations/result/properties/items/items/properties/unread", codecs: "unavailable" }],
     });
     const named = (properties: Node) => (document: Node) => void (at(document, "operations", "session").input = { type: "object", properties: { name: { type: "string", minLength: 4294967296 }, ...properties }, required: ["name"] });
-    expect(forTool(compare(named({}), named({ verbose: { type: "boolean" } })).changes, "whoami")).toEqual([{ level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", codecs: "unavailable" }]);
+    expect(forTool(compare(named({}), named({ verbose: { type: "boolean" } })).changes, "whoami")).toEqual([{ level: "minor", direction: "input", path: "/tools/whoami/input/properties/verbose", codecs: "unavailable" }]);
   });
 
   test("compares operations by id: a renamed paging operation is major with the old continuation", () => {
@@ -291,7 +291,30 @@ describe("diffRecipes", () => {
     ]);
   });
 
-  test("requires a major when a property with a default is removed from an open input", () => {
+  test("requires a major when an optional input field is removed, because the tool input is closed", () => {
+    const unread = (document: Node) => {
+      const list = at(document, "operations", "listConversations");
+      at(list, "input", "properties").unread = { type: "boolean" };
+      list.request = { ...at(list, "request"), query: [...(at(list, "request").query as ReadonlyArray<object>), { name: "unread", value: "{unread}" }] };
+      at(list, "request", "slots").unread = { from: "input", field: "unread" };
+    };
+    const withoutUnread = (document: Node) => {
+      const list = at(document, "operations", "listConversations");
+      delete at(list, "input", "properties").unread;
+      list.request = { ...at(list, "request"), query: (at(list, "request").query as ReadonlyArray<{ readonly name: string }>).filter(({ name }) => name !== "unread") };
+      delete at(list, "request", "slots").unread;
+    };
+    expect(forTool(compare(unread, withoutUnread).changes, "list_conversations")).toEqual([
+      { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/unread", witness: { unread: true }, codecs: "confirmed" },
+    ]);
+  });
+
+  test("describes a listThenDetail result as an object with items", () => {
+    const pinned = (document: Node) => void (at(document, "operations", "conversationDetail", "output", "schema", "properties").pinned = { type: "boolean" });
+    expect(forTool(compare(unchanged, pinned).changes, "list_conversation_details").map(({ path }) => path)).toEqual(["/tools/list_conversation_details/result/properties/items/items/properties/pinned"]);
+  });
+
+  test("requires a major when a property with a default is removed from a closed tool input", () => {
     const withDefault = (document: Node) => void (at(document, "operations", "listConversations", "input", "properties", "limit").default = 20);
     const removed = compare(withDefault, (document) => {
       const list = at(document, "operations", "listConversations");
@@ -301,8 +324,8 @@ describe("diffRecipes", () => {
     expect({ level: removed.level, changes: forTool(removed.changes, "list_conversations") }).toEqual({
       level: "major",
       changes: [
+        { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: 1 }, codecs: "confirmed" },
         { level: "major", direction: "input", path: "/tools/list_conversations/input/properties/limit/default", witness: {}, codecs: "unavailable" },
-        { level: "minor", direction: "input", path: "/tools/list_conversations/input/properties/limit", witness: { limit: null }, codecs: "confirmed" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "second-page" },
         { level: "major", direction: "caller", path: "/tools/list_conversations", witness: "end-only" },
       ],
@@ -406,8 +429,8 @@ describe("diffRecipes", () => {
     ]);
     const added = compare(unchanged, (document) => void (at(document, "operations", "session").input = { type: "object", properties: { verbose: { type: "boolean", default: false } } }));
     expect(forTool(added.changes, "whoami")).toEqual([
-      { level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: null }, codecs: "confirmed" },
       { level: "major", direction: "input", path: "/tools/whoami/input/properties/verbose/default", witness: {}, codecs: "unavailable" },
+      { level: "minor", direction: "input", path: "/tools/whoami/input/properties/verbose", witness: { verbose: true }, codecs: "confirmed" },
     ]);
   });
 

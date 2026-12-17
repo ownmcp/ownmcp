@@ -113,13 +113,13 @@ const merged = (parts: ReadonlyArray<Located>) => Object.assign({}, ...parts.map
 
 const inputOf = (operations: ReadonlyArray<CompiledOperation>): { readonly input: Located; readonly parts: ReadonlyArray<Located>; readonly unsupported: ReadonlyArray<string> } => {
   const parts = operations.map((operation) => relocated(operation.input.document, `${operation.id}/`));
-  const [only] = parts;
-  if (only !== undefined && parts.length === 1) return { input: only, parts, unsupported: [] };
   const roots = parts.map(({ schema }) => (isObject(schema) ? schema : {}));
-  const extras = roots.map((root) => own(root, "additionalProperties") ?? true);
-  const dictionaries = extras.filter((extra) => isObject(extra) && Object.keys(extra).length > 0);
+  const dictionaries = roots.map((root) => own(root, "additionalProperties")).filter((extra) => isObject(extra) && Object.keys(extra).length > 0);
   const [dictionary] = dictionaries;
-  const additional = extras.includes(false) ? false : (dictionary ?? true);
+  const additional = dictionary ?? false;
+  const [only] = parts;
+  const [onlyRoot] = roots;
+  if (only !== undefined && onlyRoot !== undefined && parts.length === 1) return { input: { ...only, schema: { ...onlyRoot, additionalProperties: additional } }, parts, unsupported: [] };
   const properties = Object.assign({}, ...roots.map((root) => own(root, "properties") ?? {})) as JsonObject;
   const required = [...new Set(roots.flatMap((root) => {
     const names = own(root, "required");
@@ -128,7 +128,7 @@ const inputOf = (operations: ReadonlyArray<CompiledOperation>): { readonly input
   return {
     input: { schema: { type: "object", properties, required, additionalProperties: additional }, definitions: merged(parts) },
     parts,
-    unsupported: dictionaries.length > 1 && !extras.includes(false) ? ["several roles constrain the additional input members"] : [],
+    unsupported: dictionaries.length > 1 ? ["several roles constrain the additional input members"] : [],
   };
 };
 
