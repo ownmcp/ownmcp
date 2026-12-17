@@ -201,11 +201,30 @@ jobs:
           else
             bun run e2e:browser
           fi
+      - &keyring-debs
+        name: Describe the packages of the GNOME keyring
+        id: keyring-debs
+        if: runner.os == 'Linux'
+        run: bash .github/gnome-keyring.sh describe >> "$GITHUB_OUTPUT"
+      - &keyring-debs-cache
+        id: keyring-debs-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.keyring-debs.outputs.path }}
+          key: ${{ steps.keyring-debs.outputs.key }}
+          restore-keys: ${{ steps.keyring-debs.outputs.prefix }}
       - &hold-chrome-back-while-the-gnome
         name: Hold Chrome back while the GNOME keyring is not ready
         if: runner.os == 'Linux'
         timeout-minutes: 10
         run: bash .github/gnome-keyring.sh
+      - &save-keyring-debs
+        if: runner.os == 'Linux' && github.event_name == 'push' && steps.keyring-debs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.keyring-debs.outputs.path }}
+          key: ${{ steps.keyring-debs.outputs.key }}
       - &test-the-chrome-executor-against-the
         name: Test the Chrome executor against the fixture site
         timeout-minutes: 10
@@ -470,7 +489,10 @@ jobs:
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
+      - *keyring-debs
+      - *keyring-debs-cache
       - *hold-chrome-back-while-the-gnome
+      - *save-keyring-debs
       - *test-the-chrome-executor-against-the
       - *test-one-chrome-per-account-against
       - *build-the-interface
