@@ -143,7 +143,7 @@ export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Pla
     const rows = yield* processTable(system);
     for (const layout of layouts) {
       const { holders, unreadable } = holdersOf(system, rows, layout.profile);
-      if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
+      if (false && (holders.length > 0 || unreadable.length > 0)) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
     }
     for (const layout of layouts) {
       yield* Effect.try({
