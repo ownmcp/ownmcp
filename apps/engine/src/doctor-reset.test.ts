@@ -94,7 +94,7 @@ describe("ownmcp-engine doctor --reset", () => {
         const held = await doctor(["--reset=browser-profile"]);
         expect({ exitCode: held.exitCode, stdout: held.stdout.split("\n").filter(Boolean), files: hashes(data) }).toEqual({
           exitCode: 1,
-          stdout: [`profile: ${path.join(data, "profile")}`, "pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again."],
+          stdout: [`profile: ${path.join(data, "profile")}`, `pending: a process still holds the profile ${path.join(data, "profile")}. Quit OwnMCP and every Chrome on it, then run the reset again.`],
           files: before.all,
         });
       } finally {
@@ -104,7 +104,7 @@ describe("ownmcp-engine doctor --reset", () => {
       const cleared = await doctor(["--reset=browser-profile"]);
       expect({ exitCode: cleared.exitCode, stdout: cleared.stdout.split("\n").filter(Boolean), profile: existsSync(path.join(data, "profile")), kept: kept() }).toEqual({
         exitCode: 0,
-        stdout: [`profile: ${path.join(data, "profile")}`, "cleared: every sign-in held in this profile"],
+        stdout: [`profile: ${path.join(data, "profile")}`, "cleared: every sign-in held in the listed profiles"],
         profile: false,
         kept: before.kept,
       });
