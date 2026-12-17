@@ -221,8 +221,8 @@ describe("one Chrome per account across engine starts", () => {
     const heldState = { exitCode: held.exitCode, stdout: held.stdout, profiles: profiles.map((profile) => existsSync(profile)), kept: kept() };
     const cleared = await doctor(["--reset=browser-profile"]);
     expect({ held: heldState, cleared: { exitCode: cleared.exitCode, stdout: cleared.stdout, profiles: profiles.map((profile) => existsSync(profile)), kept: kept() } }).toEqual({
-      held: { exitCode: 1, stdout: [...listed, "pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again."], profiles: [true, true, true], kept: before },
-      cleared: { exitCode: 0, stdout: [...listed, "cleared: every sign-in held in this profile"], profiles: [false, false, false], kept: before },
+      held: { exitCode: 1, stdout: [...listed, `pending: a process still holds the profile ${profiles[0]}. Quit OwnMCP and every Chrome on it, then run the reset again.`], profiles: [true, true, true], kept: before },
+      cleared: { exitCode: 0, stdout: [...listed, "cleared: every sign-in held in the listed profiles"], profiles: [false, false, false], kept: before },
     });
   }, 90_000);
 

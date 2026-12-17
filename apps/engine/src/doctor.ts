@@ -124,10 +124,10 @@ const browserProfile = Effect.scoped(Effect.gen(function* () {
   }
   const reset = yield* Effect.orDie(resetProfiles(layouts));
   if (reset._tag === "Pending") {
-    yield* Console.log("pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again.");
+    yield* Console.log(`pending: a process still holds the profile ${reset.profile}. Quit OwnMCP and every Chrome on it, then run the reset again.`);
     return yield* new ResetPending();
   }
-  yield* Console.log("cleared: every sign-in held in this profile");
+  yield* Console.log("cleared: every sign-in held in the listed profiles");
 }));
 
 export const doctor = Command.make(
