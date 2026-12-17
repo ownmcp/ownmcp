@@ -12,7 +12,7 @@ export const principalFor = (caller: Caller): Result.Result<Acting, GrantDenied>
     case "Owner":
       return Result.succeed(owner);
     case "Profile":
-      return profileOf(caller.profile);
+      return caller.profile === "local" ? Result.succeed(owner) : profileOf(caller.profile);
     default:
       caller satisfies never;
       return Result.fail(grantDenied);
