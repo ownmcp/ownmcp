@@ -8,7 +8,7 @@ import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
-import { type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
+import { AccountPaused, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import type { Authorities } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
@@ -1334,6 +1334,48 @@ const leasedStage = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage & 
   );
 
 describe("the executor lease", () => {
+  test("D13: a stored answer returns while the lease refuses a paused account, and a forced live read fails AccountPaused", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const readAt = yield* Clock.currentTimeMillis;
+        let stored = true;
+        let acquired = 0;
+        const answers = MirrorAnswers.of({ get: () => Effect.sync(() => (stored ? Option.some({ body: { id: "stored" }, readAt, epoch: 0 }) : Option.none())), update: () => Effect.void });
+        const paused = {
+          acquire: () =>
+            Effect.suspend(() => {
+              acquired += 1;
+              return Effect.fail(new AccountPaused({ account: session.account }));
+            }),
+        };
+        const dispatcher = yield* makeDispatcher<Tools>(
+          journal,
+          limitsOf(),
+          always,
+          {
+            message_send: writeBinding,
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+          },
+          session,
+        ).pipe(Effect.provideService(ExecutorLease, paused), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+        const answered = yield* callOf(dispatcher)("conversation_read", {});
+        const before = acquired;
+        stored = false;
+        const live = yield* callOf(dispatcher)("conversation_read", {});
+        return { answered, before, live, acquired, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({
+      answered: { result: { id: "stored" } },
+      before: 0,
+      live: { error: { class: "AccountPaused", code: "account_paused", nextAction: { kind: "ask_the_user" } } },
+      acquired: 1,
+      sent: 0,
+      claims: [["released", "not_sent"]],
+    });
+  });
+
   test("a duplicate and a recorded unknown answer while the lease fails on use, with no acquisition and no request", async () => {
     const observed = await leasedStage(
       site(({ request }) => (request.operation === "message.send" && request.body?.includes("lost") === true ? "lost" : undefined)),

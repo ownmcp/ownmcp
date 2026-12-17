@@ -72,7 +72,7 @@ const connected = async (target: Endpoint): Promise<Duplex> => {
 const running = async (sessionGrace = grace) => {
   const target = await testEndpoint();
   const called = Promise.withResolvers<void>();
-  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provide(layerNoPlatform)), Layer.succeed(Mirror)({ _tag: "Absent" })))));
+  const fiber = Effect.runFork(daemon(makeToolbox({ tools: [slowTool(called.resolve), largeTool], resources: [] }), target).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(sessionGrace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), Layer.succeed(Mirror)({ _tag: "Absent" })))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise };
 };
@@ -88,7 +88,7 @@ const supervised = async () => {
       yield* daemon(toolbox, target).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
     }),
   );
-  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions.pipe(Layer.provide(layerNoPlatform)), Layer.succeed(Mirror)({ _tag: "Absent" })))));
+  const fiber = Effect.runFork(engine.pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(grace), layerActions.pipe(Layer.provideMerge(layerNoPlatform)), Layer.succeed(Mirror)({ _tag: "Absent" })))));
   cleanups.push(() => Effect.runPromise(Fiber.interrupt(fiber)));
   return { target, fiber, called: called.promise, endInput: () => stdin.writable.close() };
 };

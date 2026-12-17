@@ -53,7 +53,9 @@ export interface Executor {
 
 export class SessionExecutor extends Context.Service<SessionExecutor, Executor>()("ownmcp/core/SessionExecutor") {}
 
-export type LeaseFailure = SessionChanged | SessionUnavailable;
+export class AccountPaused extends Schema.TaggedError<AccountPaused>()("AccountPaused", { account: Schema.String }) {}
+
+export type LeaseFailure = SessionChanged | SessionUnavailable | AccountPaused;
 
 export class ExecutorLease extends Context.Service<ExecutorLease, { readonly acquire: (origin: string) => Effect.Effect<Executor, LeaseFailure, Scope.Scope> }>()("ownmcp/core/ExecutorLease") {}
 

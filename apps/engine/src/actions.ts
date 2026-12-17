@@ -1,12 +1,13 @@
+import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
-import { grantDenied, isWrite } from "@ownmcp/core/grant";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import { type ActionName, actions, admittedWrite, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow, storageReclaim, storageShow } from "@ownmcp/actions/registry";
-import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
+import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
-import { admit, type AdmissionServices, PlatformDispatch, WriteJournal } from "./admission.ts";
+import { type AdmissionServices, WriteJournal } from "./admission.ts";
+import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
@@ -106,20 +107,19 @@ export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readon
   return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
 };
 
+const selectorRefused: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "account names one account as a string." }], paths: ["/account"] };
+
 export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefinition) {
-  const { dispatch } = yield* PlatformDispatch;
-  const services = yield* Effect.context<AdmissionServices>();
+  const { call } = yield* PlatformDispatcher;
   const run = (input: Schema.Json) =>
-    admit(definition.name, input).pipe(
-      Effect.provideContext(services),
-      Effect.catchTag("Unlisted", () => Effect.fail(grantDenied)),
-      Effect.flatMap((admitted): Effect.Effect<Schema.Json, CatalogError, Principal> => {
-        if (admitted._tag === "Recorded") return Effect.succeed(admitted.record);
-        const sent = dispatch(admitted.authority, input);
-        return isWrite(admitted.authority) ? Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join) : sent;
-      }),
-      Effect.catch(asToolError),
-    );
+    Effect.gen(function* () {
+      const split = splitControls(input);
+      if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
+      const { account, ...content } = split.success.content;
+      if (account !== undefined && typeof account !== "string") return yield* Effect.fail(selectorRefused);
+      const sent = call({ tool: definition.name, ...(account === undefined ? {} : { account }), input: content, controls: split.success.controls }, yield* Principal);
+      return yield* definition.annotations.readOnlyHint ? sent : Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join);
+    }).pipe(Effect.catch(asToolError));
   const tool: EngineTool = { definition, run };
   return tool;
 });

@@ -301,7 +301,9 @@ const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind
 
 const withSpent = <S extends Settlement & { readonly outcome: "committed" | "rejected" }>(settlement: S, classes: SpentClasses | undefined): S => (classes === undefined ? settlement : { ...settlement, classes });
 
-const leaseLost = (failure: LeaseFailure): ToolResultError => catalogErrorOf(failure);
+const accountPaused: ToolResultError = { _tag: "AccountPaused" };
+
+const leaseLost = (failure: LeaseFailure): ToolResultError => (failure._tag === "AccountPaused" ? accountPaused : catalogErrorOf(failure));
 
 const receiptOf = (claim: Claim | undefined): Effect.Effect<Receipt, ToolResultError> =>
   claim === undefined || claim.outcome === null || claim.outcome === "maybe_committed" ? Effect.fail(outcomeUnknown) : Effect.succeed({ duplicateOf: claim.id, outcome: claim.outcome });

@@ -77,7 +77,7 @@ export const placeAt = (root: string, options: { readonly carrier?: Native; read
   installation: root,
   stores: storesFor(process.platform),
   journalServices: journalServicesAt(root, options.carrier, options.hold),
-  services: servicesAt(root, options.carrier, options.hold),
+  unicode: Layer.succeed(Unicode)(unicode),
 });
 
 export const migrationCopy = (root: string, account: string) => `${mirrorLayout(root).fileOf(account, "g1")}.migration`;

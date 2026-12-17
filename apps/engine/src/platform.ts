@@ -35,6 +35,11 @@ export class DeviceJournal extends Context.Service<
   }
 >()("ownmcp/engine/DeviceJournal") {}
 
+export class DispatchJournal extends Context.Service<
+  DispatchJournal,
+  { readonly use: <A, E, R>(work: (journal: Journal) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R> }
+>()("ownmcp/engine/DispatchJournal") {}
+
 type Device = DeviceJournal["Service"];
 
 type Identity = { readonly _tag: "Present"; readonly dev: bigint; readonly ino: bigint } | { readonly _tag: "Absent" } | { readonly _tag: "Unreadable"; readonly error: unknown };
@@ -161,14 +166,23 @@ export const layerPlatform = (place: MirrorPlace) =>
       const sample = identityOf(file);
       const retained = sample._tag === "Present" ? yield* opened(place, file, services) : sample._tag === "Unreadable" ? deviceOf(file, Exit.fail(sample.error), sample) : undefined;
       let current = retained ?? fixed("absent");
-      const mirror = Context.get(yield* Layer.build(layerMirror(place, fencesOf(() => current))), Mirror);
+      const mirror = Context.get(yield* Layer.build(layerMirror(place, fencesOf(() => current), services)), Mirror);
       const missing = withoutFile(mirror);
       const device = retained ?? (missing === "create" ? yield* created(place, file, services) : fixed(missing));
       current = device;
       const status = yield* device.status;
       if (status.readiness === "ready") yield* reconciled(mirror);
       yield* Effect.logInfo(journalLine(status));
-      const answers = mirror._tag === "Started" ? makeAnswers({ handles: mirror.handles, journal: device }).answers : unfilled;
-      return Context.make(Mirror, mirror).pipe(Context.add(DeviceJournal, device), Context.add(WriteJournal, adapterOf(device)), Context.add(MirrorAnswers, answers));
+      const made = mirror._tag === "Started" ? makeAnswers({ handles: mirror.handles, journal: device }) : undefined;
+      let decorated: Journal | undefined;
+      const dispatching: DispatchJournal["Service"] = {
+        use: (work) => (made === undefined ? Effect.fail(storeLocked) : device.use((journal) => work((decorated ??= made.journalOf(journal))))),
+      };
+      return Context.make(Mirror, mirror).pipe(
+        Context.add(DeviceJournal, device),
+        Context.add(DispatchJournal, dispatching),
+        Context.add(WriteJournal, adapterOf(device)),
+        Context.add(MirrorAnswers, made?.answers ?? unfilled),
+      );
     }),
   );

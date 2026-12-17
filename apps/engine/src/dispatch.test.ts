@@ -1,0 +1,254 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
+import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { Unicode } from "@ownmcp/mirror/unicode";
+import { Deferred, Effect, Fiber, Layer, Ref, Result, type Schema, type Scope } from "effect";
+import { type Enrolled, layerAccounts } from "./accounts.ts";
+import { platformToolOf } from "./actions.ts";
+import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
+import type { EngineTool } from "./tools.ts";
+import { unicode } from "../test/mirror-start.ts";
+import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint, withJournal } from "../test/platform-engine.ts";
+
+const directories: Array<string> = [];
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+const installation = () => {
+  const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-dispatch-"));
+  directories.push(directory);
+  return directory;
+};
+
+const grantOf = (selection: Grant["selection"], levels: { readonly [account: string]: Level } = {}): Grant => ({
+  principal: { entry: "stdio", profile: "default" },
+  selection,
+  tools: { kind: "all" },
+  entries: Object.entries(levels).map(([account, level]) => ({ kind: "account", account, integration: "site", level, exceptions: [] })),
+});
+
+const everyAccount = grantOf({ kind: "allAccounts", defaultLevel: "readWrite" });
+
+const named = (levels: { readonly [account: string]: Level }) => grantOf({ kind: "namedAccounts" }, levels);
+
+type Seen = Schema.Json | { readonly [key: string]: unknown };
+
+const seenOf = (result: Result.Result<Schema.Json, { readonly _tag: string }>): Seen => (Result.isSuccess(result) ? result.success : result.failure);
+
+const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string) => Effect.Effect<Executor, SessionUnavailable>) =>
+  Effect.gen(function* () {
+    const root = installation();
+    yield* Effect.promise(() => seedAccounts(root));
+    const { lease, acquired } = scriptedLease(executor);
+    const services = yield* Layer.build(
+      layerPlatformDispatcher.pipe(
+        Layer.provideMerge(layerAccounts),
+        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe(accounts), lease))),
+        Layer.provide(Layer.succeed(Unicode)(unicode)),
+      ),
+    );
+    const tools = new Map<string, EngineTool>();
+    for (const definition of yield* Effect.provideContext(platformDefinitions, services)) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    const call = (caller: Caller, name: string, input: Schema.Json) =>
+      Effect.suspend(() => {
+        const tool = tools.get(name);
+        return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, caller)), seenOf);
+      });
+    const grant = (granted: Grant) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted));
+    return { call, grant, acquired };
+  });
+
+const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
+  const root = installation();
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))));
+};
+
+const profile = actingAs("default");
+
+const message = (text: string, controls: { readonly [key: string]: Schema.Json } = {}) => ({ conversation: "c-1", text, ...controls });
+
+describe("the platform dispatch composition", () => {
+  test("C2: two concurrent calls of one profile on one account both succeed", async () => {
+    const both = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const site = fixtureSite();
+    let arrived = 0;
+    const held: Executor = {
+      ...site.executor,
+      read: (request) =>
+        Effect.andThen(
+          Effect.suspend(() => {
+            arrived += 1;
+            return arrived === 2 ? Deferred.succeed(both, undefined) : Effect.void;
+          }),
+          Effect.andThen(Deferred.await(release), site.executor.read(request)),
+        ),
+    };
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a")], () => Effect.succeed(held));
+        yield* grant(everyAccount);
+        const first = yield* Effect.forkChild(call(profile, "whoami", { account: "a" }));
+        const second = yield* Effect.forkChild(call(profile, "whoami", { account: "a" }));
+        yield* Effect.raceFirst(Deferred.await(both), Effect.raceFirst(Fiber.await(first), Fiber.await(second)));
+        yield* Deferred.succeed(release, undefined);
+        return [yield* Fiber.join(first), yield* Fiber.join(second)];
+      }),
+    );
+    expect(seen).toEqual([{ id: "a" }, { id: "a" }]);
+  });
+
+  test("C4: a call without account uses the one granted account, names the choices of several and is denied without one", async () => {
+    const site = fixtureSite();
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a"), enrolled("b")], () => Effect.succeed(site.executor));
+        yield* grant(named({ a: "readWrite" }));
+        const one = yield* call(profile, "whoami", {});
+        yield* grant(everyAccount);
+        const two = yield* call(profile, "whoami", {});
+        yield* grant(named({}));
+        const none = yield* call(profile, "whoami", {});
+        yield* grant(named({ a: "readWrite", b: "read" }));
+        const write = yield* call(profile, "send_message", message("hi", { intentId: "i-1" }));
+        return { one, two, none, write, accounts: site.requests().length };
+      }),
+    );
+    expect(seen).toEqual({ one: { id: "a" }, two: { _tag: "AccountRequired", choices: ["a", "b"] }, none: { _tag: "GrantDenied" }, write: { id: "c-1-m2" }, accounts: 4 });
+  });
+
+  test("C5: equal content with and without the account selector sends once and answers the second call with the receipt", async () => {
+    const site = fixtureSite();
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a")], () => Effect.succeed(site.executor));
+        yield* grant(named({ a: "readWrite" }));
+        const first = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        const second = yield* call(profile, "send_message", message("hi", { intentId: "i-1" }));
+        return { first, second, mutations: site.mutations() };
+      }),
+    );
+    expect(seen).toEqual({ first: { id: "c-1-m2" }, second: { duplicateOf: expect.any(String), outcome: "committed" }, mutations: 1 });
+  });
+
+  test("C6: an intent id reused with changed content through the platform tool is refused and sends once", async () => {
+    const site = fixtureSite();
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant } = yield* composed([enrolled("a")], () => Effect.succeed(site.executor));
+        yield* grant(everyAccount);
+        const first = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        const changed = yield* call(profile, "send_message", { ...message("changed", { intentId: "i-1" }), account: "a" });
+        return { first, changed, mutations: site.mutations() };
+      }),
+    );
+    expect(seen).toEqual({ first: { id: "c-1-m2" }, changed: expect.objectContaining({ _tag: "InputInvalid", reason: "intentConflict" }), mutations: 1 });
+  });
+
+  test("C10: a duplicate and a recorded unknown answer from the journal while the lease fails, with no acquisition", async () => {
+    const site = fixtureSite((request) => (request.operation === "sendMessage" && request.body?.includes("lost") === true ? json(202, { status: "accepted" }) : undefined));
+    let failing = false;
+    const seen = await run(
+      Effect.gen(function* () {
+        const { call, grant, acquired } = yield* composed([enrolled("a")], (account) => (failing ? Effect.fail(new SessionUnavailable({ account })) : Effect.succeed(site.executor)));
+        yield* grant(everyAccount);
+        const first = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        const lost = yield* call(profile, "send_message", { ...message("lost", { intentId: "i-2" }), account: "a" });
+        failing = true;
+        const before = acquired().length;
+        const duplicate = yield* call(profile, "send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+        const unknown = yield* call(profile, "send_message", { ...message("lost", { intentId: "i-2" }), account: "a" });
+        return { first, lost, duplicate, unknown, acquired: acquired().length - before, mutations: site.mutations() };
+      }),
+    );
+    expect(seen).toEqual({
+      first: { id: "c-1-m2" },
+      lost: { _tag: "OutcomeUnknown" },
+      duplicate: { duplicateOf: expect.any(String), outcome: "committed" },
+      unknown: { _tag: "OutcomeUnknown" },
+      acquired: 0,
+      mutations: 2,
+    });
+  });
+});
+
+const served = async (accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof fixtureSite>) => {
+  const root = installation();
+  await seedAccounts(root);
+  const source = Ref.makeUnsafe(accounts);
+  const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
+  const target = testEndpoint(installation());
+  const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease));
+  await daemon.announced;
+  await callAction(target, "client grant", everyAccount);
+  const client = await mcpAt(target, "default");
+  const stop = async () => {
+    client.close();
+    await daemon.stop();
+  };
+  const claims = () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (rows) => rows.map(({ operation, state, outcome }) => [operation, state, outcome])));
+  return { client, source, acquired, stop, claims };
+};
+
+describe("the platform tools over the engine's MCP front", () => {
+  test("C7: a paused account keeps its tools and its records, refuses a live read with no request, and answers again after the resume", async () => {
+    const site = fixtureSite();
+    const engine = await served([enrolled("a")], site);
+    const sent = await engine.client.called("send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
+    await Effect.runPromise(Ref.set(engine.source, [enrolled("a", true)]));
+    const listed = await engine.client.listed();
+    const record = await engine.client.called("ownmcp_attempt_show", { tool: "send_message", account: "a", intentId: "i-1" });
+    const before = site.requests().length;
+    const paused = await engine.client.called("whoami", { account: "a" });
+    const whilePaused = site.requests().length - before;
+    await Effect.runPromise(Ref.set(engine.source, [enrolled("a")]));
+    const resumed = await engine.client.called("whoami", { account: "a" });
+    const afterResume = site.requests().length - before;
+    await engine.stop();
+    expect({
+      sent: sent.result?.["structuredContent"],
+      listed: listed.filter((name) => !name.startsWith("ownmcp_")),
+      record: record.result?.["structuredContent"],
+      paused: errorClassOf(paused),
+      whilePaused,
+      resumed: resumed.result?.["structuredContent"],
+      afterResume,
+      claims: await engine.claims(),
+    }).toEqual({
+      sent: { id: "c-1-m2" },
+      listed: ["get_conversation", "list_conversation_details", "list_conversations", "list_messages", "post_message", "read_conversation", "read_receipt", "send_message", "send_transport", "whoami"],
+      record: expect.objectContaining({ state: "committed" }),
+      paused: "AccountPaused",
+      whilePaused: 0,
+      resumed: { id: "a" },
+      afterResume: 1,
+      claims: [
+        ["sendMessage", "settled", "committed"],
+        ["session", "released", "not_sent"],
+        ["session", "settled", "committed"],
+      ],
+    });
+  });
+
+  test("C9: the front refuses an excess input field before a claim, and a reply outside the operation's output fails in core with no structured content", async () => {
+    const site = fixtureSite((request) => (request.operation === "getConversation" ? json(200, { account: "a", conversation: { id: "c-1", messages: [] } }) : undefined));
+    const engine = await served([enrolled("a")], site);
+    const excess = await engine.client.called("whoami", { account: "a", extra: 1 });
+    const changed = await engine.client.called("get_conversation", { account: "a", id: "c-1" });
+    await engine.stop();
+    expect({ excess: errorClassOf(excess), changed: errorClassOf(changed), structured: changed.result?.["structuredContent"], requests: site.requests(), claims: await engine.claims() }).toEqual({
+      excess: "InputInvalid",
+      changed: "UpstreamChanged",
+      structured: undefined,
+      requests: ["getConversation"],
+      claims: [["getConversation", "settled", "rejected"]],
+    });
+  });
+});
