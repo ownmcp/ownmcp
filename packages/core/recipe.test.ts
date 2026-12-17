@@ -291,6 +291,12 @@ describe("the published codecs of the fixture site recipe's tools", () => {
     });
   });
 
+  test("an empty input passes only the input codecs of the tools without a required field", () => {
+    const { definitions } = Result.getOrThrow(compileRecipe(recipe, context));
+    const taking = definitions.filter(({ input }) => Result.isSuccess(Schema.decodeUnknownResult(input)({}, { onExcessProperty: "error" }))).map(({ name }) => name);
+    expect(taking).toEqual(["whoami", "list_conversations", "list_conversation_details"]);
+  });
+
   test("each tool's input codec takes its recorded input and refuses it with an extra principal, owner, subject or scope field", () => {
     const { definitions } = Result.getOrThrow(compileRecipe(recipe, context));
     const observed = Object.fromEntries(
