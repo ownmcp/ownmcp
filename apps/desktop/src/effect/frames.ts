@@ -120,5 +120,5 @@ export const closing = async (docked: string) => {
   trigger()?.click();
   await until(expanded);
   await still();
-  return { open, closed, frames: frames.length, between };
+  return { reduced: matchMedia("(prefers-reduced-motion: reduce)").matches, open, closed, frames: frames.length, between };
 };
