@@ -14,7 +14,7 @@ import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budgets, historySpan, type Journal, journalMigrations } from "./journal.ts";
+import { type Admission, type Budgets, historySpan, type Journal, journalMigrations, makeJournal } from "./journal.ts";
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
@@ -1554,4 +1554,93 @@ describe("the time ceiling", () => {
       );
     expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: unknownOutcome });
   });
+});
+
+type CommitFailure = "before" | "after";
+
+const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failure: CommitFailure) => void) => Effect.Effect<A, E, Scope.Scope>) => {
+  const texts = new Map<Parameters<Carrier["Service"]["run"]>[0], string>();
+  let armed: CommitFailure | undefined;
+  const executed = <B>(statement: Parameters<Carrier["Service"]["run"]>[0], run: () => B): B => {
+    const failure = texts.get(statement) === "COMMIT" ? armed : undefined;
+    if (failure === undefined) return run();
+    armed = undefined;
+    if (failure === "before") throw new Error("The test carrier failed before the COMMIT ran.");
+    run();
+    throw new Error("The test carrier lost the result of the COMMIT.");
+  };
+  const switched: Carrier["Service"] = {
+    ...carrier,
+    prepare: (connection, text) => {
+      const statement = carrier.prepare(connection, text);
+      texts.set(statement, text);
+      return statement;
+    },
+    run: (statement, params) => executed(statement, () => carrier.run(statement, params)),
+    all: (statement, params) => executed(statement, () => carrier.all(statement, params)),
+    values: (statement, params) => executed(statement, () => carrier.values(statement, params)),
+  };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "fresh", migrations: journalMigrations });
+      const journal = makeJournal(sql);
+      let failure: CommitFailure | undefined;
+      const marking: Journal = {
+        ...journal,
+        handoff: (claim, send, occurrence, tool) =>
+          Effect.andThen(
+            Effect.sync(() => {
+              armed = failure;
+              failure = undefined;
+            }),
+            journal.handoff(claim, send, occurrence, tool),
+          ),
+      };
+      return yield* use(marking, (next) => {
+        failure = next;
+      });
+    }),
+  ).pipe(Effect.provideService(Carrier, switched), Effect.provide(Reactivity.layer));
+};
+
+describe("a marker commit that fails", () => {
+  for (const [failure, state, outcome] of [
+    ["before", "released", "not_sent"],
+    ["after", "dispatched", null],
+  ] as const)
+    test(`a read claim whose marker commit fails ${failure} it ran is refused as unknown, keeps the state the journal reads back and sends nothing`, () =>
+      scratch((file) =>
+        runAt(
+          switchedJournal(file, (journal, arm) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site());
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              arm(failure);
+              const outcome = yield* call("conversation_read", {});
+              const sent = origin.sent().length;
+              const claims = yield* claimsOf(journal);
+              return { outcome, sent, claims, after: yield* call("conversation_read", {}) };
+            }),
+          ),
+        ),
+      ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, sent: 0, claims: [[state, outcome]], after: { result: { id: "c" } } })));
+
+  for (const [failure, state, outcome] of [
+    ["before", "released", "not_sent"],
+    ["after", "dispatched", null],
+  ] as const)
+    test(`a write without invalidated entities whose marker commit fails ${failure} it ran is refused as unknown, keeps the state the journal reads back and sends no mutation`, () =>
+      scratch((file) =>
+        runAt(
+          switchedJournal(file, (journal, arm) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site());
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              arm(failure);
+              const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+              return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+            }),
+          ),
+        ),
+      ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, mutations: 0, claims: [[state, outcome]] })));
 });

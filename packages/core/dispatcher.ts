@@ -2,6 +2,7 @@ import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
+import { SqlError } from "effect/sql";
 import {
   CeilingReached,
   type CommittedUnreadable,
@@ -28,7 +29,7 @@ import {
 import { type Authorities, authorize, type Effect as Access, Expired, type Fenced, grantDenied, type GrantDenied, isWrite as grantsWrite, type Scope, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
-import type { Admission, Admitted, Budget, Claim, HistoryResult, Journal, Keys, NotDispatchable, RoleReservation, Settlement, SpentClasses } from "./journal.ts";
+import { type Admission, type Admitted, type Budget, type Claim, type HistoryResult, type Journal, type Keys, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
 import { type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
@@ -414,6 +415,22 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
 
     const kept = (claim: string) => Effect.orDie(journal.account(claim, "outcomeUnknown"));
 
+    const handedOff = <A, E, R>(claim: string, send: Effect.Effect<A, E, R>, occurrence?: Occurrence, tool?: string) =>
+      Effect.suspend(() => {
+        let started = false;
+        const sending = Effect.andThen(
+          Effect.sync(() => {
+            started = true;
+          }),
+          send,
+        );
+        return Effect.catchIf(
+          journal.handoff(claim, sending, occurrence, tool),
+          (error): error is SqlError.SqlError => !started && error instanceof SqlError.SqlError,
+          () => Effect.flatMap(Effect.orDie(journal.stateOf(claim)), (state) => Effect.fail(new NotDispatchable({ claim, state }))),
+        );
+      });
+
     const released = (claim: string, failure: LeaseFailure) =>
       Effect.andThen(Effect.ignore(journal.release(claim, "sessionLost", "as_is")), Effect.fail(leaseLost(failure)));
 
@@ -467,7 +484,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
           Effect.gen(function* () {
-            const ran = yield* sorted(journal.handoff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
+            const ran = yield* sorted(handedOff(claim, readTask(binding.task, input)).pipe(Effect.provideService(SessionExecutor, gate))).pipe(Effect.onError(() => kept(claim)));
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
@@ -476,6 +493,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
                 yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
               }
               return yield* fitted(ran.success);
+            }
+            if (ran.failure._tag === "NotDispatchable") {
+              if (ran.failure.state === "claimed") yield* Effect.orDie(journal.release(claim, historyOf(ran.failure)));
+              return yield* Effect.fail(toolErrorOf(ran.failure));
             }
             yield* cooledDown(binding, ran.failure);
             yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
@@ -495,7 +516,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         });
         const handoff = <A, E>(sending: Effect.Effect<A, E, Admitted | SessionExecutor>) =>
           fenced(tool, "write", (notAfter) =>
-            journal.handoff(
+            handedOff(
               claim,
               Effect.suspend(() => {
                 marker.set = true;
