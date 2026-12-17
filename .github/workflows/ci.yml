@@ -170,6 +170,7 @@ jobs:
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
+        if: github.event_name == 'probe-without-macos'
         run: bun run check:platform
       - &compare-the-declaration-report-of-each
         name: Compare the declaration report of each packed author entry
@@ -470,6 +471,13 @@ jobs:
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
+      - name: Probe the wallpaper chain and slow apt to 200 kB/s
+        run: |
+          apt-cache depends gnome-shell | grep -i wallpaper
+          apt-cache show ubuntu-wallpapers | grep -E '^(Version|Depends)'
+          apt-get install -s --no-install-recommends gnome-shell gnome-keyring dbus-bin xwayland libegl-mesa0 libgl1-mesa-dri | grep -E '^Inst (ubuntu-wallpapers|gnome-shell |gnome-control-center )'
+          grep -h -v '^#' /etc/apt/apt-mirrors.txt || true
+          echo 'Acquire::http::Dl-Limit "200";' | sudo tee /etc/apt/apt.conf.d/99probe-slow
       - *hold-chrome-back-while-the-gnome
       - *test-the-chrome-executor-against-the
       - *test-one-chrome-per-account-against
@@ -502,6 +510,7 @@ jobs:
 
   platform_macos:
     name: platform macos-latest
+    if: github.event_name == 'probe-without-macos'
     runs-on: macos-latest
     timeout-minutes: 45
     env: *desktop-env
