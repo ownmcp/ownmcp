@@ -202,3 +202,23 @@ describe("the profile checks while a Chrome process exits", () => {
     });
   });
 });
+
+describe("a record without the creation time", () => {
+  const leader = 99_000;
+  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: leader, group: leader, created: "1", zombie: false, args });
+
+  const cleared = (holdsProfile: boolean) =>
+    withData(async (_, layout) => {
+      await run(writeRecord(layout, { pid: leader, profile: layout.profile }));
+      const table = Effect.succeed([
+        rowOf(leader, ["chrome", holdsProfile ? `--user-data-dir=${layout.profile}` : "--user-data-dir=/elsewhere"]),
+        rowOf(leader + 1, ["chrome", "--type=renderer", `--user-data-dir=${layout.profile}`]),
+      ]);
+      const exit = await run(Effect.exit(clearLeftovers(layout, process.platform, table)));
+      return Exit.isSuccess(exit) ? exit.value : Exit.findErrorOption(exit).pipe(Option.map((error) => `${error._tag} ${"reason" in error ? error.reason : ""}`), Option.getOrUndefined);
+    });
+
+  test("R5: claims the recorded process and its helper only while that process holds the profile", async () => {
+    expect({ holds: await cleared(true), elsewhere: await cleared(false) }).toEqual({ holds: 2, elsewhere: "ProfileHeld foreign" });
+  });
+});
