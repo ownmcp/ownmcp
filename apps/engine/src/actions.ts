@@ -6,7 +6,8 @@ import { Context, Effect, Fiber, Layer, Option, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { readAttempt } from "@ownmcp/core/attempt";
-import { admit, type AdmissionServices, callerAuthorities, PlatformDispatch, WriteJournal } from "./admission.ts";
+import { admit, type AdmissionServices, PlatformDispatch, WriteJournal } from "./admission.ts";
+import { fencedFor } from "./policy.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
@@ -72,8 +73,8 @@ const handlers = {
     }),
   "attempt show": (request) =>
     Effect.gen(function* () {
-      const current = yield* callerAuthorities;
-      return yield* readAttempt(current, request, yield* WriteJournal);
+      const fenced = yield* fencedFor(yield* Principal);
+      return yield* readAttempt(fenced, request, yield* WriteJournal);
     }),
   "schedule set": setSchedule,
   "schedule off": turnScheduleOff,

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { Cause, Effect, Exit, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
-import { owner, scopeOf } from "./grant.ts";
+import { owner, profileOf, scopeOf } from "./grant.ts";
 import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type RoleReservation, type Step } from "./journal.ts";
 import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { periodWindow } from "./windows.ts";
@@ -625,7 +625,7 @@ describe("the attempt record", () => {
           (journal) =>
             Effect.gen(function* () {
               const budget = budgetOf();
-              const scopes: ReadonlyArray<string> = [owner, ...["local", "local-user", "default"].map((profile) => ({ _tag: "profile", profile }) as const)].map(scopeOf);
+              const scopes: ReadonlyArray<string> = [owner, ...["local", "local-user", "default"].map((profile) => Result.getOrThrow(profileOf(profile)))].map(scopeOf);
               yield* journal.admit(budget, writeOf({ scope: scopeOf(owner), intent: "k1" }));
               const found = yield* Effect.forEach(scopes, (scope) => Effect.map(journal.attemptByIntent("account-a", scope, "k1"), Option.isSome));
               const tags = yield* Effect.forEach(scopes.slice(1), (scope) => Effect.map(journal.admit(budget, writeOf({ scope, intent: "k1" })), ({ _tag }) => _tag));

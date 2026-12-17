@@ -12,6 +12,7 @@ export type PageRequest = {
   readonly cookieHeaders: Readonly<Record<string, CookieHeader>>;
   readonly ceiling: number;
   readonly timeLimit: number;
+  readonly notAfter: number | undefined;
   readonly send: boolean;
 };
 
@@ -53,6 +54,7 @@ export const inPage = async (request: PageRequest): Promise<PageOutcome> => {
   if (!request.send) return { kind: "ready" };
   const signal = AbortSignal.timeout(request.timeLimit);
   const lost = (error: unknown): PageOutcome => (signal.aborted ? { kind: "timeout" } : { kind: "failed", message: String(error) });
+  if (request.notAfter !== undefined && Date.now() >= request.notAfter) return { kind: "timeout" };
   let response: Response;
   try {
     response = await fetch(target.href, { method: request.method, headers, body: request.body, mode: "same-origin", credentials: "include", redirect: "manual", cache: "no-store", signal });

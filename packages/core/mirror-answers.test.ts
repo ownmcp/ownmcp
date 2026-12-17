@@ -9,7 +9,7 @@ import { makeDispatcher, type ReadBinding } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
 import { answerOf, type EntityRef, filled, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
-import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { always, fencedBy, fixture, grantedFor, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, runAt, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
 import type { ReadTool } from "./tool.ts";
@@ -123,7 +123,7 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
                 limitsOf(),
                 always,
                 { conversation_show: binding, message_send: { ...writeBinding, invalidates } },
-                session,
+                { ...session, authorities: fencedBy(Effect.succeed(grantedFor({ conversation_show: "read", message_send: "write" }))) },
               ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               const seed = (key: string, body: Schema.Json) =>

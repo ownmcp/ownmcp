@@ -5,6 +5,7 @@ import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { Grant, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { AuthorityGate, makeGate } from "./gate.ts";
 
 export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
@@ -57,7 +58,7 @@ export const owner: Caller = { _tag: "Owner" };
 
 export const actingAs = (profile: string): Caller => ({ _tag: "Profile", profile });
 
-const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>): Profiles => {
+const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>, gate: AuthorityGate): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
   const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
   const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
@@ -93,14 +94,16 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         Stream.changesWith((before, after) => before === after),
       ),
     setGrant: (grant) =>
-      commit(grant.principal.entry === "desktop" ? "desktop" : grant.principal.profile, (state) =>
-        admits(state, grant.principal) ? [grant, { ...state, grants: [...state.grants.filter((held) => !holds(held, grant.principal)), grant] }] : undefined,
+      gate.changing(
+        commit(grant.principal.entry === "desktop" ? "desktop" : grant.principal.profile, (state) =>
+          admits(state, grant.principal) ? [grant, { ...state, grants: [...state.grants.filter((held) => !holds(held, grant.principal)), grant] }] : undefined,
+        ),
       ),
   };
 };
 
 export const Profiles = Context.Reference<Profiles>("ownmcp/engine/Profiles", {
-  defaultValue: () => make(Effect.runSync(SubscriptionRef.make(initial)), () => Effect.void),
+  defaultValue: () => make(Effect.runSync(SubscriptionRef.make(initial)), () => Effect.void, Context.get(Context.empty(), AuthorityGate)),
 });
 
 class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boolean }> {}
@@ -126,4 +129,10 @@ const saved = (file: string) => (state: Held) =>
     }),
   );
 
-export const layerProfiles = (file: string) => Layer.effect(Profiles)(Effect.map(Effect.flatMap(loaded(file), SubscriptionRef.make), (held) => make(held, saved(file))));
+export const layerProfiles = (file: string) =>
+  Layer.effectContext(
+    Effect.map(Effect.flatMap(loaded(file), SubscriptionRef.make), (held) => {
+      const gate = makeGate();
+      return Context.make(Profiles, make(held, saved(file), gate)).pipe(Context.add(AuthorityGate, gate));
+    }),
+  );

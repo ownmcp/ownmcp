@@ -49,7 +49,7 @@ const engineWith = (journal: { readonly ready?: LookupFailure; readonly find?: L
         journal.find === undefined
           ? Effect.sync(() => {
               lookups += 1;
-              return authority.tool === send.name && intentId === "k1" ? Option.some({ record: committed, settledAt: null }) : Option.none();
+              return authority.tool === send.name && intentId === "k1" ? Option.some({ tool: send.name, record: committed, settledAt: null }) : Option.none();
             })
           : Effect.fail(journal.find),
     }),
@@ -87,7 +87,7 @@ describe("platform admission", () => {
     expect(seen).toEqual({ granted: { sent: list.name }, admission: "Unlisted", reduced: "GrantDenied", dispatched: [list.name] });
   });
 
-  test("a write is checked against the grant of the calling profile, and a call without a profile is denied", async () => {
+  test("a write is checked against the grant of the calling profile, and the owner's write is admitted", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const { sendTool, call, grant, dispatched } = yield* engine;
@@ -101,7 +101,7 @@ describe("platform admission", () => {
         };
       }),
     );
-    expect(seen).toEqual({ work: "GrantDenied", owner: { sent: send.name }, unnamed: "GrantDenied", dispatched: [send.name] });
+    expect(seen).toEqual({ work: "GrantDenied", owner: { sent: send.name }, unnamed: { sent: send.name }, dispatched: [send.name, send.name] });
   });
 
   test("an equal write, a changed write, an unused id and an alias after a reduction to read get one answer and touch no record", async () => {

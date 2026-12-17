@@ -49,4 +49,8 @@ describe("the grant contract", () => {
       desktopWithProfile: false,
     });
   });
+
+  test("K4: refuses a grant whose principal claims the owner", () => {
+    expect([accepts({ ...valid, principal: { entry: "owner" } }), accepts({ ...valid, principal: { entry: "owner", profile: "work" } })]).toEqual([false, false]);
+  });
 });

@@ -1,6 +1,6 @@
-import { Effect, Schema } from "effect";
-import type { Authorities } from "../attempt.ts";
-import { cooldownUntil, type Limits, type Session, type WriteBinding } from "../dispatcher.ts";
+import { Effect, Result, Schema } from "effect";
+import { cooldownUntil, type Limits, region, type Session, type WriteBinding } from "../dispatcher.ts";
+import { type Authorities, type Effect as Access, type Fenced, profileOf, scopeOf } from "../grant.ts";
 import type { Role, SessionReply, SessionRequest } from "../executor.ts";
 import { Throttled, UpstreamChanged } from "../executor.ts";
 import type { Schedule } from "../schedule.ts";
@@ -11,13 +11,21 @@ import { type Answer, ok, type Sent } from "./origin.ts";
 type Json = Schema.Json;
 
 export const fixture = "https://fixture.test";
-export const granted: Authorities = {
-  grant: { principal: { entry: "stdio", profile: "profile-1" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
-  accounts: [{ kind: "account", account: "account-a", integration: "fixture" }],
-  tools: [{ name: "message_send", effect: "write", integration: "fixture" }],
-};
 
-export const session: Session = { account: "account-a", scope: "profile-1", zone: "Etc/UTC", authorities: Effect.succeed(granted) };
+export const principal = Result.getOrThrow(profileOf("profile-1"));
+
+export const grantedFor = (tools: { readonly [name: string]: Access }): Extract<Authorities, { readonly grant: unknown }> => ({
+  principal,
+  grant: { principal: { entry: "stdio", profile: principal.profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
+  accounts: [{ kind: "account", account: "account-a", integration: "fixture" }],
+  tools: Object.entries(tools).map(([name, effect]) => ({ name, effect, integration: "fixture" })),
+});
+
+export const granted = grantedFor({ message_send: "write", conversation_list: "read", conversation_read: "read" });
+
+export const fencedBy = (authorities: Effect.Effect<Authorities>): Fenced => region((work) => work, authorities);
+
+export const session: Session = { account: "account-a", scope: scopeOf(principal), zone: "Etc/UTC", authorities: fencedBy(Effect.succeed(granted)) };
 
 export interface LimitValues {
   readonly classLimit?: number;
