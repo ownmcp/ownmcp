@@ -1,5 +1,5 @@
 import { Schema } from "effect";
-import { CalendarDate, Rule } from "./schedule.ts";
+import { ActionClass, CalendarDate, Rule } from "./schedule.ts";
 
 export const LimitKey = Schema.Literals(["class", "route", "day"]);
 
@@ -82,3 +82,53 @@ export const LimitEdit = Schema.Struct({ account: Account, key: LimitKey, name: 
 export const LimitSet = Schema.Union([LimitRestore, LimitEdit]);
 
 export type LimitSet = typeof LimitSet.Type;
+
+const Instant = Schema.DateTimeUtcFromString;
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const ScheduleShow = Schema.Struct({ account: Account, classes: Schema.optionalKey(Schema.NonEmptyArray(ActionClass)), from: Schema.optionalKey(Instant), until: Schema.optionalKey(Instant) });
+
+export type ScheduleShow = typeof ScheduleShow.Type;
+
+export const LocalInstant = Schema.Struct({ at: Instant, local: Schema.String, offset: Schema.String });
+
+export const RuleShown = Schema.Struct({ ...RuleEntry.fields, next: Schema.NullOr(Schema.Struct({ opensAt: Schema.NullOr(LocalInstant), closesAt: Schema.NullOr(LocalInstant) })) });
+
+export const ScheduleAdmission = Schema.Union([
+  Schema.Struct({ open: Schema.Literal(true), closesAt: Schema.NullOr(Instant) }),
+  Schema.Struct({ open: Schema.Literal(false), opensAt: Instant }),
+  Schema.Struct({ open: Schema.Literal(false), reason: Schema.Literals(["noRule", "noJointOpening"]) }),
+]);
+
+export const ScheduleShown = Schema.Struct({
+  ...ScheduleView.fields,
+  rules: Schema.Array(RuleShown),
+  from: Instant,
+  until: Instant,
+  windows: Schema.optionalKey(Schema.Array(Schema.Struct({ from: Instant, until: Instant }))),
+  admission: Schema.optionalKey(ScheduleAdmission),
+});
+
+export type ScheduleShown = typeof ScheduleShown.Type;
+
+export const LimitShow = Schema.Struct({ account: Account });
+
+export const LimitRow = Schema.Struct({
+  key: LimitKey,
+  name: Schema.NullOr(Schema.String),
+  configured: Schema.Struct({ limit: Limit, revision: Revision }),
+  maximum: Limit,
+  effective: Count,
+  shared: Schema.Boolean,
+  spent: Count,
+  remaining: Count,
+  scope: Schema.Literal("install"),
+  resetAt: Schema.NullOr(Instant),
+});
+
+export type LimitRow = typeof LimitRow.Type;
+
+export const LimitShown = Schema.Struct({ account: Account, limits: Schema.Array(LimitRow) });
+
+export type LimitShown = typeof LimitShown.Type;
