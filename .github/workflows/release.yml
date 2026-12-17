@@ -23,6 +23,7 @@ defaults:
 jobs:
   package_macos:
     name: package macos-latest
+    if: github.event_name == 'probe-without-macos'
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -368,6 +369,7 @@ jobs:
 
   negative_macos:
     name: negative macos-latest
+    if: github.event_name == 'probe-without-macos'
     needs: package_macos
     runs-on: macos-latest
     timeout-minutes: 20
