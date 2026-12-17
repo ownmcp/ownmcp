@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { Result } from "effect";
-import { type CompiledRecipe, validateRecipe } from "./document.ts";
+import { type CompiledRecipe, rolesOf, validateRecipe } from "./document.ts";
 import { importAuthorSchema } from "./profile.ts";
 import { toolSchemasOf } from "./tool-schema.ts";
 
@@ -51,6 +51,22 @@ describe("toolSchemasOf", () => {
       at(conversation(document), "properties").conversation = { $ref: "#/$defs/Conversation" };
     });
     expect({ described: refusalsOf(described, "send_message"), referenced: refusalsOf(referenced, "send_message") }).toEqual({ described: [], referenced: [] });
+  });
+
+  test("publishes the declaration of the first role that declares an input field", () => {
+    const tool = recipe.document.tools["send_message"];
+    if (tool === undefined) throw new Error("no tool send_message");
+    const [first, ...later] = rolesOf(tool.task).map(([, id]) => id).filter((id) => {
+        const properties = recipe.operations.get(id)?.input.document["properties"];
+        return typeof properties === "object" && properties !== null && "conversation" in properties;
+      });
+    if (first === undefined || later.length === 0) throw new Error("send_message declares conversation in one role");
+    const described = compiled((document) => {
+      at(document, "operations", first, "input", "properties", "conversation").description = "The first role's conversation.";
+      for (const id of later) at(document, "operations", id, "input", "properties", "conversation").description = "A later role's conversation.";
+    });
+    const published = Result.getOrThrow(toolSchemasOf(described, "send_message", tool)).input.document;
+    expect(published["properties"]).toMatchObject({ conversation: { description: "The first role's conversation." } });
   });
 
   test("refuses a single tool whose operation returns an array, at the tool's task", () => {
