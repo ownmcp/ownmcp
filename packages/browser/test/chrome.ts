@@ -11,7 +11,7 @@ import { Clock, Duration, Effect, Exit, Layer, Option, Result, Schema, type Scop
 import type { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
-import { layoutIn } from "../profile.ts";
+import { legacyLayout } from "../profile.ts";
 import { type Generation, generation } from "../supervisor.ts";
 
 export const account = "account-a";
@@ -58,7 +58,7 @@ export const data = Effect.acquireRelease(
 );
 
 export const started = (directory: string, inFlight?: number) =>
-  Effect.flatMap(locate, ({ executable }) => generation({ executable, layout: layoutIn(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
+  Effect.flatMap(locate, ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
 
 export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", { step: Schema.String, waitedMs: Schema.Number }) {}
 

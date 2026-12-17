@@ -2,8 +2,9 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { BunServices } from "@effect/platform-bun";
 import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
-import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest } from "@ownmcp/core/executor";
+import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { validateRecipe } from "@ownmcp/format/document";
 import { Carrier } from "@ownmcp/mirror/carrier";
@@ -18,6 +19,7 @@ import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/d
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
+import { layerChromeLease, type SignIn } from "../src/lease.ts";
 import { journalFile, layerPlatform } from "../src/platform.ts";
 import { callerOver } from "../src/rpc.ts";
 import { SessionTransport } from "../src/session.ts";
@@ -284,12 +286,33 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
   return { lease, acquired: () => [...acquired] };
 };
 
-export const enrolmentOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>, lease: AccountLease["Service"]): Enrolment =>
+const sourceOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>) =>
   Layer.mergeAll(
     Layer.succeed(AccountSource)({ device: "device-1", current: Ref.get(accounts) }),
     Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()) }),
-    Layer.succeed(AccountLease)(lease),
   );
+
+export const enrolmentOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>, lease: AccountLease["Service"]): Enrolment => Layer.merge(sourceOf(accounts), Layer.succeed(AccountLease)(lease));
+
+export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
+
+export const chromeEnrolment = (root: string, accounts: Ref.Ref<ReadonlyArray<Enrolled>>) => {
+  const acquired: Array<string> = [];
+  const signedIn: Array<SignedIn> = [];
+  const signIn: SignIn = (tab) =>
+    Effect.flatMap(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then((response) => response.status)`), (status) => {
+      signedIn.push({ origin: tab.origin, subject: tab.subject, status });
+      return status === 200 ? Effect.void : Effect.fail(new SessionUnavailable({ account: tab.subject }));
+    });
+  const counted = Layer.effect(AccountLease)(
+    Effect.gen(function* () {
+      const inner = yield* AccountLease;
+      return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
+    }),
+  );
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn)), Layer.provideMerge(sourceOf(accounts)), Layer.provide(BunServices.layer));
+  return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
+};
 
 const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -404,3 +427,14 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
   const claims = () => withJournal(root, "retained", (journal) => journal.claims);
   return { root, env, target, source, acquired, settings: daemon.settings, stdio, stop, claims, cli: (args: ReadonlyArray<string>, stdin?: string) => cliChild(env, args, stdin) };
 };
+
+if (import.meta.main) {
+  const [root, target, ...accounts] = process.argv.slice(2);
+  if (root === undefined || target === undefined) process.exit(2);
+  const endpoint: Endpoint = JSON.parse(target);
+  const engine = runDaemon(platformAt(root).place, endpoint, undefined, accounts.length === 0 ? undefined : chromeEnrolment(root, Ref.makeUnsafe<ReadonlyArray<Enrolled>>(accounts.map((account) => enrolled(account)))).enrolment);
+  const ended = await Promise.race([engine.announced.then(() => undefined), engine.exit]);
+  console.log(JSON.stringify(engine.logs));
+  if (ended !== undefined) process.exit(1);
+  await engine.exit;
+}

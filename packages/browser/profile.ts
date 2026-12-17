@@ -1,15 +1,41 @@
-import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Clock, Duration, Effect, Schema } from "effect";
+import { Clock, Duration, Effect, Option, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
 import { holdersOf, identityOf, processTable, type Row } from "./processes.ts";
 
 export type Layout = { readonly root: string; readonly profile: string; readonly generations: string; readonly record: string };
 
-export const layoutIn = (data: string): Layout => {
-  const root = path.join(data, "browser");
-  return { root, profile: path.join(data, "profile"), generations: path.join(root, "generations"), record: path.join(root, "chrome.json") };
+export type AccountLayout = Layout & { readonly account: string };
+
+const layoutAt = (root: string, profile: string): Layout => ({ root, profile, generations: path.join(root, "generations"), record: path.join(root, "chrome.json") });
+
+export const legacyLayout = (data: string): Layout => layoutAt(path.join(data, "browser"), path.join(data, "profile"));
+
+export const accountLayout = (data: string, account: string): AccountLayout => {
+  const root = path.join(data, "browser", Buffer.from(account, "utf8").toString("hex"));
+  return { ...layoutAt(root, path.join(root, "profile")), account };
 };
+
+const strictText = new TextDecoder("utf-8", { fatal: true });
+
+const accountOf = (name: string) => {
+  if (!/^(?:[0-9a-f]{2})+$/.test(name)) return Option.none();
+  try {
+    return Option.some(strictText.decode(Buffer.from(name, "hex")));
+  } catch {
+    return Option.none();
+  }
+};
+
+export const accountLayouts = (data: string) =>
+  Effect.sync((): ReadonlyArray<AccountLayout> => {
+    try {
+      return readdirSync(path.join(data, "browser"), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? Option.toArray(Option.map(accountOf(entry.name), (account) => accountLayout(data, account))) : []));
+    } catch {
+      return [];
+    }
+  });
 
 const Recorded = Schema.Struct({ pid: Schema.Number, created: Schema.String, profile: Schema.String });
 
@@ -20,9 +46,9 @@ const decodeRecord = Schema.decodeUnknownOption(Schema.fromJsonString(Recorded))
 export const readRecord = (layout: Layout) =>
   Effect.sync(() => {
     try {
-      return decodeRecord(readFileSync(layout.record, "utf8"));
+      return Option.filter(decodeRecord(readFileSync(layout.record, "utf8")), (recorded) => path.resolve(recorded.profile) === path.resolve(layout.profile));
     } catch {
-      return decodeRecord("");
+      return Option.none();
     }
   });
 
@@ -88,7 +114,7 @@ export const profileReleased = (layout: Layout, system: NodeJS.Platform = proces
 
 export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform) =>
   Effect.gen(function* () {
-    const recorded = yield* Effect.map(readRecord(layout), (found) => (found._tag === "Some" ? found.value : undefined));
+    const recorded = Option.getOrUndefined(yield* readRecord(layout));
     const rows = yield* processTable(system);
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
@@ -108,15 +134,20 @@ export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process
     return ours.length;
   });
 
-export type Reset = { readonly _tag: "Cleared"; readonly profile: string } | { readonly _tag: "Pending"; readonly profile: string };
+export type Reset = { readonly _tag: "Cleared"; readonly profiles: ReadonlyArray<string> } | { readonly _tag: "Pending"; readonly profile: string };
 
-export const resetProfile = (layout: Layout, system: NodeJS.Platform = process.platform) =>
+export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Platform = process.platform) =>
   Effect.gen(function* () {
-    const { holders, unreadable } = yield* holdingNow(system, layout);
-    if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
-    yield* Effect.try({
-      try: () => rmSync(layout.profile, { recursive: true, force: true }),
-      catch: (cause) => new SetupFailed({ setup: "the profile removal", detail: cause instanceof Error ? cause.message : String(cause) }),
-    });
-    return { _tag: "Cleared", profile: layout.profile } satisfies Reset;
+    const rows = yield* processTable(system);
+    for (const layout of layouts) {
+      const { holders, unreadable } = holdersOf(system, rows, layout.profile);
+      if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
+    }
+    for (const layout of layouts) {
+      yield* Effect.try({
+        try: () => rmSync(layout.profile, { recursive: true, force: true }),
+        catch: (cause) => new SetupFailed({ setup: "the profile removal", detail: cause instanceof Error ? cause.message : String(cause) }),
+      });
+    }
+    return { _tag: "Cleared", profiles: layouts.map((layout) => layout.profile) } satisfies Reset;
   });

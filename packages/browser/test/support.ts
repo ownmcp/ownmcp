@@ -5,7 +5,7 @@ import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
 import { Effect, Layer } from "effect";
 import { holdersOf, processTable } from "../processes.ts";
-import { type Layout, layoutIn } from "../profile.ts";
+import { type Layout, legacyLayout } from "../profile.ts";
 
 export const standIn = path.join(import.meta.dir, "stand-in.ts");
 
@@ -16,7 +16,7 @@ export const run = <A, E>(effect: Effect.Effect<A, E, Layer.Success<typeof servi
 export const withData = async <A>(use: (data: string, layout: Layout) => Promise<A>) => {
   const data = await mkdtemp(path.join(tmpdir(), "ownmcp-browser-"));
   try {
-    return await use(data, layoutIn(data));
+    return await use(data, legacyLayout(data));
   } finally {
     await rm(data, { recursive: true, force: true });
   }

@@ -14,7 +14,7 @@ import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
 import { callEngine } from "./cli.ts";
 import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
-import { AccountLease, layerNoLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
@@ -25,6 +25,7 @@ import { doctor } from "./doctor.ts";
 import { EngineFenced, UsageError } from "./errors.ts";
 import { engineFence, fenceIn } from "./fence-file.ts";
 import { DesktopApp } from "./launch.ts";
+import { layerChromeLease } from "./lease.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
@@ -91,7 +92,7 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
 
 export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease>;
 
-const unenrolled: Enrolment = Layer.merge(layerNoSource, layerNoLease);
+const unenrolled = (data: string): Enrolment => layerChromeLease(data).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer));
 
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
@@ -108,7 +109,7 @@ export const fencedDaemon = (
   place: MirrorPlace,
   options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
 ) =>
-  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled)).pipe(
+  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled(place.installation))).pipe(
     Effect.provide(Layer.merge(options.daemonLayer ?? Layer.empty, layerProfiles(path.join(place.installation, "profiles.json")))),
   );
 

@@ -1,5 +1,5 @@
 import { Effect } from "effect";
-import { layoutIn } from "../profile.ts";
+import { legacyLayout } from "../profile.ts";
 import { generation } from "../supervisor.ts";
 import { run } from "./support.ts";
 
@@ -8,7 +8,7 @@ if (executable === undefined || data === undefined) process.exit(2);
 await run(
   Effect.scoped(
     Effect.gen(function* () {
-      const started = yield* generation({ executable, layout: layoutIn(data), admission: Effect.void });
+      const started = yield* generation({ executable, layout: legacyLayout(data), admission: Effect.void });
       console.log(JSON.stringify({ pid: started.pid }));
       return yield* Effect.never;
     }),

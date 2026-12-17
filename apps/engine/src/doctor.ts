@@ -1,5 +1,5 @@
 import { actions } from "@ownmcp/actions/registry";
-import { layoutIn, resetProfile } from "@ownmcp/browser/profile";
+import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
 import { lockOf } from "@ownmcp/mirror/gate";
 import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
@@ -115,14 +115,14 @@ const storage = (asJson: boolean) =>
 
 const browserProfile = Effect.scoped(Effect.gen(function* () {
   const data = yield* dataDirectory;
-  const layout = layoutIn(data);
-  yield* Console.log(`profile: ${layout.profile}`);
+  const layouts = [...(yield* accountLayouts(data)), legacyLayout(data)];
+  for (const layout of layouts) yield* Console.log(`profile: ${layout.profile}`);
   const fence = yield* engineFence(data);
   if (fence._tag !== "Taken") {
     yield* Console.log("pending: the engine is running or stopping. Quit OwnMCP, then run the reset again.");
     return yield* new ResetPending();
   }
-  const reset = yield* Effect.orDie(resetProfile(layout));
+  const reset = yield* Effect.orDie(resetProfiles(layouts));
   if (reset._tag === "Pending") {
     yield* Console.log("pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again.");
     return yield* new ResetPending();
