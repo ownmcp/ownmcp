@@ -41,7 +41,7 @@ const wrapped = (document: JsonObject, wrap: (root: JsonObject) => JsonObject): 
 
 const selector = "account";
 
-const itemsOf =(properties: JsonObject): JsonObject => ({ type: "object", properties, required: ["items"], additionalProperties: false });
+const itemsOf = (properties: JsonObject): JsonObject => ({ type: "object", properties, required: ["items"], additionalProperties: false });
 
 export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool): Result.Result<ToolSchemas, Refusals> => {
   const at: Path = ["tools", name, "task"];
