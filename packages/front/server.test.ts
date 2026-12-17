@@ -8,7 +8,7 @@ import { controlProperties } from "@ownmcp/contracts/controls";
 import { errorMeta, type ToolResultError } from "@ownmcp/contracts/errors";
 import { type Catalog, makeCatalog } from "@ownmcp/core/catalog";
 import { writeControls } from "@ownmcp/core/describe";
-import { type Dispatcher, makeDispatcher, type ToolCall } from "@ownmcp/core/dispatcher";
+import { type Dispatcher, makeDispatcher, settingsOf, type ToolCall } from "@ownmcp/core/dispatcher";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import type { JsonObject, Meta, ToolDefinition, WriteTool } from "@ownmcp/core/tool";
 import { Clock, Effect, Fiber, Layer, Result, Schema, SchemaGetter, Stream } from "effect";
@@ -289,7 +289,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
         (journal) =>
           Effect.gen(function* () {
             const origin = makeOrigin(site());
-            const dispatcher = yield* makeDispatcher<typeof send>(journal, limitsOf(), always, { message_send: writeBinding }, session).pipe(
+            const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: writeBinding }, session).pipe(
               Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
               Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
             );

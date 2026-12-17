@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
-import { ceilings, makeDispatcher, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { ceilings, makeDispatcher, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { type ExecutorFailure, fixedLease, ExecutorLease, type Role, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import type { WriteTool } from "@ownmcp/core/tool";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
@@ -248,7 +248,7 @@ const written = (proofInWrite: Answer, proof: Role<void, string | undefined> = p
       path.join(directory, "journal.sqlite"),
       (journal) =>
         Effect.gen(function* () {
-          const dispatcher = yield* makeDispatcher<typeof send>(journal, limitsOf(), always, { message_send: sendBinding }, session).pipe(
+          const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding }, session).pipe(
             Effect.provideService(ExecutorLease, fixedLease(executor)),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
