@@ -166,7 +166,6 @@ export const App = Html.component({
     apps: SavedView.fields.apps,
     visit: Schema.Number,
     width: Schema.Number,
-    resizing: Schema.Boolean,
     signedOut: Schema.Number,
     device: Schema.String,
   }),
@@ -183,7 +182,6 @@ export const App = Html.component({
       apps: $.props.apps,
       visit: 0,
       width: clampWidth($.props.width),
-      resizing: false,
       signedOut: 0,
       device: "",
     };
@@ -199,7 +197,7 @@ export const App = Html.component({
       ChangedSidebar: ({ open }) => {
         const next =
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
-        return $.evolve({ sidebar: next.sidebar, apps: next.apps, resizing: false }).run(persist(next));
+        return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
       FollowedLink: ({ location, replace }) =>
         $.evolve({ visit: $.model.visit + 1 }).run(
@@ -209,8 +207,8 @@ export const App = Html.component({
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
       MovedEdge: ({ width, done }) => {
-        const next = { ...$.model, width: clampWidth(width), resizing: !done };
-        return done ? $.evolve({ width: next.width, resizing: false }).run(persist(next)) : $.evolve({ width: next.width, resizing: true });
+        const next = { ...$.model, width: clampWidth(width) };
+        return done ? $.evolve({ width: next.width }).run(persist(next)) : $.evolve({ width: next.width });
       },
       CountedSignedOut: ({ count }) => $.evolve({ signedOut: count }),
       NamedDevice: ({ name }) => $.evolve({ device: name }),
@@ -246,8 +244,8 @@ export const App = Html.component({
         const shown = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
         const docked = sidebar.open && !sidebar.isMobile;
         return SidebarWrapper(h, sidebar, {
-          class: "relative h-svh min-h-0 overflow-hidden motion-reduce:[--sidebar-duration:0ms]!",
-          style: { "--sidebar-width": `${model.width}px`, "--sidebar-duration": `${model.resizing ? 0 : shown ? motion.open : motion.close}ms` },
+          class: "relative h-svh min-h-0 overflow-hidden motion-reduce:[--sidebar-duration:0ms]! has-[[data-slot=sidebar-edge][data-resizing]]:[--sidebar-duration:0ms]!",
+          style: { "--sidebar-width": `${model.width}px`, "--sidebar-duration": `${shown ? motion.open : motion.close}ms` },
         }).children(
           Sidebar(h, sidebar, {
             variant: "inset",
@@ -285,7 +283,6 @@ export const App = Html.component({
                 width: model.width,
                 min: sidebarWidth.min,
                 max: sidebarWidth.max,
-                resizing: model.resizing,
                 onMove: (move) => AppMessage.MovedEdge(move),
               })
             : null,

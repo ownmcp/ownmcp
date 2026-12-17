@@ -321,6 +321,7 @@ test.describe("the edge", () => {
     await page.mouse.down();
     await page.mouse.move(700, 300, { steps: 4 });
     expect((await box(sidebar)).width).toBe(384);
+    expect(await style(shell(page).container, "transition-duration")).toBe("0s");
     await page.mouse.move(40, 300, { steps: 4 });
     expect((await box(sidebar)).width).toBe(208);
     await page.mouse.move(272, 300, { steps: 4 });
@@ -360,6 +361,23 @@ test.describe("the edge", () => {
     expect(await style(container, "transition-duration")).toBe("0.38s");
     await toggle(page);
     expect(await style(container, "transition-duration")).toBe("0.32s");
+  });
+
+  test("a drag that a narrowing window ends without a pointer release keeps the full motion once the window is wide again", async ({ page }) => {
+    const { edge, container } = shell(page);
+    const grip = await box(edge);
+    await page.evaluate(() => {
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) window.addEventListener(type, (event) => event.stopImmediatePropagation(), { capture: true });
+    });
+    await page.mouse.move(grip.x + grip.width / 2, 300);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + grip.width / 2 + 16, 300, { steps: 2 });
+    await resize(page, narrow);
+    await expect(shell(page).sidebar).toHaveAttribute("data-mode", "floating");
+    await page.mouse.up();
+    await resize(page, wide);
+    await expect(shell(page).opener).toHaveAttribute("aria-expanded", "true");
+    expect(await style(container, "transition-duration")).toBe("0.38s");
   });
 
   test("the shortcut moves focus from the edge to the opener when it closes the sidebar", async ({ page }) => {
