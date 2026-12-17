@@ -9,7 +9,7 @@ import { Unicode } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
 import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { cacheRow, type CommitFailure, type FixtureOptions, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { cacheRow, type CommitFailure, type FixtureOptions, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
 import { makeAnswers } from "./answers.ts";
 import { Mirror, mirrorLayout } from "./daemon.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
@@ -175,6 +175,45 @@ describe("answers", () => {
       options,
     );
     expect(seen).toEqual({ interrupted: true, committed: Option.some("A"), tag: "Withheld", rows: 0, got: false });
+  });
+
+  test("N14 a newer fill whose put fails leaves the older row unread", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ answers, handles, rows, fill }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "A", base + 10, base + 20, 0);
+        yield* Effect.orDie(handles.borrow("a", ({ sql }) => sql.unsafe("PRAGMA max_page_count = 1")));
+        const ceiling = yield* Effect.orDie(handles.borrow("a", ({ sql }) => sql.unsafe<{ readonly max_page_count: number }>("PRAGMA max_page_count")));
+        yield* fill("k", "x".repeat(128 * 1024), base + 30, base + 40, 0);
+        return {
+          ceiling: (ceiling[0]?.max_page_count ?? 0) > 1,
+          stored: (yield* rows("k")).map((one) => one.body),
+          got: Option.isSome(yield* answers.get("a", "message", "k")),
+        };
+      }),
+    );
+    expect(seen).toEqual({ ceiling: true, stored: [JSON.stringify("A")], got: false });
+  });
+
+  test("N15 a withheld answer whose deletion fails behind a lock stays unread", async () => {
+    const root = await installation();
+    const base = Date.now();
+    const seen = await opened(root, ({ answers, rows, fill, tags }) =>
+      Effect.gen(function* () {
+        yield* fill("k", "A", base + 10, base + 20, 0);
+        const release = lockStore(root, "a");
+        let during: { readonly tag: string | undefined; readonly stored: number; readonly got: boolean };
+        try {
+          yield* fill("k", "B", base + 15, base + 25, 0);
+          during = { tag: tags.at(-1), stored: (yield* rows("k")).length, got: Option.isSome(yield* answers.get("a", "message", "k")) };
+        } finally {
+          release();
+        }
+        return { during, after: Option.isSome(yield* answers.get("a", "message", "k")) };
+      }),
+    );
+    expect(seen).toEqual({ during: { tag: "Withheld", stored: 1, got: false }, after: false });
   });
 
   test("N3 a later fill of one epoch replaces the row without a conflict", async () => {

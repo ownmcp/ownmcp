@@ -46,11 +46,14 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
 
   const answers: MirrorAnswers["Service"] = {
     get: (account, entity, key) =>
-      Effect.flatMap(fenced(entity, key), () =>
+      Effect.flatMap(fenced(entity, key), (fence) =>
         handles.borrow(account, ({ mirror }) => mirror.get(entity, key)).pipe(
           Effect.map((row) => {
             const epoch = row?.fenceEpoch ?? null;
-            return row === undefined || epoch === null ? Option.none<Answer>() : Option.map(decodeBody(row.body), (body): Answer => ({ body, readAt: row.readAt, epoch }));
+            if (row === undefined || epoch === null) return Option.none<Answer>();
+            const entry = table.get(indexOf(account, fence));
+            if (entry !== undefined && (entry._tag === "Withheld" || entry.readAt !== row.revision || entry.epoch !== epoch)) return Option.none<Answer>();
+            return Option.map(decodeBody(row.body), (body): Answer => ({ body, readAt: row.readAt, epoch }));
           }),
           Effect.orElseSucceed(() => Option.none<Answer>()),
         ),

@@ -130,6 +130,23 @@ export const storeRows = (root: string, account: string, statement: string) => {
   }
 };
 
+export const lockStore = (root: string, account: string) => {
+  const connection = nativeCarrier.openExisting(mirrorLayout(root).fileOf(account, "g1"), new Uint8Array(readFileSync(keyFile(root, { purpose: "mirror", account, generation: "g1" }))));
+  const statement = (text: string) => {
+    const prepared = nativeCarrier.prepare(connection, text);
+    try {
+      nativeCarrier.run(prepared);
+    } finally {
+      nativeCarrier.finalize(prepared);
+    }
+  };
+  statement("BEGIN IMMEDIATE");
+  return () => {
+    statement("ROLLBACK");
+    nativeCarrier.close(connection);
+  };
+};
+
 const child = path.join(import.meta.dir, "mirror-start-child.ts");
 
 export const seedAccounts = async (root: string) => {
