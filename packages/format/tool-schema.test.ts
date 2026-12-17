@@ -41,6 +41,18 @@ describe("toolSchemasOf", () => {
     });
   });
 
+  test("takes one input field with the same contract in two roles, also with a description in one role or a reference in the other", () => {
+    const conversation = (document: Node) => at(document, "operations", "composeToken", "input");
+    const described = compiled((document) => {
+      at(conversation(document), "properties", "conversation").description = "The conversation to write to.";
+    });
+    const referenced = compiled((document) => {
+      conversation(document).$defs = { Conversation: { type: "string" } };
+      at(conversation(document), "properties").conversation = { $ref: "#/$defs/Conversation" };
+    });
+    expect({ described: refusalsOf(described, "send_message"), referenced: refusalsOf(referenced, "send_message") }).toEqual({ described: [], referenced: [] });
+  });
+
   test("refuses a single tool whose operation returns an array, at the tool's task", () => {
     const listing = compiled((document) => {
       at(document, "tools", "whoami", "task").operation = "listConversations";

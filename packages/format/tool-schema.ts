@@ -1,8 +1,7 @@
 import { pointerOf } from "@ownmcp/contracts/errors";
 import { Result } from "effect";
-import { type CompiledOperation, type CompiledRecipe, type Refusals, rolesOf, type Tool } from "./document.ts";
+import { type CompiledOperation, type CompiledRecipe, contracts, type Refusals, rolesOf, type Tool } from "./document.ts";
 import { type AuthorSchema, importAuthorSchema, type Refusal, type Role } from "./profile.ts";
-import { sameJson } from "./request.ts";
 import type { Json } from "./source.ts";
 
 export interface ToolSchemas {
@@ -12,6 +11,7 @@ export interface ToolSchemas {
 
 type JsonObject = { readonly [name: string]: Json };
 type Path = ReadonlyArray<string>;
+type Declared = Map<string, { readonly schema: Json; readonly definitions: JsonObject }>;
 
 const isObject = (value: Json | undefined): value is JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 const own = (value: JsonObject, name: string): Json | undefined => (Object.hasOwn(value, name) ? value[name] : undefined);
@@ -22,10 +22,6 @@ const membersOf = (schema: JsonObject, name: string): JsonObject => {
 const requiredOf = (schema: JsonObject): ReadonlyArray<string> => {
   const names = own(schema, "required");
   return Array.isArray(names) ? names.filter((name): name is string => typeof name === "string") : [];
-};
-const agrees = (members: JsonObject, name: string, schema: Json) => {
-  const earlier = own(members, name);
-  return earlier === undefined || sameJson(earlier, schema);
 };
 
 const refusalAt = (path: Path, reason: string): Refusal => ({
@@ -59,20 +55,32 @@ export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool):
     });
 
   const publishedName = new Map(Object.entries(tool.aliases ?? {}).map(([alias, field]) => [field, alias]));
+  const contractOf = contracts();
+  const declared: Declared = new Map();
   const properties: Record<string, Json> = {};
   const definitions: Record<string, Json> = {};
+  const agrees = (members: Declared, name: string, schema: Json, scope: JsonObject) => {
+    const earlier = members.get(name);
+    if (earlier === undefined) {
+      members.set(name, { schema, definitions: scope });
+      return true;
+    }
+    return contractOf(earlier.schema, earlier.definitions) === contractOf(schema, scope);
+  };
+  const declaredDefinitions: Declared = new Map();
   const required = new Set<string>();
   let extras: Json = false;
   for (const [, id] of rolesOf(tool.task)) {
     const { document } = operationOf(id).input;
+    const scope = membersOf(document, "$defs");
     for (const [field, schema] of Object.entries(membersOf(document, "properties"))) {
       const published = publishedName.get(field) ?? field;
-      if (!agrees(properties, published, schema)) return refused(["operations", id, "input", "properties", field], `the input field ${field} differs from the field of an earlier role`);
-      properties[published] = schema;
+      if (!agrees(declared, published, schema, scope)) return refused(["operations", id, "input", "properties", field], `the input field ${field} differs from the field of an earlier role`);
+      properties[published] ??= schema;
     }
-    for (const [definition, schema] of Object.entries(membersOf(document, "$defs"))) {
-      if (!agrees(definitions, definition, schema)) return refused(["operations", id, "input", "$defs", definition], `the definition ${definition} differs from the definition of an earlier role`);
-      definitions[definition] = schema;
+    for (const [definition, schema] of Object.entries(scope)) {
+      if (!agrees(declaredDefinitions, definition, schema, scope)) return refused(["operations", id, "input", "$defs", definition], `the definition ${definition} differs from the definition of an earlier role`);
+      definitions[definition] ??= schema;
     }
     for (const field of requiredOf(document)) required.add(publishedName.get(field) ?? field);
     const additional = own(document, "additionalProperties");

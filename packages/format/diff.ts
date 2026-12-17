@@ -150,7 +150,7 @@ const resultOf = (task: Task, operations: ReadonlyMap<string, CompiledOperation>
     }
     case "listThenDetail": {
       const detail = output(task.detail);
-      return detail && { schema: { type: "array", items: detail.schema, maxItems: task.cap }, definitions: detail.definitions };
+      return detail && { schema: { type: "object", properties: { items: { type: "array", items: detail.schema, maxItems: task.cap } }, required: ["items"], additionalProperties: false }, definitions: detail.definitions };
     }
   }
 };
