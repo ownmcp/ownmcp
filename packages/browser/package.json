@@ -7,6 +7,7 @@
   "exports": {
     "./executor": "./executor.ts",
     "./locator": "./locator.ts",
+    "./processes": "./processes.ts",
     "./profile": "./profile.ts",
     "./supervisor": "./supervisor.ts"
   },

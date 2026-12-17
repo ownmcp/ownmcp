@@ -114,10 +114,10 @@ export const profileReleased = (layout: Layout, system: NodeJS.Platform = proces
     ? Effect.match(lockHolders(layout), { onFailure: () => false, onSuccess: (holders) => holders.length === 0 })
     : Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
 
-export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform) =>
+export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform, table: Effect.Effect<ReadonlyArray<Row>, SetupFailed> = processTable(system)) =>
   Effect.gen(function* () {
     const recorded = Option.getOrUndefined(yield* readRecord(layout));
-    const rows = yield* processTable(system);
+    const rows = yield* table;
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
     const ours = holders.filter(recordedBy(system, recorded, rows));
