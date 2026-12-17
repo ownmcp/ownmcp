@@ -1,5 +1,5 @@
 import { actions } from "@ownmcp/actions/registry";
-import { layoutIn, resetProfile } from "@ownmcp/browser/profile";
+import { accountLayouts, legacyLayout, resetProfiles } from "@ownmcp/browser/profile";
 import { lockOf } from "@ownmcp/mirror/gate";
 import { plainReport, storageReport } from "@ownmcp/mirror/storage-doctor";
 import { Clock, Console, Duration, Effect, Option, Schema } from "effect";
@@ -115,19 +115,19 @@ const storage = (asJson: boolean) =>
 
 const browserProfile = Effect.scoped(Effect.gen(function* () {
   const data = yield* dataDirectory;
-  const layout = layoutIn(data);
-  yield* Console.log(`profile: ${layout.profile}`);
+  const layouts = [...(yield* accountLayouts(data)), legacyLayout(data)];
+  for (const layout of layouts) yield* Console.log(`profile: ${layout.profile}`);
   const fence = yield* engineFence(data);
   if (fence._tag !== "Taken") {
     yield* Console.log("pending: the engine is running or stopping. Quit OwnMCP, then run the reset again.");
     return yield* new ResetPending();
   }
-  const reset = yield* Effect.orDie(resetProfile(layout));
+  const reset = yield* Effect.orDie(resetProfiles(layouts));
   if (reset._tag === "Pending") {
-    yield* Console.log("pending: a process still holds this profile. Quit OwnMCP and every Chrome on this profile, then run the reset again.");
+    yield* Console.log(`pending: a process still holds the profile ${reset.profile}. Quit OwnMCP and every Chrome on it, then run the reset again.`);
     return yield* new ResetPending();
   }
-  yield* Console.log("cleared: every sign-in held in this profile");
+  yield* Console.log("cleared: every sign-in held in the listed profiles");
 }));
 
 export const doctor = Command.make(
@@ -136,7 +136,7 @@ export const doctor = Command.make(
     json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with one record per file.")),
     reset: Flag.Literals("reset", ["browser-profile"]).pipe(
       Flag.optional,
-      Flag.withDescription("browser-profile deletes the profile of the Chrome that OwnMCP starts, with every sign-in held there, once the engine and every Chrome on that profile have stopped."),
+      Flag.withDescription("browser-profile deletes the Chrome profiles that OwnMCP starts, one per account and the legacy profile, with every sign-in held there, once the engine and every Chrome on them have stopped."),
     ),
     storage: Flag.Boolean("storage").pipe(Flag.withDefault(false), Flag.withDescription("Reads the storage of this installation from disk, with the stores closed, and leaves every file unchanged.")),
   },
