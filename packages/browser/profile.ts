@@ -39,7 +39,7 @@ export const accountLayouts = (data: string) =>
     }
   });
 
-const Recorded = Schema.Struct({ pid: Schema.Number, created: Schema.String, profile: Schema.String });
+const Recorded = Schema.Struct({ pid: Schema.Number, created: Schema.optionalKey(Schema.String), profile: Schema.String });
 
 export type Recorded = typeof Recorded.Type;
 
@@ -69,13 +69,15 @@ export const removeRecord = (layout: Layout) => Effect.sync(() => rmSync(layout.
 
 const settleWithin = Duration.seconds(25);
 
-const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, rows: ReadonlyArray<Row>) => {
+const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, rows: ReadonlyArray<Row>, holders: ReadonlyArray<Row>) => {
   if (recorded === undefined) return () => false;
+  const { created } = recorded;
+  const leads = (row: Row) => (created === undefined ? holders.includes(row) : row.created === created);
   const leader = rows.find((row) => row.pid === recorded.pid);
-  const sameLeader = leader === undefined || leader.created === recorded.created;
-  const bornAfter = (row: Row) => row.created !== undefined && BigInt(row.created) >= BigInt(recorded.created);
+  const sameLeader = leader === undefined ? created !== undefined : leads(leader);
+  const bornAfter = (row: Row) => created === undefined || (row.created !== undefined && BigInt(row.created) >= BigInt(created));
   return (row: Row) => {
-    if (row.pid === recorded.pid) return row.created === recorded.created;
+    if (row.pid === recorded.pid) return leads(row);
     if (!sameLeader) return false;
     return system === "win32" ? row.parent === recorded.pid && bornAfter(row) : row.group === recorded.pid;
   };
@@ -97,7 +99,7 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
             process.kill(target, "SIGKILL");
           } catch {}
         };
-        kill(-recorded.pid, recorded.created);
+        kill(-recorded.pid, recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created);
         for (const row of rows) kill(row.pid, row.created);
       });
 
@@ -120,7 +122,7 @@ export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process
     const rows = yield* table;
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
-    const ours = holders.filter(recordedBy(system, recorded, rows));
+    const ours = holders.filter(recordedBy(system, recorded, rows, holders));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
     if (recorded !== undefined && ours.length > 0) {
       yield* endProcesses(system, recorded, ours);
