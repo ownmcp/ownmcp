@@ -4,10 +4,10 @@ import {
   type DecodeFailure,
   type ExecutorFailure,
   OriginDenied,
+  type ProbeRole,
   ProofFailed,
   Redirected,
   ReplyLost,
-  type Role,
   SessionChanged,
   type SessionReply,
   type SessionRequest,
@@ -15,11 +15,11 @@ import {
   Throttled,
   UpstreamChanged,
 } from "@ownmcp/core/executor";
-import { Duration, Effect, Option, Schema } from "effect";
+import { Duration, Effect, Fiber, Option, PubSub, Schema, Semaphore } from "effect";
 import { attach, browserOf, type Session } from "./cdp.ts";
 import type { BrowserFailure } from "./errors.ts";
 import { bindingMarker, expressionOf, type PageOutcome, type PageRequest } from "./page.ts";
-import type { Generation } from "./supervisor.ts";
+import type { Event, Generation } from "./supervisor.ts";
 
 export type Binding = {
   readonly generation: Generation;
@@ -28,7 +28,7 @@ export type Binding = {
   readonly account: string;
   readonly subject: string;
   readonly origin: string;
-  readonly proof: Role<void, string | undefined>;
+  readonly proof: ProbeRole;
   readonly bodyCeiling?: number;
   readonly timeLimit?: number;
 };
@@ -54,6 +54,8 @@ const PageOutcomeSchema = Schema.Union([
 const decodeOutcome = Schema.decodeUnknownOption(PageOutcomeSchema);
 
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+
+const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String, status: Schema.Number }) }));
 
 const lost = (account: string) => (failure: BrowserFailure) => (failure._tag === "Refused" ? new SessionChanged({ account }) : new SessionUnavailable({ account }));
 
@@ -191,13 +193,35 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
       });
 
     const probe = binding.proof.request();
+    const probeUrl = new URL(probe.url, binding.origin).href;
+    const observed = binding.proof.observesRedirect;
+    if (observed) yield* Effect.mapError(session.send("Network.enable", {}), () => unavailable);
+    const oneProof = yield* Semaphore.make(1);
 
-    const proved = (context: string): Effect.Effect<SessionReply, ExecutorFailure> =>
+    const redirectOf = (events: PubSub.Subscription<Event>) =>
+      Effect.timeoutOption(
+        Effect.gen(function* () {
+          for (;;) {
+            const event = yield* PubSub.take(events);
+            const sent = event.sessionId === session.id && event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
+            if (Option.isSome(sent) && sent.value.redirectResponse.url === probeUrl) return { status: sent.value.redirectResponse.status, headers: {}, body: "", redirect: sent.value.request.url } satisfies SessionReply;
+          }
+        }),
+        Duration.seconds(1),
+      );
+
+    const redirected = new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
+
+    const exchanged = (context: string): Effect.Effect<SessionReply, ExecutorFailure> =>
       Effect.gen(function* () {
+        const events = observed ? Option.some(yield* binding.generation.events) : Option.none();
         const outcome = yield* inPage(pageRequestOf(probe, binding.origin, ceiling, timeLimit, true), probe.operation, context, false);
         switch (outcome.kind) {
-          case "redirected":
-            return yield* new ProofFailed({ failure: new Redirected({ operation: probe.operation }) });
+          case "redirected": {
+            const reply = Option.isSome(events) ? yield* redirectOf(events.value) : Option.none();
+            if (Option.isSome(reply)) yield* Effect.mapError(binding.proof.decode(reply.value, undefined), wrapped);
+            return yield* redirected;
+          }
           case "header":
           case "cookie":
             return yield* new ProofFailed({ failure: new UpstreamChanged({ operation: probe.operation, derived: outcome.header }) });
@@ -210,7 +234,15 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         if (reply.status === 429) return yield* new ProofFailed({ failure: new Throttled({ operation: probe.operation, until: yield* cooldownUntil(reply), zeroEffect: true }) });
         const subject = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
         return subject === binding.subject ? reply : yield* changed;
-      }).pipe(Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+      }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
+
+    const proved = (context: string) =>
+      observed
+        ? Effect.flatMap(
+            Effect.uninterruptibleMask((restore) => Effect.andThen(restore(Semaphore.take(oneProof, 1)), Effect.forkDetach(Effect.ensuring(exchanged(context), Semaphore.release(oneProof, 1))))),
+            Fiber.join,
+          )
+        : exchanged(context);
 
     const cookieFailure = (name: string, header: string, url: string, operation: string) =>
       Effect.flatMap(Effect.mapError(session.send("Network.getCookies", { urls: [url] }), lost(account)), ({ cookies }) =>
