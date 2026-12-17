@@ -58,7 +58,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const call = (caller: Caller, name: string, input: Schema.Json) =>
       Effect.suspend(() => {
         const tool = tools.get(name);
-        return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, caller)), seenOf);
+        return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(Effect.map(tool.run(input), ({ value }) => value), Principal, caller)), seenOf);
       });
     const grant = (granted: Grant) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted));
     return { call, grant, acquired };

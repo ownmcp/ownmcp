@@ -65,13 +65,13 @@ const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("defaul
   Effect.flatMap(actionTools, (tools) => {
     const tool = tools.find((held) => held.definition.name === name);
     if (tool === undefined) return Effect.die(new Error(`No MCP tool is named ${name}.`));
-    return Effect.result(tool.run(input).pipe(Effect.provideService(Principal, caller)));
+    return Effect.result(Effect.map(tool.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, caller)));
   });
 
 const heldAccounts = Layer.mergeAll(
   Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries });

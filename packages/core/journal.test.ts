@@ -5,7 +5,7 @@ import path from "node:path";
 import { Cause, Effect, Exit, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { owner, profileOf, scopeOf } from "./grant.ts";
-import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type RoleReservation, type Step } from "./journal.ts";
+import { type Admission, type Budget, type Budgets, type Journal, journalMigrations, type ListedAttempt, type RoleReservation, type Step } from "./journal.ts";
 import { advance, budgetOf, day, hour, readOf, runAt, start, withJournal, withSql, writeOf } from "./test/journal-store.ts";
 import { periodWindow } from "./windows.ts";
 
@@ -659,6 +659,35 @@ describe("the attempt record", () => {
                 own: [Option.some(["send_message", "account-a", "pending"]), Option.some(["post_message", "account-a", "pending"])],
                 other: [Option.none(), Option.none()],
               });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("L4: three writes of one tool list newest first beside a write of another tool and a read, and limit 2 gives the two newest", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const budget = budgetOf();
+              const first = yield* journal.admit(budget, writeOf({ intent: "w1", identity: "w1" }));
+              yield* committed(journal, first.claim.id);
+              const second = yield* journal.admit(budget, writeOf({ intent: "w2", identity: "w2" }));
+              yield* sent(journal, second.claim.id);
+              yield* journal.settle(second.claim.id, { outcome: "maybe_committed" }, "outcomeUnknown");
+              const third = yield* journal.admit(budget, writeOf({ intent: "w3", identity: "w3" }));
+              yield* journal.admit(budget, writeOf({ tool: "message_post", intent: "w4", identity: "w4" }));
+              yield* journal.admit(budget, readOf());
+              const newest: Array<ListedAttempt> = [
+                { attemptId: third.claim.id, state: "pending" },
+                { attemptId: second.claim.id, state: "maybe_committed" },
+                { attemptId: first.claim.id, state: "committed" },
+              ];
+              expect({ all: yield* journal.attemptsOf("account-a", "profile-1", "message_send", 20), two: yield* journal.attemptsOf("account-a", "profile-1", "message_send", 2) }).toEqual({ all: newest, two: newest.slice(0, 2) });
             }),
           fresh,
         ),

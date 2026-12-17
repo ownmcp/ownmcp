@@ -144,7 +144,7 @@ const sentWith = (replayCase: ReplayCase, input: Json = replayCase.input ?? {}, 
     Effect.gen(function* () {
       const origin = recorded(replayCase);
       const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
-      const outcome = classOf(yield* Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input })));
+      const outcome = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: replayCase.tool, input }), ({ value }) => value)));
       const claims = (yield* journal.claims).map(({ state, outcome: settled }) => `${state} ${settled ?? "open"}`);
       return { outcome, sent: origin.sent().length, claims, subjects: origin.sent().flatMap(({ subject }) => (subject === undefined ? [] : [subject])) };
     }),
@@ -184,7 +184,7 @@ const coreCalls = (replayCase: ReplayCase) =>
         const given = step.input ?? replayCase.input;
         const input = continuation === undefined || !isRecord(given) ? given : { ...given, continuation };
         published.push({ call: calls.length, side: "input", fits: fits(definition.input, input) });
-        const result = yield* Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input }));
+        const result = yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: replayCase.tool, input }), ({ value }) => value));
         if (Result.isSuccess(result)) published.push({ call: calls.length, side: "output", fits: fits(outputOf(definition), result.success) });
         previous = Result.isSuccess(result) ? result.success : undefined;
         const write = writes ? (yield* journal.claims).at(-1)?.outcome ?? undefined : undefined;
@@ -317,9 +317,9 @@ describe("a rate-limited write", () => {
         const replayCase = caseOf("send_message", id);
         const origin = recorded(replayCase);
         const dispatcher = yield* dispatcherOf(journal, origin.executor);
-        const first = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: replayCase.input })));
+        const first = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: replayCase.input }), ({ value }) => value)));
         const claims = (yield* journal.claims).map(({ outcome }) => outcome);
-        const later = yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } }));
+        const later = yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } }), ({ value }) => value));
         const waited = Result.isFailure(later) ? toToolResult(later.failure)._meta[errorMeta].nextAction : undefined;
         return { first, claims, later: waited?.kind === "wait_until" ? `${waited.untilOrigin} ${waited.until}` : (waited?.kind ?? "sent"), sent: origin.sent().length };
       }),
@@ -544,8 +544,8 @@ describe("write identity and settlement", () => {
       Effect.gen(function* () {
         const origin = recorded(caseOf("send_message", "committed"));
         const dispatcher = yield* dispatcherOf(journal, origin.executor);
-        const sent = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: first })));
-        const again = classOf(yield* Effect.result(dispatcher.dispatch(second)));
+        const sent = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: first }), ({ value }) => value)));
+        const again = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch(second), ({ value }) => value)));
         const [claim] = yield* journal.claims;
         const attempt = claim === undefined ? undefined : yield* Effect.orDie(journal.attemptOf(claim.id));
         return { sent, again: "result" in again && isRecord(again.result) ? Object.keys(again.result) : again, requests: origin.sent().length, attempt };
@@ -584,8 +584,8 @@ describe("a 429 write under a recipe that maps no 429", () => {
         Effect.gen(function* () {
           const replayCase = caseOf("send_message", id);
           const dispatcher = yield* dispatcherOf(journal, recorded(replayCase).executor, tools);
-          const first = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: replayCase.input })));
-          const later = classOf(yield* Effect.result(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } })));
+          const first = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: replayCase.input }), ({ value }) => value)));
+          const later = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "later" } }), ({ value }) => value)));
           return { first, claims: (yield* journal.claims).map(({ outcome }) => outcome), later };
         }),
       );
@@ -606,8 +606,8 @@ describe("writes through two aliases of one operation", () => {
         const dispatcher = yield* dispatcherOf(journal, origin.executor);
         yield* dispatcher.dispatch({ tool: "send_message", input: { conversation: "c-1", text: "hello", intentId: "i-1" } });
         const [claim] = yield* journal.claims;
-        const intent = metaOf(yield* Effect.result(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", intentId: "i-1" } })));
-        const repeat = metaOf(yield* Effect.result(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", repeatOf: claim?.id ?? "" } })));
+        const intent = metaOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", intentId: "i-1" } }), ({ value }) => value)));
+        const repeat = metaOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "post_message", input: { thread: "c-1", body: "changed", repeatOf: claim?.id ?? "" } }), ({ value }) => value)));
         return { intent, repeat, requests: origin.sent().length };
       }),
     );
@@ -633,7 +633,7 @@ describe("writes through two aliases of one operation", () => {
         const id = claim?.id ?? "";
         yield* journal.recover;
         const lease: ExecutorLease["Service"] = failing ? { acquire: () => Effect.fail(new SessionUnavailable({ account: session.account })) } : fixedLease(origin.executor);
-        const resumed = classOf(yield* Effect.result((yield* under(journal, lease)).dispatch({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } })));
+        const resumed = classOf(yield* Effect.result(Effect.map((yield* under(journal, lease)).dispatch({ tool: "post_message", input: { thread: "c-1", body: "hello", intentId: "i-1" } }), ({ value }) => value)));
         const stored = Option.map(yield* journal.attemptInScope(session.scope, id), ({ tool, attempt }) => [tool, attempt.state]);
         const elsewhere = Option.isSome(yield* journal.attemptInScope("other", id));
         return { resumed, stored, elsewhere, sent: origin.sent().length };

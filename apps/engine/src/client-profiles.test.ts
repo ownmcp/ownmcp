@@ -145,7 +145,7 @@ const eventually = async <A>(read: () => Promise<A>, wanted: A) => {
   return seen;
 };
 
-const everyProfile = ["ownmcp_attempt_show"];
+const everyProfile = ["ownmcp_attempt_list", "ownmcp_attempt_show"];
 
 const listedWithDesktopControl = [...everyProfile, "ownmcp_client_list", "ownmcp_limit_set", "ownmcp_schedule_off", "ownmcp_schedule_set", "ownmcp_schema", "ownmcp_settings_set", "ownmcp_settings_show", "ownmcp_status_show", "ownmcp_storage_reclaim", "ownmcp_storage_show"];
 

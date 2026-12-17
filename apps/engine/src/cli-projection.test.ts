@@ -1,13 +1,30 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
+import { enrolled, entryEngine, fixtureSite } from "../test/platform-engine.ts";
 
 const script = path.join(import.meta.dir, "../test/synthetic-cli.ts");
 
 const spawned = async (args: readonly string[], stdin?: string) => {
   const child = Bun.spawn([process.execPath, script, ...args], { stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
-  const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
-  return { exitCode, stdout };
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
+  return { exitCode, stdout, stderr };
 };
+
+const directories: Array<string> = [];
+
+afterEach(() => {
+  for (const directory of directories.splice(0)) rmSync(directory, { recursive: true, force: true });
+});
+
+const made = () => {
+  const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-cli-"));
+  directories.push(directory);
+  return directory;
+};
+
+const engineEntry = path.join(import.meta.dir, "main.ts");
 
 const run = async (args: readonly string[], stdin?: string) => {
   const { exitCode, stdout } = await spawned(args, stdin);
@@ -96,6 +113,35 @@ describe("the command line projected from declarations", () => {
 
   test("prints a result outside the output schema as OutcomeUnknown and no result", async () => {
     expect(await run(["clock", "drift", "--json"])).toEqual({ exitCode: 1, output: { error: { _tag: "OutcomeUnknown", code: "outcome_unknown" } } });
+  });
+
+  test("F4: tool call takes its fields, its tool input and its intent id from flags, and refuses --repeat-of and a journaled write without --intent-id before any call", async () => {
+    const input = { conversation: "c-1", text: "hi" };
+    const flagged = await run(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-", "--intent-id", "i-1", "--json"], JSON.stringify(input));
+    const repeat = Bun.spawn([process.execPath, engineEntry, "cli", "tool", "call", "--tool", "send_message", "--repeat-of", "x", "--json"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const [repeatOut, repeatErr, repeatCode] = await Promise.all([new Response(repeat.stdout).text(), new Response(repeat.stderr).text(), repeat.exited]);
+    const journaled = await spawned(["note", "keep", "--text", "hi", "--json"]);
+    expect({
+      flagged,
+      repeat: { exitCode: repeatCode, stdout: repeatOut, refused: repeatErr.includes("Unrecognized flag: --repeat-of") },
+      journaled: { exitCode: journaled.exitCode, refused: journaled.stderr.includes("Missing required flag: --intent-id"), called: journaled.stderr.includes("called") },
+    }).toEqual({
+      flagged: { exitCode: 0, output: { result: { tool: "send_message", account: "a", input, intentId: "i-1" } } },
+      repeat: { exitCode: 2, stdout: "", refused: true },
+      journaled: { exitCode: 1, refused: true, called: false },
+    });
+  });
+
+  test("F4: a write tool through tool call without --intent-id is InputInvalid at /intentId and leaves no claim", async () => {
+    const site = fixtureSite();
+    const engine = await entryEngine(made, [enrolled("a")], site);
+    const refused = await engine.cli(["tool", "call", "--tool", "send_message", "--account", "a", "--input", "-"], JSON.stringify({ conversation: "c-1", text: "hi" }));
+    await engine.stop();
+    expect({ refused, claims: await engine.claims(), requests: site.requests() }).toEqual({
+      refused: { exitCode: 1, output: { error: expect.objectContaining({ _tag: "InputInvalid", paths: ["/intentId"], code: "input_invalid" }) } },
+      claims: [],
+      requests: [],
+    });
   });
 
   test("prints a typed refusal of the call as the catalog error", async () => {

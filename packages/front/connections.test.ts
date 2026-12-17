@@ -112,9 +112,9 @@ const gatedDispatcher = () => {
     dispatch: (call) =>
       Effect.suspend(() => {
         calls.push(call);
-        if (typeof call.input !== "object" || call.input === null || !("value" in call.input) || call.input.value !== "held") return Effect.succeed({ tool: call.tool });
+        if (typeof call.input !== "object" || call.input === null || !("value" in call.input) || call.input.value !== "held") return Effect.succeed({ value: { tool: call.tool } });
         admitted.resolve();
-        return Effect.as(Effect.promise(() => held.promise), { tool: call.tool });
+        return Effect.as(Effect.promise(() => held.promise), { value: { tool: call.tool } });
       }),
   };
   return { dispatcher, calls, admitted: admitted.promise, release: held.resolve };
@@ -195,7 +195,7 @@ describe("two stdio peers at once", () => {
           acquired += 1;
           const catalog = yield* makeCatalog({ tools: [readTool("base"), readTool("boom")], resources });
           const dispatcher: Dispatcher = {
-            dispatch: (call) => Effect.suspend(() => (calls.push(call), call.tool === "boom" ? Effect.die(new Error("The test defect.")) : Effect.succeed({ tool: call.tool }))),
+            dispatch: (call) => Effect.suspend(() => (calls.push(call), call.tool === "boom" ? Effect.die(new Error("The test defect.")) : Effect.succeed({ value: { tool: call.tool } }))),
           };
           return { catalog, dispatcher };
         }),

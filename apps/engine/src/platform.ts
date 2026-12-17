@@ -114,8 +114,8 @@ const created = (place: MirrorPlace, file: string, services: Effect.Effect<Conte
     return Exit.isSuccess(exit) ? yield* opened(place, file, services) : deviceOf(file, Exit.failCause(exit.cause), absentFile);
   });
 
-const lookup = <A>(device: Device, read: (journal: Journal) => Effect.Effect<Option.Option<A>, LookupFailure>) =>
-  Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(Option.none<A>()) : device.use(read)));
+const lookup = <A>(device: Device, absent: A, read: (journal: Journal) => Effect.Effect<A, LookupFailure>) =>
+  Effect.flatMap(device.status, ({ readiness }) => (readiness === "absent" ? Effect.succeed(absent) : device.use(read)));
 
 const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Option<A>) =>
   Option.match(row, {
@@ -126,13 +126,14 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
 const adapterOf = (device: Device): WriteJournal["Service"] => ({
   ready: device.use(() => Effect.void),
   find: (authority, intentId) =>
-    lookup(device, (journal) =>
+    lookup(device, Option.none(), (journal) =>
       Effect.flatMap(
         Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
         recorded,
       ),
     ),
-  resolve: (scope, attemptId) => lookup(device, (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
+  resolve: (scope, attemptId) => lookup(device, Option.none(), (journal) => Effect.flatMap(Effect.mapError(journal.attemptInScope(scope, attemptId), () => outcomeUnknown), recorded)),
+  list: (authority, limit) => lookup(device, [], (journal) => Effect.mapError(journal.attemptsOf(authority.account, scopeOf(authority.principal), authority.tool, limit), () => outcomeUnknown)),
 });
 
 const fencesOf =

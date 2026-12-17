@@ -251,7 +251,7 @@ const written = (proofInWrite: Answer, proof: Role<void, string | undefined> = p
             Effect.provideService(ExecutorLease, fixedLease(executor)),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
-          const call = Effect.map(Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } })), (result): Schema.Json | ToolResultError =>
+          const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), ({ value }) => value)), (result): Schema.Json | ToolResultError =>
             Result.isSuccess(result) ? result.success : result.failure,
           );
           const pending = yield* Effect.forkChild(call);

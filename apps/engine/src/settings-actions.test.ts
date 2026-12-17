@@ -35,7 +35,7 @@ const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => 
 const seams = Layer.mergeAll(
   Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
-  Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()) }),
+  Layer.succeed(WriteJournal)({ ready: Effect.void, resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
 const outcome = <A, E extends { readonly _tag: string }>(result: Result.Result<A, E>) => Result.match(result, { onFailure: (error): A | string => error._tag, onSuccess: (value): A | string => value });
@@ -66,7 +66,7 @@ const mcp = (name: string, input: Schema.Json) =>
   Effect.flatMap(actionTools, (tools) => {
     const tool = tools.find((held) => held.definition.name === name);
     if (tool === undefined) return Effect.die(new Error(`No MCP tool is named ${name}.`));
-    return Effect.result(tool.run(input).pipe(Effect.provideService(Principal, actingAs("default"))));
+    return Effect.result(Effect.map(tool.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default"))));
   });
 
 const Applied = Schema.Struct({ status: Schema.String });

@@ -81,7 +81,7 @@ const fixtureDispatcher = () => {
         return call.input !== null && typeof call.input === "object" && "value" in call.input && call.input.value === "denied"
           ? Effect.fail(denied)
           : Effect.succeed({ tool: call.tool });
-      }),
+      }).pipe(Effect.map((value) => ({ value }))),
   };
   return { dispatcher, calls };
 };
@@ -362,7 +362,7 @@ describe("the front over 2026-07-28 through @modelcontextprotocol/client 2.4.0",
       dispatch: (call) =>
         Effect.sync(() => {
           calls.push(call);
-          return { id: "c-1-m4" };
+          return { value: { id: "c-1-m4" } };
         }),
     };
     const connected = await open(catalog, dispatcher);
@@ -748,7 +748,7 @@ const gatedHost = async (names: readonly string[] = ["first", "second", "never"]
             interrupted.get(call.tool)?.resolve();
           }),
         ),
-        Effect.as({ tool: call.tool }),
+        Effect.as({ value: { tool: call.tool } }),
       ),
   };
   const reports: (() => void)[] = [];

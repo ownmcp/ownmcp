@@ -9,6 +9,8 @@ export const historySpan = 30 * 86_400_000;
 
 export type StoredAttempt = AttemptRecord | { readonly state: "incomplete" };
 
+export type ListedAttempt = { readonly attemptId: string; readonly state: AttemptRecord["state"] };
+
 const Stored = Schema.fromJsonString(Schema.Struct({ v: Schema.Literal(1), attempt: Schema.Union([AttemptRecord, Schema.Struct({ state: Schema.Literal("absent") }), Schema.Struct({ state: Schema.Literal("incomplete") })]) }));
 
 const incomplete: StoredAttempt = { state: "incomplete" };
@@ -478,6 +480,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       ([row]) => Option.map(Option.fromNullishOr(row), ({ tool, attempt, settled_at }) => ({ tool, attempt: decodeAttempt(attempt), settledAt: settled_at })),
     );
 
+  const attemptsOf = (account: string, scope: string, tool: string, limit: number) =>
+    Effect.map(
+      sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE account = ${account} AND scope = ${scope} AND tool = ${tool} AND effect = 'write' ORDER BY created_at DESC, rowid DESC LIMIT ${limit}`,
+      (rows) =>
+        rows.map(({ id, attempt }): ListedAttempt => {
+          const stored = decodeAttempt(attempt);
+          return { attemptId: id, state: stored.state === "incomplete" ? "maybe_committed" : stored.state };
+        }),
+    );
+
   const marked = (claim: string, occurrence: Occurrence | undefined, tool: string | undefined) =>
     sql.withTransaction(
       Effect.gen(function* () {
@@ -659,7 +671,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
     );
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, attemptsOf, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

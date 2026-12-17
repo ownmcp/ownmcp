@@ -101,7 +101,7 @@ const dispatcherOf = (journal: Journal, executor: Executor, allowances: Allowanc
 const callOf =
   (dispatcher: Dispatcher) =>
   (tool: Tools["name"], input: Json): Effect.Effect<Called> =>
-    Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
+    Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta] }));
 
 const staged = <A, E>(answer: (sent: Sent) => Answer, use: (stage: Stage) => Effect.Effect<A, E>, allowances: Allowances = {}, bound: Session = session) =>
   scratch((file) =>
@@ -607,7 +607,7 @@ describe("the dispatcher over the journal and the session executor", () => {
           const origin = makeOrigin(site(({ request }) => (stage !== "prepare" && request.operation === stage ? failure : undefined)));
           const executor: Executor = stage === "prepare" ? { ...origin.executor, prepare: () => Effect.fail(failure) } : origin.executor;
           const dispatcher = yield* dispatcherOf(journal, executor);
-          const result = yield* Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }));
+          const result = yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), ({ value }) => value));
           const error = Result.isFailure(result) ? result.failure : undefined;
           const claims = (yield* Effect.orDie(journal.claims)).map(({ state, outcome }) => `${state}/${outcome}`);
           return { error: error === undefined ? undefined : error._tag === "UpstreamChanged" ? `UpstreamChanged ${error.derived}` : error._tag, claims };

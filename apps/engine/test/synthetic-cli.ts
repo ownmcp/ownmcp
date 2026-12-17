@@ -1,10 +1,10 @@
 import * as BunServices from "@effect/platform-bun/BunServices";
 import { actionCommands } from "@ownmcp/actions/cli";
-import { action, group } from "@ownmcp/actions/registry";
+import { action, group, toolCall } from "@ownmcp/actions/registry";
 import { AttemptRequest } from "@ownmcp/contracts/attempt";
 import type { Controls } from "@ownmcp/contracts/controls";
 import { CatalogError } from "@ownmcp/contracts/errors";
-import { DateTime, Effect, Runtime, Schema } from "effect";
+import { Console, DateTime, Effect, Runtime, Schema } from "effect";
 import { Command } from "effect/cli";
 
 const Shift = Schema.Struct({ at: Schema.DateTimeUtcFromString, note: Schema.optionalKey(Schema.String) });
@@ -34,11 +34,13 @@ const synthetic = group(
     success: Schema.Struct({ limit: Schema.optionalKey(Schema.NumberFromString) }),
     error: CatalogError,
   }),
+  toolCall,
 );
 
 const refused: CatalogError = { _tag: "SettingRefused", setting: "autostart" };
 
-const call = (name: string, input: unknown, controls: Controls): Effect.Effect<unknown, CatalogError> => {
+const answer = (name: string, input: unknown, controls: Controls): Effect.Effect<unknown, CatalogError> => {
+  if (name === "tool call") return Effect.succeed({ result: input });
   if (name === "clock stop") return Effect.fail(refused);
   if (name === "note keep") return Effect.succeed(typeof input === "object" && input !== null ? { ...input, ...controls } : controls);
   if (name === "clock drift") return Effect.succeed({ at: "not a date" });
@@ -48,6 +50,8 @@ const call = (name: string, input: unknown, controls: Controls): Effect.Effect<u
   }
   return Effect.succeed(input);
 };
+
+const call = (name: string, input: unknown, controls: Controls) => Effect.andThen(Console.error(`called ${name}`), answer(name, input, controls));
 
 const program = Command.runWith(Command.make("synthetic").pipe(Command.withSubcommands(actionCommands(synthetic, call))), { version: "0.0.0" })(process.argv.slice(2));
 

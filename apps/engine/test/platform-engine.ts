@@ -1,5 +1,7 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
@@ -9,17 +11,17 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { type Duration, Effect, Fiber, Layer, Logger, Option, Ref, Result, type Schema } from "effect";
+import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Ref, Result, type Schema } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
-import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
+import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { journalFile, layerPlatform } from "../src/platform.ts";
 import { callerOver } from "../src/rpc.ts";
 import { SessionTransport } from "../src/session.ts";
-import { SettingsStores } from "../src/settings-actions.ts";
+import { SettingsStores, type Stores as SettingStores } from "../src/settings-actions.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/supervised.ts";
 import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
@@ -191,10 +193,11 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock) => {
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
   const announced = Promise.withResolvers<void>();
+  const settings = Promise.withResolvers<SettingStores>();
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
   const fiber = Effect.runFork(
     Effect.scoped(
@@ -205,16 +208,18 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
           Effect.provideService(ShellControl, shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
         );
-        yield* enrolment === undefined ? served : withStores(path.join(place.installation, "settings.sqlite"), (stores) => Effect.provideService(served, SettingsStores, Option.some(stores)));
+        yield* enrolment === undefined
+          ? served
+          : withStores(path.join(place.installation, "settings.sqlite"), (stores) => Effect.andThen(Effect.sync(() => settings.resolve(stores)), Effect.provideService(served, SettingsStores, Option.some(stores))));
       }),
-    ).pipe(Effect.provide(logger)),
+    ).pipe(Effect.provide(logger), (program) => (clock === undefined ? program : Effect.provideService(program, Clock.Clock, clock))),
   );
   const exit = Effect.runPromise(Fiber.await(fiber));
   const stop = async () => {
     await stdin.writable.close();
     return exit;
   };
-  return { logs, announced: announced.promise, exit, stop };
+  return { logs, announced: announced.promise, settings: settings.promise, exit, stop };
 };
 
 export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>) =>
@@ -333,4 +338,69 @@ export const mcpAt = async (target: Endpoint, profile: string) => {
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
   return { listed, called, listen, changes: () => changes, close: () => duplex.destroy() };
+};
+
+const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");
+
+export type ChildEnvironment = { readonly [key: string]: string };
+
+export const childEnvironment = (home: string): ChildEnvironment => ({
+  ...Object.fromEntries(Object.entries(process.env).flatMap(([key, value]) => (value === undefined || key === "XDG_DATA_HOME" ? [] : [[key, value]]))),
+  HOME: home,
+});
+
+export const childTarget = (home: string) => (process.platform === "darwin" ? Effect.succeed(socketIn(path.join(home, "Library", "Application Support", "dev.ownmcp.desktop"))) : endpoint);
+
+export type CliOutcome = { readonly exitCode: number; readonly output: Schema.Json | undefined };
+
+export const cliChild = async (env: ChildEnvironment, args: ReadonlyArray<string>, stdin?: string): Promise<CliOutcome> => {
+  const child = Bun.spawn([process.execPath, engineEntry, "cli", ...args, "--json"], { env, stdin: stdin === undefined ? "ignore" : new TextEncoder().encode(stdin), stdout: "pipe", stderr: "pipe" });
+  const [stdout, exitCode] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  return { exitCode, output: stdout.trim() === "" ? undefined : JSON.parse(stdout) };
+};
+
+export const stdioChild = async (env: ChildEnvironment, profile: string) => {
+  const transport = new StdioClientTransport({ command: process.execPath, args: [engineEntry, "stdio", "--client-profile", profile], env: { ...env }, stderr: "pipe" });
+  const client = new Client({ name: `ownmcp-${profile}`, version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
+  await client.connect(transport);
+  return client;
+};
+
+export const actionOver = (target: Endpoint, name: string, input: unknown) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const duplex = yield* connect(target);
+        if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
+        const call = yield* callerOver(duplex, actions);
+        return yield* Effect.result(call(name, input));
+      }),
+    ),
+  );
+
+export const entryProfiles = ["default", "local", "local-user"] as const;
+
+export const entryEngine = async (made: () => string, accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock) => {
+  const root = made();
+  const home = made();
+  await seedAccounts(root);
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: entryProfiles.map((id) => ({ id, desktopControl: false })) }));
+  const env = childEnvironment(home);
+  const target = await Effect.runPromise(childTarget(home));
+  const source = Ref.makeUnsafe(accounts);
+  const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
+  const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease), clock);
+  await daemon.announced;
+  const clients: Array<Client> = [];
+  const stdio = async (profile: string) => {
+    const client = await stdioChild(env, profile);
+    clients.push(client);
+    return client;
+  };
+  const stop = async () => {
+    for (const client of clients.splice(0)) await client.close().catch(() => undefined);
+    await daemon.stop();
+  };
+  const claims = () => withJournal(root, "retained", (journal) => journal.claims);
+  return { root, env, target, source, acquired, settings: daemon.settings, stdio, stop, claims, cli: (args: ReadonlyArray<string>, stdin?: string) => cliChild(env, args, stdin) };
 };

@@ -31,7 +31,7 @@ describe("platform admission", () => {
       Effect.gen(function* () {
         const grant = yield* (yield* Profiles).grant(stdio("default"));
         const answer = (name: string, input: Schema.Json) =>
-          Effect.map(Effect.result(local(name).run(input).pipe(Effect.provideService(Principal, actingAs("default")), Effect.provideService(ShellControl, shell))), outcome);
+          Effect.map(Effect.result(Effect.map(local(name).run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")), Effect.provideService(ShellControl, shell))), outcome);
         return { closed: grant.selection.kind === "namedAccounts" && grant.entries.length === 0, set: yield* answer("ownmcp_settings_set", { autostart: true }), show: yield* answer("ownmcp_settings_show", {}) };
       }),
     );

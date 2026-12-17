@@ -442,7 +442,7 @@ describe("the engine opens its stores behind the fence", () => {
         const tools = yield* Effect.provide(actionTools, seams);
         const show = tools.find(({ definition }) => definition.name === "ownmcp_attempt_show");
         if (show === undefined) return yield* Effect.die(new Error("The engine lists no attempt show tool."));
-        const read = (input: Schema.Json) => Effect.map(Effect.result(show.run(input).pipe(Effect.provideService(Principal, actingAs("default")))), (result) => (Result.isFailure(result) ? result.failure._tag : result.success));
+        const read = (input: Schema.Json) => Effect.map(Effect.result(Effect.map(show.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), (result) => (Result.isFailure(result) ? result.failure._tag : result.success));
         return [yield* read({ tool: "post", account: "a", intentId: "i-1" }), yield* read({ attemptId: id })];
       }).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))),
     );
@@ -704,9 +704,9 @@ describe("the platform dispatch runs behind the device journal", () => {
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
         const { call } = yield* dispatcherOver(context, [enrolled("a")], lease);
-        const before = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+        const before = answerOf(yield* Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)));
         replaced(journalFile(root));
-        const after = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+        const after = answerOf(yield* Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)));
         return { before, after, acquired: acquired().length };
       }),
     );
@@ -721,7 +721,7 @@ describe("the platform dispatch runs behind the device journal", () => {
       const seen = await built(platformAt(root), (context) =>
         Effect.gen(function* () {
           const { call } = yield* dispatcherOver(context, [enrolled("a")], lease);
-          const answer = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+          const answer = answerOf(yield* Effect.result(Effect.map(call(whoamiOn("a"), owner), ({ value }) => value)));
           return { mirror: Context.get(context, Mirror)._tag, journal: (yield* statusOf(context)).readiness, answer, acquired: acquired().length };
         }),
       );
@@ -755,7 +755,7 @@ describe("the platform dispatch runs behind the device journal", () => {
           Effect.provideService(MirrorAnswers, answers),
           Effect.provide(layerDispatch),
         );
-        const writing = yield* Effect.forkChild(Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hi" } })));
+        const writing = yield* Effect.forkChild(Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hi" } }), ({ value }) => value)));
         yield* Deferred.await(entered);
         const zero = yield* Clock.currentTimeMillis;
         let returned: number | null = null;
