@@ -90,9 +90,10 @@ export const region =
     hold(
       Effect.gen(function* () {
         const entry = yield* Clock.currentTimeMillis;
-        const done = yield* Effect.timeoutOption(
-          Effect.flatMap(read, (current) => work(current, entry + ceilings.timeMs)),
-          Duration.millis(ceilings.timeMs + 1),
+        const loss = Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sleep(Duration.millis(Math.max(0, entry + ceilings.timeMs + 1 - now))));
+        const done = yield* Effect.raceFirst(
+          Effect.asSome(Effect.flatMap(read, (current) => work(current, entry + ceilings.timeMs))),
+          Effect.as(loss, Option.none()),
         );
         return Option.isSome(done) ? done.value : yield* new Expired();
       }),

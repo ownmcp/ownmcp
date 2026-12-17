@@ -9,7 +9,7 @@ import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } fr
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp/core/journal";
 import type { Schedule } from "@ownmcp/core/schedule";
 import type { ReadTool } from "@ownmcp/core/tool";
-import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -348,6 +348,51 @@ describe("the bound on a setter's wait", () => {
       }),
     );
     expect(observed).toEqual({ samples: atTheLoss, outcome: { error: "StoreLocked" }, writes: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("D14k: 30 ms of blocking work at the region's entry leaves its loss point at 60,001 ms after the entry", async () => {
+    let now = 0;
+    const alarms = new Map<number, () => void>();
+    const nanos = () => BigInt(now) * 1_000_000n;
+    const clock: Clock.Clock = {
+      currentTimeMillisUnsafe: () => now,
+      currentTimeMillis: Effect.sync(() => now),
+      currentTimeNanosUnsafe: nanos,
+      currentTimeNanos: Effect.sync(nanos),
+      monotonicTimeNanosUnsafe: nanos,
+      monotonicTimeNanos: Effect.sync(nanos),
+      sleep: (duration) =>
+        Effect.callback((resume) => {
+          const target = now + Duration.toMillis(duration);
+          alarms.set(target, () => resume(Effect.void));
+          return Effect.sync(() => void alarms.delete(target));
+        }),
+    };
+    const at = (time: number) =>
+      Effect.andThen(
+        Effect.sync(() => {
+          now = time;
+          for (const [target, wake] of alarms) if (target <= now) wake();
+        }),
+        settle,
+      );
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fenced = yield* fencedFor(actingAs(defaultProfile));
+        const running = yield* Effect.forkChild(Effect.result(fenced(() => Effect.andThen(Effect.sync(() => void (now += 30)), Effect.never))), { startImmediately: true });
+        yield* settle;
+        const setter = yield* setting(opened);
+        const samples: Array<readonly [number, number | null]> = [];
+        for (const time of [60_000, 60_001]) {
+          yield* at(time);
+          samples.push([time, setter.returned() === null ? null : time]);
+        }
+        yield* at(60_031);
+        const result = yield* Fiber.join(running);
+        return { samples, outcome: Result.isFailure(result) ? result.failure._tag : "returned" };
+      }).pipe(Effect.provide(platform()), Effect.provideService(Clock.Clock, clock)),
+    );
+    expect(observed).toEqual({ samples: atTheLoss, outcome: "Expired" });
   });
 
   test("D14d: a reply at exactly 60,000 ms is delivered to the journal, and the revocation queued behind it returns then", async () => {
