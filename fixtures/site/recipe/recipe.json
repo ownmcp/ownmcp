@@ -74,7 +74,6 @@
       "class": "read",
       "weight": 1,
       "route": "api",
-      "cache": { "maxAge": 60 },
       "subject": "#/account",
       "rows": ["#/messages"]
     },
@@ -106,7 +105,6 @@
       "class": "read",
       "weight": 1,
       "route": "api",
-      "cache": { "maxAge": 60 },
       "subject": "#/account",
       "rows": ["#/messages"]
     },

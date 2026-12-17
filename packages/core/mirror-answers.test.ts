@@ -5,11 +5,11 @@ import path from "node:path";
 import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
+import { ceilings, makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
 import { answerOf, type EntityRef, filled, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
-import { always, fencedBy, fixture, grantedFor, jsonRole, limitsOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { always, fencedBy, fixture, grantedFor, jsonRole, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { advance, runAt, withJournal } from "./test/journal-store.ts";
 import { makeOrigin, ok } from "./test/origin.ts";
 import type { ReadTool } from "./tool.ts";
@@ -29,6 +29,7 @@ const Shown = Schema.Struct({ conversation: Schema.String });
 const conversationOf = (input: Schema.Json) => Option.getOrElse(Option.map(Schema.decodeUnknownOption(Shown)(input), ({ conversation }) => conversation), () => "");
 
 const showBinding: ReadBinding = {
+  output: show.output,
   operation: "conversation.show",
   origin: fixture,
   class: "read",
@@ -62,7 +63,7 @@ const counter = () => {
   };
 };
 
-const memory = (pauses: Pauses, looked: () => void) => {
+const memory = (pauses: Pauses, looked: () => void, stored: () => void = () => undefined) => {
   const held = new Map<string, Held>();
   const nextFill = counter();
   return MirrorAnswers.of({
@@ -72,6 +73,7 @@ const memory = (pauses: Pauses, looked: () => void) => {
         Effect.suspend(() => pauses.beforeFill?.[nextFill()]?.wait ?? Effect.void),
         Effect.sync(() => {
           const at = `${account}/${entity}/${key}`;
+          stored();
           held.set(at, next(Option.fromUndefinedOr(held.get(at))));
         }),
       ),
@@ -96,7 +98,7 @@ const paused = (inner: Executor, pauses: Pauses): Executor => {
 
 const conversationOne: ReadonlyArray<EntityRef> = [{ entity: "conversation", key: () => "c1" }];
 
-type Parts = { readonly lookups: () => number; readonly claims: Effect.Effect<number>; readonly seed: (key: string, body: Schema.Json) => Effect.Effect<void> };
+type Parts = { readonly lookups: () => number; readonly fills: () => number; readonly claims: Effect.Effect<number>; readonly seed: (key: string, body: Schema.Json) => Effect.Effect<void> };
 
 const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effect.Effect<A>, pauses: Pauses = {}, invalidates = conversationOne, binding: ReadBinding = showBinding) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
@@ -115,9 +117,16 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
                 }),
               );
               let lookups = 0;
-              const mirror = memory(pauses, () => {
-                lookups += 1;
-              });
+              let fills = 0;
+              const mirror = memory(
+                pauses,
+                () => {
+                  lookups += 1;
+                },
+                () => {
+                  fills += 1;
+                },
+              );
               const dispatcher = yield* makeDispatcher<typeof show | typeof send>(
                 journal,
                 settingsOf(limitsOf(), always),
@@ -127,7 +136,7 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
               const call: Call = (tool, input) => Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               const seed = (key: string, body: Schema.Json) =>
                 Effect.flatMap(Clock.currentTimeMillis, (now) => mirror.update(session.account, "conversation", key, filled({ body, readAt: now, end: now, epoch: 0, maxAgeMs })));
-              return yield* use(call, () => reads, { lookups: () => lookups, claims: Effect.map(Effect.orDie(journal.claims), (claims) => claims.length), seed });
+              return yield* use(call, () => reads, { lookups: () => lookups, fills: () => fills, claims: Effect.map(Effect.orDie(journal.claims), (claims) => claims.length), seed });
             }),
           { generation: "fresh" },
         ),
@@ -359,6 +368,58 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ older: { reads: 1 }, sent: { text: "sent" }, newer: { reads: 2 }, next: { reads: 2 }, requests: 2 });
+  });
+
+  test("a read whose value fails the tool's output codec is returned and not stored, and the next read goes to the origin", async () => {
+    const strict: ReadBinding = { ...showBinding, output: Schema.Struct({ reads: Schema.String }) };
+    const observed = await runAt(
+      staged(
+        (call, shown, { fills }) =>
+          Effect.gen(function* () {
+            const first = yield* call("conversation_show", { conversation: "c1" });
+            const second = yield* call("conversation_show", { conversation: "c1" });
+            return { first, second, requests: shown(), fills: fills() };
+          }),
+        {},
+        conversationOne,
+        strict,
+      ),
+    );
+    expect(observed).toEqual({ first: { reads: 1 }, second: { reads: 2 }, requests: 2, fills: 0 });
+  });
+
+  test("a read whose value exceeds the row ceiling is refused as too large and not stored", async () => {
+    const Rows = Schema.Struct({ items: Schema.Array(Schema.Number) });
+    const rows = Array.from({ length: ceilings.rows + 1 }, (_, index) => index);
+    const large: ReadBinding = { ...showBinding, output: Rows, task: { kind: "single", read: { request: requestOf("conversation.show"), decode: () => Effect.succeed({ items: rows }) } } };
+    const observed = await runAt(
+      staged(
+        (call, shown, { fills }) =>
+          Effect.gen(function* () {
+            const first = yield* call("conversation_show", { conversation: "c1" });
+            return { first, requests: shown(), fills: fills() };
+          }),
+        {},
+        conversationOne,
+        large,
+      ),
+    );
+    expect(observed).toEqual({ first: "ResultTooLarge", requests: 1, fills: 0 });
+  });
+
+  test("a stored answer that fails the tool's output codec is a miss, and the origin's value replaces it", async () => {
+    const observed = await runAt(
+      staged((call, shown, { seed }) =>
+        Effect.gen(function* () {
+          yield* seed("c1", { reads: "stored" });
+          yield* advance(1);
+          const first = yield* call("conversation_show", { conversation: "c1" });
+          const second = yield* call("conversation_show", { conversation: "c1" });
+          return { first, second, requests: shown() };
+        }),
+      ),
+    );
+    expect(observed).toEqual({ first: { reads: 1 }, second: { reads: 1 }, requests: 1 });
   });
 
   test("a read with no context subject returns an eligible mirror row with no claim, is SignedOut without one, and refuses an invalid input before the lookup", async () => {

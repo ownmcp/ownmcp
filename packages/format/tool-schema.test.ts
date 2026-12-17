@@ -72,9 +72,8 @@ describe("toolSchemasOf", () => {
   test("C14: refuses a published input field account, at the operation field or at the alias that declares it", () => {
     const field = compiled((document) => {
       const operation = at(document, "operations", "getConversation");
-      at(operation, "input").properties = { account: { type: "string" } };
-      at(operation, "input").required = ["account"];
-      at(operation, "request", "slots", "id").field = "account";
+      at(operation, "input").properties = { id: { type: "string" }, account: { type: "string" } };
+      at(operation, "input").required = ["id", "account"];
     });
     const alias = compiled((document) => {
       at(document, "tools", "post_message").aliases = { account: "conversation", body: "text" };

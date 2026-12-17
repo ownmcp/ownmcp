@@ -14,6 +14,7 @@ import { Digest } from "effect/crypto";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
 import { type Journal } from "./journal.ts";
+import { fenceOf } from "./mirror-answers.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
@@ -383,6 +384,31 @@ describe("the write condition", () => {
     const tools = Result.getOrThrow(compileTools(unconditioned, context));
     const committed = caseOf("send_message", "committed");
     expect(await sentWith(committed, committed.input, tools)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 0, claims: [], subjects: [] });
+  });
+});
+
+describe("the mirror rules of the fixture site recipe", () => {
+  const rulesOf = (document: CompiledRecipe) => {
+    const { bindings } = Result.getOrThrow(compileRecipe(document, context));
+    return Object.entries(bindings).flatMap(([tool, binding]) => ("mirror" in binding && binding.mirror !== undefined ? [{ tool, entity: binding.mirror.entity, maxAgeMs: binding.mirror.maxAgeMs, key: binding.mirror.key({ id: "c-1" }) }] : []));
+  };
+
+  test("get_conversation alone answers from the mirror, for 60 s under the key of its input id; the reads of maximum age 0 have no rule", () => {
+    expect(rulesOf(recipe)).toEqual([{ tool: "get_conversation", entity: "conversation", maxAgeMs: 60_000, key: "c-1" }]);
+  });
+
+  test("a cached read without its own maximum age keeps its entity's 300 s", () => {
+    const entityAged = validated(withOperation("getConversation", (operation) => Object.fromEntries(Object.entries(operation).filter(([name]) => name !== "cache"))));
+    expect(rulesOf(entityAged)).toEqual([{ tool: "get_conversation", entity: "conversation", maxAgeMs: 300_000, key: "c-1" }]);
+  });
+
+  test("a read keys its entry with the fence string that a write to the same conversation withdraws", () => {
+    const { bindings } = Result.getOrThrow(compileRecipe(recipe, context));
+    const [read, write] = [bindings["get_conversation"], bindings["send_message"]];
+    if (read === undefined || !("mirror" in read) || read.mirror === undefined || write === undefined || !("invalidates" in write)) throw new Error("the fixture recipe binds no cached read and no invalidating write");
+    const rule = read.mirror;
+    const withdrawn = (conversation: Json) => (write.invalidates ?? []).map(({ entity, key }) => fenceOf(entity, key({ conversation, text: "hi" })));
+    expect([fenceOf(rule.entity, rule.key({ id: "c-1" })), fenceOf(rule.entity, rule.key({ id: "7" }))]).toEqual([...withdrawn("c-1"), ...withdrawn("7")]);
   });
 });
 

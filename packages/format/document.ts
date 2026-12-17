@@ -624,6 +624,21 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (!compiled.has(id)) return;
       for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) inputs.set(field, [...(inputs.get(field) ?? []), { at, schema: fieldSchema, definitions: definitionsOf(operation.input) }]);
     });
+    roles.forEach(([role, id]) => {
+      const operation = own(document.operations, id);
+      if (operation === undefined) return;
+      const at: Path = ["tools", tool, "task", role];
+      const entity = operation.output.entity === undefined ? undefined : own(entities, operation.output.entity);
+      if (task.kind !== "single") {
+        const refusedElsewhere = role === "live" || operation.effect === "write" || operation.paging !== undefined;
+        if (!refusedElsewhere && (operation.cache?.maxAge ?? 0) > 0) refuse(at, `${id} declares a cache, and the mirror answers only the operation of a single tool`);
+        return;
+      }
+      if ((operation.cache?.maxAge ?? entity?.maxAge ?? 0) === 0) return;
+      const addressed = addressing.get(id) ?? new Set<string>();
+      const keyed = entity !== undefined && Object.entries(operation.request?.slots ?? {}).some(([name, slot]) => slot.from === "input" && slot.field === entity.key && addressed.has(name));
+      if (!keyed) refuse(at, `${id} is cached, so it takes the key of its entity from the input in a path or query slot`);
+    });
     for (const [field, [first, ...later]] of inputs) {
       if (first === undefined || later.length === 0) continue;
       const contract = contractOf(first.schema, first.definitions);
