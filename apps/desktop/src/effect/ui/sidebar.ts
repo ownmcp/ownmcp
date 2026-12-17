@@ -96,7 +96,9 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
           Queue.offerUnsafe(queue, event)
           if (inside) restoreFocus(node, 10)
         }
-        const onMedia = () => offer({ _tag: "Viewport", mobile: media.matches })
+        const onMedia = () => {
+          if (window.innerWidth > 0) offer({ _tag: "Viewport", mobile: media.matches })
+        }
         const onKeyDown = (event: KeyboardEvent) => {
           if (event.key === SIDEBAR_KEYBOARD_SHORTCUT && (event.metaKey || event.ctrlKey)) {
             event.preventDefault()
@@ -104,12 +106,14 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
           }
         }
         media.addEventListener("change", onMedia)
+        window.addEventListener("resize", onMedia)
         window.addEventListener("keydown", onKeyDown)
         node.addEventListener("focusin", onFocusIn)
         node.addEventListener("pointerdown", onPointerDown)
         onMedia()
         return () => {
           media.removeEventListener("change", onMedia)
+          window.removeEventListener("resize", onMedia)
           window.removeEventListener("keydown", onKeyDown)
           node.removeEventListener("focusin", onFocusIn)
           node.removeEventListener("pointerdown", onPointerDown)
@@ -142,7 +146,7 @@ export const SidebarProvider = Html.component({
   message: SidebarMessage,
   events: SidebarEvents
 }).make({
-  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: window.matchMedia(MOBILE_QUERY).matches }),
+  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: window.innerWidth > 0 && window.matchMedia(MOBILE_QUERY).matches }),
   update: ($, message) => {
     const toggle = () => {
       if ($.model.mobile) {
