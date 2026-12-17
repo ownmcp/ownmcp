@@ -89,6 +89,8 @@ const limitTo = async (engine: { readonly target: Parameters<typeof actionOver>[
 
 const resetOf = (answer: Answer) => (Result.isFailure(answer) ? fieldOf(answer.failure, "until") : undefined);
 
+const isoOf = (value: unknown) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value);
+
 describe("the settings each admission reads", () => {
   test("a class limit set to 2 refuses the third read with its reset, also after a restart", async () => {
     const root = await installed();
@@ -109,22 +111,24 @@ describe("the settings each admission reads", () => {
     });
   });
 
-  test("a half share of a class limit of 8 refuses the fifth read with its reset, also after a restart", async () => {
+  test("a half share of a class limit of 8 refuses the fifth read until the reset of the share's window, also after a restart", async () => {
     const root = await installed();
     const site = fixtureSite();
-    const engine = await engineAt(root, site);
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, site, time.clock);
     await withJournal(root, "retained", (journal) => journal.setShare("a", "class", "read", 1, 2));
     await limitTo(engine, root, readClass, 8);
     const passed: Array<unknown> = [];
     for (let call = 0; call < 4; call += 1) passed.push(refusal(await whoami(engine.target)));
     const fifth = await whoami(engine.target);
     await engine.stop();
-    const again = await engineAt(root, site);
+    const again = await engineAt(root, site, time.clock);
     const sixth = await whoami(again.target);
-    expect({ passed, fifth: [refusal(fifth), DateTime.isDateTime(resetOf(fifth))], sixth: [refusal(sixth), DateTime.isDateTime(resetOf(sixth))], requests: site.requests().length }).toEqual({
+    expect({ passed, fifth: [refusal(fifth), isoOf(resetOf(fifth))], sixth: [refusal(sixth), isoOf(resetOf(sixth))], requests: site.requests().length }).toEqual({
       passed: ["passed", "passed", "passed", "passed"],
-      fifth: ["RateLimited", true],
-      sixth: ["RateLimited", true],
+      fifth: ["RateLimited", "2027-03-11T00:00:00.000Z"],
+      sixth: ["RateLimited", "2027-03-11T00:00:00.000Z"],
       requests: 4,
     });
   });
