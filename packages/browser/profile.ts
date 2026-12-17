@@ -31,7 +31,9 @@ const accountOf = (name: string) => {
 export const accountLayouts = (data: string) =>
   Effect.sync((): ReadonlyArray<AccountLayout> => {
     try {
-      return readdirSync(path.join(data, "browser"), { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? Option.toArray(Option.map(accountOf(entry.name), (account) => accountLayout(data, account))) : []));
+      return readdirSync(path.join(data, "browser"), { withFileTypes: true })
+        .flatMap((entry) => (entry.isDirectory() ? Option.toArray(Option.map(accountOf(entry.name), (account) => accountLayout(data, account))) : []))
+        .toSorted((left, right) => (left.account < right.account ? -1 : left.account > right.account ? 1 : 0));
     } catch {
       return [];
     }

@@ -136,7 +136,7 @@ export const doctor = Command.make(
     json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with one record per file.")),
     reset: Flag.Literals("reset", ["browser-profile"]).pipe(
       Flag.optional,
-      Flag.withDescription("browser-profile deletes the profile of the Chrome that OwnMCP starts, with every sign-in held there, once the engine and every Chrome on that profile have stopped."),
+      Flag.withDescription("browser-profile deletes the Chrome profiles that OwnMCP starts, one per account and the legacy profile, with every sign-in held there, once the engine and every Chrome on them have stopped."),
     ),
     storage: Flag.Boolean("storage").pipe(Flag.withDefault(false), Flag.withDescription("Reads the storage of this installation from disk, with the stores closed, and leaves every file unchanged.")),
   },
