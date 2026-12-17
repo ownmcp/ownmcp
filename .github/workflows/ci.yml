@@ -445,7 +445,7 @@ jobs:
       - name: Probe the system bus
         if: runner.os == 'Linux'
         run: |
-          echo "image=$ImageVersion"
+          echo "::notice::image=$ImageVersion broker=$(dpkg-query -W -f='${db:Status-Abbrev}' dbus-broker 2>/dev/null || echo none)"
           dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' dbus dbus-daemon dbus-broker || true
           ls -l /etc/systemd/system/dbus.service || true
           systemctl show dbus.service dbus-broker.service -p Id,Names,Type,MainPID,FragmentPath,ActiveState,ExecReload,TimeoutStartUSec || true
