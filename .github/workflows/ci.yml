@@ -448,6 +448,7 @@ jobs:
           echo "::notice::image=$ImageVersion broker=$(dpkg-query -W -f='${db:Status-Abbrev}' dbus-broker 2>/dev/null || echo none)"
           dpkg-query -W -f='${Package} ${Version} ${db:Status-Abbrev}\n' dbus dbus-daemon dbus-broker || true
           ls -l /etc/systemd/system/dbus.service || true
+          [ "$ImageVersion" = 20261129.15.1 ] || { echo "::error::image $ImageVersion installs no dbus-broker without the fix either"; exit 1; }
           systemctl show dbus.service dbus-broker.service -p Id,Names,Type,MainPID,FragmentPath,ActiveState,ExecReload,TimeoutStartUSec || true
           ps -o pid,args -p "$(systemctl show -p MainPID --value dbus-broker.service)" || true
       - *install-the-pinned-rust-toolchain
