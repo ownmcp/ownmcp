@@ -115,7 +115,7 @@ const storage = (asJson: boolean) =>
 
 const browserProfile = Effect.scoped(Effect.gen(function* () {
   const data = yield* dataDirectory;
-  const layouts = [...(yield* accountLayouts(data)), legacyLayout(data)];
+  const layouts = [...(yield* accountLayouts(data))];
   for (const layout of layouts) yield* Console.log(`profile: ${layout.profile}`);
   const fence = yield* engineFence(data);
   if (fence._tag !== "Taken") {
