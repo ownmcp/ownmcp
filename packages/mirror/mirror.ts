@@ -24,6 +24,8 @@ export interface Observation {
   readonly attribution: Attribution;
   readonly body: string;
   readonly revision: number;
+  readonly fenceEpoch?: number;
+  readonly text?: string;
 }
 
 export interface Mirrored {
@@ -36,6 +38,7 @@ export interface Mirrored {
   readonly attribution: Attribution;
   readonly revision: number;
   readonly conflict: boolean;
+  readonly fenceEpoch: number | null;
 }
 
 export type Written = "stored" | "unchanged" | "stale" | "conflict" | "discarded";
@@ -49,9 +52,22 @@ export interface Candidate {
   readonly attribution: Attribution;
   readonly bytes: number;
   readonly revision: number;
+  readonly fenceEpoch: number | null;
+  readonly retentionClass: Retention["class"];
+  readonly stamp: number | null;
 }
 
 type CandidateRow = Omit<Candidate, "attribution"> & { readonly attribution: string };
+
+export type Verdict = "eligible" | "stale" | "held";
+
+export type FenceRow = { readonly account: string; readonly kind: string; readonly id: string; readonly fenceEpoch: number };
+
+export type FenceCheck = (rows: ReadonlyArray<FenceRow>) => Effect.Effect<ReadonlyArray<Verdict>>;
+
+export type Fenced = { readonly account: string; readonly check: FenceCheck };
+
+type Verdicted = { readonly kind: string; readonly id: string; readonly retentionClass: Retention["class"]; readonly fenceEpoch: number | null };
 
 const run = (...lines: ReadonlyArray<string>) =>
   Effect.gen(function* () {
@@ -97,13 +113,19 @@ export const mirrorMigrations = {
     ...slots.flatMap(slotSchema),
   ),
   "0003_entity_expiry": run("CREATE INDEX entity_expiry ON entity (read_at + max_age_ms) WHERE class = 'cache' AND removed_at IS NULL"),
+  "0004_fence_epoch": run(
+    "ALTER TABLE entity ADD COLUMN fence_epoch INTEGER",
+    "ALTER TABLE coverage ADD COLUMN fence_epoch INTEGER",
+    "ALTER TABLE entity ADD COLUMN text TEXT",
+    "ALTER TABLE entity ADD COLUMN stamp INTEGER",
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
 
 const live = "e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?)";
 
-interface EntityRow {
+interface EntityRow extends Verdicted {
   readonly entry: number;
   readonly kind: string;
   readonly id: string;
@@ -118,9 +140,14 @@ interface EntityRow {
 
 const stale = (known: EntityRow | undefined, revision: number) => known !== undefined && (revision < known.revision || (known.removedAt !== null && revision <= known.revision));
 
-const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict";
+const columns = "e.entry, e.kind, e.id, e.scope, e.read_at AS readAt, e.attribution, e.body, e.revision, e.removed_at AS removedAt, e.conflict, e.class AS retentionClass, e.fence_epoch AS fenceEpoch";
+
+const newStamp = "random() & 9007199254740991";
+
+const reconcileBatch = 500;
 
 export interface MirrorOptions {
+  readonly fence?: Fenced;
   readonly atCommitPoint?: AtCommitPoint;
   readonly growth?: RebuildGrowth;
   readonly storage?: { readonly store: string; readonly diagnose: (cause: SqlError.SqlError) => Effect.Effect<StorageFull["limit"] | undefined> };
@@ -161,6 +188,32 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     yield* transacted(Effect.void);
 
     const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
+    const verdicts = (rows: ReadonlyArray<Verdicted>): Effect.Effect<ReadonlyArray<Verdict>> =>
+      Effect.gen(function* () {
+        const { fence } = options;
+        if (fence === undefined) return rows.map((): Verdict => "eligible");
+        const asked = rows.flatMap((row) => (row.retentionClass === "cache" && row.fenceEpoch !== null ? [{ account: fence.account, kind: row.kind, id: row.id, fenceEpoch: row.fenceEpoch }] : []));
+        const answers = asked.length === 0 ? [] : yield* fence.check(asked);
+        let at = 0;
+        return rows.map((row): Verdict => (row.retentionClass === "log" ? "eligible" : row.fenceEpoch === null ? "stale" : (answers[at++] ?? "held")));
+      });
+
+    const reconciled = Effect.gen(function* () {
+      if (options.fence === undefined) return;
+      const rows = yield* sql<Verdicted & { readonly entry: number }>`SELECT entry, kind, id, class AS retentionClass, fence_epoch AS fenceEpoch FROM entity WHERE class = 'cache' AND removed_at IS NULL ORDER BY entry`;
+      const removed: number[] = [];
+      for (let start = 0; start < rows.length; start += reconcileBatch) {
+        const batch = rows.slice(start, start + reconcileBatch);
+        const answers = yield* verdicts(batch);
+        for (const [at, row] of batch.entries()) if (answers[at] === "stale") removed.push(row.entry);
+      }
+      if (removed.length === 0) return;
+      yield* sql.withTransaction(
+        Effect.forEach(removed, (entry) => Effect.andThen(unindexed(sql, entry), sql`DELETE FROM entity WHERE entry = ${entry}`), { discard: true }),
+      );
+    });
+
+    yield* reconciled;
     const settled = yield* opened(options.atCommitPoint);
 
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
@@ -180,21 +233,22 @@ export const makeMirror = (options: MirrorOptions = {}) =>
           }
           if (known !== undefined && revision === known.revision) {
             if (known.body === body) {
-              yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)} WHERE entry = ${known.entry}`;
+              yield* sql`UPDATE entity SET read_at = ${observation.readAt}, attribution = ${encodeAttribution(observation.attribution)}, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
               return "unchanged";
             }
-            yield* sql`UPDATE entity SET conflict = 1 WHERE entry = ${known.entry}`;
+            yield* sql`UPDATE entity SET conflict = 1, stamp = ${sql.literal(newStamp)} WHERE entry = ${known.entry}`;
             return "conflict";
           }
           const maxAge = retention.class === "cache" ? retention.maxAgeMs : null;
           const [stored] = yield* sql<{ readonly entry: number }>`
-            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict)
-            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0)
+            INSERT INTO entity (kind, id, scope, class, max_age_ms, read_at, attribution, body, body_bytes, revision, removed_at, conflict, fence_epoch, text, stamp)
+            VALUES (${kind}, ${id}, ${observation.scope}, ${retention.class}, ${maxAge}, ${observation.readAt}, ${encodeAttribution(observation.attribution)}, ${body}, ${Buffer.byteLength(body, "utf8")}, ${revision}, NULL, 0, ${observation.fenceEpoch ?? null}, ${observation.text ?? null}, ${sql.literal(newStamp)})
             ON CONFLICT (kind, id) DO UPDATE SET scope = excluded.scope, class = excluded.class, max_age_ms = excluded.max_age_ms, read_at = excluded.read_at,
-              attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = 0
+              attribution = excluded.attribution, body = excluded.body, body_bytes = excluded.body_bytes, revision = excluded.revision, removed_at = NULL, conflict = 0,
+              fence_epoch = excluded.fence_epoch, text = excluded.text, stamp = excluded.stamp
             RETURNING entry`;
           if (stored === undefined) return yield* Effect.die(new Error("the entity insert returned no entry"));
-          yield* indexed(stored.entry, body);
+          yield* indexed(stored.entry, observation.text ?? body);
           return "stored";
         }),
       );
@@ -229,17 +283,17 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const get = (kind: string, id: string): Effect.Effect<Mirrored | undefined, SqlError.SqlError> =>
       Effect.gen(function* () {
         const [row] = yield* sql.unsafe<EntityRow>(`SELECT ${columns} FROM entity e WHERE e.kind = ? AND e.id = ? AND ${live}`, [kind, id, yield* now]);
-        if (row === undefined) return undefined;
-        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1 };
+        if (row === undefined || (yield* verdicts([row]))[0] !== "eligible") return undefined;
+        return { kind: row.kind, id: row.id, scope: row.scope, body: row.body, source: "mirror", readAt: row.readAt, attribution: decodeAttribution(row.attribution), revision: row.revision, conflict: row.conflict === 1, fenceEpoch: row.fenceEpoch };
       });
 
     const candidates = (generation: Generation, options: { readonly needle: string; readonly scopes: ReadonlyArray<string>; readonly after: number; readonly limit: number }) =>
       Effect.gen(function* () {
         const at = yield* now;
         const visible = `${live} AND e.scope IN (SELECT value FROM json_each(?))`;
-        const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision";
+        const fields = "e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision, e.fence_epoch AS fenceEpoch, e.class AS retentionClass, e.stamp";
         const table = index(generation.slot);
-        const rows = yield* ([...options.needle].length >= 3
+        const scanned = yield* ([...options.needle].length >= 3
           ? sql.unsafe<CandidateRow>(`SELECT ${fields} FROM ${table} JOIN entity e ON e.entry = ${table}.rowid WHERE ${table} MATCH ? AND ${table}.rowid > ? AND ${visible} ORDER BY ${table}.rowid LIMIT ?`, [
               `"${options.needle.replaceAll('"', '""')}"`,
               options.after,
@@ -247,8 +301,15 @@ export const makeMirror = (options: MirrorOptions = {}) =>
               JSON.stringify(options.scopes),
               options.limit,
             ])
-          : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND ${visible} ORDER BY e.entry LIMIT ?`, [options.after, at, JSON.stringify(options.scopes), options.limit]));
-        return rows.map((row): Candidate => ({ ...row, attribution: decodeAttribution(row.attribution) }));
+          : sql.unsafe<CandidateRow>(`SELECT ${fields} FROM entity e WHERE e.entry > ? AND (e.text IS NULL OR e.text <> '') AND ${visible} ORDER BY e.entry LIMIT ?`, [
+              options.after,
+              at,
+              JSON.stringify(options.scopes),
+              options.limit,
+            ]));
+        const answers = yield* verdicts(scanned);
+        const rows = scanned.flatMap((row, position): ReadonlyArray<Candidate> => (answers[position] === "eligible" ? [{ ...row, attribution: decodeAttribution(row.attribution) }] : []));
+        return { rows, withheld: scanned.length - rows.length, after: scanned.at(-1)?.entry ?? options.after, done: scanned.length < options.limit };
       });
 
     const body = (candidate: Candidate, scopes: ReadonlyArray<string>) =>
@@ -284,7 +345,22 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return reached >= end;
       });
 
-    return { active, settled, put, remove, invalidate, get, candidates, body, occurrence, checkpoint, verified, covers, checked, reindexed };
+    const present = (candidates: ReadonlyArray<Candidate>): Effect.Effect<ReadonlyArray<boolean>, SqlError.SqlError> =>
+      Effect.gen(function* () {
+        if (candidates.length === 0) return [];
+        const rows = yield* sql.unsafe<{ readonly entry: number; readonly stamp: number | null; readonly expiresAt: number | null }>(
+          "SELECT entry, stamp, CASE WHEN class = 'log' THEN NULL ELSE read_at + max_age_ms END AS expiresAt FROM entity WHERE removed_at IS NULL AND entry IN (SELECT value FROM json_each(?))",
+          [JSON.stringify(candidates.map((candidate) => candidate.entry))],
+        );
+        const at = yield* now;
+        const live = new Map(rows.map((row) => [row.entry, row]));
+        return candidates.map((candidate) => {
+          const row = live.get(candidate.entry);
+          return row !== undefined && row.stamp === candidate.stamp && (row.expiresAt === null || row.expiresAt > at);
+        });
+      });
+
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, checked, reindexed };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;

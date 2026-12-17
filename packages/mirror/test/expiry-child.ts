@@ -10,7 +10,7 @@ if (file === undefined || (step !== "seed" && step !== "kill-inside" && step !==
   process.exit(2);
 }
 
-const { "0003_entity_expiry": expiry, ...before } = mirrorMigrations;
+const { "0003_entity_expiry": expiry, "0004_fence_epoch": epoch, ...before } = mirrorMigrations;
 
 const kill = (label: string) =>
   Effect.sync(() => {
@@ -21,18 +21,19 @@ const kill = (label: string) =>
 await runMirror(
   Effect.gen(function* () {
     if (step === "seed") {
-      const { mirror } = yield* mirrorAt(file, "fresh", before);
+      const { mirror, sql } = yield* mirrorAt(file, "fresh", { ...before, "0004_fence_epoch": epoch });
       yield* mirror.put(observation("c1", "alphatoken copy", { retention: cache(1_000) }));
       yield* mirror.put(observation("c2", "bravotoken copy", { retention: cache(3_000) }));
       yield* mirror.put(observation("c3", "charlietoken copy", { retention: cache(10_000) }));
       yield* mirror.put(observation("l1", "deltatoken entry"));
+      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 4`;
       return;
     }
     if (step === "kill-inside") {
       yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: { ...before, "0003_entity_expiry": Effect.andThen(expiry, kill("inside")) } });
       return;
     }
-    yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: mirrorMigrations });
+    yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: { ...before, "0003_entity_expiry": expiry, "0004_fence_epoch": Effect.void } });
     yield* kill("after");
   }),
 );

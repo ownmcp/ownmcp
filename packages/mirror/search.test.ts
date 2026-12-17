@@ -77,11 +77,11 @@ const orderedByContent = (mirror: Mirror, sql: SqlClient.SqlClient): Mirror => (
   candidates: (_, { needle, scopes, after, limit }) =>
     Effect.gen(function* () {
       const rows = yield* sql.unsafe<Omit<Candidate, "attribution"> & { readonly attribution: string }>(
-        `SELECT e.entry, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision FROM search_a JOIN entity e ON e.entry = search_a.rowid
+        `SELECT e.entry, e.stamp, e.kind, e.id, e.read_at AS readAt, e.read_at + e.max_age_ms AS expiresAt, e.attribution, e.body_bytes AS bytes, e.revision FROM search_a JOIN entity e ON e.entry = search_a.rowid
         WHERE search_a MATCH ? AND e.entry > ? AND e.removed_at IS NULL AND (e.class = 'log' OR e.read_at + e.max_age_ms > ?) AND e.scope IN (SELECT value FROM json_each(?)) ORDER BY e.entry LIMIT ?`,
         [`"${needle}"`, after, yield* Clock.currentTimeMillis, JSON.stringify(scopes), limit],
       );
-      return rows.map((row): Candidate => ({ ...row, attribution: decodeAttribution(row.attribution) }));
+      return { rows: rows.map((row): Candidate => ({ ...row, fenceEpoch: null, retentionClass: "log", attribution: decodeAttribution(row.attribution) })), withheld: 0, after: rows.at(-1)?.entry ?? after, done: rows.length < limit };
     }),
 });
 

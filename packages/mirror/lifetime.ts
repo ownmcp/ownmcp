@@ -3,7 +3,7 @@ import { SqlClient } from "effect/sql";
 import { Credentials, keyFor, type Purpose, type StoreState } from "./credential.ts";
 import type { Fence } from "./fence.ts";
 import { lockOf, StoreLocked } from "./gate.ts";
-import { makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
+import { type FenceCheck, makeMirror, type Mirror, mirrorMigrations } from "./mirror.ts";
 import type { Growth } from "./storage-authority.ts";
 import { diagnosed } from "./storage-limit.ts";
 import { type Migrations, mirrorStore, open } from "./store.ts";
@@ -279,7 +279,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;
 
 export const mirrorAcquire =
-  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations, growth?: Growth) =>
+  (pathOf: (account: string, generation: string) => string, platform: string = process.platform, migrations: Migrations = mirrorMigrations, growth?: Growth, fence?: FenceCheck) =>
   (key: HandleKey) =>
     Effect.gen(function* () {
       const locked = lockOf(platform);
@@ -288,6 +288,10 @@ export const mirrorAcquire =
       const file = pathOf(key.account, key.generation);
       const sql = yield* open({ path: file, key: value, identity: key.account, generation: "retained", migrations });
       const storage = { store: mirrorStore(key.account), diagnose: (cause: unknown) => diagnosed(sql, file, cause) };
-      const mirror = yield* makeMirror(growth === undefined ? { storage } : { storage, growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+      const mirror = yield* makeMirror({
+        storage,
+        ...(growth === undefined ? {} : { growth: { reserve: growth.reserve, pool: growth.poolOf(file) } }),
+        ...(fence === undefined ? {} : { fence: { account: key.account, check: fence } }),
+      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
       return { sql, mirror } satisfies Lifetime;
     });

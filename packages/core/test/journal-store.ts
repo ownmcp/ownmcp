@@ -1,13 +1,13 @@
-import { Carrier, carrierAt } from "../../mirror/carrier.ts";
+import { Carrier } from "../../mirror/carrier.ts";
+import { carrier } from "../../mirror/test/support.ts";
 import { type Migrations, open } from "../../mirror/store.ts";
-import { addonFile } from "../../sqlcipher/build.ts";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Admission, type Budget, type Journal, journalMigrations, type JournalOptions, makeJournal } from "../journal.ts";
 
-export const carrier = Effect.runSync(carrierAt(addonFile()));
+export { carrier };
 
 export const journalKey = new Uint8Array(32).map((_, index) => (0xa5 + index * 13) & 0xff);
 

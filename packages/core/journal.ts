@@ -642,7 +642,23 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
 
   const claims = Effect.map(sql<ClaimRow>`SELECT ${columns} FROM claim ORDER BY created_at, id`, (rows) => rows.map(claimOf));
 
-  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf };
+  const invalidated = (claim: string) =>
+    Effect.map(sql<{ readonly entity: string }>`SELECT entity FROM invalidation WHERE claim = ${claim} ORDER BY entity`, (rows) => rows.map((row) => row.entity));
+
+  const fences = (keys: ReadonlyArray<{ readonly account: string; readonly entity: string }>) =>
+    Effect.map(
+      sql<{ readonly account: string; readonly entity: string; readonly epoch: number; readonly open: number }>`WITH requested AS (
+          SELECT CAST(key AS INTEGER) AS ordinal, json_extract(value, '$.account') AS account, json_extract(value, '$.entity') AS entity FROM json_each(${JSON.stringify(keys)})
+        )
+        SELECT requested.account, requested.entity, COALESCE(fence.epoch, 0) AS epoch,
+          EXISTS (SELECT 1 FROM claim JOIN invalidation ON invalidation.claim = claim.id
+            WHERE claim.account = requested.account AND invalidation.entity = requested.entity AND claim.state = 'dispatched' AND claim.outcome IS NULL) AS open
+        FROM requested LEFT JOIN fence ON fence.account = requested.account AND fence.entity = requested.entity
+        ORDER BY requested.ordinal`,
+      (rows) => rows.map(({ account, entity, epoch, open }) => ({ account, entity, epoch, open: open === 1 })),
+    );
+
+  return { admit, handoff, settle, release, account, spend, resume, recover, find, attemptOf, attemptInScope, attemptByIntent, coolDown, setShare, fenceOf, storable, balances, record, extract, consumeDuplicate, resumable, occurrences, claims, stateOf, invalidated, fences };
 };
 
 export type Journal = ReturnType<typeof makeJournal>;

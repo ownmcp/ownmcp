@@ -140,7 +140,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
 
   const refreshed = (slot: Slot, limit: number) =>
     Effect.gen(function* () {
-      const batch = yield* sql<{ readonly entry: number; readonly body: string | null }>`SELECT d.entry, e.body FROM ${sql(dirty(slot))} d LEFT JOIN entity e ON e.entry = d.entry AND e.removed_at IS NULL ORDER BY d.entry LIMIT ${limit}`;
+      const batch = yield* sql<{ readonly entry: number; readonly body: string | null }>`SELECT d.entry, COALESCE(e.text, e.body) AS body FROM ${sql(dirty(slot))} d LEFT JOIN entity e ON e.entry = d.entry AND e.removed_at IS NULL ORDER BY d.entry LIMIT ${limit}`;
       for (const { entry, body } of batch) {
         if (body === null) yield* sql`DELETE FROM ${sql(text(slot))} WHERE entry = ${entry}`;
         else yield* upserted(slot, entry, body);
@@ -173,7 +173,7 @@ export const makeGenerations = (sql: SqlClient.SqlClient, unicode: UnicodeServic
       Effect.gen(function* () {
         const [generation] = yield* sql<{ readonly cursor: number | null }>`SELECT cursor FROM search_generation WHERE slot = ${slot} AND state = 'building'`;
         if (generation === undefined || generation.cursor === null) return false;
-        const batch = yield* sql<{ readonly entry: number; readonly body: string }>`SELECT entry, body FROM entity WHERE entry > ${generation.cursor} AND removed_at IS NULL ORDER BY entry LIMIT ${batchRows}`;
+        const batch = yield* sql<{ readonly entry: number; readonly body: string }>`SELECT entry, COALESCE(text, body) AS body FROM entity WHERE entry > ${generation.cursor} AND removed_at IS NULL ORDER BY entry LIMIT ${batchRows}`;
         const last = batch.at(-1);
         if (last === undefined) return false;
         for (const { entry, body } of batch) yield* upserted(slot, entry, body);

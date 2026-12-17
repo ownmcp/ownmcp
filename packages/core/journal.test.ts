@@ -963,3 +963,62 @@ describe("the reservation vector", () => {
     });
   });
 });
+
+describe("fence readers", () => {
+  test("J1 invalidated lists the fence strings of a write claim sorted and none for a read", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const write = yield* journal.admit(budgetOf(), writeOf({ invalidates: ["message:k", "conversation:c"] }));
+              const read = yield* journal.admit(budgetOf(), readOf());
+              expect({ write: yield* journal.invalidated(write.claim.id), read: yield* journal.invalidated(read.claim.id) }).toEqual({ write: ["conversation:c", "message:k"], read: [] });
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+
+  test("J2 fences agree with fenceOf and storable per key, in input order, through every claim state", async () => {
+    await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const { claim } = yield* journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] }));
+              const keys = [
+                { account: "account-a", entity: "message:k" },
+                { account: "account-b", entity: "message:k" },
+                { account: "account-a", entity: "message:never" },
+                { account: "account-a", entity: "message:k" },
+              ];
+              const observed = [];
+              for (const step of [Effect.void, sent(journal, claim.id), journal.settle(claim.id, { outcome: "maybe_committed" }, "outcomeUnknown"), journal.settle(claim.id, { outcome: "committed" }, "succeeded")]) {
+                yield* step;
+                const rows = yield* journal.fences(keys);
+                const expected = yield* Effect.forEach(keys, ({ account, entity }) =>
+                  Effect.gen(function* () {
+                    const epoch = yield* journal.fenceOf(account, entity);
+                    return { account, entity, epoch, open: !(yield* journal.storable(account, entity, epoch)) };
+                  }),
+                );
+                expect(rows).toEqual(expected);
+                observed.push(rows.map(({ epoch, open }) => [epoch, open]));
+              }
+              expect(observed).toEqual([
+                [[0, false], [0, false], [0, false], [0, false]],
+                [[1, true], [0, false], [0, false], [1, true]],
+                [[2, false], [0, false], [0, false], [2, false]],
+                [[3, false], [0, false], [0, false], [3, false]],
+              ]);
+            }),
+          fresh,
+        ),
+      ),
+    );
+  });
+});
