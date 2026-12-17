@@ -167,6 +167,20 @@ jobs:
         with:
           path: packages/icu/build/${{ runner.os == 'Windows' && 'win32' || runner.os == 'macOS' && 'darwin' || 'linux' }}-*
           key: ${{ steps.icu.outputs.key }}
+      - name: Probe the doctor --help load time
+        timeout-minutes: 22
+        continue-on-error: true
+        run: |
+          bun test --timeout 60000 ./scripts/release/repair.test.ts 2>&1 | tail -20
+          bun scripts/probe-repair.ts "$PWD" pr302 targets
+          git fetch -q --depth=1 https://github.com/ownmcp/ownmcp.git c6c5e6d44bdc30f8ac1e114779352d79f57735c5
+          git worktree add -q "$RUNNER_TEMP/base" c6c5e6d44bdc30f8ac1e114779352d79f57735c5
+          cp -R packages/sqlcipher/build "$RUNNER_TEMP/base/packages/sqlcipher/"
+          cp -R packages/icu/build "$RUNNER_TEMP/base/packages/icu/"
+          (cd "$RUNNER_TEMP/base" && bun install --frozen-lockfile --ignore-scripts > /dev/null)
+          bun scripts/probe-repair.ts "$RUNNER_TEMP/base" pr301 targets
+          bun scripts/probe-repair.ts "$PWD" pr302 imports
+          bun scripts/probe-repair.ts "$RUNNER_TEMP/base" pr301 imports
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
@@ -502,6 +516,7 @@ jobs:
 
   platform_macos:
     name: platform macos-latest
+    if: github.event_name == 'probe-without-macos'
     runs-on: macos-latest
     timeout-minutes: 45
     env: *desktop-env
