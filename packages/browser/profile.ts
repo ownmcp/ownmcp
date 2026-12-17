@@ -103,6 +103,18 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
 
 const holdingNow = (system: NodeJS.Platform, layout: Layout) => Effect.map(processTable(system), (rows) => holdersOf(system, rows, layout.profile));
 
+export type ProcessTable = Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
+
+export const settledRows = (system: NodeJS.Platform, layouts: ReadonlyArray<Layout>, within: Duration.Duration, table: ProcessTable = processTable(system)) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
+    for (;;) {
+      const rows = yield* table;
+      if (layouts.every((layout) => holdersOf(system, rows, layout.profile).unreadable.length === 0) || (yield* Clock.currentTimeMillis) >= deadline) return rows;
+      yield* Effect.sleep(Duration.millis(100));
+    }
+  });
+
 const lockHolders = (layout: Layout) =>
   Effect.flatMap(
     Effect.promise(() => import("./windows.ts")),
@@ -114,10 +126,10 @@ export const profileReleased = (layout: Layout, system: NodeJS.Platform = proces
     ? Effect.match(lockHolders(layout), { onFailure: () => false, onSuccess: (holders) => holders.length === 0 })
     : Effect.match(holdingNow(system, layout), { onFailure: () => false, onSuccess: ({ holders, unreadable }) => holders.length === 0 && unreadable.length === 0 });
 
-export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform, table: Effect.Effect<ReadonlyArray<Row>, SetupFailed> = processTable(system)) =>
+export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process.platform, table: ProcessTable = processTable(system), within: Duration.Duration = settleWithin) =>
   Effect.gen(function* () {
     const recorded = Option.getOrUndefined(yield* readRecord(layout));
-    const rows = yield* table;
+    const rows = yield* settledRows(system, [layout], within, table);
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
     const ours = holders.filter(recordedBy(system, recorded, rows));
@@ -138,9 +150,9 @@ export const clearLeftovers = (layout: Layout, system: NodeJS.Platform = process
 
 export type Reset = { readonly _tag: "Cleared"; readonly profiles: ReadonlyArray<string> } | { readonly _tag: "Pending"; readonly profile: string };
 
-export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Platform = process.platform) =>
+export const resetProfiles = (layouts: ReadonlyArray<Layout>, system: NodeJS.Platform = process.platform, table: ProcessTable = processTable(system)) =>
   Effect.gen(function* () {
-    const rows = yield* processTable(system);
+    const rows = yield* settledRows(system, layouts, settleWithin, table);
     for (const layout of layouts) {
       const { holders, unreadable } = holdersOf(system, rows, layout.profile);
       if (holders.length > 0 || unreadable.length > 0) return { _tag: "Pending", profile: layout.profile } satisfies Reset;
