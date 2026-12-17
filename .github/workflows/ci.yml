@@ -79,8 +79,8 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
-          restore-keys: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-
+          key: cold-bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+          restore-keys: cold-bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-
       - &install
         run: bun install --frozen-lockfile --ignore-scripts
       - &lint
@@ -103,7 +103,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/sqlcipher/build
-          key: ${{ steps.sqlcipher.outputs.key }}
+          key: cold-${{ steps.sqlcipher.outputs.key }}
       - &build-or-verify-the-sqlcipher-addon
         name: Build or verify the SQLCipher addon
         env:
@@ -120,7 +120,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/sqlcipher/build
-          key: ${{ steps.sqlcipher.outputs.key }}
+          key: cold-${{ steps.sqlcipher.outputs.key }}
       - &icu-assets
         name: Describe the pinned ICU4C 79.1 release assets
         id: icu-assets
@@ -130,7 +130,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/icu/build/assets
-          key: ${{ steps.icu-assets.outputs.key }}
+          key: cold-${{ steps.icu-assets.outputs.key }}
       - &fetch-the-icu4c-assets-and-check
         name: Fetch the ICU4C assets and check their digests, md5 lists and signatures
         run: bun packages/icu/build.ts fetch
@@ -139,7 +139,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/icu/build/assets
-          key: ${{ steps.icu-assets.outputs.key }}
+          key: cold-${{ steps.icu-assets.outputs.key }}
       - &icu
         name: Describe the inputs of the ICU library
         id: icu
@@ -150,7 +150,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/icu/build/${{ runner.os == 'Windows' && 'win32' || runner.os == 'macOS' && 'darwin' || 'linux' }}-*
-          key: ${{ steps.icu.outputs.key }}
+          key: cold-${{ steps.icu.outputs.key }}
       - &build-or-verify-the-icu-library
         name: Build or verify the ICU library
         env:
@@ -166,7 +166,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/icu/build/${{ runner.os == 'Windows' && 'win32' || runner.os == 'macOS' && 'darwin' || 'linux' }}-*
-          key: ${{ steps.icu.outputs.key }}
+          key: cold-${{ steps.icu.outputs.key }}
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
@@ -229,7 +229,7 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+          key: cold-bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
       - &record
         name: Record the tested candidate
         if: always()
@@ -270,8 +270,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+          key: cold-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
+          restore-keys: cold-cargo-${{ runner.os }}-${{ runner.arch }}-
       - *install
       - &build-the-interface
         name: Build the interface
@@ -427,7 +427,7 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
+          key: cold-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
       - *record
 
   platform_linux:
@@ -529,8 +529,8 @@ jobs:
             ~/.cargo/registry/index
             ~/.cargo/registry/cache
             ~/.cargo/git/db
-          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
-          restore-keys: cargo-${{ runner.os }}-${{ runner.arch }}-
+          key: cold-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
+          restore-keys: cold-cargo-${{ runner.os }}-${{ runner.arch }}-
       - *install
       - name: Build the interface
         run: bun run --cwd apps/desktop build
