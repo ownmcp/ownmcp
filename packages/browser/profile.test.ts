@@ -88,6 +88,14 @@ describe("the browser profile of each account", () => {
     });
   });
 
+  test("R4: the account directories list in account order, whatever order the file system gives", async () => {
+    await withData(async (data) => {
+      const accounts = ["f", "a", "e", "b", "c", "d"];
+      for (const account of accounts) mkdirSync(accountLayout(data, account).root, { recursive: true });
+      expect((await run(accountLayouts(data))).map((layout) => layout.account)).toEqual(accounts.toSorted());
+    });
+  });
+
   test("R3: a record whose profile leaves its account directory is refused, and the recorded holder keeps running", async () => {
     await withData(async (data) => {
       const layout = accountLayout(data, "a");
