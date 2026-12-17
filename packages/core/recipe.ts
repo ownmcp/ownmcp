@@ -5,9 +5,9 @@ import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
 import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
 import type { Json } from "@ownmcp/format/source";
+import { toolSchemasOf } from "@ownmcp/format/tool-schema";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Result, Schema } from "effect";
-import { toolSchemasOf } from "../format/tool-schema.ts";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import {
   CommittedUnreadable,
