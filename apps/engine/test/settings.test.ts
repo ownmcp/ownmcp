@@ -7,7 +7,7 @@ import type { LimitTarget } from "@ownmcp/core/limit-store";
 import { Clock, DateTime, Effect, Ref, Result } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
 import { settingsFile } from "../src/platform.ts";
-import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -29,28 +29,6 @@ const installed = async () => {
   await seedAccounts(root);
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
   return root;
-};
-
-const shifted = () => {
-  const real = Clock.Clock.defaultValue();
-  let offset = 0;
-  const millis = () => real.currentTimeMillisUnsafe() + offset;
-  const nanos = () => real.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n;
-  const clock: Clock.Clock = {
-    currentTimeMillisUnsafe: millis,
-    currentTimeMillis: Effect.sync(millis),
-    currentTimeNanosUnsafe: nanos,
-    currentTimeNanos: Effect.sync(nanos),
-    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
-    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
-    sleep: (duration) => real.sleep(duration),
-  };
-  return {
-    clock,
-    at: (iso: string) => {
-      offset = Date.parse(iso) - real.currentTimeMillisUnsafe();
-    },
-  };
 };
 
 const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}) => {
@@ -175,6 +153,43 @@ describe("the settings each admission reads", () => {
 });
 
 const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+
+const rowsOf = (answer: Answer) => {
+  const limits = Result.isSuccess(answer) ? fieldOf(answer.success, "limits") : undefined;
+  return Array.isArray(limits) ? limits.map((row: unknown) => ({ ...(isRecord(row) ? row : {}), resetAt: isoOf(fieldOf(row, "resetAt")) })) : answer;
+};
+
+describe("the limits limit show names", () => {
+  test("a half share of a class limit set to 8 shows per key the configured limit with its revision, the maximum, the effective 4, the spent count and the scope install, also after a restart", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await withJournal(root, "retained", (journal) => journal.setShare("a", "class", "read", 1, 2));
+    await limitTo(engine, root, readClass, 8);
+    await whoami(engine.target);
+    await whoami(engine.target);
+    const before = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    await engine.stop();
+    const again = await engineAt(root, site, time.clock);
+    const after = rowsOf(await actionOver(again.target, "limit show", { account: "a" }));
+    const { revision } = await shown(root, readClass);
+    const keyed = (rows: unknown) => (Array.isArray(rows) ? rows.map((row: unknown) => [fieldOf(row, "key"), fieldOf(row, "name"), fieldOf(row, "effective"), fieldOf(row, "spent"), fieldOf(row, "scope")]) : rows);
+    const seen: unknown = { read: Array.isArray(before) ? before[0] : before, keys: keyed(before), same: after };
+    expect(seen).toEqual({
+      read: { key: "class", name: "read", configured: { limit: 8, revision }, maximum: 1000, effective: 4, shared: true, spent: 2, remaining: 2, scope: "install", resetAt: "2027-03-11T00:00:00.000Z" },
+      keys: [
+        ["class", "read", 4, 2, "install"],
+        ["class", "message", 20, 0, "install"],
+        ["route", "api", 30, 2, "install"],
+        ["route", "send", 30, 0, "install"],
+        ["day", null, 2000, 2, "install"],
+      ],
+      same: before,
+    });
+  });
+});
 
 describe("restoring a configured limit", () => {
   test("a limit set from 6 to 10 is restored to 6 after a restart and a day edit, and a client whose grant was revoked keeps the setting and its receipts", async () => {
