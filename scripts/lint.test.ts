@@ -119,4 +119,26 @@ describe("lint", () => {
       ]).toEqual([[], []]);
     });
   });
+
+  describe("in an Effect view", () => {
+    const view = "apps/desktop/src/effect/pages/Planted.ts";
+
+    test.each([
+      ["a raw img", 'export const view = (h: H) => h.img.attrs({ src: "a.png" });\n', "no-restricted-syntax"],
+      ["an img by its tag name", 'export const view = (h: H) => h.el("img").attrs({ src: "a.png" });\n', "no-restricted-syntax"],
+      ["a raw img of a builder with another name", 'export const view = (tags: H) => tags.img.attrs({ src: "a.png" });\n', "no-restricted-syntax"],
+      ["an img by a computed method key", 'export const view = (h: H) => h["el"]("img").attrs({ src: "a.png" });\n', "no-restricted-syntax"],
+      ["an img by a computed key", 'export const view = (h: H) => h["img"].attrs({ src: "a.png" });\n', "no-restricted-syntax"],
+      ["an import() of the Tauri core", 'export const late = () => import("@tauri-apps/api/core");\n', "no-restricted-syntax"],
+    ])("fails %s", (_, source, rule) => {
+      expect(errorsOf(source, view)).toEqual([rule]);
+    });
+
+    test("passes Image in a view and the img inside Image", () => {
+      expect([
+        errorsOf('import { Image } from "../ui/image.ts";\nexport const view = (h: H) => Image(h, { src: "a.png", alt: "A" });\n', view),
+        errorsOf('export const Image = (h: H) => h.img.attrs({ alt: "A" });\n', "apps/desktop/src/effect/ui/image.ts"),
+      ]).toEqual([[], []]);
+    });
+  });
 });

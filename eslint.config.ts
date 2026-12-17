@@ -11,6 +11,13 @@ const hostGlobals = ["Bun", "process", "Buffer", "require", "module", "__dirname
 
 const shellOnly = "Reach the engine through the generated client of apps/desktop/src/lib/shell.ts.";
 
+const shellSyntax = [
+  { selector: "ImportExpression[source.type!='Literal']", message: shellOnly },
+  { selector: "ImportExpression[source.value=/^@tauri-apps\\//]", message: shellOnly },
+];
+
+const imageOnly = "Draw an image with Image of apps/desktop/src/effect/ui/image.ts, which requires its alt text.";
+
 const registryOutput = ["apps/desktop/src/lib/components/ui/**", "apps/desktop/src/effect/ui/**", "apps/desktop/src/lib/hooks/**", "apps/desktop/src/lib/utils.ts"];
 
 export default defineConfig(
@@ -64,10 +71,18 @@ export default defineConfig(
     ignores: ["apps/desktop/src/lib/shell.ts"],
     rules: {
       "no-restricted-imports": ["error", { patterns: [{ group: ["@tauri-apps/*"], message: shellOnly }] }],
+      "no-restricted-syntax": ["error", ...shellSyntax],
+    },
+  },
+  {
+    files: ["apps/desktop/src/effect/**"],
+    rules: {
       "no-restricted-syntax": [
         "error",
-        { selector: "ImportExpression[source.type!='Literal']", message: shellOnly },
-        { selector: "ImportExpression[source.value=/^@tauri-apps\\//]", message: shellOnly },
+        ...shellSyntax,
+        { selector: "MemberExpression[property.name='img']", message: imageOnly },
+        { selector: "MemberExpression[property.value='img']", message: imageOnly },
+        { selector: "CallExpression[arguments.0.value='img']", message: imageOnly },
       ],
     },
   },
