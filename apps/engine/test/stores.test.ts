@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -68,6 +69,18 @@ const hash = (file: string) => {
 const replaced = (file: string) => {
   copyFileSync(file, `${file}.copy`);
   renameSync(`${file}.copy`, file);
+};
+
+const neighbouringNtfsIds = (file: string) => {
+  const ids = new Map<string, bigint>();
+  const lstat = fs.lstatSync;
+  return spyOn(fs, "lstatSync").mockImplementation(((target: string, options?: { bigint?: boolean }) => {
+    const stats = lstat(target, options);
+    if (stats === undefined || target !== file) return stats;
+    const id = ids.get(String(stats.ino)) ?? 0x23000000008564n + BigInt(ids.size);
+    ids.set(String(stats.ino), id);
+    return Object.assign(stats, { ino: options?.bigint === true ? id : Number(id) });
+  }) as typeof fs.lstatSync);
 };
 
 type Fixture = ReturnType<typeof platformAt>;
@@ -306,6 +319,21 @@ describe("the engine opens its stores behind the fence", () => {
       }),
     );
     expect(seen).toEqual({ before: "key_missing", opens: 0, after: "unknown", used: locked });
+  });
+
+  test("S6e: a key_missing journal replaced by its neighbouring NTFS file id turns unknown", async () => {
+    const root = installation();
+    await seedClaim(root, true);
+    rmSync(keyFile(root, journalRef));
+    using _ids = neighbouringNtfsIds(journalFile(root));
+    const seen = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const before = (yield* statusOf(context)).readiness;
+        replaced(journalFile(root));
+        return { before, after: (yield* statusOf(context)).readiness };
+      }),
+    );
+    expect(seen).toEqual({ before: "key_missing", after: "unknown" });
   });
 
   test("S7: a platform call needing a key_missing journal is refused before any dispatch", async () => {
