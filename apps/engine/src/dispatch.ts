@@ -112,7 +112,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* journals.use((journal) =>
           Effect.gen(function* () {
             const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
-            const dispatcher = yield* dispatcherOf(JSON.stringify([chosen, scope]), built(enrolled, recipe, scope, fenced, journal));
+            const dispatcher = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), built(enrolled, recipe, scope, fenced, journal));
             return yield* dispatcher.dispatch({ tool, input: { ...input, ...controls } });
           }),
         );
