@@ -71,7 +71,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -117,7 +117,6 @@ describe("attempt show", () => {
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
-        ready: Effect.void,
         find: () => Effect.succeed(Option.none()),
         resolve: (scope, attemptId) =>
           Effect.sync(() => {
@@ -157,7 +156,7 @@ describe("attempt show", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), ready: Effect.void, resolve: () => Effect.succeed(Option.none()),
+      Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;
@@ -191,7 +190,6 @@ describe("attempt show", () => {
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
-        ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
         find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
       }),
@@ -216,7 +214,6 @@ describe("attempt show", () => {
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
-        ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
         find: () =>
           Effect.gen(function* () {
@@ -244,7 +241,7 @@ describe("attempt list", () => {
     const seams = Layer.mergeAll(
       Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
-      Layer.succeed(WriteJournal)({ ready: Effect.void, find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
+      Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
     );
     const answers = await served(store(), owner, seams, (client) => Effect.all([client["attempt list"]({ tool: send.name, account: "a1" }), client["attempt list"]({ tool: send.name, account: "a1", limit: 7 })]));
     expect({ answers, limits }).toEqual({ answers: [{ attempts: [] }, { attempts: [] }], limits: [20, 7] });
