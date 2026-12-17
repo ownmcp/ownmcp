@@ -155,15 +155,21 @@ describe("validateRecipe", () => {
     expect(reasons(undefined)).toEqual(bypass);
   });
 
-  test("refuses a cache on a read the mirror cannot answer: a lookup's read, a detail, and a single read without its entity key in the path or query", () => {
+  test("refuses a cache on a read the mirror cannot answer: a lookup's read, a detail, and a single read whose slots take no entity key from the input", () => {
     const reasons = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) =>
       Result.match(validateRecipe(edited(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
     const cached = (id: string) => [["operations", id, "cache"], { maxAge: 60 }] as const;
     expect(reasons(cached("readConversation"))).toEqual(["/tools/read_conversation/task/read readConversation declares a cache, and the mirror answers only the operation of a single tool"]);
     expect(reasons(cached("conversationDetail"))).toEqual(["/tools/list_conversation_details/task/detail conversationDetail declares a cache, and the mirror answers only the operation of a single tool"]);
-    expect(reasons(cached("getConversation"), [["operations", "getConversation", "request", "headers"], { "x-conversation": "{id}" }], [["operations", "getConversation", "path"], "/api/conversations/current"])).toEqual([
-      "/tools/get_conversation/task/operation getConversation is cached, so it takes the key of its entity from the input in a path or query slot",
-    ]);
+    const otherKey = [
+      [["operations", "getConversation", "input"], { type: "object", properties: { other: { type: "string" } }, required: ["other"] }],
+      [["operations", "getConversation", "request", "slots", "id"], { from: "input", field: "other" }],
+    ] as const;
+    expect(reasons(cached("getConversation"), ...otherKey)).toEqual(["/tools/get_conversation/task/operation getConversation is cached, so a request slot takes the key of its entity from the input"]);
+    expect(reasons(cached("getConversation"), [["operations", "getConversation", "request", "headers"], { "x-conversation": "{id}" }], [["operations", "getConversation", "path"], "/api/conversations/current"])).toEqual([]);
+    expect(
+      reasons(cached("getConversation"), [["operations", "getConversation", "method"], "POST"], [["operations", "getConversation", "path"], "/api/conversations/lookup"], [["operations", "getConversation", "request", "body"], { kind: "json", value: { id: "{id}" } }]),
+    ).toEqual([]);
     expect(reasons(cached("getConversation"), [["operations", "getConversation", "path"], "/api/conversation"], [["operations", "getConversation", "request", "query"], [{ name: "id", value: "{id}" }]])).toEqual([]);
     expect(reasons([["operations", "getConversation", "cache"], undefined], [["operations", "getConversation", "output", "entity"], undefined])).toEqual([]);
   });
