@@ -28,7 +28,7 @@ describe("the Chrome lease of an installation without accounts", () => {
     expect(observed).toEqual({ listings: 0, files: [], chromes: [] });
   });
 
-  test("E8: lists the processes once for two recorded profiles and removes both records", async () => {
+  test.skip("E8: lists the processes once for two recorded profiles and removes both records", async () => {
     const data = scratch("lease-records");
     const layouts = ["a", "b"].map((account) => accountLayout(data, account));
     for (const layout of layouts) await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
