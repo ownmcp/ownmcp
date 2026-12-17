@@ -142,7 +142,7 @@ export const SidebarProvider = Html.component({
   message: SidebarMessage,
   events: SidebarEvents
 }).make({
-  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: false }),
+  init: ({ props }) => ({ open: props.open ?? props.defaultOpen ?? true, openMobile: false, openedWith: null, mobile: window.matchMedia(MOBILE_QUERY).matches }),
   update: ($, message) => {
     const toggle = () => {
       if ($.model.mobile) {

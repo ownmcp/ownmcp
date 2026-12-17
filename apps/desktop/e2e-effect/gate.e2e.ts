@@ -1,6 +1,7 @@
 import { expect, test as base, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 import { build } from "vite";
+import { settle } from "./fixture.ts";
 
 const mockedShell = async () => {
   const result = await build({
@@ -24,7 +25,7 @@ const narrow = { width: 600, height: 480 };
 
 type Shown = { readonly inert: boolean; readonly scroll: number | null };
 
-type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[]; headless?: number; watching?: boolean };
+type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[]; headless?: number; watching?: boolean; openerXs?: number[] };
 
 const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
@@ -430,13 +431,25 @@ for (const entry of ["ownmcp://settings", { place: "settings" }]) {
   });
 }
 
-test("the sidebar toggle stays clear of the macOS window buttons in a narrow window", async ({ browser, ipc }) => {
+test("the sidebar toggle stays clear of the macOS window buttons in every frame of a narrow window", async ({ browser, ipc }) => {
   const page = await browser.newPage({ viewport: narrow, userAgent: mac });
   await page.addInitScript({ content: `${ipc}\nwindow.ownmcpShell.answering = true;` });
+  await page.addInitScript(() => {
+    const shell = window as Shell;
+    shell.openerXs = [];
+    const sample = () => {
+      const opener = document.querySelector('[data-sidebar="trigger"]');
+      if (opener !== null) shell.openerXs?.push(opener.getBoundingClientRect().x);
+      requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+  });
   await load(page, "/settings");
   await expect(page.locator('[data-mobile="true"]')).toBeAttached();
-  const box = await page.locator('[data-sidebar="trigger"]').boundingBox();
-  expect(box?.x).toBeGreaterThanOrEqual(80);
+  await settle(page);
+  const xs = await page.evaluate(() => (window as Shell).openerXs ?? []);
+  expect(xs.length).toBeGreaterThan(0);
+  expect(Math.min(...xs)).toBeGreaterThanOrEqual(80);
   await page.close();
 });
 
