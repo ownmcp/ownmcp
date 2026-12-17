@@ -279,8 +279,31 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
         .is_some_and(|(inset, viewport)| inset >= viewport - 16.0);
     check(
         "fullscreen",
-        filled && full["sidebarRight"].as_f64().is_some_and(|right| right <= 0.0) && full["widthAfter"].as_f64() > full["widthBefore"].as_f64(),
+        filled && full["sidebarShown"] == false && full["widthAfter"].as_f64() > full["widthBefore"].as_f64(),
         &full,
+        &mut failures,
+    );
+
+    let frames = shell.gate("frames");
+    check(
+        "frames",
+        frames["states"].as_array().is_some_and(|states| states.len() >= 2),
+        &frames,
+        &mut failures,
+    );
+    expect("frames", &frames, "/mismatches", &serde_json::json!([]), &mut failures);
+
+    let closing = shell.gate("closing");
+    let near = |pointer: &str, wanted: f64| {
+        closing
+            .pointer(pointer)
+            .and_then(Value::as_f64)
+            .is_some_and(|found| (found - wanted).abs() <= 1.0)
+    };
+    check(
+        "closing",
+        closing["between"].as_u64().is_some_and(|frames| frames >= 1) && near("/open/x", 288.0) && near("/closed/x", 0.0),
+        &closing,
         &mut failures,
     );
 

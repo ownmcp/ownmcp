@@ -6,6 +6,7 @@
     "allow-links",
     "allow-links-applied",
     "allow-shown",
+    "allow-device-name",
     "allow-phases",
     "allow-phases-close",
     "allow-restart",

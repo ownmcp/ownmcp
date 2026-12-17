@@ -8,6 +8,7 @@ export const SavedView = Schema.Struct({
   location: Schema.String,
   sidebar: Schema.Boolean,
   apps: Schema.Record(Schema.String, Schema.Boolean),
+  width: Schema.optional(Schema.Number),
   intents: Schema.Array(Intent),
 });
 

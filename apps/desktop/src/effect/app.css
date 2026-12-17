@@ -9,3 +9,7 @@
   font-style: normal;
   font-display: block;
 }
+
+@utility ease-shell {
+  transition-timing-function: cubic-bezier(0.32, 0.72, 0, 1);
+}

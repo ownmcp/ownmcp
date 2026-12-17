@@ -18,6 +18,7 @@
     ["links", () => invoke("links", { listener: channel() })],
     ["links_applied", () => invoke("links_applied", { subscription: 0, number: 0 })],
     ["shown", () => invoke("shown", { destination: "probe call" })],
+    ["device_name", () => invoke("device_name")],
     ["phases", () => invoke("phases", { listener: channel() })],
     ["phases_close", () => invoke("phases_close", { id: phase })],
     ["restart", () => invoke("restart", { episode: 0 })],

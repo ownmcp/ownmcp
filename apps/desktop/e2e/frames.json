@@ -1,0 +1,137 @@
+{
+  "model": {
+    "file": "ownmcp.fig",
+    "sha256": "974137771efa49ba852927044c04d4c3b5e915283272436e7ad86240694950f5"
+  },
+  "states": {
+    "macos docked at 288 px": {
+      "frame": "Accounts / Normal",
+      "derived": "Without Accounts each navigation row moves 34 px up. Without the identity entry Settings stands 8 px above the bottom edge.",
+      "mode": "docked",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "sidebar": { "x": 0, "y": 0, "width": 288, "height": 720, "stretch": "y" },
+        "titlebar": { "x": 0, "y": 0, "width": 288, "height": 48 },
+        "place": { "x": 8, "y": 56, "width": 272, "height": 48 },
+        "assistants": { "x": 8, "y": 120, "width": 272, "height": 32 },
+        "activity": { "x": 8, "y": 154, "width": 272, "height": 32 },
+        "apps": { "x": 8, "y": 202, "width": 272, "height": 32 },
+        "inbox": { "x": 8, "y": 236, "width": 272, "height": 32 },
+        "settings": { "x": 8, "y": 680, "width": 272, "height": 32, "pin": "bottom" },
+        "panel": { "x": 288, "y": 8, "width": 824, "height": 704, "stretch": "xy" },
+        "header": { "x": 288, "y": 8, "width": 824, "height": 48, "stretch": "x" },
+        "slot": { "width": 0 },
+        "trigger": { "x": 306, "y": 18, "width": 28, "height": 28 },
+        "divider": { "x": 342, "y": 24, "width": 1, "height": 16 },
+        "title": { "x": 351, "y": 22, "width": 737, "height": 20, "stretch": "x" }
+      }
+    },
+    "macos docked at 208 px": {
+      "frame": "Shell / Sidebar at its narrowest width",
+      "derived": "Without Accounts each navigation row moves 34 px up.",
+      "mode": "docked",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "sidebar": { "x": 0, "y": 0, "width": 208, "height": 720, "stretch": "y" },
+        "titlebar": { "x": 0, "y": 0, "width": 208, "height": 48 },
+        "place": { "x": 8, "y": 56, "width": 192, "height": 48 },
+        "assistants": { "x": 8, "y": 120, "width": 192, "height": 32 },
+        "panel": { "x": 208, "y": 8, "width": 904, "height": 704, "stretch": "xy" },
+        "header": { "x": 208, "y": 8, "width": 904, "height": 48, "stretch": "x" },
+        "trigger": { "x": 226, "y": 18, "width": 28, "height": 28 },
+        "title": { "x": 271, "y": 22, "width": 817, "height": 20, "stretch": "x" }
+      }
+    },
+    "macos docked at 384 px": {
+      "frame": "Accounts / Normal",
+      "derived": "384 px widens the sidebar and its rows by 96 px and moves the panel's left edge 96 px right. Without Accounts each navigation row moves 34 px up.",
+      "mode": "docked",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "sidebar": { "x": 0, "y": 0, "width": 384, "height": 720, "stretch": "y" },
+        "place": { "x": 8, "y": 56, "width": 368, "height": 48 },
+        "assistants": { "x": 8, "y": 120, "width": 368, "height": 32 },
+        "panel": { "x": 384, "y": 8, "width": 728, "height": 704, "stretch": "xy" },
+        "trigger": { "x": 402, "y": 18, "width": 28, "height": 28 },
+        "title": { "x": 447, "y": 22, "width": 641, "height": 20, "stretch": "x" }
+      }
+    },
+    "macos closed": {
+      "frame": "Shell / Sidebar closed",
+      "derived": "The title ends 24 px before the header's right edge on a page without a header action.",
+      "mode": "closed",
+      "viewport": { "width": 1120, "height": 720 },
+      "parts": {
+        "panel": { "x": 0, "y": 0, "width": 1120, "height": 720, "stretch": "xy" },
+        "header": { "x": 0, "y": 0, "width": 1120, "height": 48, "stretch": "x" },
+        "slot": { "x": 17, "width": 67 },
+        "trigger": { "x": 92, "y": 10, "width": 28, "height": 28 },
+        "divider": { "x": 128, "y": 16, "width": 1, "height": 16 },
+        "title": { "x": 137, "y": 14, "width": 959, "height": 20, "stretch": "x" }
+      }
+    },
+    "macos floating": {
+      "frame": "Shell / Narrow window, sidebar open",
+      "derived": "Without Accounts each navigation row moves 34 px up.",
+      "mode": "floating",
+      "viewport": { "width": 720, "height": 720 },
+      "parts": {
+        "sidebar": { "x": 8, "y": 8, "width": 288, "height": 704, "stretch": "y" },
+        "titlebar": { "x": 8, "y": 8, "width": 288, "height": 40 },
+        "place": { "x": 16, "y": 56, "width": 272, "height": 48 },
+        "assistants": { "x": 16, "y": 120, "width": 272, "height": 32 },
+        "backdrop": { "x": 0, "y": 0, "width": 720, "height": 720, "stretch": "xy" },
+        "header": { "x": 0, "y": 0, "width": 720, "height": 48, "stretch": "x" },
+        "slot": { "x": 17, "width": 67 },
+        "trigger": { "x": 92, "y": 10, "width": 28, "height": 28 }
+      }
+    },
+    "other docked at 288 px": {
+      "frame": "Shell / Windows and Linux",
+      "derived": "The page starts beneath the 32 px system title bar. Without Accounts each navigation row moves 34 px up. Without the identity entry Settings stands 8 px above the bottom edge.",
+      "mode": "docked",
+      "viewport": { "width": 1120, "height": 688 },
+      "parts": {
+        "sidebar": { "x": 0, "y": 0, "width": 288, "height": 688, "stretch": "y" },
+        "place": { "x": 8, "y": 8, "width": 272, "height": 48 },
+        "assistants": { "x": 8, "y": 72, "width": 272, "height": 32 },
+        "activity": { "x": 8, "y": 106, "width": 272, "height": 32 },
+        "apps": { "x": 8, "y": 154, "width": 272, "height": 32 },
+        "inbox": { "x": 8, "y": 188, "width": 272, "height": 32 },
+        "settings": { "x": 8, "y": 648, "width": 272, "height": 32, "pin": "bottom" },
+        "panel": { "x": 288, "y": 8, "width": 824, "height": 672, "stretch": "xy" },
+        "header": { "x": 288, "y": 8, "width": 824, "height": 48, "stretch": "x" },
+        "trigger": { "x": 306, "y": 18, "width": 28, "height": 28 },
+        "divider": { "x": 342, "y": 24, "width": 1, "height": 16 },
+        "title": { "x": 351, "y": 22, "width": 737, "height": 20, "stretch": "x" }
+      }
+    },
+    "other closed": {
+      "frame": "Shell / Windows and Linux",
+      "derived": "Closed, the header keeps the docked frame's 18 px before the trigger without a window-control slot: the closed macOS values less 74 px.",
+      "mode": "closed",
+      "viewport": { "width": 1120, "height": 688 },
+      "parts": {
+        "panel": { "x": 0, "y": 0, "width": 1120, "height": 688, "stretch": "xy" },
+        "header": { "x": 0, "y": 0, "width": 1120, "height": 48, "stretch": "x" },
+        "trigger": { "x": 18, "y": 10, "width": 28, "height": 28 },
+        "divider": { "x": 54, "y": 16, "width": 1, "height": 16 },
+        "title": { "x": 63, "y": 14, "width": 1033, "height": 20, "stretch": "x" }
+      }
+    },
+    "other floating": {
+      "frame": "Shell / Narrow window, sidebar open",
+      "derived": "Without the sidebar title bar the place row moves 40 px up, and the header keeps 18 px before the trigger without a window-control slot. Without Accounts each navigation row moves 34 px up.",
+      "mode": "floating",
+      "viewport": { "width": 720, "height": 720 },
+      "parts": {
+        "sidebar": { "x": 8, "y": 8, "width": 288, "height": 704, "stretch": "y" },
+        "place": { "x": 16, "y": 16, "width": 272, "height": 48 },
+        "assistants": { "x": 16, "y": 80, "width": 272, "height": 32 },
+        "backdrop": { "x": 0, "y": 0, "width": 720, "height": 720, "stretch": "xy" },
+        "header": { "x": 0, "y": 0, "width": 720, "height": 48, "stretch": "x" },
+        "trigger": { "x": 18, "y": 10, "width": 28, "height": 28 }
+      }
+    }
+  }
+}
