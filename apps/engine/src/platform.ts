@@ -37,13 +37,13 @@ export class DeviceJournal extends Context.Service<
 
 type Device = DeviceJournal["Service"];
 
-type Identity = { readonly _tag: "Present"; readonly dev: number; readonly ino: number } | { readonly _tag: "Absent" } | { readonly _tag: "Unreadable"; readonly error: unknown };
+type Identity = { readonly _tag: "Present"; readonly dev: bigint; readonly ino: bigint } | { readonly _tag: "Absent" } | { readonly _tag: "Unreadable"; readonly error: unknown };
 
 const absentFile: Identity = { _tag: "Absent" };
 
 const identityOf = (file: string): Identity => {
   try {
-    const stats = lstatSync(file, { throwIfNoEntry: false });
+    const stats = lstatSync(file, { bigint: true, throwIfNoEntry: false });
     return stats === undefined ? absentFile : { _tag: "Present", dev: stats.dev, ino: stats.ino };
   } catch (error) {
     return { _tag: "Unreadable", error };
