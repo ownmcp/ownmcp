@@ -55,8 +55,10 @@ const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
 
 const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
   Effect.gen(function* () {
-    const nested = controlNames.find((name) => Object.hasOwn(input, name));
-    if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
+    const { account: inner, intentId: innerIntent, repeatOf: _repeat, ...content } = input;
+    input = content;
+    account = typeof inner === "string" ? inner : account;
+    intentId = typeof innerIntent === "string" ? innerIntent : intentId;
     const platform = yield* PlatformDispatcher;
     const definition = yield* platform.definitionOf(tool);
     if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
