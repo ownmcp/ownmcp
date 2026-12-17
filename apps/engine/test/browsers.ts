@@ -114,14 +114,16 @@ const placed = (home: string) => {
   return { env: { HOME: home, XDG_DATA_HOME: path.join(home, "data") }, data: path.join(home, "data", identifier) };
 };
 
-const hashes = (directory: string) => {
+const hashes = (directory: string, skipped: ReadonlyArray<string> = []) => {
   const found: Record<string, string> = {};
   const walk = (current: string) => {
     if (!existsSync(current)) return;
     for (const name of readdirSync(current).toSorted()) {
       const file = path.join(current, name);
+      const relative = path.relative(directory, file).split(path.sep).join("/");
+      if (skipped.includes(relative)) continue;
       if (statSync(file).isDirectory()) walk(file);
-      else found[path.relative(directory, file).split(path.sep).join("/")] = createHash("sha256").update(readFileSync(file)).digest("hex");
+      else found[relative] = createHash("sha256").update(readFileSync(file)).digest("hex");
     }
   };
   walk(directory);
@@ -206,7 +208,7 @@ describe("one Chrome per account across engine starts", () => {
     const everyday = path.join(home, "everyday-chrome");
     write(everyday, { "Default/Cookies": "everyday marker" });
     const profiles = ["a", "b"].map((account) => accountLayout(data, account).profile).concat(path.join(data, "profile"));
-    const kept = () => ({ data: Object.fromEntries(Object.entries(hashes(data)).filter(([name]) => !name.startsWith("browser/") && !name.startsWith("profile/"))), everyday: hashes(everyday) });
+    const kept = () => ({ data: hashes(data, ["browser", "profile"]), everyday: hashes(everyday) });
     const before = kept();
     const doctor = doctorIn(env);
     const listed = profiles.map((profile) => `profile: ${profile}`);
