@@ -6,7 +6,7 @@ const mockedShell = async () => {
   const result = await build({
     configFile: false,
     logLevel: "silent",
-    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
+    build: { write: false, minify: false, lib: { entry: fileURLToPath(new URL("./ipc.ts", import.meta.url)), formats: ["iife"], name: "ownmcpIpc" } },
   });
   for (const output of Array.isArray(result) ? result : [result]) {
     if (!("output" in output)) continue;
@@ -30,5 +30,11 @@ export const settle = async (page: Page) => {
   await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   await page.waitForFunction(() => document.getAnimations().length === 0);
 };
+
+export const running = (page: Page, phase = "running") =>
+  page.evaluate((next) => {
+    window.ownmcpShell.answering = true;
+    window.ownmcpShell.phase({ phase: next, since: Date.UTC(2026, 11, 3, 14, 10), episode: 1, version: "0.1.0" });
+  }, phase);
 
 export { expect };

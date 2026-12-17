@@ -279,7 +279,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165
           bunx playwright install webkit chromium
           bun run e2e
-          bun run e2e:effect
+          test -f dist/index.html
+          if grep -rlE '__OWNMCP_GATE__|fixture inbox' dist; then exit 1; fi
       - &check-the-format
         name: Check the format
         if: runner.os == 'Linux'
@@ -393,11 +394,11 @@ jobs:
         timeout-minutes: 25
         working-directory: apps/desktop
         env:
-          TAURI_CONFIG: '{"build":{"frontendDist":"../dist-effect"}}'
+          TAURI_CONFIG: '{"build":{"frontendDist":"../dist-gate"}}'
           WEBKIT_DISABLE_DMABUF_RENDERER: "1"
           OWNMCP_GATE_SHOTS: ${{ runner.temp }}/gate-shots
         run: |
-          bun run build:effect
+          bun run build:gate
           ${{ runner.os == 'Linux' && 'dbus-run-session -- xvfb-run -a -s "-screen 0 1280x1024x24 -noreset"' || '' }} cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test gate -- --nocapture
       - &upload-the-gate-captures
         name: Upload the native captures of gate G-UI

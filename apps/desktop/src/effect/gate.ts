@@ -1,7 +1,7 @@
 import { Effect } from "effect";
 import { engine, shown } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
-import { fixtureItems } from "./inbox/fixture.ts";
+import { items } from "#fixtures";
 import { loadSaved } from "./saved.ts";
 
 type Report = Readonly<Record<string, unknown>>;
@@ -39,6 +39,11 @@ const location = () => document.querySelector<HTMLElement>("[data-location]")?.d
 
 const sidebarState = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute("data-state") ?? null;
 
+const setSidebar = async (wanted: "expanded" | "collapsed") => {
+  if ((await until(() => sidebarState())) !== wanted) document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.click();
+  await until(() => sidebarState() === wanted);
+};
+
 const visit = async (path: string) => {
   const link = document.createElement("a");
   link.href = path;
@@ -56,7 +61,7 @@ const press = (key: string) => {
 
 const options = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')];
 
-const subjects = new Set(fixtureItems(500).map((item) => item.subject));
+const subjects = new Set(items.map((item) => item.subject));
 
 const shownSubjects = () => [...document.querySelectorAll('[role="option"], [data-test="message"]')].filter((element) => [...subjects].some((subject) => element.textContent?.includes(subject)));
 
@@ -180,11 +185,9 @@ const checks: Record<string, () => Promise<Report>> = {
 
   "prepare-reopen": async () => {
     await visit("/app/follow-ups");
-    await until(() => sidebarState() === "expanded");
-    document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.click();
-    await until(() => sidebarState() === "collapsed");
+    await setSidebar("collapsed");
     await visit("/inbox/m0003");
-    await until(() => sidebarState() === "expanded");
+    await setSidebar("expanded");
     await until(() => document.querySelector('[data-test="toggle-read"]'));
     feed.answer = "lost";
     document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();

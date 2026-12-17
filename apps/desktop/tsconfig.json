@@ -1,20 +1,16 @@
 {
+  "extends": "../../tsconfig.json",
   "compilerOptions": {
     "target": "es2022",
     "lib": ["es2023", "dom", "dom.iterable"],
-    "module": "preserve",
-    "moduleResolution": "bundler",
-    "types": ["bun-types", "svelte", "vite/client"],
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "verbatimModuleSyntax": true,
-    "allowImportingTsExtensions": true,
-    "isolatedModules": true,
-    "resolveJsonModule": true,
-    "skipLibCheck": true,
-    "noEmit": true,
-    "paths": { "$lib": ["./src/lib"], "$lib/*": ["./src/lib/*"] }
+    "types": ["bun-types", "vite/client"],
+    "paths": {
+      "$lib": ["./src/lib"],
+      "$lib/*": ["./src/lib/*"],
+      "#gate": ["./src/effect/gate.ts"],
+      "#fixtures": ["./src/effect/fixtures.ts"]
+    }
   },
-  "include": ["src/**/*.ts", "src/**/*.svelte", "*.test.ts", "vite.config.ts"]
+  "include": ["src/**/*.ts", "*.ts", "e2e/**/*.ts", "tools/**/*.ts"],
+  "exclude": []
 }
