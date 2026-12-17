@@ -58,6 +58,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const recipes = yield* Recipes;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       const lifetime = yield* Effect.scope;
+      const shared = yield* Scope.fork(lifetime, "sequential");
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
 
@@ -89,7 +90,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const unavailable = new SessionUnavailable({ account });
           const bindings = yield* probesOf(account);
           const { executable } = yield* Effect.mapError(locate, () => unavailable);
-          const scope = yield* Scope.fork(lifetime, "sequential");
+          const scope = shared;
           let launched: Generation | undefined;
           yield* Scope.addFinalizer(
             scope,
