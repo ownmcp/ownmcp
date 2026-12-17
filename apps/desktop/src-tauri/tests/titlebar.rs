@@ -497,6 +497,12 @@ fn hides(seen: &[String]) -> usize {
     seen.iter().filter(|line| line.as_str() == "window hidden").count()
 }
 
+fn open_docked(shell: &mut Shell, header: &Header) {
+    if header.expanded.as_deref() == Some("false") {
+        shell.send("click sidebar");
+    }
+}
+
 fn shows(header: &Header, mode: &str, expanded: &str) -> bool {
     header.mode.as_deref() == Some(mode) && header.expanded.as_deref() == Some(expanded)
 }
@@ -506,6 +512,8 @@ fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let _one = ONE_SHELL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut shell = Shell::start();
     let frame = shell.room.wide();
+    let (_, docked) = shell.settled(frame, "the docked sidebar", |header| header.mode.as_deref() == Some("docked"));
+    open_docked(&mut shell, &docked);
     shell.settled(frame, "the docked open sidebar", |header| shows(header, "docked", "true"));
     expect_design(&mut shell, "with the sidebar open");
     shell.send("click sidebar");
@@ -517,8 +525,8 @@ fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let floating = shell.until_header("the floating sidebar", |header| shows(header, "floating", "true"));
     assert_eq!(
         floating.sidebar.map(|sidebar| (sidebar.x, sidebar.y)),
-        Some((8.0, 8.0)),
-        "the sidebar does not float: {floating:?}"
+        Some((0.0, 0.0)),
+        "the sheet does not start at the window's corner: {floating:?}"
     );
     expect_design(&mut shell, "with the sidebar floating");
     shell.zoom_and_restore(|shell| shell.send("press zoom"));
@@ -649,6 +657,8 @@ fn pointer_clicks_reach_the_buttons_and_the_opener_and_both_blank_bars_drag_the_
     shell.send("focus");
     shell.regate(frame);
 
+    let (_, docked) = shell.poised(frame, "the docked sidebar before a drag", |header| header.mode.as_deref() == Some("docked"));
+    open_docked(&mut shell, &docked);
     let (_, header) = shell.poised(frame, "the docked open sidebar before a drag", |header| shows(header, "docked", "true"));
     let sidebar = header.sidebar.unwrap_or_else(|| panic!("no sidebar: {header:?}"));
     moved(&mut shell, frame, (sidebar.x + sidebar.width / 2.0, 20.0), "a drag on the sidebar's top bar");

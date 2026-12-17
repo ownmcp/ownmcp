@@ -180,7 +180,13 @@ fn run(app: &AppHandle, step: Step, paused: &mut Option<Paused>) {
         Step::Restore => on_window(app, restore),
         Step::Size(width, height) => on_window(app, move |window| drop(window.set_size(LogicalSize::new(width, height)))),
         Step::Move(x, y) => on_window(app, move |window| drop(window.set_position(LogicalPosition::new(x, y)))),
-        Step::Click(target) => page(app, &format!("document.querySelector('{}')?.click()", target.selector())),
+        Step::Click(target) => page(
+            app,
+            &format!(
+                "(function press(left) {{ const target = document.querySelector('{}'); if (target !== null && !target.disabled) target.click(); else if (left > 0) setTimeout(() => press(left - 1), 50); }})(200)",
+                target.selector()
+            ),
+        ),
         Step::Header => evaluate(app, "header", "JSON.stringify(window.__OWNMCP_PROBE__.header())"),
         Step::Clicks => evaluate(app, "clicks", "JSON.stringify(window.__OWNMCP_PROBE__.clicks())"),
         Step::Drags => evaluate(app, "drags", "JSON.stringify(window.__OWNMCP_PROBE__.drags())"),

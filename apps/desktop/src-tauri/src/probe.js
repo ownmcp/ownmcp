@@ -79,7 +79,7 @@
   const pending = () =>
     setTimeout(() => {
       sessionStorage.setItem("ownmcp-probe", "neutral");
-      location.href = "/";
+      location.href = "/settings";
     }, 3000);
 
   const controls = ["button", "a[href]", "input", "select", "textarea", "[contenteditable]", ...["button", "link", "switch", "checkbox", "menuitem", "tab"].map((role) => `[role="${role}"]`), '[tabindex]:not([tabindex="-1"])'];
@@ -112,7 +112,7 @@
         viewport: { width: innerWidth, height: innerHeight },
         header: rect(header),
         content: rect(document.querySelector("[data-location]")),
-        sidebar: rect(document.querySelector('[data-slot="sidebar-inner"]')),
+        sidebar: rect(document.querySelector('[data-sidebar="sidebar"]')),
         expanded: document.querySelector('[data-sidebar="trigger"]')?.getAttribute("aria-expanded") ?? null,
         mode: document.querySelector('[data-slot="sidebar"]')?.getAttribute("data-mode") ?? null,
         controls: rendered.map((element) => ({ opener: element.dataset.sidebar === "trigger", ...rect(element) })),

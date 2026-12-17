@@ -94,6 +94,7 @@ impl Shell {
         let mut child = Command::new(SHELL)
             .arg("--background")
             .env("HOME", &home)
+            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
             .env("OWNMCP_PROBE_MODE", "driver")
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -415,7 +416,7 @@ mod native {
 fn a_pause_holds_the_tray_and_settings_and_refuses_a_restart_until_one_engine_resumes() {
     let menus = native::Menus::start();
     let mut shell = Shell::start();
-    shell.line(COLD_START, 0, |line| line == "shown /" || line.starts_with("shown / "));
+    shell.line(COLD_START, 0, |line| line.starts_with("shown "));
     let running = shell.until_engine(COLD_START, "running or stopped engine", |engine| {
         engine.phase == "Running" || engine.phase == "Stopped"
     });
