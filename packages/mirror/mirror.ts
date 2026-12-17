@@ -213,8 +213,8 @@ export const makeMirror = (options: MirrorOptions = {}) =>
       );
     });
 
-    yield* reconciled;
     const settled = yield* opened(options.atCommitPoint);
+    yield* reconciled;
 
     const existing = (kind: string, id: string) => Effect.map(sql<EntityRow>`SELECT ${sql.literal(columns)} FROM entity e WHERE e.kind = ${kind} AND e.id = ${id}`, (rows) => rows[0]);
 
