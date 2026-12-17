@@ -184,17 +184,21 @@ describe("mirror handle lifetimes under the admission gate", () => {
   });
 
   test("a borrower whose use finishes during the retirement gets StoreRetired, not its result", async () => {
-    const { result } = await scenario(ab, (handles) =>
-      Effect.gen(function* () {
-        const started = yield* Deferred.make<void>();
-        const release = yield* Deferred.make<void>();
-        const late = yield* Effect.forkChild(handles.borrow("a", () => Effect.uninterruptible(Effect.andThen(Deferred.succeed(started, undefined), Effect.andThen(Deferred.await(release), Effect.succeed("late result"))))));
-        yield* Deferred.await(started);
-        const retiring = yield* Effect.forkChild(handles.retire("a", "Disconnected"));
-        yield* Effect.sleep("20 millis");
-        yield* Deferred.succeed(release, undefined);
-        yield* Fiber.join(retiring);
-        return yield* Effect.flip(Fiber.join(late));
+    const release = Deferred.makeUnsafe<void>();
+    const ended = Deferred.makeUnsafe<void>();
+    const { result } = await scenario(
+      ab,
+      (handles) =>
+        Effect.gen(function* () {
+          const started = yield* Deferred.make<void>();
+          const late = yield* Effect.forkChild(handles.borrow("a", () => Effect.uninterruptible(Effect.andThen(Deferred.succeed(started, undefined), Effect.andThen(Deferred.await(release), Effect.succeed("late result"))))));
+          yield* Deferred.await(started);
+          yield* handles.retire("a", "Disconnected");
+          return yield* Effect.flip(Fiber.join(late));
+        }),
+      () => ({
+        atFence: () => Deferred.succeed(release, undefined).pipe(Effect.andThen(Deferred.await(ended)), Effect.andThen(Effect.yieldNow)),
+        onEvent: (event) => void (event === "borrow-end" && Deferred.doneUnsafe(ended, Effect.void)),
       }),
     );
     expect(result).toBeInstanceOf(StoreRetired);
