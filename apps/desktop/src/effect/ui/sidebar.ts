@@ -370,6 +370,7 @@ const WatchEdge = Mount.makeStream("WatchSidebarEdge", {}, (node: HTMLElement) =
           if (event.button !== 0) return
           event.preventDefault()
           node.setPointerCapture(event.pointerId)
+          node.dataset["resizing"] = "true"
           const width = edgeNumber(node, "aria-valuenow")
           grip = { x: event.clientX, width, last: width }
         }
@@ -382,6 +383,7 @@ const WatchEdge = Mount.makeStream("WatchSidebarEdge", {}, (node: HTMLElement) =
           if (grip === undefined) return
           Queue.offerUnsafe(queue, { width: grip.last, done: true })
           grip = undefined
+          delete node.dataset["resizing"]
         }
         const onKey = (event: KeyboardEvent) => {
           const now = edgeNumber(node, "aria-valuenow")
@@ -417,7 +419,8 @@ const WatchEdge = Mount.makeStream("WatchSidebarEdge", {}, (node: HTMLElement) =
 /**
  * The docked sidebar's resize edge, a window splitter: dragging it or pressing
  * the arrow, Home and End keys on it reports a width between `min` and `max`.
- * It draws a line only while the pointer rests on it, it has focus or it drags.
+ * It draws a line only while the pointer rests on it, it has focus or it drags,
+ * and it carries `data-resizing` while a drag lasts.
  */
 export const SidebarEdge = <Msg>(
   h: Html.H<Msg>,
@@ -425,14 +428,13 @@ export const SidebarEdge = <Msg>(
     readonly width: number
     readonly min: number
     readonly max: number
-    readonly resizing: boolean
     readonly onMove: (move: EdgeMove) => Msg
   }
 ) =>
   h.div
     .class(
       cn(
-        "absolute inset-y-0 -end-1 z-30 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:start-[3px] after:w-0.5 hover:after:bg-sidebar-border focus-visible:after:bg-sidebar-ring data-[resizing=true]:after:bg-sidebar-border",
+        "absolute inset-y-0 -end-1 z-30 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:start-[3px] after:w-0.5 hover:after:bg-sidebar-border focus-visible:after:bg-sidebar-ring data-resizing:after:bg-sidebar-border",
         options.class
       )
     )
@@ -445,8 +447,7 @@ export const SidebarEdge = <Msg>(
       "aria-valuemin": String(options.min),
       "aria-valuemax": String(options.max),
       tabindex: "0",
-      "data-slot": "sidebar-edge",
-      "data-resizing": options.resizing ? "true" : "false"
+      "data-slot": "sidebar-edge"
     })
     .onMount(WatchEdge().pipe(Mount.map(options.onMove)))
 
