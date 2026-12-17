@@ -1,5 +1,5 @@
 import { Mount, UiSchema } from "effect/ui"
-import type { Component } from "effect/ui"
+import type { Component, View } from "effect/ui"
 import { Html, HtmlCommand } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { Icon } from "./icon.ts"
@@ -66,6 +66,8 @@ type WatchedEvent =
   | { readonly _tag: "Shortcut" }
   | { readonly _tag: "Viewport"; readonly mobile: boolean }
 
+const SIDEBAR_PARTS = "[data-slot=sidebar], [data-slot=sidebar-edge]"
+
 const restoreFocus = (node: HTMLElement, frames: number): void => {
   if (frames === 0) return
   requestAnimationFrame(() => {
@@ -85,10 +87,10 @@ const WatchSidebar = Mount.makeStream("WatchSidebar", {}, (node: HTMLElement) =>
         const media = window.matchMedia(MOBILE_QUERY)
         let held: Element | null = null
         const onFocusIn = (event: FocusEvent) => {
-          held = event.target instanceof Element && event.target.closest("[data-slot=sidebar]") !== null ? event.target : null
+          held = event.target instanceof Element && event.target.closest(SIDEBAR_PARTS) !== null ? event.target : null
         }
         const onPointerDown = (event: PointerEvent) => {
-          if (!(event.target instanceof Element && event.target.closest("[data-slot=sidebar]") !== null)) held = null
+          if (!(event.target instanceof Element && event.target.closest(SIDEBAR_PARTS) !== null)) held = null
         }
         const offer = (event: WatchedEvent) => {
           const focused = document.activeElement
@@ -208,22 +210,27 @@ interface ClassOption {
   readonly class?: string | undefined
 }
 
-/** The flex box around the sidebar and the page, which sets the sidebar's widths. */
-export const SidebarWrapper = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption = {}) =>
+/**
+ * The flex box around the sidebar and the page, which sets the sidebar's
+ * widths. `style` adds custom properties, such as a dragged `--sidebar-width`.
+ */
+export const SidebarWrapper = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption & { readonly style?: Html.Style | undefined } = {}) =>
   sidebar
     .wrapper(
       h.div.class(cn("group/sidebar-wrapper flex min-h-svh-below-notices w-full has-data-[variant=inset]:bg-sidebar", options.class))
     )
     .attr("data-slot", "sidebar-wrapper")
-    .style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON })
+    .style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON, ...options.style })
 
 export type SidebarSide = "left" | "right"
 export type SidebarVariant = "sidebar" | "floating" | "inset"
-export type SidebarCollapsible = "offcanvas" | "icon" | "none"
+export type SidebarCollapsible = "offcanvas" | "fade" | "icon" | "none"
 
 /**
- * The sidebar. `collapsible` is how it closes: sliding off the page, down to
- * its icons, or not at all. On mobile it opens as a sheet over the page.
+ * The sidebar. `collapsible` is how it closes: sliding off the page, fading
+ * out in place under the page, down to its icons, or not at all. On mobile it
+ * opens as a sheet over the page. `motion` replaces the duration and curve of
+ * the docked sidebar, `sheet` and `backdrop` add classes to the mobile sheet.
  */
 export const Sidebar = <Msg>(
   h: Html.H<Msg>,
@@ -233,8 +240,12 @@ export const Sidebar = <Msg>(
     readonly variant?: SidebarVariant | undefined
     readonly collapsible?: SidebarCollapsible | undefined
     readonly id?: string | undefined
+    readonly motion?: string | undefined
+    readonly sheet?: string | undefined
+    readonly backdrop?: string | undefined
   } = {}
 ) => {
+  const motion = options.motion ?? "duration-200 ease-sidebar"
   const side = options.side ?? "left"
   const variant = options.variant ?? "sidebar"
   const collapsible = options.collapsible ?? "offcanvas"
@@ -248,7 +259,7 @@ export const Sidebar = <Msg>(
     return h.div.attr("data-slot", "sidebar-mobile").forward((content) =>
       h.div.children(
         sidebar.openMobile
-          ? sidebar.backdrop(h.div.class("data-open:animate-in data-open:fade-in-0 fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs")).attr("data-open", "")
+          ? sidebar.backdrop(h.div.class(cn("data-open:animate-in data-open:fade-in-0 fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs", options.backdrop))).attrs({ "data-open": "", "data-slot": "sidebar-backdrop" })
           : null,
         sidebar
           .sheet(
@@ -257,7 +268,8 @@ export const Sidebar = <Msg>(
                 "bg-sidebar text-sidebar-foreground fixed top-(--top-notices-height,0px) bottom-0 z-50 flex h-auto w-(--sidebar-width) flex-col p-0 shadow-lg transition-transform duration-200 ease-in-out",
                 side === "left" ? "left-0 border-r" : "right-0 border-l",
                 sidebar.openMobile ? "translate-x-0" : side === "left" ? "-translate-x-full" : "translate-x-full",
-                !sidebar.openMobile && "invisible"
+                !sidebar.openMobile && "invisible",
+                options.sheet
               )
             )
           )
@@ -282,8 +294,9 @@ export const Sidebar = <Msg>(
         h.div
           .class(
             cn(
-              "relative w-(--sidebar-width) bg-transparent transition-[width] duration-200 ease-sidebar motion-reduce:transition-none",
-              "group-data-[collapsible=offcanvas]:w-0",
+              "relative w-(--sidebar-width) bg-transparent transition-[width] motion-reduce:transition-none",
+              motion,
+              "group-data-[collapsible=offcanvas]:w-0 group-data-[collapsible=fade]:w-0",
               "group-data-[side=right]:rotate-180",
               variant === "floating" || variant === "inset"
                 ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
@@ -294,26 +307,29 @@ export const Sidebar = <Msg>(
         h.div
           .class(
             cn(
-              "fixed top-(--top-notices-height,0px) z-10 hidden h-svh-below-notices w-(--sidebar-width) transition-[left,right,width] duration-200 ease-sidebar motion-reduce:transition-none md:flex",
+              "fixed top-(--top-notices-height,0px) z-10 hidden h-svh-below-notices w-(--sidebar-width) transition-[left,right,width,opacity,translate,visibility] motion-reduce:transition-none md:flex",
+              motion,
               side === "left" ? "start-0 group-data-[collapsible=offcanvas]:-start-(--sidebar-width)" : "end-0 group-data-[collapsible=offcanvas]:-end-(--sidebar-width)",
+              "group-data-[collapsible=fade]:invisible group-data-[collapsible=fade]:opacity-0",
+              side === "left" ? "group-data-[collapsible=fade]:-translate-x-2" : "group-data-[collapsible=fade]:translate-x-2",
               variant === "floating" || variant === "inset"
                 ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
                 : "group-data-[collapsible=icon]:w-(--sidebar-width-icon) group-data-[side=left]:border-e group-data-[side=right]:border-s",
               options.class
             )
           )
-          .attrs({ "data-slot": "sidebar-container", "data-side": side, inert: sidebar.state === "collapsed" && collapsible === "offcanvas" ? "" : undefined })
+          .attrs({ "data-slot": "sidebar-container", "data-side": side, inert: sidebar.state === "collapsed" && (collapsible === "offcanvas" || collapsible === "fade") ? "" : undefined })
           .children(content)
       )
   )
 }
 
-/** The button that opens and closes the sidebar. */
-export const SidebarTrigger = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption = {}) =>
+/** The button that opens and closes the sidebar. `mark` draws over its icon, such as a dot for attention. */
+export const SidebarTrigger = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption & { readonly mark?: View.Content<Msg> | null | undefined } = {}) =>
   sidebar
     .toggle(h.button.class(cn(buttonVariants({ variant: "ghost", size: "icon-sm" }), "aria-expanded:bg-transparent aria-expanded:hover:bg-muted dark:aria-expanded:hover:bg-muted/50", options.class)))
     .attrs({ "data-sidebar": "trigger", "data-slot": "sidebar-trigger" })
-    .children(Icon(h, PanelLeftIcon, { class: "rtl:rotate-180" }), h.span.class("sr-only").children("Toggle Sidebar"))
+    .children(Icon(h, PanelLeftIcon, { class: "rtl:rotate-180" }), h.span.class("sr-only").children("Toggle Sidebar"), options.mark)
 
 /** A thin strip along the sidebar's edge that toggles it when clicked. */
 export const SidebarRail = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption = {}) =>
@@ -332,6 +348,107 @@ export const SidebarRail = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options:
       )
     )
     .attrs({ "data-sidebar": "rail", "data-slot": "sidebar-rail", "aria-label": "Toggle Sidebar", tabindex: "-1", title: "Toggle Sidebar" })
+
+/** A move of the sidebar's edge: the new width, and whether the drag or key press ended. */
+export interface EdgeMove {
+  readonly width: number
+  readonly done: boolean
+}
+
+const EDGE_STEP = 16
+
+const edgeNumber = (node: HTMLElement, name: string) => Number(node.getAttribute(name))
+
+/** Turns pointer drags and arrow, Home and End keys on the edge into widths within its bounds. */
+const WatchEdge = Mount.makeStream("WatchSidebarEdge", {}, (node: HTMLElement) =>
+  Stream.callback<EdgeMove>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        const clamp = (width: number) => Math.min(edgeNumber(node, "aria-valuemax"), Math.max(edgeNumber(node, "aria-valuemin"), Math.round(width)))
+        let grip: { readonly x: number; readonly width: number; last: number } | undefined
+        const onDown = (event: PointerEvent) => {
+          if (event.button !== 0) return
+          event.preventDefault()
+          node.setPointerCapture(event.pointerId)
+          const width = edgeNumber(node, "aria-valuenow")
+          grip = { x: event.clientX, width, last: width }
+        }
+        const onMove = (event: PointerEvent) => {
+          if (grip === undefined) return
+          grip.last = clamp(grip.width + event.clientX - grip.x)
+          Queue.offerUnsafe(queue, { width: grip.last, done: false })
+        }
+        const onUp = () => {
+          if (grip === undefined) return
+          Queue.offerUnsafe(queue, { width: grip.last, done: true })
+          grip = undefined
+        }
+        const onKey = (event: KeyboardEvent) => {
+          const now = edgeNumber(node, "aria-valuenow")
+          const next =
+            event.key === "ArrowLeft" ? now - EDGE_STEP
+            : event.key === "ArrowRight" ? now + EDGE_STEP
+            : event.key === "Home" ? edgeNumber(node, "aria-valuemin")
+            : event.key === "End" ? edgeNumber(node, "aria-valuemax")
+            : undefined
+          if (next === undefined) return
+          event.preventDefault()
+          Queue.offerUnsafe(queue, { width: clamp(next), done: true })
+        }
+        node.addEventListener("pointerdown", onDown)
+        node.addEventListener("pointermove", onMove)
+        node.addEventListener("pointerup", onUp)
+        node.addEventListener("pointercancel", onUp)
+        node.addEventListener("lostpointercapture", onUp)
+        node.addEventListener("keydown", onKey)
+        return () => {
+          node.removeEventListener("pointerdown", onDown)
+          node.removeEventListener("pointermove", onMove)
+          node.removeEventListener("pointerup", onUp)
+          node.removeEventListener("pointercancel", onUp)
+          node.removeEventListener("lostpointercapture", onUp)
+          node.removeEventListener("keydown", onKey)
+        }
+      }),
+      (detach) => Effect.sync(detach)
+    )
+  ))
+
+/**
+ * The docked sidebar's resize edge, a window splitter: dragging it or pressing
+ * the arrow, Home and End keys on it reports a width between `min` and `max`.
+ * It draws a line only while the pointer rests on it, it has focus or it drags.
+ */
+export const SidebarEdge = <Msg>(
+  h: Html.H<Msg>,
+  options: ClassOption & {
+    readonly width: number
+    readonly min: number
+    readonly max: number
+    readonly resizing: boolean
+    readonly onMove: (move: EdgeMove) => Msg
+  }
+) =>
+  h.div
+    .class(
+      cn(
+        "absolute inset-y-0 -end-1 z-30 w-2 cursor-col-resize touch-none outline-hidden after:absolute after:inset-y-0 after:start-[3px] after:w-0.5 hover:after:bg-sidebar-border focus-visible:after:bg-sidebar-ring data-[resizing=true]:after:bg-sidebar-border",
+        options.class
+      )
+    )
+    .attrs({
+      role: "separator",
+      "aria-orientation": "vertical",
+      "aria-label": "Sidebar width",
+      "aria-controls": "sidebar",
+      "aria-valuenow": String(options.width),
+      "aria-valuemin": String(options.min),
+      "aria-valuemax": String(options.max),
+      tabindex: "0",
+      "data-slot": "sidebar-edge",
+      "data-resizing": options.resizing ? "true" : "false"
+    })
+    .onMount(WatchEdge().pipe(Mount.map(options.onMove)))
 
 /** The page next to the sidebar. */
 export const SidebarInset = <Msg>(h: Html.H<Msg>, options: ClassOption & { readonly surface?: "default" | "sidebar" | undefined } = {}) =>

@@ -2,7 +2,7 @@ import { Effect, Layer } from "effect";
 import { Router } from "effect/ui";
 import { BrowserHost, BrowserRouter } from "effect/ui/html";
 import "./app.css";
-import { App } from "./App.ts";
+import { App, sidebarWidth } from "./App.ts";
 import { installGate } from "#gate";
 import { forgetIntentsOnRevocation } from "./inbox/feed.ts";
 import { AppRoute } from "./routes.ts";
@@ -30,6 +30,6 @@ history.pushState = (...write) => {
 
 const target = document.getElementById("app");
 if (target !== null) {
-  const props = Effect.map(Effect.all([Router.currentRoute(AppRoute), Router.Router]), ([route, router]) => ({ route, location: router.location().url, sidebar: saved.sidebar, apps: saved.apps }));
+  const props = Effect.map(Effect.all([Router.currentRoute(AppRoute), Router.Router]), ([route, router]) => ({ route, location: router.location().url, sidebar: saved.sidebar, apps: saved.apps, width: saved.width ?? sidebarWidth.initial }));
   BrowserHost.mount(App, props, target).pipe(Layer.provide([BrowserRouter.layer({ routes: AppRoute, warnOnUnload: false, restore: false }), schedulerLayer]), Layer.launch, Effect.runFork);
 }

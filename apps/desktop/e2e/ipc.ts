@@ -107,6 +107,8 @@ mockIPC((command, payload) => {
     case "phases_close":
       phases.delete(Number(channelOf(payload, "id")));
       return null;
+    case "device_name":
+      return "MacBook Pro";
     case "shown":
     case "links_applied":
       return null;
