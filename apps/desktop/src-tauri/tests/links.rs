@@ -35,6 +35,7 @@ impl Shell {
         let mut child = Command::new(SHELL)
             .env("HOME", &home)
             .env("XDG_DATA_HOME", home.join("data"))
+            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("OWNMCP_PROBE_MODE", "driver")
@@ -97,7 +98,7 @@ fn summary(lines: &[String]) -> String {
 fn a_burst_of_links_past_the_history_limit_is_acknowledged_without_a_refusal_and_shows_the_latest() {
     let mut shell = Shell::start();
     shell.until(COLD_START, "starting view", |lines| {
-        lines.iter().any(|line| line == "shown /" || line.starts_with("shown / "))
+        lines.iter().any(|line| line == "shown /inbox" || line.starts_with("shown /inbox "))
     });
 
     let started = Instant::now();

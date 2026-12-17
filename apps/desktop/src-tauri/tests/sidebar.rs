@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const SIDEBAR_WIDTH: u32 = 288;
+const SIDEBAR_WIDTH: u32 = 256;
 const REPORT: &str = "shown probe first-paint ";
 
 #[derive(Debug, Deserialize, PartialEq)]
@@ -41,6 +41,7 @@ impl Shell {
         let mut child = Command::new(SHELL)
             .env("HOME", &home)
             .env("XDG_DATA_HOME", home.join("data"))
+            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("OWNMCP_PROBE_MODE", "first-paint")

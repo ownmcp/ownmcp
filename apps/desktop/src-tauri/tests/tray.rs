@@ -132,6 +132,7 @@ fn qualified(home: &std::path::Path, generation: Generation) -> bool {
             .arg("doctor")
             .env("HOME", home)
             .env("XDG_DATA_HOME", home.join("data"))
+            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache"))
             .stdin(Stdio::null())
@@ -421,6 +422,7 @@ fn desk() -> Desk {
         .arg("--background")
         .env("HOME", &home)
         .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("OWNMCP_PROBE_MODE", "driver")
@@ -481,7 +483,7 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     assert!(!watcher, "a status notifier watcher runs on the test bus");
     let tray = Tray::find(connection, desk.pid());
     until(COLD_START, "running engine", || (tray.state() == "Engine running").then_some(()));
-    desk.line(COLD_START, 0, |line| line == "shown /" || line.starts_with("shown / "));
+    desk.line(COLD_START, 0, |line| line == "shown /inbox" || line.starts_with("shown /inbox "));
 
     let rows: Vec<Row> = tray.rows().into_iter().map(|(_, row)| row).collect();
     assert_eq!(rows, menu("Engine running"), "the menu has other entries");
@@ -614,8 +616,8 @@ fn the_tray_follows_the_engine_and_brings_the_window_to_the_front() {
     desk.yield_focus();
     let before = desk.seen().len();
     tray.click(0);
-    desk.line(FOCUS, before, |line| line == "shown /" || line.starts_with("shown / "));
-    desk.forward("window in front on Activity");
+    desk.line(FOCUS, before, |line| line == "shown /inbox" || line.starts_with("shown /inbox "));
+    desk.forward("window in front on Inbox");
 
     let last = generations(desk.pid());
     tray.click(4);

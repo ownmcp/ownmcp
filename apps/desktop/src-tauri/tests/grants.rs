@@ -97,6 +97,7 @@ fn shell(home: &std::path::Path) -> Command {
     command
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"));
     command
@@ -292,7 +293,7 @@ fn a_link_pending_across_a_reload_of_the_main_view_is_shown_and_retired_once() {
     let seen = until(&lines, Duration::from_secs(60), "neutral view after the pending link", |seen| {
         seen.iter()
             .position(|line| shown(line, "/integration/pending"))
-            .is_some_and(|at| seen[at..].iter().any(|line| shown(line, "/")))
+            .is_some_and(|at| seen[at..].iter().any(|line| shown(line, "/settings")))
     });
     let received = position(&seen, 0, |line| line == "shown probe received");
     let reload = position(&seen, received, |line| released(line).is_some());

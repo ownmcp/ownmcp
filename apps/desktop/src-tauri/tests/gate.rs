@@ -34,6 +34,7 @@ fn launch(home: &Path, args: &[&str], driver: bool) -> Child {
         .args(args)
         .env("HOME", home)
         .env("XDG_DATA_HOME", home.join("data"))
+        .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("WEBKIT_DISABLE_DMABUF_RENDERER", "1")
@@ -337,12 +338,13 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     let prepared = shell.gate("prepare-reopen");
     capture("inbox");
     expect("prepare-reopen", &prepared, "/location", &"/inbox/m0003".into(), &mut failures);
+    expect("prepare-reopen", &prepared, "/sidebar", &"expanded".into(), &mut failures);
     drop(shell);
     let mut shell = Shell::start(&home, &[]);
     shell.shown(0, "/inbox/m0003");
     let reopened = shell.gate("reopened");
     expect("reopened", &reopened, "/location", &"/inbox/m0003".into(), &mut failures);
-    expect("reopened", &reopened, "/sidebar", &"expanded".into(), &mut failures);
+    expect("reopened", &reopened, "/sidebar", &prepared["sidebar"], &mut failures);
     expect("reopened", &reopened, "/intent", &"Not confirmed: unread".into(), &mut failures);
     expect("reopened", &reopened, "/app", &"collapsed".into(), &mut failures);
 

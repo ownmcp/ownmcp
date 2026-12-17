@@ -178,6 +178,7 @@ impl Shell {
         let mut child = Command::new(SHELL)
             .env("HOME", &home)
             .env("XDG_DATA_HOME", home.join("data"))
+            .env("WEBVIEW2_USER_DATA_FOLDER", home.join("webview"))
             .env("XDG_CONFIG_HOME", home.join("config"))
             .env("XDG_CACHE_HOME", home.join("cache"))
             .env("OWNMCP_PROBE_MODE", "driver")
