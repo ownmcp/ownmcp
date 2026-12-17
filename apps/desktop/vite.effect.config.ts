@@ -19,5 +19,5 @@ export default defineConfig({
   clearScreen: false,
   server: { port: 1421, strictPort: true },
   preview: { port: 4174, strictPort: true },
-  build: { target: "es2022", outDir: "dist-effect", emptyOutDir: true, rollupOptions: { input: fileURLToPath(new URL(entry, import.meta.url)) } },
+  build: { target: "es2022", outDir: "dist", emptyOutDir: true, rollupOptions: { input: fileURLToPath(new URL(entry, import.meta.url)) } },
 });
