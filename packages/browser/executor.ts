@@ -89,6 +89,7 @@ const pageRequestOf = (request: SessionRequest, origin: string, ceiling: number,
   cookieHeaders: request.cookieHeaders ?? {},
   ceiling,
   timeLimit,
+  notAfter: request.notAfter,
   send,
 });
 

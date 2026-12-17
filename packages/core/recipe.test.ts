@@ -16,7 +16,7 @@ import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply,
 import { type Journal } from "./journal.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
-import { always, session } from "./test/dispatch.ts";
+import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
 import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
 import { periodWindow } from "./windows.ts";
 
@@ -122,8 +122,11 @@ const recorded = (replayCase: ReplayCase) => {
   return { executor, sent: () => [...sent], strays: () => [...strays] };
 };
 
+const grantedTools = (tools: CompiledTools) =>
+  fencedBy(Effect.succeed(grantedFor(Object.fromEntries(Object.entries(tools.bindings).map(([name, binding]) => [name, binding?.task.kind === "tokenThenWrite" ? "write" : "read"])))));
+
 const dispatcherOf = (journal: Journal, executor: Executor, tools: CompiledTools = compiled) =>
-  makeDispatcher<never>(journal, tools.limits, always, tools.bindings, session).pipe(
+  makeDispatcher<never>(journal, tools.limits, always, tools.bindings, { ...session, authorities: grantedTools(tools) }).pipe(
     Effect.provideService(ExecutorLease, fixedLease(executor)),
     Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
   );
@@ -529,7 +532,7 @@ describe("writes through two aliases of one operation", () => {
         const tools = ["send_message", "post_message"].map((name) => ({ name, integration: "site", effect: "write" }) as const);
         const authorities = { grant: { principal: { entry: "stdio", profile: session.scope }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] }, accounts: resources, tools } as const;
         const under = (store: Journal, lease: ExecutorLease["Service"]) =>
-          makeDispatcher<never>(store, compiled.limits, always, compiled.bindings, { ...session, authorities: Effect.succeed(authorities) }).pipe(
+          makeDispatcher<never>(store, compiled.limits, always, compiled.bindings, { ...session, authorities: fencedBy(Effect.succeed({ ...authorities, principal })) }).pipe(
             Effect.provideService(ExecutorLease, lease),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );

@@ -448,4 +448,20 @@ describe("the Chrome executor against the fixture site", () => {
     );
     expect(observed).toEqual({ whoami: { status: 200, body: { account: { id: "a", name: "Ada" } } }, sessions: 1 });
   }, 60_000);
+
+  test("B5: a write whose send deadline has passed sends no mutation after its proof, and the same write with an open deadline sends one", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedIn;
+        const token = yield* Effect.flatMap(executor.read(composeRead("c-1")), tokenIn);
+        const request = post("message.send", "/api/conversations/c-1/messages", { text: "hello", token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } });
+        const proofs = (yield* site.count("session")).requests;
+        const passed = yield* outcome(executor.write({ ...request, notAfter: Date.now() - 1 }));
+        const afterPassed = { proofs: (yield* site.count("session")).requests - proofs, sends: (yield* site.count("send")).requests };
+        const open = yield* outcome(executor.write({ ...request, notAfter: Date.now() + 60_000 }));
+        return { passed, afterPassed, open, sends: (yield* site.count("send")).requests };
+      }),
+    );
+    expect(observed).toEqual({ passed: { failure: "ReplyLost" }, afterPassed: { proofs: 1, sends: 0 }, open: { status: 201 }, sends: 1 });
+  }, 60_000);
 });

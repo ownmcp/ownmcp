@@ -4,7 +4,7 @@ import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
 import type { Grant } from "@ownmcp/contracts/grant";
-import type { CurrentTool } from "@ownmcp/core/grant";
+import { type CurrentTool, scopeOf } from "@ownmcp/core/grant";
 import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
@@ -22,7 +22,7 @@ const committed: AttemptRecord = committedOf("r-1");
 
 const settledAt = Date.parse("2026-12-10T09:00:00.000Z");
 
-const found = { record: committed, settledAt };
+const found = { tool: send.name, record: committed, settledAt };
 
 const stated = (profile: string, receipt = "r-1"): AttemptState => ({ ...committedOf(receipt), principal: { entry: "stdio", profile }, settledAt: DateTime.makeUnsafe(settledAt) });
 
@@ -122,7 +122,7 @@ describe("attempt show", () => {
         resolve: (scope, attemptId) =>
           Effect.sync(() => {
             lookups += 1;
-            return scope === "default" && attemptId === "h1" ? Option.some({ tool: send.name, account: "a1", ...found }) : Option.none();
+            return scope === "default" && attemptId === "h1" ? Option.some({ ...found, account: "a1" }) : Option.none();
           }),
       }),
     );
@@ -151,7 +151,7 @@ describe("attempt show", () => {
     expect(observed).toEqual({ granted: shown("default"), lookupsGranted: 1, denied: "GrantDenied", lookupsDenied: 1 });
   });
 
-  test("reads a committed write and a verified absence under the caller's write grant, denies without a lookup after a reduction, and denies a caller without a profile", async () => {
+  test("reads a committed write and a verified absence under the caller's write grant, denies without a lookup after a reduction, and reads the owner's own scope", async () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
@@ -161,7 +161,7 @@ describe("attempt show", () => {
         find: (authority, intentId) =>
           Effect.sync(() => {
             lookups += 1;
-            return authority.principal.profile === "default" && intentId === "k1" ? Option.some(found) : Option.none();
+            return scopeOf(authority.principal) === "default" && intentId === "k1" ? Option.some(found) : Option.none();
           }),
       }),
     );
@@ -180,7 +180,7 @@ describe("attempt show", () => {
       }),
     );
     const withoutProfile = await served(file, owner, seams, (client) => Effect.map(Effect.result(client["attempt show"](read("k1"))), outcome));
-    expect({ ...asCaller, withoutProfile }).toEqual({ settled: stated("default"), unused: { state: "absent" }, reduced: "GrantDenied", lookupsAfterReduction: 0, withoutProfile: "GrantDenied" });
+    expect({ ...asCaller, withoutProfile }).toEqual({ settled: stated("default"), unused: { state: "absent" }, reduced: "GrantDenied", lookupsAfterReduction: 0, withoutProfile: { state: "absent" } });
   });
 
   test("reads one intent of profiles default, local and local-user on one account as three records, each with its own writer, on MCP and through the RPC client", async () => {
@@ -193,7 +193,7 @@ describe("attempt show", () => {
       Layer.succeed(WriteJournal)({
         ready: Effect.void,
         resolve: () => Effect.succeed(Option.none()),
-        find: ({ principal }, intentId) => Effect.succeed(principal.entry === "stdio" && intentId === "k1" ? Option.some({ record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
+        find: ({ principal }, intentId) => Effect.succeed(principal._tag === "profile" && intentId === "k1" ? Option.some({ tool: send.name, record: committedOf(`r-${principal.profile}`), settledAt }) : Option.none()),
       }),
     );
     const read = { tool: send.name, account: "a1", intentId: "k1" };
@@ -208,4 +208,33 @@ describe("attempt show", () => {
     );
     expect({ rpc, mcp }).toEqual({ rpc: profiles.map((profile) => stated(profile, `r-${profile}`)), mcp: profiles.map((profile) => shown(profile, `r-${profile}`)) });
   });
+
+  test("P5: refuses the record over MCP when the grant is revoked inside the journal lookup", async () => {
+    const file = store();
+    let lookups = 0;
+    const seams = Layer.mergeAll(
+      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({
+        ready: Effect.void,
+        resolve: () => Effect.succeed(Option.none()),
+        find: () =>
+          Effect.gen(function* () {
+            lookups += 1;
+            yield* Effect.orDie((yield* Profiles).setGrant(grantOf("default", "read")));
+            return Option.some(found);
+          }),
+      }),
+    );
+    const observed = await Effect.runPromise(
+      Effect.gen(function* () {
+        const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
+        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
+        const answer = yield* Effect.map(Effect.result(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
+        return { answer, lookups };
+      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+    );
+    expect(observed).toEqual({ answer: "GrantDenied", lookups: 1 });
+  });
 });
+

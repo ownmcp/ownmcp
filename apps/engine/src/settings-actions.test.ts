@@ -7,6 +7,8 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import type { Rule } from "@ownmcp/contracts/schedule";
 import type { ScheduleChange } from "@ownmcp/contracts/settings";
 import { type Front, serveConnection } from "@ownmcp/front/server";
+import type { Actor } from "@ownmcp/core/schedule-store";
+import { scopeOf } from "@ownmcp/core/grant";
 import { Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
@@ -71,7 +73,22 @@ const Applied = Schema.Struct({ status: Schema.String });
 
 const revisionOf = (stores: Stores) => Effect.map(stores.limits.show({ account: "a1", ...message }), ({ revision }) => revision);
 
+type Holds<T extends true> = T;
+type Scoped<T> = [T] extends [Parameters<typeof scopeOf>[0]] ? true : false;
+
+export type TheSettingsActorIsNoPrincipalOfAScope = Holds<Scoped<Actor> extends false ? true : false>;
+
 describe("settings setters", () => {
+  test("P6: the owner's limit set is audited with the local actor label", async () => {
+    const receipts = await served((client, stores) =>
+      Effect.gen(function* () {
+        const expectedRevision = yield* revisionOf(stores);
+        yield* client["limit set"]({ account: "a1", ...message, limit: 10, expectedRevision });
+        return (yield* stores.limits.receipts("a1")).map(({ principal, entry }) => ({ principal, entry }));
+      }),
+    );
+    expect(receipts).toEqual([{ principal: "local-user", entry: "local" }]);
+  });
   test("a stdio client sets a limit with desktop control and readWrite on the held account, gets GrantDenied for read, an unheld account or the group off, and the owner sets it from the command line", async () => {
     const seen = await served((_client, stores) =>
       Effect.gen(function* () {

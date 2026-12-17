@@ -3,18 +3,20 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
 import type { Authorities } from "./attempt.ts";
+import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
 import { type Admission, type Budgets, historySpan, type Journal, journalMigrations } from "./journal.ts";
-import { always, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
+import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
 import { periodWindow } from "./windows.ts";
 import { advance, budgetOf, carrier, day, hour, journalKey, runAt, start, withJournal } from "./test/journal-store.ts";
@@ -38,6 +40,11 @@ type Blocked<T> = [T] extends [Effect.Effect<SessionReply, ExecutorFailure, neve
 export type AWriteToolWithoutBindingIsRefused = Holds<Fits<Record<never, never>, typeof send> extends false ? true : false>;
 export type AReadToolWithoutBindingKeepsItsHandler = Holds<Fits<Record<never, never>, typeof list>>;
 export type ASessionWriteOutsideTheHandoffFailsTheTypeCheck = Holds<Blocked<ReturnType<Executor["write"]>>>;
+
+type Bound<T> = [T] extends [Session] ? true : false;
+
+export type ASessionWithAPlainStringScopeFailsTheTypeCheck = Holds<Bound<Omit<Session, "scope"> & { readonly scope: "profile-1" }> extends false ? true : false>;
+export type ASessionWithTheScopeOfAPrincipalIsAccepted = Holds<Bound<typeof session>>;
 
 const readBinding = (allowance: Allowance): ReadBinding => ({ operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
 
@@ -199,7 +206,7 @@ const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknow
 const denied = { error: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } };
 
 const resumedUnder = (current: Authorities) => {
-  let live = granted;
+  let live: Authorities = granted;
   return staged(
     site(),
     ({ call, origin, journal }) =>
@@ -216,9 +223,287 @@ const resumedUnder = (current: Authorities) => {
         return { outcome, sent: origin.sent().length, mutations: origin.mutations(), claims: after.claims, untouched: JSON.stringify(after) === JSON.stringify(before) };
       }),
     {},
-    { ...session, authorities: Effect.sync(() => live) },
+    { ...session, authorities: fencedBy(Effect.sync(() => live)) },
   );
 };
+
+const revoked: Authorities = { ...granted, tools: [] };
+
+const claimsOf = (journal: Journal) => Effect.map(Effect.orDie(journal.claims), (claims) => claims.map(({ state, outcome }) => [state, outcome]));
+
+const revoking = (revokeAt: (sent: Sent) => boolean, answer: (sent: Sent) => Answer = site()) => {
+  let live: Authorities = granted;
+  return {
+    answer: (sent: Sent) => {
+      const reply = answer(sent);
+      if (revokeAt(sent)) live = revoked;
+      return reply;
+    },
+    bound: { ...session, authorities: fencedBy(Effect.sync(() => live)) },
+    revoke: Effect.sync(() => {
+      live = revoked;
+    }),
+  };
+};
+
+describe("the current authority at the four points of a dispatch", () => {
+  test("D1: a grant revoked between two writes refuses the replay of the first, a second write and a read", async () => {
+    const { answer, bound, revoke } = revoking(() => false);
+    const observed = await staged(
+      answer,
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const first = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          yield* revoke;
+          const replay = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          const second = yield* call("message_send", { text: "bye", intentId: "intent-2" });
+          const reading = yield* call("conversation_read", {});
+          return { first, replay, second, reading, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ first: { result: { text: "sent" } }, replay: denied, second: denied, reading: denied, mutations: 1, claims: [["settled", "committed"]] });
+  });
+
+  test("D2: a grant revoked in the reply of the token read stops the write before its marker and releases the claim as not sent", async () => {
+    const { answer, bound } = revoking(({ request }) => request.operation === "csrf.token");
+    const observed = await staged(
+      answer,
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, operations: origin.sent().map(({ request }) => request.operation), mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ outcome: denied, operations: ["conversation.live", "csrf.token"], mutations: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("D3: a grant revoked in the reply of the write keeps the settlement and withholds the result", async () => {
+    const { answer, bound } = revoking(({ effect }) => effect === "write");
+    const observed = await staged(
+      answer,
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ outcome: denied, mutations: 1, claims: [["settled", "committed"]] });
+  });
+
+  test("D4: the owner writes in the owner scope with no grant", async () => {
+    const owned: Authorities = { principal: owner, accounts: granted.accounts, tools: granted.tools };
+    const observed = await staged(
+      site(),
+      ({ call, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, scopes: (yield* Effect.orDie(journal.claims)).map(({ scope }) => scope) };
+        }),
+      {},
+      { ...session, scope: scopeOf(owner), authorities: fencedBy(Effect.succeed(owned)) },
+    );
+    expect(observed).toEqual({ outcome: { result: { text: "sent" } }, scopes: ["local-user/local"] });
+  });
+
+  test("D5: a grant revoked between the policy check and the admission leaves no claim", async () => {
+    let calls = 0;
+    const fence = fencedBy(
+      Effect.sync(() => {
+        calls += 1;
+        return calls === 1 ? granted : revoked;
+      }),
+    );
+    const observed = await staged(
+      site(),
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+        }),
+      {},
+      { ...session, authorities: fence },
+    );
+    expect(observed).toEqual({ outcome: denied, sent: 0, claims: [] });
+  });
+
+  test("D6: a denied read of a tool with a mirror rule looks up no stored answer", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        let lookups = 0;
+        const answers = MirrorAnswers.of({
+          get: () =>
+            Effect.sync(() => {
+              lookups += 1;
+              return Option.none();
+            }),
+          update: () => Effect.void,
+        });
+        const dispatcher = yield* makeDispatcher<Tools>(
+          journal,
+          limitsOf(),
+          always,
+          {
+            message_send: writeBinding,
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+          },
+          { ...session, authorities: fencedBy(Effect.succeed(revoked)) },
+        ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+        const outcome = yield* callOf(dispatcher)("conversation_read", {});
+        return { outcome, lookups, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ outcome: denied, lookups: 0, sent: 0, claims: [] });
+  });
+
+  test("D7: the authorities of another profile on a session of one scope are refused before any claim", async () => {
+    const local = Result.getOrThrow(profileOf("local"));
+    const elsewhere: Authorities = { ...granted, principal: local, grant: { ...granted.grant, principal: { entry: "stdio", profile: local.profile } } };
+    const observed = await staged(
+      site(),
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, sent: origin.sent().length, claims: yield* claimsOf(journal) };
+        }),
+      {},
+      { ...session, scope: scopeOf(Result.getOrThrow(profileOf("default"))), authorities: fencedBy(Effect.succeed(elsewhere)) },
+    );
+    expect(observed).toEqual({ outcome: denied, sent: 0, claims: [] });
+  });
+
+  test("D9: a grant revoked in the reply of a live read settles the read and withholds its result", async () => {
+    const { answer, bound } = revoking(({ request }) => request.operation === "conversation.read");
+    const observed = await staged(
+      answer,
+      ({ call, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("conversation_read", {});
+          return { outcome, claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ outcome: denied, claims: [["settled", "committed"]] });
+  });
+
+  test("D10: a retry admitted while the original runs and resumed after it settled returns the original's receipt", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "message.send", true);
+        const admitted = yield* Deferred.make<void>();
+        const settled = yield* Deferred.make<void>();
+        let admissions = 0;
+        const store: Journal = {
+          ...journal,
+          admit: (...args) =>
+            Effect.tap(journal.admit(...args), () => {
+              admissions += 1;
+              return admissions === 2 ? Effect.andThen(Deferred.succeed(admitted, undefined), Deferred.await(settled)) : Effect.void;
+            }),
+        };
+        const call = callOf(yield* dispatcherOf(store, paused.executor));
+        const invoke = call("message_send", { text: "hello", intentId: "intent-1" });
+        const first = yield* Effect.forkChild(invoke);
+        yield* paused.reached;
+        const retry = yield* Effect.forkChild(invoke);
+        yield* Deferred.await(admitted);
+        yield* paused.open;
+        const original = yield* Fiber.join(first);
+        yield* Deferred.succeed(settled, undefined);
+        const [claim] = yield* Effect.orDie(journal.claims);
+        return { original, retry: yield* Fiber.join(retry), id: claim?.id ?? "", mutations: origin.mutations() };
+      }),
+    );
+    expect(observed).toEqual({ original: { result: { text: "sent" } }, retry: { result: { duplicateOf: observed.id, outcome: "committed" } }, id: observed.id, mutations: 1 });
+  });
+
+  test("D11: a duplicate held on the running original is refused with it when the grant is revoked while it waits", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const paused = yield* pausing(origin.executor, "message.send", true);
+        const admitted = yield* Deferred.make<void>();
+        let admissions = 0;
+        const store: Journal = { ...journal, admit: (...args) => Effect.tap(journal.admit(...args), () => (++admissions === 2 ? Deferred.succeed(admitted, undefined) : Effect.void)) };
+        let live: Authorities = granted;
+        const call = callOf(yield* dispatcherOf(store, paused.executor, {}, { ...session, authorities: fencedBy(Effect.sync(() => live)) }));
+        const invoke = call("message_send", { text: "hello", intentId: "intent-1" });
+        const first = yield* Effect.forkChild(invoke);
+        yield* paused.reached;
+        const retry = yield* Effect.forkChild(invoke);
+        yield* Deferred.await(admitted);
+        for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+        live = revoked;
+        yield* paused.open;
+        return { original: yield* Fiber.join(first), retry: yield* Fiber.join(retry), mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ original: denied, retry: denied, mutations: 1, claims: [["settled", "committed"]] });
+  });
+
+  test("D12: a lost reply of a write whose grant was revoked meanwhile is refused and leaves the claim uncertain", async () => {
+    const { answer, bound } = revoking(
+      ({ effect }) => effect === "write",
+      site(({ effect }) => (effect === "write" ? "lost" : undefined)),
+    );
+    const observed = await staged(
+      answer,
+      ({ call, origin, journal }) =>
+        Effect.gen(function* () {
+          const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+          return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+        }),
+      {},
+      bound,
+    );
+    expect(observed).toEqual({ outcome: denied, mutations: 1, claims: [["dispatched", "maybe_committed"]] });
+  });
+
+  test("D15: the write carries a send deadline 60,000 ms after the entry of its marker region, and the reads and the preparation carry none", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(site());
+        const deadlines: Array<readonly [string, number | undefined]> = [];
+        const noted = (step: string, request: SessionRequest) => Effect.sync(() => void deadlines.push([step, request.notAfter]));
+        const executor: Executor = {
+          prepare: (request) => Effect.andThen(noted("prepare", request), origin.executor.prepare(request)),
+          read: (request) => Effect.andThen(noted(request.operation, request), origin.executor.read(request)),
+          write: (request) => Effect.andThen(noted(request.operation, request), origin.executor.write(request)),
+        };
+        yield* advance(5_000);
+        let entered = 0;
+        const store: Journal = {
+          ...journal,
+          handoff: (...args) =>
+            Effect.andThen(
+              Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.sync(() => void (entered = now))),
+              journal.handoff(...args),
+            ),
+        };
+        const outcome = yield* callOf(yield* dispatcherOf(store, executor))("message_send", { text: "hello" });
+        return { outcome, deadlines, entered };
+      }),
+    );
+    expect(observed).toEqual({
+      outcome: { result: { text: "sent" } },
+      deadlines: [
+        ["conversation.live", undefined],
+        ["csrf.token", undefined],
+        ["prepare", undefined],
+        ["message.send", start + 5_000 + ceilings.timeMs],
+      ],
+      entered: start + 5_000,
+    });
+  });
+});
 
 describe("the dispatcher over the journal and the session executor", () => {
   test("an intent id reused with other content is refused and sends no second write", async () => {
@@ -693,7 +978,7 @@ describe("the dispatcher over the journal and the session executor", () => {
         const living = yield* Effect.scoped(
           Effect.gen(function* () {
             yield* dispatcherOf(journal, origin.executor);
-            return { same: yield* built(session), account: yield* built({ ...session, account: "account-b" }), scope: yield* built({ ...session, scope: "profile-2" }) };
+            return { same: yield* built(session), account: yield* built({ ...session, account: "account-b" }), scope: yield* built({ ...session, scope: scopeOf(Result.getOrThrow(profileOf("profile-2"))) }) };
           }),
         );
         return { ...living, after: yield* built(session) };
@@ -884,8 +1169,8 @@ describe("the dispatcher over the journal and the session executor", () => {
         ),
       );
     expect(await Promise.all([run("message.send"), run("conversation.live")])).toEqual([
-      { resumed: { attempt: { state: "pending" }, settledAt: null }, recovered: { attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 } },
-      { resumed: { attempt: { state: "pending" }, settledAt: null }, recovered: { attempt: { state: "not_sent", retry: "as_is" }, settledAt: start + 2000 } },
+      { resumed: { tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { tool: "message_send", attempt: { state: "maybe_committed", retry: "check_first" }, settledAt: start + 2000 } },
+      { resumed: { tool: "message_send", attempt: { state: "pending" }, settledAt: null }, recovered: { tool: "message_send", attempt: { state: "not_sent", retry: "as_is" }, settledAt: start + 2000 } },
     ]);
   });
 

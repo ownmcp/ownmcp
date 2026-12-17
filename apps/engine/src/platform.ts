@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
-import { principalOf, scopeOf } from "@ownmcp/core/grant";
+import { scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
 import { fenceOf, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
@@ -123,7 +123,7 @@ const adapterOf = (device: Device): WriteJournal["Service"] => ({
   find: (authority, intentId) =>
     lookup(device, (journal) =>
       Effect.flatMap(
-        Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(principalOf(authority.principal)), intentId), () => outcomeUnknown),
+        Effect.mapError(journal.attemptByIntent(authority.account, scopeOf(authority.principal), intentId), () => outcomeUnknown),
         recorded,
       ),
     ),

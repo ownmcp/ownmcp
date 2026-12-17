@@ -19,6 +19,7 @@ export interface SessionRequest {
   readonly headers?: Readonly<Record<string, string>>;
   readonly cookieHeaders?: Readonly<Record<string, CookieHeader>>;
   readonly subject?: SubjectCheck;
+  readonly notAfter?: number;
 }
 
 export interface SessionReply {

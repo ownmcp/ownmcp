@@ -1,9 +1,30 @@
 import { describe, expect, test } from "bun:test";
-import { Result } from "effect";
+import { Effect, Result } from "effect";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Schema } from "effect";
-import { type Call, checkGrant, type CurrentTool, desktopScope, grants, listed, managesAccount, owner, ownerScope, type Resource, scopeOf } from "./grant.ts";
+import {
+  type Authorities,
+  authorize,
+  type Call,
+  checkGrant,
+  type CurrentTool,
+  desktopScope,
+  type Expired,
+  type Fenced,
+  grantDenied,
+  type GrantDenied,
+  grants,
+  isWrite,
+  listed,
+  managesAccount,
+  owner,
+  ownerScope,
+  type Principal,
+  profileOf,
+  type Resource,
+  scopeOf,
+} from "./grant.ts";
 
 const principal = { entry: "stdio", profile: "default" } as const;
 const accounts: ReadonlyArray<Resource> = [
@@ -20,6 +41,18 @@ const answer = (grant: Grant, call: Call, current: ReadonlyArray<CurrentTool> = 
   Result.match(checkGrant(grant, held, current, call), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => `${authority.tool} on ${authority.account}` });
 
 const names = (grant: Grant, current: ReadonlyArray<CurrentTool> = tools, held: ReadonlyArray<Resource> = accounts) => listed(grant, held, current).map(({ name }) => name);
+
+type Holds<T extends true> = T;
+type Named<T> = [T] extends [Principal] ? true : false;
+type Provides<T> = [T] extends [Fenced] ? true : false;
+
+const refused = <A, E, R>(_work: (current: Authorities, notAfter: number) => Effect.Effect<A, E, R>): Effect.Effect<A, E | GrantDenied | Expired, R> => Effect.fail(grantDenied);
+
+export type AProfileLiteralIsNoPrincipal = Holds<Named<{ readonly _tag: "profile"; readonly profile: "x" }> extends false ? true : false>;
+type Profiled = ReturnType<typeof profileOf> extends Result.Result<infer P, infer _E> ? P : never;
+
+export type AProfileFromProfileOfIsAPrincipal = Holds<Named<Profiled>>;
+export type AFenceThatFailsGrantDeniedIsAFence = Holds<Provides<typeof refused>>;
 
 describe("checkGrant", () => {
   test("hides a read that no grant covers, keeps a write visible under read and denies it, and hides a retired name", () => {
@@ -118,12 +151,47 @@ describe("managesAccount", () => {
 
 describe("scopeOf", () => {
   test("gives the owner and the desktop fixed scopes that no profile id can spell, and each profile its own slug", () => {
-    const profiles: ReadonlyArray<string> = ["local", "local-user", "default", "desktop"].map((profile) => scopeOf({ _tag: "profile", profile }));
+    const profiles: ReadonlyArray<string> = ["local", "local-user", "default", "desktop"].map((profile) => scopeOf(Result.getOrThrow(profileOf(profile))));
     const fixed: ReadonlyArray<string> = [scopeOf(owner), scopeOf({ _tag: "desktop" })];
     expect({ fixed, profiles, spelled: [ownerScope, desktopScope, "desktop"].map(Schema.is(ProfileId)) }).toEqual({
       fixed: ["local-user/local", "local-user/desktop"],
       profiles: ["local", "local-user", "default", "desktop"],
       spelled: [false, false, true],
     });
+  });
+});
+
+describe("the principal of a profile", () => {
+  test("K1: is refused for the owner scope and given its own scope for each profile id", () => {
+    const scoped = (profile: string) => Result.match(profileOf(profile), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
+    const scopes = ["local-user", "local", "default"].map(scoped);
+    const owned: string = scopeOf(owner);
+    expect({ owned: scoped(ownerScope), scopes, ownerScope: owned, shared: scopes.includes(owned) }).toEqual({
+      owned: "GrantDenied",
+      scopes: ["local-user", "local", "default"],
+      ownerScope: "local-user/local",
+      shared: false,
+    });
+  });
+});
+
+describe("authorize", () => {
+  const decided = (current: Authorities, call: Call) => Result.match(authorize(current, call), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => `${isWrite(authority) ? "write" : "read"} ${authority.tool} on ${authority.account}` });
+
+  test("K2: gives the owner write on every current account with no grant, denies an unknown account and leaves a tool outside the list unlisted", () => {
+    const owned: Authorities = { principal: owner, accounts, tools };
+    expect([decided(owned, { tool: write.name, account: "a1" }), decided(owned, { tool: write.name, account: "a2" }), decided(owned, { tool: write.name, account: "a9" }), decided(owned, { tool: "site_retired", account: "a1" })]).toEqual([
+      `write ${write.name} on a1`,
+      `write ${write.name} on a2`,
+      "GrantDenied",
+      "Unlisted",
+    ]);
+  });
+
+  test("K3: denies a grant that names another principal than the caller", () => {
+    const caller = Result.getOrThrow(profileOf("work"));
+    const own: Authorities = { principal: caller, grant: allAccounts("readWrite", { principal: { entry: "stdio", profile: "work" } }), accounts, tools };
+    const foreign: Authorities = { principal: caller, grant: allAccounts("readWrite"), accounts, tools };
+    expect([decided(own, { tool: write.name, account: "a1" }), decided(foreign, { tool: write.name, account: "a1" })]).toEqual([`write ${write.name} on a1`, "GrantDenied"]);
   });
 });

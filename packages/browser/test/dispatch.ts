@@ -1,17 +1,17 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { makeDispatcher, type ReadBinding, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { makeDispatcher, type ReadBinding, region, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
-import type { FixtureSite } from "@ownmcp/fixture-site";
-import { Duration, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
+import { FixtureSite } from "@ownmcp/fixture-site";
+import { Duration, Effect, Fiber, Layer, Option, Result, Schema, Semaphore } from "effect";
 import { Digest } from "effect/crypto";
 import { layerZones } from "../../core/schedule.ts";
-import { always, decoded, limitsOf, session } from "../../core/test/dispatch.ts";
+import { always, decoded, fencedBy, grantedFor, limitsOf, session } from "../../core/test/dispatch.ts";
 import { budgetOf, withJournal } from "../../core/test/journal-store.ts";
-import { account, askedForA, composeRead, data, get, type opened, type Overrides, post, probeOn, run, signedInAt, signIn, tokenIn, waitFor } from "./chrome.ts";
+import { account, askedForA, bound, composeRead, data, get, opened, type Overrides, post, probeOn, run, signedInAt, signIn, started, tokenIn, waitFor } from "./chrome.ts";
 
 const send = {
   name: "message_send",
@@ -40,6 +40,8 @@ const streamShow = {
 const accountChecked = { ...accountShow, name: "account_checked", description: "Shows the account the request names." } as const satisfies ReadTool;
 
 type Tools = typeof send | typeof accountShow | typeof accountChecked | typeof streamShow;
+
+const granted = grantedFor({ [send.name]: "write", [accountShow.name]: "read", [accountChecked.name]: "read", [streamShow.name]: "read" });
 
 const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, CookieHeader>>): WriteBinding => ({
   operation: "message.send",
@@ -110,7 +112,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
               account_checked: mirroredRead(site.origin, "account.checked", "/api/held", askedForA),
               stream_show: mirroredRead(site.origin, "stream.show", "/api/stream"),
             },
-            session,
+            { ...session, authorities: fencedBy(Effect.succeed(granted)) },
           ).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
           return yield* use({
             site,
@@ -286,5 +288,82 @@ describe("the dispatcher over the Chrome executor", () => {
       ),
     );
     expect(observed).toEqual({ result: { error: { _tag: "OutcomeUnknown" } }, fills: [], ends: { cancelled: 1, completed: 0 } });
+  }, 60_000);
+});
+
+const sendTransport = { ...send, name: "send_transport", description: "Sends a message through the transport origin." } as const satisfies WriteTool;
+
+const transportBinding = (origin: string): WriteBinding => ({
+  operation: "transport.send",
+  origin,
+  class: "message",
+  route: "send",
+  weight: 1,
+  allowance: { invocation: 3, roles: { session: 1, compose: 1, "transport.send": 1 } },
+  task: {
+    kind: "tokenThenWrite",
+    live: { request: () => get("session", "/session"), decode: () => Effect.succeed("c-1") },
+    token: { request: () => get("compose", "/transport/compose?conversation=c-1", { subject: { reply: ["account"] } }), decode: tokenIn },
+    write: {
+      request: ({ input, token }) => post("transport.send", "/transport/c-1", { ...Schema.decodeUnknownSync(send.input)(input), token }, { cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "raw" } } }),
+      decode: (reply) => (reply.status >= 200 && reply.status < 300 ? Effect.succeed({ status: reply.status }) : Effect.fail(new UpstreamChanged({ operation: "transport.send" }))),
+    },
+    target: () => "c-1",
+  },
+});
+
+describe("the current authority around a write in Chrome", () => {
+  test("B4: a revocation waits while the site holds the mutation of send_transport, returns after it, and a later write sends nothing", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const directory = yield* data;
+        const site = yield* FixtureSite;
+        const browser = yield* started(directory);
+        const page = yield* opened(browser, site.transportOrigin);
+        yield* page.evaluate(`location.href = "/transport"`);
+        yield* page.until(`location.pathname === "/transport" && document.readyState === "complete"`);
+        yield* signIn(page, "a");
+        const executor = yield* bound(browser, page.targetId, site.transportOrigin);
+        const lock = yield* Semaphore.make(1);
+        let live = grantedFor({ [sendTransport.name]: "write" });
+        const authorities = region(lock.withPermits(1), Effect.sync(() => live));
+        return yield* withJournal(
+          path.join(directory, "dispatch.sqlite"),
+          (journal) =>
+            Effect.gen(function* () {
+              const dispatcher = yield* makeDispatcher<typeof sendTransport>(journal, limitsOf(), always, { send_transport: transportBinding(site.transportOrigin) }, { ...session, authorities }).pipe(
+                Effect.provideService(ExecutorLease, fixedLease(executor)),
+                Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
+              );
+              const call = Effect.map(Effect.result(dispatcher.dispatch({ tool: "send_transport", input: { text: "hello" } })), (result) => (Result.isSuccess(result) ? { reply: result.success } : { error: result.failure }));
+              const requests = Effect.map(Effect.all((["session", "compose", "transport"] as const).map((operation) => site.requestsAt("transport", operation))), (counts) => counts.reduce((sum, count) => sum + count, 0));
+              const mutation = yield* site.hold("transport", "before");
+              const writing = yield* Effect.forkChild(call);
+              yield* mutation.reached;
+              let returned = false;
+              const setter = yield* Effect.forkChild(
+                lock.withPermits(1)(
+                  Effect.sync(() => {
+                    live = { ...live, tools: [] };
+                    returned = true;
+                  }),
+                ),
+                { startImmediately: true },
+              );
+              yield* Effect.sleep(Duration.millis(200));
+              const pendingWhileHeld = !returned;
+              yield* mutation.release;
+              const result = yield* Fiber.join(writing);
+              yield* Fiber.join(setter);
+              const effects = (yield* site.count("transport")).effects;
+              const before = yield* requests;
+              const later = yield* call;
+              return { pendingWhileHeld, result, effects, returned, later, laterRequests: (yield* requests) - before };
+            }),
+          { generation: "fresh" },
+        );
+      }),
+    );
+    expect(observed).toEqual({ pendingWhileHeld: true, result: { error: { _tag: "GrantDenied" } }, effects: 1, returned: true, later: { error: { _tag: "GrantDenied" } }, laterRequests: 0 });
   }, 60_000);
 });

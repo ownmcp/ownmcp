@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { type Authority, checkGrant, isWrite, principalOf, scopeOf } from "@ownmcp/core/grant";
+import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { Credentials, layerHeld, storeStateOf } from "@ownmcp/mirror/credential";
 import { StoreLocked } from "@ownmcp/mirror/gate";
@@ -13,7 +13,7 @@ import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
-import { platformToolOf } from "../src/actions.ts";
+import { actionTools, platformToolOf } from "../src/actions.ts";
 import { Accounts, PlatformDispatch, PlatformTools, WriteJournal } from "../src/admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence } from "../src/daemon.ts";
 import { EngineFenced } from "../src/errors.ts";
@@ -38,7 +38,7 @@ const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } 
 
 const grant: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
 
-const scope = scopeOf(principalOf(grant.principal));
+const scope = scopeOf(Result.getOrThrow(principalOf(grant.principal)));
 
 const sendAuthority = (): Authority<"write"> => {
   const authority = checkGrant(grant, [{ kind: "account", account: "a", integration: "site" }], [{ name: "send", effect: "write", integration: "site" }], { tool: "send", account: "a" });
@@ -376,7 +376,7 @@ describe("the engine opens its stores behind the fence", () => {
         return {
           found: Option.map(found, ({ record, settledAt }) => ({ state: record.state, settled: typeof settledAt === "number" })),
           resolved: Option.map(resolved, ({ record, settledAt, tool, account }) => ({ state: record.state, same: Option.isSome(found) && settledAt === found.value.settledAt, tool, account })),
-          otherScope: yield* journal.resolve(scopeOf({ _tag: "profile", profile: "work" }), id),
+          otherScope: yield* journal.resolve(scopeOf(Result.getOrThrow(profileOf("work"))), id),
           unused: yield* journal.find(sendAuthority(), "unused"),
         };
       }),
@@ -387,6 +387,35 @@ describe("the engine opens its stores behind the fence", () => {
       otherScope: Option.none(),
       unused: Option.none(),
     });
+  });
+
+
+  test("T4: a caller with the write grant on post alone gets no record of a write that send recorded, by intent and by handle", async () => {
+    const root = installation();
+    const id = await seedClaim(root, true);
+    writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
+    const postOnly: Grant = { ...grant, tools: { kind: "named", names: ["post"] } };
+    const seen = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        yield* (yield* Profiles).setGrant(postOnly);
+        const seams = Layer.mergeAll(
+          Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }]) }),
+          Layer.succeed(PlatformTools)({
+            current: Effect.succeed([
+              { name: "send", effect: "write", integration: "site" },
+              { name: "post", effect: "write", integration: "site" },
+            ]),
+          }),
+          Layer.succeedContext(context),
+        );
+        const tools = yield* Effect.provide(actionTools, seams);
+        const show = tools.find(({ definition }) => definition.name === "ownmcp_attempt_show");
+        if (show === undefined) return yield* Effect.die(new Error("The engine lists no attempt show tool."));
+        const read = (input: Schema.Json) => Effect.map(Effect.result(show.run(input).pipe(Effect.provideService(Principal, actingAs("default")))), (result) => (Result.isFailure(result) ? result.failure._tag : result.success));
+        return [yield* read({ tool: "post", account: "a", intentId: "i-1" }), yield* read({ attemptId: id })];
+      }).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))),
+    );
+    expect(seen).toEqual(["GrantDenied", "GrantDenied"]);
   });
 
   test("S8b: the attempt adapter over a key_missing journal fails StoreLocked", async () => {

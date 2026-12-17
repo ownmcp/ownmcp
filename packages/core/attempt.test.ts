@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import type { AttemptRequest } from "@ownmcp/contracts/attempt";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { DateTime, Effect, Option, Result } from "effect";
 import { TestClock } from "effect/testing";
 import { type AttemptRecord, type Authorities, deliver, lookupWrite, readAttempt, recordOf, writerOf } from "./attempt.ts";
-import { type CurrentTool, owner as ownerPrincipal, scopeOf, type Scope as JournalScope } from "./grant.ts";
+import { type CurrentTool, owner as ownerPrincipal, principalOf, profileOf, scopeOf, type Scope as JournalScope } from "./grant.ts";
 import type { StoredAttempt } from "./journal.ts";
 import { journalOf, type Scope, settledAt } from "./test/attempt-journal.ts";
+import { fencedBy } from "./test/dispatch.ts";
 
 const owner = { entry: "stdio", profile: "default" } as const;
 const other = { entry: "stdio", profile: "other" } as const;
@@ -20,9 +22,18 @@ const grantOf = (principal: Grant["principal"], level: Level): Grant => ({
   entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }],
 });
 
-const current = (principal: Grant["principal"], level: Level): Authorities => ({ grant: grantOf(principal, level), accounts: [{ kind: "account", account: "a1", integration: "site" }], tools: [list, send, post] });
+const principalIn = (principal: Grant["principal"]) => Result.getOrThrow(principalOf(principal));
 
-const scope = (intentId: string, principal: Grant["principal"] = owner): Scope => ({ principal, account: "a1", integration: "site", tool: send.name, intentId });
+const current = (principal: Grant["principal"], level: Level): Authorities => ({
+  principal: principalIn(principal),
+  grant: grantOf(principal, level),
+  accounts: [{ kind: "account", account: "a1", integration: "site" }],
+  tools: [list, send, post],
+});
+
+const scope = (intentId: string, principal: Grant["principal"] = owner): Scope => ({ principal: principalIn(principal), account: "a1", integration: "site", tool: send.name, intentId });
+
+const reading = (authorities: Authorities) => fencedBy(Effect.succeed(authorities));
 
 const committed: AttemptRecord = { state: "committed", receipt: "r-1", value: { id: "m-1" }, continuation: { read: "site_messages_list", id: "m-1" } };
 
@@ -56,13 +67,14 @@ describe("write lookups", () => {
 describe("the attempt read by attempt id", () => {
   const handle = (attemptId: string, principal: Grant["principal"] = owner, tool = send.name): Scope => ({ ...scope(`k-${attemptId}`, principal), tool, attemptId });
   const both = (level: Level, a2: Level): Authorities => ({
+    principal: principalIn(owner),
     grant: { principal: owner, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }, { kind: "account", account: "a2", integration: "site", level: a2, exceptions: [] }] },
     accounts: [{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }],
     tools: [list, send, post],
   });
   const byHandle = (current: Authorities, attemptId: string, records: ReadonlyArray<readonly [Scope, AttemptRecord]>) => {
     const { journal, lookups } = journalOf(records);
-    return { answer: outcome(run(readAttempt(current, { attemptId }, journal))), lookups: lookups() };
+    return { answer: outcome(run(readAttempt(reading(current), { attemptId }, journal))), lookups: lookups() };
   };
 
   test("returns the caller's committed write after one scoped lookup, and absence for a handle of another principal that the caller could write", () => {
@@ -97,7 +109,7 @@ describe("the attempt read by attempt id", () => {
 describe("the attempt read", () => {
   test("reports pending, then the committed receipt after a lost reply, and verified absence for an unused id and for a second principal", () => {
     const { journal, settle } = journalOf([[scope("k1"), { state: "pending" }]]);
-    const read = (principal: Grant["principal"], intentId: string) => outcome(run(readAttempt(current(principal, "readWrite"), { tool: send.name, account: "a1", intentId }, journal)));
+    const read = (principal: Grant["principal"], intentId: string) => outcome(run(readAttempt(reading(current(principal, "readWrite")), { tool: send.name, account: "a1", intentId }, journal)));
     const pending = read(owner, "k1");
     settle(scope("k1"), committed);
     expect({ pending, settled: read(owner, "k1"), unused: read(owner, "k9"), second: read(other, "k1") }).toEqual({
@@ -111,9 +123,9 @@ describe("the attempt read", () => {
   test("denies after revocation before the lookup and withholds the answer after revocation during delivery", () => {
     const { journal, lookups } = journalOf([[scope("k1"), committed]]);
     const request = { tool: send.name, account: "a1", intentId: "k1" };
-    const before = [run(readAttempt(current(owner, "read"), request, journal)), run(readAttempt(current(owner, "none"), request, journal))].map(outcome);
+    const before = [run(readAttempt(reading(current(owner, "read")), request, journal)), run(readAttempt(reading(current(owner, "none")), request, journal))].map(outcome);
     const lookupsBefore = lookups();
-    const held = run(readAttempt(current(owner, "readWrite"), request, journal));
+    const held = run(readAttempt(reading(current(owner, "readWrite")), request, journal));
     expect({ before, lookupsBefore, delivered: deliver(current(owner, "read"), request, held) }).toEqual({
       before: ["GrantDenied", "GrantDenied"],
       lookupsBefore: 0,
@@ -123,9 +135,9 @@ describe("the attempt read", () => {
 
   test("reads an unavailable journal as StoreLocked and a record the migration could not restore as OutcomeUnknown, never as absent", () => {
     const request = { tool: send.name, account: "a1", intentId: "k1" };
-    const { journal } = journalOf([], { _tag: "StoreLocked" });
+    const { journal } = journalOf([], { failure: { _tag: "StoreLocked" } });
     const restored = [recordOf(Option.some<StoredAttempt>({ state: "incomplete" })), recordOf(Option.none()), recordOf(Option.some(committed))].map((effect) => outcome(run(effect)));
-    expect({ locked: outcome(run(readAttempt(current(owner, "readWrite"), request, journal))), restored }).toEqual({
+    expect({ locked: outcome(run(readAttempt(reading(current(owner, "readWrite")), request, journal))), restored }).toEqual({
       locked: "StoreLocked",
       restored: ["OutcomeUnknown", Option.none(), Option.some(committed)],
     });
@@ -134,16 +146,52 @@ describe("the attempt read", () => {
 
 describe("the attempt writer and settle time", () => {
   test("names the owner, desktop and each profile slug as the writer of its own scope", () => {
-    const scopes: ReadonlyArray<JournalScope> = [scopeOf(ownerPrincipal), scopeOf({ _tag: "desktop" }), ...["default", "local", "local-user"].map((profile) => scopeOf({ _tag: "profile", profile }))];
+    const scopes: ReadonlyArray<JournalScope> = [scopeOf(ownerPrincipal), scopeOf({ _tag: "desktop" }), ...["default", "local", "local-user"].map((profile) => scopeOf(Result.getOrThrow(profileOf(profile))))];
     expect(scopes.map(writerOf)).toEqual([{ entry: "owner" }, { entry: "desktop" }, { entry: "stdio", profile: "default" }, { entry: "stdio", profile: "local" }, { entry: "stdio", profile: "local-user" }]);
   });
 
   test("reports the time a write settled at a read one day later, and an outcome without a settle time as OutcomeUnknown", async () => {
     const request = { tool: send.name, account: "a1", intentId: "k1" };
-    const read = (settled: Scope) => Effect.map(Effect.result(readAttempt(current(owner, "readWrite"), request, journalOf([[settled, committed]]).journal)), outcome);
+    const read = (settled: Scope) => Effect.map(Effect.result(readAttempt(reading(current(owner, "readWrite")), request, journalOf([[settled, committed]]).journal)), outcome);
     const observed = await Effect.runPromise(
       Effect.andThen(TestClock.setTime(settledAt + 86_400_000), Effect.all({ timed: read(scope("k1")), untimed: read({ ...scope("k1"), settledAt: null }) })).pipe(Effect.provide(TestClock.layer())),
     );
     expect(observed).toEqual({ timed: stated(committed), untimed: "OutcomeUnknown" });
+  });
+});
+
+describe("the attempt read under the current authority", () => {
+  const ownerHeld: Authorities = { principal: ownerPrincipal, accounts: [{ kind: "account", account: "a1", integration: "site" }], tools: [list, send, post] };
+  const request = { tool: send.name, account: "a1", intentId: "k1" };
+
+  test("T1: gives the owner its own record with the owner as writer, by intent and by handle", () => {
+    const owned: Scope = { principal: ownerPrincipal, account: "a1", integration: "site", tool: send.name, intentId: "k1", attemptId: "h1" };
+    const { journal } = journalOf([[owned, committed]]);
+    const read = (attempt: AttemptRequest) => outcome(run(readAttempt(reading(ownerHeld), attempt, journal)));
+    const written = { ...committed, principal: { entry: "owner" } as const, settledAt: DateTime.makeUnsafe(settledAt) };
+    expect({ byIntent: read(request), byHandle: read({ attemptId: "h1" }) }).toEqual({ byIntent: written, byHandle: written });
+  });
+
+  test("T2: refuses the record when the grant is revoked inside the lookup, by intent and by handle", () => {
+    const read = (attempt: AttemptRequest) => {
+      let live = current(owner, "readWrite");
+      const { journal, lookups } = journalOf([[{ ...scope("k1"), attemptId: "h1" }, committed]], { during: Effect.sync(() => void (live = current(owner, "read"))) });
+      return { answer: outcome(run(readAttempt(fencedBy(Effect.sync(() => live)), attempt, journal))), lookups: lookups() };
+    };
+    expect({ byIntent: read(request), byHandle: read({ attemptId: "h1" }) }).toEqual({ byIntent: { answer: "GrantDenied", lookups: 1 }, byHandle: { answer: "GrantDenied", lookups: 1 } });
+  });
+
+  test("T3: reads one intent id written by the owner and by the profiles local, local-user and default as four records, each with its own writer", () => {
+    const profiles = ["local", "local-user", "default"].map((profile) => Result.getOrThrow(profileOf(profile)));
+    const receiptOf = (principal: Scope["principal"]) => `r-${scopeOf(principal)}`;
+    const principals = [ownerPrincipal, ...profiles];
+    const { journal } = journalOf(principals.map((principal) => [{ principal, account: "a1", integration: "site", tool: send.name, intentId: "k1" }, { ...committed, receipt: receiptOf(principal) }]));
+    const held = (principal: Scope["principal"]): Authorities =>
+      principal._tag === "owner" ? ownerHeld : current({ entry: "stdio", profile: scopeOf(principal) }, "readWrite");
+    const reads = principals.map((principal) => outcome(run(readAttempt(reading(held(principal)), request, journal))));
+    expect(reads).toEqual([
+      { ...committed, receipt: "r-local-user/local", principal: { entry: "owner" } as const, settledAt: DateTime.makeUnsafe(settledAt) },
+      ...["local", "local-user", "default"].map((profile) => stated({ ...committed, receipt: `r-${profile}` }, { entry: "stdio", profile })),
+    ]);
   });
 });

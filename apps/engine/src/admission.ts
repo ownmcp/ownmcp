@@ -1,9 +1,10 @@
 import { IntentId } from "@ownmcp/contracts/attempt";
 import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import type { AttemptRecord, Authorities, Journal, LookupFailure } from "@ownmcp/core/attempt";
-import { type Authority, checkGrant, type CurrentTool, grantDenied, type GrantDenied, isWrite, type Resource, type Unlisted } from "@ownmcp/core/grant";
+import type { AttemptRecord, Journal, LookupFailure } from "@ownmcp/core/attempt";
+import { type Authority, authorize, type CurrentTool, type GrantDenied, isWrite, type Resource, type Unlisted } from "@ownmcp/core/grant";
 import { Context, Effect, Layer, Option, Schema } from "effect";
-import { Principal, Profiles, stdio } from "./profiles.ts";
+import { fencedFor } from "./policy.ts";
+import { Principal } from "./profiles.ts";
 
 export class Accounts extends Context.Service<Accounts, { readonly current: Effect.Effect<ReadonlyArray<Resource>> }>()("ownmcp/engine/Accounts") {}
 
@@ -26,17 +27,13 @@ type Refusal = LookupFailure | Unlisted | GrantDenied | Extract<CatalogError, { 
 
 const decodeControls = Schema.decodeUnknownEffect(Schema.Struct({ account: Schema.String, intentId: Schema.optionalKey(IntentId) }));
 
-export const callerAuthorities: Effect.Effect<Authorities, GrantDenied, Accounts | PlatformTools | Principal> = Effect.gen(function* () {
-  const principal = yield* Principal;
-  if (principal._tag === "Owner") return yield* Effect.fail(grantDenied);
-  return { grant: yield* (yield* Profiles).grant(stdio(principal.profile)), accounts: yield* (yield* Accounts).current, tools: yield* (yield* PlatformTools).current };
-});
+const storeLocked: LookupFailure = { _tag: "StoreLocked" };
 
 export const admit = (tool: string, input: Schema.Json): Effect.Effect<Admission, Refusal, AdmissionServices | Principal> =>
   Effect.gen(function* () {
     const controls = yield* Effect.mapError(decodeControls(input), invalidInput);
-    const current = yield* callerAuthorities;
-    const authority = yield* Effect.fromResult(checkGrant(current.grant, current.accounts, current.tools, { tool, account: controls.account }));
+    const fenced = yield* fencedFor(yield* Principal);
+    const authority = yield* fenced((current) => Effect.fromResult(authorize(current, { tool, account: controls.account }))).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked)));
     const journal = yield* WriteJournal;
     yield* journal.ready;
     if (!isWrite(authority) || controls.intentId === undefined) return { _tag: "Dispatch", authority } as const;

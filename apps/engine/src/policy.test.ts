@@ -1,0 +1,524 @@
+import { describe, expect, test } from "bun:test";
+import path from "node:path";
+import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
+import type { Grant } from "@ownmcp/contracts/grant";
+import { defaultProfile } from "@ownmcp/contracts/profile";
+import { type Dispatcher, makeDispatcher, type ReadBinding } from "@ownmcp/core/dispatcher";
+import { type Executor, ExecutorLease, fixedLease } from "@ownmcp/core/executor";
+import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } from "@ownmcp/core/grant";
+import { type Journal, journalMigrations, makeJournal } from "@ownmcp/core/journal";
+import type { Schedule } from "@ownmcp/core/schedule";
+import type { ReadTool } from "@ownmcp/core/tool";
+import { Clock, Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Digest } from "effect/crypto";
+import type { SqlClient } from "effect/sql";
+import { TestClock } from "effect/testing";
+import { layerZones } from "../../../packages/core/schedule.ts";
+import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
+import { runAt, start, withSql } from "../../../packages/core/test/journal-store.ts";
+import { makeOrigin } from "../../../packages/core/test/origin.ts";
+import { scratch } from "../test/harness.ts";
+import { Accounts, PlatformTools } from "./admission.ts";
+import { fencedFor, principalFor } from "./policy.ts";
+import { actingAs, type Caller, closedGrant, owner, Profiles, stdio } from "./profiles.ts";
+
+type Holds<T extends true> = T;
+type Branched<C> = [C] extends [Parameters<typeof principalFor>[0]] ? true : false;
+
+export type ACallerWithAThirdTagIsNoInputOfThePolicy = Holds<Branched<Caller | { readonly _tag: "Desktop" }> extends false ? true : false>;
+export type TheOwnerAndAProfileAreInputsOfThePolicy = Holds<Branched<Caller>>;
+
+const read = { name: "conversation_read", description: "Reads a conversation.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
+
+type Tools = typeof send | typeof read;
+
+const readBinding: ReadBinding = { operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance: { invocation: 1, roles: { "conversation.read": 1 } }, task: { kind: "single", read: jsonRole("conversation.read") } };
+
+const accounts: ReadonlyArray<Resource> = [{ kind: "account", account: session.account, integration: "fixture" }];
+
+const tools: ReadonlyArray<CurrentTool> = [
+  { name: send.name, effect: "write", integration: "fixture" },
+  { name: read.name, effect: "read", integration: "fixture" },
+];
+
+const opened: Grant = { principal: stdio(defaultProfile), selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+
+const revoked = closedGrant(stdio(defaultProfile));
+
+const platform = (held: ReadonlyArray<Resource> = accounts) => Layer.mergeAll(Layer.succeed(Accounts)({ current: Effect.succeed(held) }), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
+
+const settle = Effect.forEach(Array.from({ length: 60 }), () => Effect.yieldNow, { discard: true });
+
+const since = Effect.map(Clock.currentTimeMillis, (now) => now - start);
+
+const classOf = (dispatcher: Dispatcher) => (tool: Tools["name"], input: Schema.Json) =>
+  Effect.map(Effect.result(dispatcher.dispatch({ tool, input })), (result) => (Result.isSuccess(result) ? { result: result.success } : { error: toToolResult(result.failure)._meta[errorMeta].class }));
+
+type Note = (label: string) => Effect.Effect<void>;
+
+type Setup = {
+  readonly executor?: (inner: Executor, note: Note) => Executor;
+  readonly journal?: (journal: Journal, arm: (stall: Stall) => Effect.Effect<void>) => Journal;
+  readonly schedule?: Effect.Effect<Schedule>;
+  readonly caller?: Caller;
+  readonly busy?: true;
+};
+
+type Stage = {
+  readonly call: ReturnType<typeof classOf>;
+  readonly origin: ReturnType<typeof makeOrigin>;
+  readonly journal: Journal;
+  readonly events: ReadonlyArray<readonly [string, number]>;
+  readonly note: Note;
+  readonly arm: (stall: Stall) => Effect.Effect<void>;
+  readonly writes: () => number;
+};
+
+type Stall = { readonly statement: string; readonly delay: number; readonly end: string };
+
+const stalling = (sql: SqlClient.SqlClient, note: Note) =>
+  Effect.gen(function* () {
+    const connection = yield* Effect.scoped(sql.reserve);
+    const run = connection.executeUnprepared;
+    const armed: Array<Stall> = [];
+    const executeUnprepared: typeof run = (statement, params, transform) => {
+      const stall = armed.find((held) => held.statement === statement);
+      if (stall === undefined) return run(statement, params, transform);
+      armed.splice(armed.indexOf(stall), 1);
+      return Effect.gen(function* () {
+        yield* note(statement);
+        yield* Effect.sleep(stall.delay);
+        const rows = yield* run(statement, params, transform);
+        yield* note(stall.end);
+        return rows;
+      });
+    };
+    Object.assign(connection, { executeUnprepared });
+    yield* Effect.addFinalizer(() => Effect.sync(() => void Object.assign(connection, { executeUnprepared: run })));
+    return (stall: Stall) => Effect.sync(() => void armed.push(stall));
+  });
+
+const policed = <A, E>(setup: Setup, use: (stage: Stage) => Effect.Effect<A, E, Scope.Scope>) =>
+  runAt(
+    withSql(
+      path.join(scratch("policy"), "dispatch.sqlite"),
+      journalMigrations,
+      (sql) =>
+        Effect.gen(function* () {
+          yield* (yield* Profiles).setGrant(opened);
+          const journal = makeJournal(sql);
+          const origin = makeOrigin(site());
+          const events: Array<readonly [string, number]> = [];
+          const note: Note = (label) => Effect.flatMap(since, (at) => Effect.sync(() => void events.push([label, at])));
+          const arm = yield* stalling(sql, note);
+          let writes = 0;
+          const counted: Executor = { ...origin.executor, write: (request) => Effect.andThen(Effect.sync(() => void (writes += 1)), origin.executor.write(request)) };
+          const caller = setup.caller ?? actingAs(defaultProfile);
+          const dispatcher = yield* makeDispatcher<Tools>(
+            setup.journal?.(journal, arm) ?? journal,
+            setup.busy === true ? limitsOf({ classLimit: 1000, routeLimit: 1000, dayLimit: 1000 }) : limitsOf(),
+            setup.schedule ?? always,
+            { message_send: writeBinding, conversation_read: readBinding },
+            { ...session, scope: Result.match(principalFor(caller), { onFailure: () => session.scope, onSuccess: scopeOf }), authorities: yield* fencedFor(caller) },
+          ).pipe(Effect.provideService(ExecutorLease, fixedLease(setup.executor?.(counted, note) ?? counted)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+          return yield* use({ call: classOf(dispatcher), origin, journal, events, note, arm, writes: () => writes });
+        }).pipe(Effect.provide(platform())),
+      "fresh",
+    ),
+  );
+
+const held = () => {
+  const reached = Deferred.makeUnsafe<void>();
+  const released = Deferred.makeUnsafe<void>();
+  return {
+    passing: Effect.asVoid(Deferred.succeed(reached, undefined)),
+    wait: Effect.andThen(Deferred.succeed(reached, undefined), Deferred.await(released)),
+    stuck: Effect.andThen(Deferred.succeed(reached, undefined), Effect.never),
+    reached: Deferred.await(reached),
+    open: Effect.andThen(Deferred.succeed(released, undefined), settle),
+  };
+};
+
+const setting = (grant: Grant, note: Note = () => Effect.void) =>
+  Effect.gen(function* () {
+    let returned: number | null = null;
+    const fiber = yield* Effect.forkChild(
+      Effect.gen(function* () {
+        yield* (yield* Profiles).setGrant(grant);
+        returned = yield* since;
+        yield* note("setter");
+      }),
+      { startImmediately: true },
+    );
+    yield* settle;
+    return { fiber, returned: () => returned };
+  });
+
+const sampled = (steps: ReadonlyArray<number>, returned: () => number | null) =>
+  Effect.forEach(steps, (step) =>
+    Effect.gen(function* () {
+      yield* TestClock.adjust(step);
+      yield* settle;
+      return [yield* since, returned()] as const;
+    }),
+  );
+
+const claimsOf = (journal: Journal) => Effect.map(Effect.orDie(journal.claims), (claims) => claims.map(({ state, outcome }) => [state, outcome]));
+
+const writing = (inner: Executor, write: Executor["write"]): Executor => ({ ...inner, write });
+
+const closedSchedule: Schedule = { on: true, closedDates: [], rules: [{ weekdays: ["thursday"], start: "10:00", end: "11:00", zone: "Etc/UTC", interval: 1, anchor: "2026-12-07" }] };
+
+const lossSteps = [59_996, 4, 1, 1, 18, 1, 1, 3, 1, 1, 4, 1, 1, 5];
+
+const atTheLoss: Array<readonly [number, number | null]> = [
+  [60_000, null],
+  [60_001, 60_001],
+];
+
+const expectedSamples = (end: number) =>
+  lossSteps.reduce<Array<readonly [number, number | null]>>((samples, step) => {
+    const at = (samples.at(-1)?.[0] ?? 0) + step;
+    return [...samples, [at, at < end ? null : end]];
+  }, []);
+
+describe("the policy of a caller", () => {
+  test("P1: refuses the owner scope as a profile, and gives a profile and the owner their own scopes", () => {
+    const scoped = (caller: Caller) => Result.match(principalFor(caller), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
+    expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner)]).toEqual(["GrantDenied", "local-user", "local-user/local"]);
+  });
+
+  test("P2: refuses a forged caller tag and leaves no claim when it dispatches", async () => {
+    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Desktop" }));
+    const observed = await policed({ caller: forged }, ({ call, journal, origin }) =>
+      Effect.gen(function* () {
+        const outcome = yield* call("message_send", { text: "hello", intentId: "i" });
+        return { outcome, claims: yield* claimsOf(journal), sent: origin.sent().length };
+      }),
+    );
+    expect({ policy: Result.match(principalFor(forged), { onFailure: (refusal) => refusal._tag, onSuccess: ({ _tag }) => _tag }), ...observed }).toEqual({ policy: "GrantDenied", outcome: { error: "GrantDenied" }, claims: [], sent: 0 });
+  });
+
+  test("P3: gives the owner write on both accounts of the current account list", async () => {
+    const both: ReadonlyArray<Resource> = [...accounts, { kind: "account", account: "account-b", integration: "fixture" }];
+    const decided = await Effect.runPromise(
+      Effect.gen(function* () {
+        const fenced = yield* fencedFor(owner);
+        return yield* fenced((current) =>
+          Effect.succeed(both.map((resource) => Result.match(authorize(current, { tool: send.name, account: idOf(resource) }), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => (isWrite(authority) ? "write" : "read") }))),
+        );
+      }).pipe(Effect.provide(platform(both))),
+    );
+    expect(decided).toEqual(["write", "write"]);
+  });
+
+  test("P4: a revocation during a held admission waits for it and then refuses the write before its marker", async () => {
+    const admission = held();
+    const observed = await policed({ schedule: Effect.andThen(admission.wait, always) }, ({ call, journal, origin }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* admission.reached;
+        const setter = yield* setting(revoked);
+        const pending = setter.returned() === null;
+        yield* admission.open;
+        yield* Fiber.join(setter.fiber);
+        return { pending, outcome: yield* Fiber.join(running), mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ pending: true, outcome: { error: "GrantDenied" }, mutations: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("P7: a call that arrives behind a queued revocation is checked after it and leaves no claim", async () => {
+    const proof = held();
+    const observed = await policed({ executor: (inner) => writing(inner, (request) => Effect.andThen(proof.wait, inner.write(request))) }, ({ call, journal }) =>
+      Effect.gen(function* () {
+        const first = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i-1" }));
+        yield* proof.reached;
+        const setter = yield* setting(revoked);
+        const second = yield* Effect.forkChild(call("message_send", { text: "other", intentId: "i-2" }), { startImmediately: true });
+        yield* settle;
+        yield* proof.open;
+        yield* Fiber.join(setter.fiber);
+        yield* Fiber.join(first);
+        return { second: yield* Fiber.join(second), claims: (yield* claimsOf(journal)).length };
+      }),
+    );
+    expect(observed).toEqual({ second: { error: "GrantDenied" }, claims: 1 });
+  });
+
+  test("P8: fifty reads return while a write is held in its proof, and a setter that starts afterwards waits", async () => {
+    const proof = held();
+    const observed = await policed({ busy: true, executor: (inner) => writing(inner, (request) => Effect.andThen(proof.wait, inner.write(request))) }, ({ call }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* proof.reached;
+        const reads = yield* Effect.forEach(Array.from({ length: 50 }), () => call("conversation_read", {}), { concurrency: "unbounded" });
+        const setter = yield* setting(opened);
+        const pending = setter.returned() === null;
+        yield* proof.open;
+        yield* Fiber.join(setter.fiber);
+        yield* Fiber.join(running);
+        return { answered: reads.filter((reply) => "result" in reply).length, pending };
+      }),
+    );
+    expect(observed).toEqual({ answered: 50, pending: true });
+  });
+
+  test("D8: a revocation that starts during the proof of a write waits through the reply and then withholds it", async () => {
+    const proof = held();
+    const reply = held();
+    const observed = await policed(
+      {
+        executor: (inner, note) =>
+          writing(inner, (request) =>
+            Effect.gen(function* () {
+              yield* note("proof");
+              yield* proof.wait;
+              yield* note(request.operation);
+              const answer = yield* inner.write(request);
+              yield* reply.wait;
+              yield* note("reply");
+              return answer;
+            }),
+          ),
+      },
+      ({ call, origin, events, note }) =>
+        Effect.gen(function* () {
+          const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+          yield* proof.reached;
+          const setter = yield* setting(revoked, note);
+          const inProof = setter.returned() === null;
+          yield* proof.open;
+          yield* reply.reached;
+          yield* settle;
+          const inReply = setter.returned() === null;
+          yield* reply.open;
+          yield* Fiber.join(setter.fiber);
+          return { inProof, inReply, log: events.map(([label]) => label), mutations: origin.mutations(), outcome: yield* Fiber.join(running) };
+        }),
+    );
+    expect(observed).toEqual({ inProof: true, inReply: true, log: ["proof", "message.send", "reply", "setter"], mutations: 1, outcome: { error: "GrantDenied" } });
+  });
+});
+
+describe("the bound on a setter's wait", () => {
+  test("D14a: a write whose proof never returns holds a revocation until its loss point at 60,001 ms", async () => {
+    const proof = held();
+    const observed = await policed({ executor: (inner) => writing(inner, () => proof.stuck) }, ({ call, journal }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* proof.reached;
+        const setter = yield* setting(revoked);
+        const samples = yield* sampled([60_000, 1], setter.returned);
+        return { samples, claims: yield* claimsOf(journal), outcome: yield* Fiber.join(running) };
+      }),
+    );
+    expect(observed).toEqual({ samples: atTheLoss, claims: [["dispatched", "maybe_committed"]], outcome: { error: "GrantDenied" } });
+  });
+
+  test("D14b: a marker step delayed by 30 ms is taken from the write, so the setter returns 60,001 ms after the region's entry", async () => {
+    const proof = held();
+    const marker = held();
+    const observed = await policed(
+      { executor: (inner) => writing(inner, () => proof.stuck), journal: (journal) => ({ ...journal, handoff: (...args) => Effect.andThen(Effect.andThen(marker.passing, Effect.sleep(30)), journal.handoff(...args)) }) },
+      ({ call }) =>
+        Effect.gen(function* () {
+          const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+          yield* marker.reached;
+          const setter = yield* setting(revoked);
+          yield* TestClock.adjust(30);
+          yield* proof.reached;
+          const samples = yield* sampled([59_970, 1], setter.returned);
+          yield* Fiber.join(running);
+          return samples;
+        }),
+    );
+    expect(observed).toEqual(atTheLoss);
+  });
+
+  test("D14c: a handoff that waits before its marker and never continues ends StoreLocked at 60,001 ms and releases its claim", async () => {
+    const marker = held();
+    const observed = await policed({ journal: (journal) => ({ ...journal, handoff: (...args) => Effect.andThen(marker.stuck, journal.handoff(...args)) }) }, ({ call, journal, writes }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* marker.reached;
+        const setter = yield* setting(opened);
+        const samples = yield* sampled([60_000, 1], setter.returned);
+        return { samples, outcome: yield* Fiber.join(running), writes: writes(), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ samples: atTheLoss, outcome: { error: "StoreLocked" }, writes: 0, claims: [["released", "not_sent"]] });
+  });
+
+  test("D14d: a reply at exactly 60,000 ms is delivered to the journal, and the revocation queued behind it returns then", async () => {
+    const proof = held();
+    const observed = await policed({ executor: (inner) => writing(inner, (request) => Effect.andThen(Effect.andThen(proof.wait, Effect.sleep(60_000)), inner.write(request))) }, ({ call, journal }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* proof.reached;
+        yield* proof.open;
+        const setter = yield* setting(revoked);
+        const samples = yield* sampled([59_999, 1, 1], setter.returned);
+        return { samples, claims: yield* claimsOf(journal), outcome: yield* Fiber.join(running) };
+      }),
+    );
+    expect(observed).toEqual({
+      samples: [
+        [59_999, null],
+        [60_000, 60_000],
+        [60_001, 60_000],
+      ] satisfies ReadonlyArray<readonly [number, number | null]>,
+      claims: [["settled", "committed"]],
+      outcome: { error: "GrantDenied" },
+    });
+  });
+
+  test("D14e: an admission that never continues ends StoreLocked at 60,001 ms with no request", async () => {
+    const admission = held();
+    const observed = await policed({ schedule: Effect.andThen(admission.stuck, always) }, ({ call, journal, origin }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* admission.reached;
+        const setter = yield* setting(opened);
+        const samples = yield* sampled([60_000, 1], setter.returned);
+        return { samples, outcome: yield* Fiber.join(running), sent: origin.sent().length, claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ samples: atTheLoss, outcome: { error: "StoreLocked" }, sent: 0, claims: [] });
+  });
+
+  test("D14f: a handoff that waits after its committed marker and never sends settles the attempt as uncertain at 60,001 ms", async () => {
+    const send = held();
+    const observed = await policed({ journal: (journal) => ({ ...journal, handoff: (claim, sending, ...rest) => journal.handoff(claim, Effect.andThen(send.stuck, sending), ...rest) }) }, ({ call, journal, origin, writes }) =>
+      Effect.gen(function* () {
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* send.reached;
+        const setter = yield* setting(opened);
+        const samples = yield* sampled([60_000, 1], setter.returned);
+        const outcome = yield* Fiber.join(running);
+        const attempt = Option.map(yield* Effect.orDie(journal.attemptByIntent(session.account, scopeOf(Result.getOrThrow(principalFor(actingAs(defaultProfile)))), "i")), ({ attempt }) => attempt.state);
+        const before = origin.sent().length;
+        const retry = yield* call("message_send", { text: "hello", intentId: "i" });
+        return { samples, outcome, attempt, writes: writes(), claims: yield* claimsOf(journal), retry, retried: origin.sent().length - before };
+      }),
+    );
+    expect(observed).toEqual({
+      samples: atTheLoss,
+      outcome: { error: "OutcomeUnknown" },
+      attempt: Option.some("maybe_committed"),
+      writes: 0,
+      claims: [["dispatched", "maybe_committed"]],
+      retry: { error: "OutcomeUnknown" },
+      retried: 0,
+    });
+  });
+
+  test("D14g: a rollback that starts at the loss point holds the gate until it ends at 60,026 ms and not longer", async () => {
+    const admission = held();
+    const observed = await policed({ schedule: Effect.andThen(admission.stuck, always) }, ({ call, journal, origin, events, note, arm }) =>
+      Effect.gen(function* () {
+        yield* arm({ statement: "ROLLBACK", delay: 25, end: "transaction-end" });
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* admission.reached;
+        const setter = yield* setting(opened, note);
+        const samples = yield* sampled(lossSteps, setter.returned);
+        return { events, samples, outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({
+      events: [
+        ["ROLLBACK", 60_001],
+        ["transaction-end", 60_026],
+        ["setter", 60_026],
+      ],
+      samples: expectedSamples(60_026),
+      outcome: { error: "StoreLocked" },
+      claims: [],
+      sent: 0,
+    });
+  });
+
+  test("D14h: a rollback of a closed schedule that starts at 59,996 ms holds the gate until it ends at 60,021 ms", async () => {
+    const admission = held();
+    const observed = await policed({ schedule: Effect.andThen(Effect.andThen(admission.passing, Effect.sleep(59_996)), Effect.succeed(closedSchedule)) }, ({ call, journal, origin, events, note, arm }) =>
+      Effect.gen(function* () {
+        yield* arm({ statement: "ROLLBACK", delay: 25, end: "transaction-end" });
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* admission.reached;
+        const setter = yield* setting(opened, note);
+        const samples = yield* sampled(lossSteps, setter.returned);
+        return { events, samples, outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({
+      events: [
+        ["ROLLBACK", 59_996],
+        ["transaction-end", 60_021],
+        ["setter", 60_021],
+      ],
+      samples: expectedSamples(60_021),
+      outcome: { error: "StoreLocked" },
+      claims: [],
+      sent: 0,
+    });
+  });
+
+  test("D14i: a transaction start delayed past the loss point holds the gate through its start and the rollback that ends it", async () => {
+    const admission = held();
+    const observed = await policed({ journal: (journal) => ({ ...journal, admit: (...args) => Effect.andThen(Effect.andThen(admission.passing, Effect.sleep(59_996)), journal.admit(...args)) }) }, ({ call, journal, origin, events, note, arm }) =>
+      Effect.gen(function* () {
+        yield* arm({ statement: "BEGIN IMMEDIATE", delay: 30, end: "begin-end" });
+        yield* arm({ statement: "ROLLBACK", delay: 0, end: "transaction-end" });
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+        yield* admission.reached;
+        const setter = yield* setting(opened, note);
+        const samples = yield* sampled(lossSteps, setter.returned);
+        return { events, samples, outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal), sent: origin.sent().length };
+      }),
+    );
+    expect(observed).toEqual({
+      events: [
+        ["BEGIN IMMEDIATE", 59_996],
+        ["begin-end", 60_026],
+        ["ROLLBACK", 60_026],
+        ["transaction-end", 60_026],
+        ["setter", 60_026],
+      ],
+      samples: expectedSamples(60_026),
+      outcome: { error: "StoreLocked" },
+      claims: [],
+      sent: 0,
+    });
+  });
+
+  test("D14j: a marker commit that starts at 59,996 ms holds the gate until it ends at 60,026 ms and leaves the write uncertain", async () => {
+    const marker = held();
+    const observed = await policed(
+      {
+        journal: (journal, arm) => ({
+          ...journal,
+          handoff: (...args) => Effect.andThen(Effect.andThen(marker.passing, Effect.andThen(Effect.sleep(59_996), arm({ statement: "COMMIT", delay: 30, end: "transaction-end" }))), journal.handoff(...args)),
+        }),
+      },
+      ({ call, journal, events, note, writes }) =>
+        Effect.gen(function* () {
+          const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
+          yield* marker.reached;
+          const setter = yield* setting(opened, note);
+          const samples = yield* sampled(lossSteps, setter.returned);
+          return { events, samples, outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal), writes: writes() };
+        }),
+    );
+    expect(observed).toEqual({
+      events: [
+        ["COMMIT", 59_996],
+        ["transaction-end", 60_026],
+        ["setter", 60_026],
+      ],
+      samples: expectedSamples(60_026),
+      outcome: { error: "OutcomeUnknown" },
+      claims: [["dispatched", "maybe_committed"]],
+      writes: 0,
+    });
+  });
+});
