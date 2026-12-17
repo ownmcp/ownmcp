@@ -1,0 +1,37 @@
+import { expect, running, test } from "./fixture.ts";
+
+test.use({ timezoneId: "UTC" });
+
+const rows = (page: import("@playwright/test").Page) =>
+  page.locator("section").evaluateAll((sections) =>
+    sections.map((section) => ({
+      heading: section.querySelector("h2")?.textContent ?? null,
+      rows: [...(section.querySelector(":scope > div")?.children ?? [])].map((row) => [...row.querySelectorAll("label, p, button")].map((part) => part.textContent?.trim() ?? "")),
+    })),
+  );
+
+test("Settings shows the frame's rows in the frame's order with the frame's text, running and stopped", async ({ page }) => {
+  await page.goto("/settings");
+  await running(page, "running");
+  await expect(page.getByText("OwnMCP 0.1.0", { exact: true })).toBeVisible();
+  expect(await rows(page)).toEqual([
+    {
+      heading: "This device",
+      rows: [
+        ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
+        ["OwnMCP 0.1.0"],
+      ],
+    },
+  ]);
+  await running(page, "stopped");
+  await expect(page.getByRole("button", { name: "Restart engine" })).toBeVisible();
+  expect(await rows(page)).toEqual([
+    {
+      heading: "This device",
+      rows: [
+        ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
+        ["OwnMCP 0.1.0", "The engine stopped at 14:10", "Restart engine"],
+      ],
+    },
+  ]);
+});
