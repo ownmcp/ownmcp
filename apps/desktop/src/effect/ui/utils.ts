@@ -1,6 +1,38 @@
-import { type ClassValue, clsx } from "clsx"
-import { twMerge } from "tailwind-merge"
+import { clsx, type ClassValue } from 'clsx';
+import {
+	extendTailwindMerge,
+	type ConfigExtension,
+	type DefaultClassGroupIds,
+	type DefaultThemeGroupIds
+} from 'tailwind-merge';
 
-export function cn(...inputs: ReadonlyArray<ClassValue>) {
-  return twMerge(clsx(inputs))
+// Theme values and utilities from tokens.css that tailwind-merge cannot infer from a
+// name. Without them a caller's transition-all would sit beside a primitive's
+// transition-control-colors, and stylesheet order rather than the caller would win.
+// cn() is the only merger: the app resolves tailwind-variants to its lite build, which
+// joins classes, so every tv() result passes through cn().
+const twMergeConfig: ConfigExtension<DefaultClassGroupIds, DefaultThemeGroupIds> = {
+	extend: {
+		theme: {
+			leading: ['composer'],
+			animate: ['chip-in']
+		},
+		classGroups: {
+			rounded: [{ rounded: ['theme-pill'] }],
+			select: ['selectable'],
+			transition: [{ transition: ['control-colors', 'field-colors', 'non-spatial'] }]
+		}
+	}
+};
+
+const twMerge = extendTailwindMerge(twMergeConfig);
+
+export function cn(...inputs: ClassValue[]) {
+	return twMerge(clsx(inputs));
 }
+
+export type WithoutChild<T> = T extends { child?: any } ? Omit<T, 'child'> : T;
+
+export type WithoutChildren<T> = T extends { children?: any } ? Omit<T, 'children'> : T;
+export type WithoutChildrenOrChild<T> = WithoutChildren<WithoutChild<T>>;
+export type WithElementRef<T, U extends HTMLElement = HTMLElement> = T & { ref?: U | null };

@@ -3,3 +3,6 @@ api/actions.json text eol=lf
 changelog.d/** text eol=lf
 **/CHANGELOG.md text eol=lf
 apps/desktop/src-tauri/tests/update/** binary
+apps/desktop/src/effect/tokens.css text eol=lf
+apps/desktop/src/effect/ui/utils.ts text eol=lf
+apps/desktop/src/effect/fonts/OFL.txt text eol=lf

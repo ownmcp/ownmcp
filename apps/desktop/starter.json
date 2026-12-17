@@ -1,0 +1,530 @@
+{
+  "pin": "2c50268a381f25cce7355bc6b837c513271faf46",
+  "files": [
+    {
+      "path": "src/effect/tokens.css",
+      "starter": "packages/ui/src/components/ui/tokens.css",
+      "sha256": "a017286f8c5d2c24f4694c5644c531d13ba47b16c8bce4cd934a958939cff33f"
+    },
+    {
+      "path": "src/effect/ui/utils.ts",
+      "starter": "packages/ui/src/utils.ts",
+      "sha256": "4fb8a62e42d337191c89ab756c46efa3d75ba041a4dd0b9f18619656ab805453"
+    },
+    {
+      "path": "src/effect/fonts/geist-latin-wght.woff2",
+      "starter": "apps/web/src/lib/assets/fonts/geist-v5-latin-wght.9b6f5ff4.woff2",
+      "sha256": "9b6f5ff45b278c744b5f379a2c4ecbaf858a842b8eaf82ac8d21b699ca16c608"
+    },
+    {
+      "path": "src/effect/fonts/OFL.txt",
+      "starter": "apps/web/static/fonts/OFL.txt",
+      "sha256": "6a873c900f584109b13ae0aaf81d6e3cf0a68751a216b03f7b6c68d547057bb4"
+    }
+  ],
+  "packages": {
+    "@ai-sdk/provider": {
+      "declared": "4.0.40",
+      "locked": "4.0.40"
+    },
+    "@antithesishq/bombadil": {
+      "declared": "0.8.1",
+      "locked": "0.8.1"
+    },
+    "@axe-core/playwright": {
+      "declared": "4.14.1",
+      "locked": "4.14.1"
+    },
+    "@better-auth/oauth-provider": {
+      "declared": "1.7.30",
+      "locked": "1.7.30"
+    },
+    "@better-auth/passkey": {
+      "declared": "1.7.30",
+      "locked": "1.7.30"
+    },
+    "@confect/core": {
+      "declared": "11.1.0",
+      "locked": "11.1.0"
+    },
+    "@confect/server": {
+      "declared": "11.1.0",
+      "locked": "11.1.0"
+    },
+    "@convex-dev/agent": {
+      "declared": "0.7.11",
+      "locked": "0.7.11"
+    },
+    "@convex-dev/better-auth": {
+      "declared": "0.13.1",
+      "locked": "0.13.1"
+    },
+    "@convex-dev/eslint-plugin": {
+      "declared": "6.0.1",
+      "locked": "6.0.1"
+    },
+    "@eslint-community/eslint-plugin-eslint-comments": {
+      "declared": "4.8.1",
+      "locked": "4.8.1"
+    },
+    "@eslint/compat": {
+      "declared": "2.1.1",
+      "locked": "2.1.1"
+    },
+    "@eslint/js": {
+      "declared": "10.0.1",
+      "locked": "10.0.1"
+    },
+    "@formkit/auto-animate": {
+      "declared": "0.11.0",
+      "locked": "0.11.0"
+    },
+    "@internationalized/date": {
+      "declared": "3.12.4",
+      "locked": "3.12.4"
+    },
+    "@jsquash/webp": {
+      "declared": "1.5.0",
+      "locked": "1.5.0"
+    },
+    "@jsrepo/transform-prettier": {
+      "declared": "8.0.5",
+      "locked": "8.0.5"
+    },
+    "@lucide/svelte": {
+      "declared": "1.89.0",
+      "locked": "1.89.0"
+    },
+    "@mmailaender/convex-better-auth-svelte": {
+      "declared": "0.10.0",
+      "locked": "0.10.0"
+    },
+    "@openrouter/ai-sdk-provider": {
+      "declared": "3.1.0",
+      "locked": "3.1.0"
+    },
+    "@playwright/test": {
+      "declared": "1.65.2",
+      "locked": "1.65.2"
+    },
+    "@resvg/resvg-js": {
+      "declared": "2.6.2",
+      "locked": "2.6.2"
+    },
+    "@sentry/core": {
+      "declared": "11.22.0",
+      "locked": "11.22.0"
+    },
+    "@sentry/sveltekit": {
+      "declared": "11.22.0",
+      "locked": "11.22.0"
+    },
+    "@shadcn/lint": {
+      "declared": "0.2.0",
+      "locked": "0.2.0"
+    },
+    "@stickerdaniel/convex-autumn-svelte": {
+      "declared": "0.5.0",
+      "locked": "0.5.0"
+    },
+    "@svelte-put/lockscroll": {
+      "declared": "2.0.2",
+      "locked": "2.0.2"
+    },
+    "@sveltejs/adapter-auto": {
+      "declared": "9.0.0",
+      "locked": "9.0.0"
+    },
+    "@sveltejs/adapter-cloudflare": {
+      "declared": "8.0.2",
+      "locked": "8.0.2"
+    },
+    "@sveltejs/adapter-node": {
+      "declared": "6.0.6",
+      "locked": "6.0.6"
+    },
+    "@sveltejs/adapter-vercel": {
+      "declared": "7.0.5",
+      "locked": "7.0.5"
+    },
+    "@sveltejs/kit": {
+      "declared": "3.4.1",
+      "locked": "3.4.1"
+    },
+    "@sveltejs/package": {
+      "declared": "3.0.3",
+      "locked": "3.0.3"
+    },
+    "@sveltejs/vite-devtools-svelte": {
+      "declared": "0.11.1",
+      "locked": "0.11.1"
+    },
+    "@sveltejs/vite-plugin-svelte": {
+      "declared": "7.3.3",
+      "locked": "7.3.3"
+    },
+    "@tailwindcss/node": {
+      "declared": "4.3.5",
+      "locked": "4.3.5"
+    },
+    "@tailwindcss/oxide": {
+      "declared": "4.3.5",
+      "locked": "4.3.5"
+    },
+    "@tailwindcss/typography": {
+      "declared": "0.5.20",
+      "locked": "0.5.20"
+    },
+    "@tailwindcss/vite": {
+      "declared": "4.3.5",
+      "locked": "4.3.5"
+    },
+    "@tanstack/highlight": {
+      "declared": "1.2.12",
+      "locked": "1.2.12"
+    },
+    "@tanstack/svelte-table": {
+      "declared": "9.3.2",
+      "locked": "9.3.2"
+    },
+    "@tanstack/table-core": {
+      "declared": "9.3.1",
+      "locked": "9.3.1"
+    },
+    "@tolgee/cli": {
+      "declared": "2.21.1",
+      "locked": "2.21.1"
+    },
+    "@tolgee/format-icu": {
+      "declared": "7.4.1",
+      "locked": "7.4.1"
+    },
+    "@tolgee/svelte": {
+      "declared": "7.4.1",
+      "locked": "7.4.1"
+    },
+    "@types/node": {
+      "declared": "26.6.12",
+      "locked": "26.6.12"
+    },
+    "@types/subset-font": {
+      "declared": "2.3.0",
+      "locked": "2.3.0"
+    },
+    "@typescript-eslint/parser": {
+      "declared": "8.74.0",
+      "locked": "8.74.0"
+    },
+    "@varlock/cloudflare-integration": {
+      "declared": "1.6.5",
+      "locked": "1.6.5"
+    },
+    "@varlock/vite-integration": {
+      "declared": "1.5.7",
+      "locked": "1.5.7"
+    },
+    "@vitejs/devtools": {
+      "declared": "0.9.1",
+      "locked": "0.9.1"
+    },
+    "@zumer/snapdom": {
+      "declared": "3.10.0",
+      "locked": "3.10.0"
+    },
+    "@zxcvbn-ts/core": {
+      "declared": "4.3.0",
+      "locked": "4.3.0"
+    },
+    "@zxcvbn-ts/language-common": {
+      "declared": "4.2.0",
+      "locked": "4.2.0"
+    },
+    "@zxcvbn-ts/language-en": {
+      "declared": "4.1.2",
+      "locked": "4.1.2"
+    },
+    "ai": {
+      "declared": "7.1.1",
+      "locked": "7.1.1"
+    },
+    "atmn": {
+      "declared": "2.0.365",
+      "locked": "2.0.365"
+    },
+    "better-auth": {
+      "declared": "1.7.30",
+      "locked": "1.7.30"
+    },
+    "bits-ui": {
+      "declared": "2.24.0",
+      "locked": "2.24.0"
+    },
+    "bun-types": {
+      "declared": "1.4.5",
+      "locked": "1.4.5"
+    },
+    "clsx": {
+      "declared": "2.1.1",
+      "locked": "2.1.1"
+    },
+    "convex": {
+      "declared": "1.51.2",
+      "locked": "1.51.2"
+    },
+    "convex-svelte": {
+      "declared": "0.15.1",
+      "locked": "0.15.1"
+    },
+    "convex-test": {
+      "declared": "0.0.76",
+      "locked": "0.0.76"
+    },
+    "convex-vite-plugin": {
+      "declared": "0.4.0",
+      "locked": "0.4.0"
+    },
+    "date-fns": {
+      "declared": "4.4.0",
+      "locked": "4.4.0"
+    },
+    "dom-accessibility-api": {
+      "declared": "0.7.1",
+      "locked": "0.7.1"
+    },
+    "effect": {
+      "declared": "4.2.1",
+      "locked": "4.2.1"
+    },
+    "eld": {
+      "declared": "2.1.1",
+      "locked": "2.1.1"
+    },
+    "entities": {
+      "declared": "9.0.0",
+      "locked": "9.0.0"
+    },
+    "esbuild": {
+      "declared": "0.28.2",
+      "locked": "0.28.2"
+    },
+    "eslint": {
+      "declared": "10.16.0",
+      "locked": "10.16.0"
+    },
+    "eslint-config-prettier": {
+      "declared": "10.1.9",
+      "locked": "10.1.9"
+    },
+    "eslint-plugin-svelte": {
+      "declared": "3.24.1",
+      "locked": "3.24.1"
+    },
+    "esm-env": {
+      "declared": "1.2.2",
+      "locked": "1.2.2"
+    },
+    "fontless": {
+      "declared": "1.4.1",
+      "locked": "1.4.1"
+    },
+    "globals": {
+      "declared": "17.15.0",
+      "locked": "17.15.0"
+    },
+    "husky": {
+      "declared": "9.1.7",
+      "locked": "9.1.7"
+    },
+    "jsdom": {
+      "declared": "31.1.0",
+      "locked": "31.1.0"
+    },
+    "jsrepo": {
+      "declared": "3.8.5",
+      "locked": "3.8.5"
+    },
+    "knip": {
+      "declared": "6.42.1",
+      "locked": "6.42.1"
+    },
+    "konva": {
+      "declared": "10.14.0",
+      "locked": "10.14.0"
+    },
+    "marked": {
+      "declared": "18.4.1",
+      "locked": "18.4.1"
+    },
+    "miniflare": {
+      "declared": "5.20261208.1",
+      "locked": "5.20261208.1"
+    },
+    "motion-sv": {
+      "declared": "0.2.2",
+      "locked": "0.2.2"
+    },
+    "nanostores": {
+      "declared": "1.5.5",
+      "locked": "1.5.5"
+    },
+    "oxlint": {
+      "declared": "1.96.0",
+      "locked": "1.96.0"
+    },
+    "paneforge": {
+      "declared": "1.0.2",
+      "locked": "1.0.2"
+    },
+    "parse5": {
+      "declared": "8.1.1",
+      "locked": "8.1.1"
+    },
+    "postcss": {
+      "declared": "8.5.34",
+      "locked": "8.5.34"
+    },
+    "postcss-value-parser": {
+      "declared": "4.2.0",
+      "locked": "4.2.0"
+    },
+    "posthog-js": {
+      "declared": "1.456.5",
+      "locked": "1.456.5"
+    },
+    "prettier": {
+      "declared": "3.9.10",
+      "locked": "3.9.10"
+    },
+    "prettier-plugin-svelte": {
+      "declared": "4.1.1",
+      "locked": "4.1.1"
+    },
+    "prettier-plugin-tailwindcss": {
+      "declared": "0.8.1",
+      "locked": "0.8.1"
+    },
+    "rollup-plugin-visualizer": {
+      "declared": "7.3.0",
+      "locked": "7.3.0"
+    },
+    "runed": {
+      "declared": "0.38.0",
+      "locked": "0.38.0"
+    },
+    "shadcn-svelte": {
+      "declared": "1.8.2",
+      "locked": "1.8.2"
+    },
+    "spdx-license-list": {
+      "declared": "6.12.0",
+      "locked": "6.12.0"
+    },
+    "strip-ansi": {
+      "declared": "7.2.0",
+      "locked": "7.2.0"
+    },
+    "subset-font": {
+      "declared": "2.10.0",
+      "locked": "2.10.0"
+    },
+    "svelte": {
+      "declared": "5.60.2",
+      "locked": "5.60.2"
+    },
+    "svelte-check": {
+      "declared": "4.8.0",
+      "locked": "4.8.0"
+    },
+    "svelte-eslint-parser": {
+      "declared": "1.13.0",
+      "locked": "1.13.0"
+    },
+    "svelte-infinite": {
+      "declared": "0.6.0",
+      "locked": "0.6.0"
+    },
+    "svelte-konva": {
+      "declared": "1.0.1",
+      "locked": "1.0.1"
+    },
+    "svelte-sonner": {
+      "declared": "1.2.3",
+      "locked": "1.2.3"
+    },
+    "svelte-streamdown": {
+      "declared": "5.1.1",
+      "locked": "5.1.1"
+    },
+    "svelte-toolbelt": {
+      "declared": "0.13.0",
+      "locked": "0.13.0"
+    },
+    "tailwind-merge": {
+      "declared": "3.7.3",
+      "locked": "3.7.3"
+    },
+    "tailwind-variants": {
+      "declared": "4.1.0",
+      "locked": "4.1.0"
+    },
+    "tailwindcss": {
+      "declared": "4.3.5",
+      "locked": "4.3.5"
+    },
+    "tinyglobby": {
+      "declared": "0.2.17",
+      "locked": "0.2.17"
+    },
+    "tw-animate-css": {
+      "declared": "1.4.0",
+      "locked": "1.4.0"
+    },
+    "typescript": {
+      "declared": "6.0.3",
+      "locked": "6.0.3"
+    },
+    "typescript-eslint": {
+      "declared": "8.74.0",
+      "locked": "8.74.0"
+    },
+    "valibot": {
+      "declared": "1.6.0",
+      "locked": "1.6.0"
+    },
+    "varlock": {
+      "declared": "1.26.0",
+      "locked": "1.26.0"
+    },
+    "vaul-svelte": {
+      "declared": "1.0.0-next.7",
+      "locked": "1.0.0-next.7"
+    },
+    "vite": {
+      "declared": "8.4.1",
+      "locked": "8.4.1"
+    },
+    "vite-plugin-devtools-json": {
+      "declared": "1.1.2",
+      "locked": "1.1.2"
+    },
+    "vitest": {
+      "declared": "5.1.2",
+      "locked": "5.1.2"
+    },
+    "web-haptics": {
+      "declared": "0.0.6",
+      "locked": "0.0.6"
+    },
+    "wrangler": {
+      "declared": "4.173.1",
+      "locked": "4.173.1"
+    },
+    "yaml": {
+      "declared": "2.9.1",
+      "locked": "2.9.1"
+    }
+  },
+  "workspace": [
+    "effect"
+  ]
+}
