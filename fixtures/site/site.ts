@@ -360,6 +360,25 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
     ),
     HttpRouter.route("*", "/redirect/302", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 })))),
     HttpRouter.route("*", "/redirect/307", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
+    HttpRouter.route("GET", "/probe/checkpoint", counted(state, "probe", () => Effect.succeed(HttpServerResponse.redirect("/checkpoint/challenge/token-7", { status: 302 })))),
+    HttpRouter.route("GET", "/probe/login", counted(state, "probe", () => Effect.succeed(HttpServerResponse.redirect("/login", { status: 302 })))),
+    HttpRouter.route("GET", "/probe/foreign-checkpoint", counted(state, "probe", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/checkpoint/challenge/token-7`, { status: 302 })))),
+    HttpRouter.route(
+      "GET",
+      "/probe/alternate",
+      counted(state, "alternate", () =>
+        Effect.gen(function* () {
+          const { requests } = yield* state.count("alternate");
+          yield* state.pass("alternate", "before");
+          return HttpServerResponse.redirect(requests % 2 === 1 ? "/checkpoint/challenge/token-7" : "/login", { status: 302 });
+        }),
+      ),
+    ),
+    HttpRouter.route(
+      "GET",
+      "/api/quoted",
+      counted(state, "messages", (request) => signedIn(state, request.cookies, (account) => Effect.succeed(HttpServerResponse.jsonUnsafe({ account: { id: account }, text: "Open /checkpoint/challenge/token-7 to continue" })))),
+    ),
     HttpRouter.route("*", "/redirect/chain", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect("/redirect/chain/next", { status: 302 })))),
     HttpRouter.route("*", "/redirect/chain/next", counted(state, "redirect", () => Effect.succeed(HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 307 })))),
     HttpRouter.route(

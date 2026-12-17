@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import type { CookieHeader, CookieTransform, ExecutorFailure, SessionReply } from "@ownmcp/core/executor";
 import { FixtureSite } from "@ownmcp/fixture-site";
-import { Duration, Effect, Exit, Fiber, Option, Ref, Schema, Scope } from "effect";
+import { Duration, Effect, Exit, Fiber, Option, PubSub, Ref, Schema, Scope } from "effect";
 import { attach } from "../cdp.ts";
 import type { AppChromeExecutor } from "../executor.ts";
-import { account, askedForA, bound, composeRead, data, get, named, opened, outcome, post, probeAt, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+import type { Event } from "../supervisor.ts";
+import { account, askedForA, bound, composeRead, data, get, named, opened, outcome, post, probeAt, probeOn, type Recipe, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
 
 const proven = (effect: Effect.Effect<SessionReply, ExecutorFailure>) =>
   Effect.map(Effect.exit(effect), (exit) => {
@@ -17,8 +18,25 @@ const proven = (effect: Effect.Effect<SessionReply, ExecutorFailure>) =>
 
 const withCookieHeaders = (cookieHeaders: Readonly<Record<string, CookieHeader>>) => (origin: string) => {
   const probe = probeAt(origin);
-  return { request: () => ({ ...probe.request(), cookieHeaders }), decode: probe.decode };
+  return { ...probe, request: () => ({ ...probe.request(), cookieHeaders }) };
 };
+
+const located = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ location: "/checkpoint/" }] } });
+
+const probedAt = (path: string, change: (recipe: Recipe) => Recipe = located) => ({ proof: (origin: string) => probeOn(origin, path, change) });
+
+const labelOf = (result: Effect.Success<ReturnType<typeof proven>>) => ("proof" in result ? (result.error ?? result.proof) : "failure" in result ? result.failure : result.status);
+
+const decodeRedirect = Schema.decodeUnknownOption(Schema.Struct({ request: Schema.Struct({ url: Schema.String }), redirectResponse: Schema.Struct({ url: Schema.String }) }));
+
+const redirectedTo = (events: PubSub.Subscription<Event>, path: string) =>
+  Effect.gen(function* () {
+    for (;;) {
+      const event = yield* PubSub.take(events);
+      const sent = event.method === "Network.requestWillBeSent" ? decodeRedirect(event.params) : Option.none();
+      if (Option.isSome(sent) && new URL(sent.value.request.url).pathname.startsWith(path)) return;
+    }
+  });
 
 describe("the Chrome executor against the fixture site", () => {
   test("a request to a second origin is refused inside the page, and the second origin sees no request", async () => {
@@ -48,6 +66,100 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ once: { failure: "Redirected" }, chain: { failure: "Redirected" }, first: 2, second: 0 });
+  }, 60_000);
+
+  test("a proof redirected to a declared checkpoint path gives AccountCheckpoint, and the read is not sent", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedInAt("/", undefined, probedAt("/probe/checkpoint"));
+        return { read: yield* proven(executor.read(get("conversation.list", "/api/conversations"))), sent: (yield* site.count("conversations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ read: { proof: "Rejected", error: "AccountCheckpoint" }, sent: 0 });
+  }, 60_000);
+
+  test("a proof redirected to another path, to a checkpoint path on another origin, or with no location declared stays Redirected", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, page } = yield* signedIn;
+        const proved = (path: string, change?: (recipe: Recipe) => Recipe) =>
+          Effect.flatMap(bound(browser, page.targetId, site.origin, undefined, probedAt(path, change)), (executor) => proven(executor.read(get("conversation.list", "/api/conversations"))));
+        return {
+          login: yield* proved("/probe/login"),
+          foreign: yield* proved("/probe/foreign-checkpoint"),
+          undeclared: yield* proved("/probe/checkpoint", (recipe) => recipe),
+          sent: (yield* site.count("conversations")).requests,
+          second: yield* site.secondOriginRequests,
+        };
+      }),
+    );
+    expect(observed).toEqual({ login: { proof: "Redirected" }, foreign: { proof: "Redirected" }, undeclared: { proof: "Redirected" }, sent: 0, second: 0 });
+  }, 60_000);
+
+  test("two concurrent proofs redirected to a checkpoint path and to another path give one AccountCheckpoint and one Redirected", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { executor } = yield* signedInAt("/", undefined, probedAt("/probe/alternate"));
+        const read = proven(executor.read(get("conversation.list", "/api/conversations")));
+        return (yield* Effect.all([read, read], { concurrency: 2 })).map(labelOf).toSorted();
+      }),
+    );
+    expect(observed).toEqual(["AccountCheckpoint", "Redirected"]);
+  }, 60_000);
+
+  test("a proof after a cancelled proof waits for that proof's redirect and stays Redirected", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, browser, executor } = yield* signedInAt("/", undefined, probedAt("/probe/alternate"));
+        const events = yield* browser.events;
+        const read = proven(executor.read(get("conversation.list", "/api/conversations")));
+        const first = yield* site.hold("alternate", "before");
+        const cancelled = yield* Effect.forkChild(read);
+        yield* first.reached;
+        yield* Fiber.interrupt(cancelled);
+        const second = yield* site.hold("alternate", "before");
+        const retry = yield* Effect.forkChild(read);
+        const early = yield* Effect.timeoutOption(second.reached, Duration.millis(500));
+        yield* first.release;
+        yield* redirectedTo(events, "/checkpoint/");
+        yield* second.reached;
+        yield* second.release;
+        return { sentEarly: Option.isSome(early), retry: yield* Fiber.join(retry) };
+      }),
+    );
+    expect(observed).toEqual({ sentEarly: false, retry: { proof: "Redirected" } });
+  }, 60_000);
+
+  test("a proof cancelled while it waits for another proof is never sent", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* signedInAt("/", undefined, probedAt("/probe/alternate"));
+        const read = proven(executor.read(get("conversation.list", "/api/conversations")));
+        const first = yield* site.hold("alternate", "before");
+        const running = yield* Effect.forkChild(read);
+        yield* first.reached;
+        const queued = yield* Effect.forkChild(read);
+        yield* Effect.sleep(Duration.millis(300));
+        yield* Fiber.interrupt(queued);
+        yield* first.release;
+        const settled = yield* Fiber.join(running);
+        return { settled, next: yield* read, probes: (yield* site.count("alternate")).requests };
+      }),
+    );
+    expect(observed).toEqual({ settled: { proof: "Rejected", error: "AccountCheckpoint" }, next: { proof: "Redirected" }, probes: 2 });
+  }, 60_000);
+
+  test("a read redirected to a checkpoint path stays Redirected, and a read quoting a checkpoint path returns its reply", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { executor } = yield* signedInAt("/", undefined, probedAt("/session"));
+        return {
+          redirected: yield* outcome(executor.read(get("probe", "/probe/checkpoint"))),
+          quoted: yield* outcome(executor.read(get("quoted", "/api/quoted"))),
+        };
+      }),
+    );
+    expect(observed).toEqual({ redirected: { failure: "Redirected" }, quoted: { status: 200 } });
   }, 60_000);
 
   test("a body over the ceiling fails, and the site sees the reader cancelled", async () => {

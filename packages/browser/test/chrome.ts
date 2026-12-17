@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BunServices } from "@effect/platform-bun";
-import { type Role, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
@@ -24,7 +24,7 @@ export type Origins = { readonly origin: string; readonly transport: string };
 
 const declared: Origins = { origin: "http://127.0.0.1:8787", transport: "http://127.0.0.1:8788" };
 
-export const probeAt = (origin: string, change: (recipe: Recipe) => Recipe = (recipe) => recipe, origins: Origins = { ...declared, origin }): Role<void, string | undefined> => {
+export const probeAt = (origin: string, change: (recipe: Recipe) => Recipe = (recipe) => recipe, origins: Origins = { ...declared, origin }): ProbeRole => {
   const rebased: Recipe = JSON.parse(recipeText.replaceAll(declared.origin, origins.origin).replaceAll(declared.transport, origins.transport));
   const document = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(change(rebased)))));
   const probe = Result.getOrThrow(compileRecipe(document, { account, device: "", generation: 0, subject: "a" })).probes[origin];
@@ -32,9 +32,9 @@ export const probeAt = (origin: string, change: (recipe: Recipe) => Recipe = (re
   return probe;
 };
 
-export const probeOn = (origin: string, path: string): Role<void, string | undefined> => {
-  const probe = probeAt(origin);
-  return { request: () => ({ ...probe.request(), url: `${origin}${path}` }), decode: probe.decode };
+export const probeOn = (origin: string, path: string, change?: (recipe: Recipe) => Recipe): ProbeRole => {
+  const probe = probeAt(origin, change);
+  return { ...probe, request: () => ({ ...probe.request(), url: `${origin}${path}` }) };
 };
 
 export type Overrides = Partial<Omit<Binding, "proof">> & { readonly proof?: (origin: string, origins: Origins) => Binding["proof"] };
