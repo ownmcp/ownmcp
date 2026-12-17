@@ -119,6 +119,7 @@ const checks: Record<string, () => Promise<Report>> = {
   uncertain: async () => {
     await visit("/inbox/m0004");
     const before = feed.item("m0004")?.unread ?? null;
+    await until(() => document.querySelector('[data-test="toggle-read"]'));
     feed.answer = "lost";
     document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
     const marker = await until(() => document.querySelector<HTMLElement>('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
@@ -184,6 +185,7 @@ const checks: Record<string, () => Promise<Report>> = {
     await until(() => sidebarState() === "collapsed");
     await visit("/inbox/m0003");
     await until(() => sidebarState() === "expanded");
+    await until(() => document.querySelector('[data-test="toggle-read"]'));
     feed.answer = "lost";
     document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
     await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
@@ -244,6 +246,7 @@ const checks: Record<string, () => Promise<Report>> = {
 
   "revoke-in-click": async () => {
     await visit("/inbox/m0003");
+    await until(() => document.querySelector('[data-test="toggle-read"]'));
     feed.answer = "lost";
     document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
     await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
@@ -260,6 +263,7 @@ const checks: Record<string, () => Promise<Report>> = {
     feed.answer = "lost";
     for (const id of ["m0003", "m0004"]) {
       await visit(`/inbox/${id}`);
+      await until(() => document.querySelector('[data-test="toggle-read"]'));
       document.querySelector<HTMLElement>('[data-test="toggle-read"]')?.click();
       await until(() => document.querySelector('[data-test="intent"][data-state="unconfirmed"]'), 3_000);
     }
