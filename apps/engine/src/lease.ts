@@ -50,7 +50,7 @@ const tabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailab
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: Table = processTable()) =>
   Layer.effect(AccountLease)(
     Effect.gen(function* () {
-      const layouts: ReadonlyArray<readonly [Layout, string]> = [...(yield* accountLayouts(data)).map((layout) => [layout, `account ${layout.account}`] as const), [legacyLayout(data), "the legacy profile"]];
+      const layouts: ReadonlyArray<readonly [Layout, string]> = [...(yield* accountLayouts(data)).slice(1).map((layout) => [layout, `account ${layout.account}`] as const), [legacyLayout(data), "the legacy profile"]];
       const recorded = yield* Effect.filter(layouts, ([layout]) => Effect.map(readRecord(layout), Option.isSome));
       const rows = yield* Effect.cached(table);
       for (const [layout, name] of recorded) yield* recovered(layout, name, rows);
