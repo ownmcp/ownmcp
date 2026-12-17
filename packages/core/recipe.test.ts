@@ -9,7 +9,7 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
 import { matches } from "@ownmcp/format/request";
 import { summarizeTool } from "@ownmcp/format/summary";
-import { Deferred, Effect, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
@@ -18,6 +18,7 @@ import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, t
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
 import { budgetOf, runAt, withJournal } from "./test/journal-store.ts";
+import { outputOf, type ToolDefinition } from "./tool.ts";
 import { periodWindow } from "./windows.ts";
 
 type Json = Schema.Json;
@@ -159,20 +160,32 @@ const withReply = (replayCase: ReplayCase, index: number, reply: ReplayCase["exc
   exchanges: replayCase.exchanges.map((exchange, at) => (at === index ? (reply === undefined ? { request: exchange.request } : { ...exchange, reply }) : exchange)),
 });
 
+const fits = (codec: Schema.Codec<unknown, unknown>, value: Json) => Result.isSuccess(Schema.decodeUnknownResult(Schema.toCodecJson(codec), { onExcessProperty: "error" })(value));
+
+const definitionOf = (tools: CompiledTools, name: string): ToolDefinition => {
+  const definition = tools.definitions.find((candidate) => candidate.name === name);
+  if (definition === undefined) throw new Error(`The compiled recipe defines no tool ${name}.`);
+  return definition;
+};
+
 const coreCalls = (replayCase: ReplayCase) =>
   inJournal((journal) =>
     Effect.gen(function* () {
       const origin = recorded(replayCase);
       const tools = Result.getOrThrow(compileRecipe(recipe, contextOf(replayCase)));
+      const definition = definitionOf(tools, replayCase.tool);
       const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
       const writes = tools.bindings[replayCase.tool]?.task.kind === "tokenThenWrite";
       const calls: CallVerdict[] = [];
+      const published: Array<{ readonly call: number; readonly side: "input" | "output"; readonly fits: boolean }> = [];
       let previous: Json | undefined;
       for (const step of [replayCase, ...(replayCase.then ?? [])]) {
         const continuation = "follow" in step && step.follow === true ? (isRecord(previous) ? previous["continuation"] : undefined) : step.continuation;
         const given = step.input ?? replayCase.input;
         const input = continuation === undefined || !isRecord(given) ? given : { ...given, continuation };
+        published.push({ call: calls.length, side: "input", fits: fits(definition.input, input) });
         const result = yield* Effect.result(dispatcher.dispatch({ tool: replayCase.tool, input }));
+        if (Result.isSuccess(result)) published.push({ call: calls.length, side: "output", fits: fits(outputOf(definition), result.success) });
         previous = Result.isSuccess(result) ? result.success : undefined;
         const write = writes ? (yield* journal.claims).at(-1)?.outcome ?? undefined : undefined;
         calls.push({
@@ -180,7 +193,7 @@ const coreCalls = (replayCase: ReplayCase) =>
           write: write === null ? undefined : write,
         });
       }
-      return { calls, exchanges: origin.sent().length, strays: origin.strays() };
+      return { calls, published, exchanges: origin.sent().length, strays: origin.strays() };
     }),
   );
 
@@ -218,7 +231,7 @@ describe("the core replay of the fixture site recipe", () => {
       redirected: read({ error: "Redirected" }, 1),
       pat: read({ result: titled("c-1", "Pat and Ada") }, 2),
       firstPage: read({ result: { items: [{ id: "c-1", title: "Pat and Ada" }, { id: "c-2", title: "Lee and Ada" }], continuation: firstContinuation } }, 1),
-      details: read({ result: [titled("c-1", "Pat and Ada"), titled("c-2", "Lee and Ada")] }, 3),
+      details: read({ result: { items: [titled("c-1", "Pat and Ada"), titled("c-2", "Lee and Ada")] } }, 3),
       committed: { outcome: { result: { id: "c-1-m4" } }, sent: 3, claims: ["settled committed"] },
     });
   });
@@ -241,6 +254,53 @@ describe("the core replay of the fixture site recipe", () => {
   test("a write whose committed predicate does not match its 2xx reply ends unknown", async () => {
     const changed = withReply(caseOf("send_message", "committed"), 2, { status: 201, json: { account: "a", conversationId: "c-1", messageId: "c-1-m4", token: "other" } });
     expect(await replayed(changed)).toEqual({ outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] });
+  });
+});
+
+describe("the published codecs of the fixture site recipe's tools", () => {
+  test("each recorded case calls its tool with an input the tool's input codec takes, and each value the dispatcher returns fits the tool's output codec", async () => {
+    const observed: Record<string, boolean> = {};
+    for (const replayCase of cases) {
+      for (const { call, side, fits: fitted } of (await coreCalls(replayCase)).published) observed[`${replayCase.tool}/${replayCase.id} ${call} ${side}`] = fitted;
+    }
+    expect(Object.entries(observed).filter(([, fitted]) => !fitted)).toEqual([]);
+    expect(observed).toMatchObject({ "post_message/alias 0 input": true, "list_conversations/first-page 0 output": true, "list_conversation_details/two-details 0 output": true });
+  });
+
+  test("each of the 10 tools publishes a closed object input, a continuation on the paged tools alone, and an object result", () => {
+    const { definitions } = Result.getOrThrow(compileRecipe(recipe, context));
+    const documentOf = (codec: Schema.Top) => Schema.toJsonSchemaDocument(codec, { onExcessProperty: "error" }).schema;
+    const published = Object.fromEntries(
+      definitions.map(({ name, input, output }) => {
+        const { type, properties, additionalProperties } = documentOf(input);
+        return [name, { input: type, additionalProperties, continuation: typeof properties === "object" && properties !== null && "continuation" in properties, output: documentOf(output).type }];
+      }),
+    );
+    const tool = (continuation: boolean) => ({ input: "object", additionalProperties: false, continuation, output: "object" });
+    expect(published).toEqual({
+      whoami: tool(false),
+      get_conversation: tool(false),
+      read_conversation: tool(false),
+      list_conversations: tool(true),
+      list_messages: tool(true),
+      list_conversation_details: tool(false),
+      send_message: tool(false),
+      post_message: tool(false),
+      send_transport: tool(false),
+      read_receipt: tool(false),
+    });
+  });
+
+  test("each tool's input codec takes its recorded input and refuses it with an extra principal, owner, subject or scope field", () => {
+    const { definitions } = Result.getOrThrow(compileRecipe(recipe, context));
+    const observed = Object.fromEntries(
+      definitions.map(({ name, input }) => {
+        const given = cases.find((replayCase) => replayCase.tool === name)?.input ?? {};
+        const taken = ["principal", "owner", "subject", "scope"].filter((field) => isRecord(given) && fits(input, { ...given, [field]: "owner" }));
+        return [name, { given: fits(input, given), taken }];
+      }),
+    );
+    expect(observed).toEqual(Object.fromEntries(definitions.map(({ name }) => [name, { given: true, taken: [] }])));
   });
 });
 

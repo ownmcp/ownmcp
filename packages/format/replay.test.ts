@@ -151,11 +151,11 @@ describe("runCase", () => {
         const second = structuredClone(first);
         at(second, "reply", "json", "conversation").title = "Ada again";
         exchanges.splice(1, 2, ...[first, second].slice(0, details));
-        replayCase.expect = { result: [at(first, "reply", "json", "conversation"), at(second, "reply", "json", "conversation")] };
+        replayCase.expect = { result: { items: [at(first, "reply", "json", "conversation"), at(second, "reply", "json", "conversation")] } };
       });
     const ordered = await run(twice(2));
     const conversation = at(caseOf("two-details") as unknown as Node, "exchanges", 1, "reply", "json", "conversation") as { readonly [name: string]: Json };
-    expect({ ...summary(ordered), outcome: ordered.outcome }).toEqual({ passed: true, attempts: 3, claims: 3, failures: [], outcome: { _tag: "result", value: [conversation, { ...conversation, title: "Ada again" }] } });
+    expect({ ...summary(ordered), outcome: ordered.outcome }).toEqual({ passed: true, attempts: 3, claims: 3, failures: [], outcome: { _tag: "result", value: { items: [conversation, { ...conversation, title: "Ada again" }] } } });
     expect(summary(await run(twice(1)))).toEqual({ passed: false, attempts: 3, claims: 2, failures: ["extraAttempt"] });
   });
 

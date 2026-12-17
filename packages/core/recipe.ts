@@ -1,11 +1,13 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
-import { type CompiledOperation, type CompiledRecipe, type Operand, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
+import { type CompiledOperation, type CompiledRecipe, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
+import type { AuthorSchema } from "@ownmcp/format/profile";
 import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
 import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/format/selector";
 import type { Json } from "@ownmcp/format/source";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Result, Schema } from "effect";
+import { toolSchemasOf } from "../format/tool-schema.ts";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import {
   CommittedUnreadable,
@@ -22,6 +24,7 @@ import {
   UpstreamChanged,
 } from "./executor.ts";
 import { sameJson } from "@ownmcp/format/request";
+import type { JsonObject as ToolObject, ToolDefinition } from "./tool.ts";
 
 export interface RecipeContext {
   readonly account: string;
@@ -35,12 +38,14 @@ export type CompileFailure =
   | { readonly _tag: "OriginsMixed"; readonly tool: string; readonly origins: ReadonlyArray<string> }
   | { readonly _tag: "RoleUnthreaded"; readonly tool: string; readonly role: RoleName; readonly from: RoleName }
   | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] }
-  | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string };
+  | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string }
+  | { readonly _tag: "ShapeRefused"; readonly tool: string; readonly refusals: Refusals };
 
 export type ProbeRole = Role<void, string | undefined>;
 
 export interface CompiledTools {
   readonly bindings: { readonly [tool: string]: Binding };
+  readonly definitions: ReadonlyArray<ToolDefinition>;
   readonly probes: { readonly [origin: string]: ProbeRole };
   readonly limits: Limits;
 }
@@ -60,6 +65,8 @@ const selected = (body: Body | undefined, fragment: string): Json | undefined =>
   if (body === undefined || Result.isFailure(selector)) return undefined;
   return Result.getOrUndefined(select(body, selector.success));
 };
+
+const objectRooted = (schema: AuthorSchema): schema is AuthorSchema & { readonly codec: Schema.Codec<unknown, ToolObject> } => schema.document["type"] === "object";
 
 const refusalOf = (refused: Refused): ToolResultError =>
   refused === "InputInvalid" ? { _tag: "InputInvalid", details: [{ origin: "core", text: "The input does not fit the recipe's request for this tool." }] } : { _tag: refused };
@@ -371,6 +378,19 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     }
   };
 
+  const definitionOf = (name: string, tool: Tool): Result.Result<ToolDefinition, CompileFailure> => {
+    const schemas = toolSchemasOf(recipe, name, tool);
+    if (Result.isFailure(schemas)) return Result.fail({ _tag: "ShapeRefused", tool: name, refusals: schemas.failure });
+    const { input, output } = schemas.success;
+    if (!objectRooted(input) || !objectRooted(output)) {
+      return Result.fail({ _tag: "ShapeRefused", tool: name, refusals: [{ declaration: `tools.${name}`, field: "task", pointer: pointerOf(["tools", name, "task"]), reason: "the input and the result of a tool are objects" }] });
+    }
+    const described = { name, description: tool.description, input: input.codec, output: output.codec };
+    return Result.succeed(
+      tool.task.kind === "tokenThenWrite" ? { ...described, annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true }, journaled: true } : { ...described, annotations: { readOnlyHint: true } },
+    );
+  };
+
   const probeOf = (origin: string, operation: CompiledOperation): Result.Result<ProbeRole, CompileFailure> =>
     Result.match(requestOf(operation, {}, none), {
       onFailure: () => Result.fail({ _tag: "ProbeUnbuilt", origin, operation: operation.id }),
@@ -387,9 +407,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     });
 
   const compiled = Result.all(Object.fromEntries(Object.entries(document.tools).map(([name, tool]) => [name, compileTool(name, tool)] as const)));
+  const defined = Result.all(Object.entries(document.tools).map(([name, tool]) => definitionOf(name, tool)));
   const probed = Result.all(Object.fromEntries([...recipe.origins].map(([origin, { probe }]) => [origin, probeOf(origin, operationOf(probe))] as const)));
-  return Result.map(Result.all({ bindings: compiled, probes: probed }), ({ bindings, probes: roles }) => ({
+  return Result.map(Result.all({ bindings: compiled, definitions: defined, probes: probed }), ({ bindings, definitions, probes: roles }) => ({
     bindings,
+    definitions,
     probes: roles,
     limits: {
       classes: Object.fromEntries(Object.entries(document.limits.classes).map(([name, limit]) => [name, { window: limit.window, limit: limit.recommended }])),

@@ -409,7 +409,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           case "listThenDetail": {
             const list = yield* call(task.list, roles);
             if (!Array.isArray(list.value) || list.value.length > task.cap) return yield* refused("UpstreamChanged");
-            return yield* Effect.forEach(list.value, (item) => Effect.map(call(task.detail, new Map([["list", item]])), ({ value }) => value));
+            return { items: yield* Effect.forEach(list.value, (item) => Effect.map(call(task.detail, new Map([["list", item]])), ({ value }) => value)) };
           }
           case "tokenThenWrite": {
             const live = yield* call(task.live, roles);
