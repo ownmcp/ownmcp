@@ -7,6 +7,9 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const ActionClass: Schema.String;
+
+// @public (undocumented)
 export const CalendarDate: Schema.String;
 
 // @public (undocumented)

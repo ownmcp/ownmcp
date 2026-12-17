@@ -2,7 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { actions, layerRunningWrites } from "@ownmcp/actions/registry";
 import { preface } from "@ownmcp/protocol/interface";
-import { Cause, Clock, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Scope } from "effect";
+import { Cause, Clock, DateTime, Deferred, Effect, Exit, Fiber, Layer, Logger, Ref, Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { daemon, Mirror } from "./daemon.ts";
@@ -68,8 +68,10 @@ const engine = Effect.gen(function* () {
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
     "attempt list": () => Effect.succeed({ attempts: [] }),
     "tool call": ({ input }) => Effect.succeed({ result: input }),
+    "schedule show": ({ account }) => Effect.flatMap(DateTime.now, (now) => Effect.succeed({ account, on: false, closedDates: [], rules: [], revision: "r", from: now, until: now })),
     "schedule set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
+    "limit show": ({ account }) => Effect.succeed({ account, limits: [] }),
     "limit set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "storage show": () => Effect.succeed({ destinations: [], selections: [] }),
     "storage reclaim": ({ selections }) => Effect.succeed({ completed: selections, remaining: [], skipped: [], capacity: { destination: null, available: 0 } }),

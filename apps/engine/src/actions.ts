@@ -1,7 +1,7 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import { type CatalogError, invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
 import { isJournaled, type JsonObject, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
@@ -11,7 +11,7 @@ import { type AdmissionServices, WriteJournal } from "./admission.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
-import { scheduleOff as turnScheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
+import { scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
@@ -121,8 +121,10 @@ const handlers = {
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),
   "tool call": callTool,
+  "schedule show": showSchedule,
   "schedule set": setSchedule,
   "schedule off": turnScheduleOff,
+  "limit show": showLimit,
   "limit set": setLimit,
   "storage show": () => showStorage,
   "storage reclaim": reclaimStorage,
@@ -181,8 +183,10 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
   "tool call": toolOf(toolCall, handlers["tool call"]),
+  "schedule show": toolOf(scheduleShow, (request) => Effect.provideContext(handlers["schedule show"](request), services)),
   "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),
+  "limit show": toolOf(limitShow, (request) => Effect.provideContext(handlers["limit show"](request), services)),
   "limit set": toolOf(limitSet, (request) => Effect.provideContext(handlers["limit set"](request), services)),
   "storage show": toolOf(storageShow, () => Effect.provideContext(handlers["storage show"](), services)),
   "storage reclaim": toolOf(storageReclaim, (request) => Effect.provideContext(handlers["storage reclaim"](request), services)),
