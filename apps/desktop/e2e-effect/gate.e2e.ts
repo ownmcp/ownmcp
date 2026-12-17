@@ -487,11 +487,10 @@ test("the narrow sidebar sheet takes the focus, keeps the page behind it out of 
 });
 
 test("a restart counts as recovery only once the restarted engine answers", async ({ page }) => {
-  const report = gate(page, "recover");
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.listeners())).toBe(2);
-  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await gate(page, "settings");
   await expect(page.locator("#autostart")).toBeEnabled();
   await page.evaluate((state) => window.ownmcpShell.phase(state), { ...running, phase: "stopped" });
+  const report = gate(page, "recover");
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.restarts().length)).toBe(1);
   await page.evaluate(() => {
     window.ownmcpShell.answer(0, true);
