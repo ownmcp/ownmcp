@@ -29,6 +29,7 @@ import { layerChromeLease } from "./lease.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
 import { layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
+import { layerSettings } from "./settings.ts";
 import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
 import { ShellControl, SupervisorChannel, supervisorChannel } from "./supervised.ts";
@@ -102,7 +103,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
-  Layer.merge(layerActions, layerPlatformDispatcher).pipe(Layer.provideMerge(Layer.merge(layerAccounts.pipe(Layer.provideMerge(enrolment)), layerPlatform(place))));
+  Layer.merge(layerActions, layerPlatformDispatcher).pipe(Layer.provideMerge(Layer.merge(layerAccounts, layerSettings).pipe(Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))))));
 
 export const fencedDaemon = (
   toolbox: ProductToolbox,

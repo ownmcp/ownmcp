@@ -4,7 +4,7 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { layerDispatch, makeDispatcher, region, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { layerDispatch, makeDispatcher, region, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
@@ -25,9 +25,10 @@ import { actionTools, platformToolOf } from "../src/actions.ts";
 import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence } from "../src/daemon.ts";
 import { type AccountLease, type PlatformCall, PlatformDispatcher, layerPlatformDispatcher } from "../src/dispatch.ts";
+import { layerSettings } from "../src/settings.ts";
 import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
-import { DeviceJournal, DispatchJournal, journalFile } from "../src/platform.ts";
+import { DeviceJournal, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
@@ -110,7 +111,7 @@ const neighbouringNtfsIds = (file: string) => {
 
 type Fixture = ReturnType<typeof platformAt>;
 
-type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers>;
+type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers | SettingsFile>;
 
 const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));
@@ -176,7 +177,7 @@ const withFence = (root: string) =>
 const held = Effect.runSync(Effect.scoped(Effect.map(Layer.build(layerHeld), (context) => Context.get(context, Credentials))));
 
 const dispatcherOver = (context: Platform, accounts: ReadonlyArray<Enrolled>, lease: AccountLease["Service"]) =>
-  Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(layerAccounts), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(Ref.makeUnsafe(accounts), lease))))), (built) =>
+  Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(Layer.merge(layerAccounts, layerSettings)), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(Ref.makeUnsafe(accounts), lease))))), (built) =>
     Context.get(built, PlatformDispatcher),
   );
 
@@ -247,7 +248,7 @@ describe("the engine opens its stores behind the fence", () => {
     await withFence(root);
     const fixture = platformAt(root);
     const status = await built(fixture, statusOf);
-    expect({ status, keyCreations: fixture.keyCreations(), opens: fixture.opens(journalFile(root)) }).toEqual({ status: { readiness: "ready" }, keyCreations: 1, opens: 2 });
+    expect({ status, created: fixture.createdKeys(), opens: fixture.opens(journalFile(root)) }).toEqual({ status: { readiness: "ready" }, created: ["journal/dispatch", "journal/settings"], opens: 2 });
   });
 
   test("S4b: a retained journal without its key is key_missing and stays unopened", async () => {
@@ -293,13 +294,13 @@ describe("the engine opens its stores behind the fence", () => {
         Effect.gen(function* () {
           const { handles } = started(Context.get(context, Mirror));
           const a = refusalOf(yield* Effect.exit(handles.borrow("a", ({ mirror }) => mirror.get("message", markerId("a")))));
-          const counts = { opens: fixture.opens(file), keyCreations: fixture.keyCreations() };
+          const counts = { opens: fixture.opens(file), mirrorKeys: fixture.createdKeys().filter((created) => created.startsWith("mirror/")).length };
           const b = yield* handles.borrow("b", ({ mirror }) => mirror.get("message", markerId("b")));
           return { a, counts, b: b?.body };
         }),
       );
       expect({ a: seen.a, b: seen.b, hashes: [hash(file), hash(`${file}-wal`)] }).toEqual({ a: refusal, b: markerBody("b"), hashes: before });
-      if (refusal === "StoreRefused KeyMissing") expect(seen.counts).toEqual({ opens: 0, keyCreations: 0 });
+      if (refusal === "StoreRefused KeyMissing") expect(seen.counts).toEqual({ opens: 0, mirrorKeys: 0 });
     });
   }
 
@@ -599,7 +600,7 @@ describe("the device journal keeps its own failure classes", () => {
     const fixture = platformAt(root, options);
     const seen = await built(fixture, () =>
       Effect.sync(() => ({
-        opens: fixture.opens(),
+        opens: fixture.opens() - fixture.opens(settingsFile(root)),
         stores: Object.fromEntries(
           ["a", "b"].map((account) => [
             account,
@@ -750,7 +751,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const watched: Journal = { ...journal, handoff: (...args) => Effect.andThen(Deferred.succeed(entered, undefined), journal.handoff(...args)) };
         const origin = makeOrigin(site());
         const binding: WriteBinding = { ...writeBinding, invalidates: [{ entity: "message", key: () => "old" }] };
-        const dispatcher = yield* makeDispatcher<never>(watched, limitsOf(), always, { message_send: binding }, { ...session, account: "a", scope, authorities: region((yield* AuthorityGate).holding, read) }).pipe(
+        const dispatcher = yield* makeDispatcher<never>(watched, settingsOf(limitsOf(), always), { message_send: binding }, { ...session, account: "a", scope, authorities: region((yield* AuthorityGate).holding, read) }).pipe(
           Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
           Effect.provideService(MirrorAnswers, answers),
           Effect.provide(layerDispatch),
