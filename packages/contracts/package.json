@@ -10,6 +10,7 @@
     "./controls": "./controls.ts",
     "./errors": "./errors.ts",
     "./grant": "./grant.ts",
+    "./labeled-line": "./labeled-line.ts",
     "./voluntary-count": "./voluntary-count.ts",
     "./profile": "./profile.ts",
     "./result": "./result.ts",
