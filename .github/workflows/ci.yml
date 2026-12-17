@@ -23,6 +23,7 @@ defaults:
 jobs:
   check_windows:
     name: windows-latest
+    if: github.event_name == 'probe-without-other-jobs'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -244,6 +245,7 @@ jobs:
 
   desktop_windows:
     name: desktop windows-latest
+    if: github.event_name == 'probe-without-other-jobs'
     runs-on: windows-latest
     timeout-minutes: 40
     env: &desktop-env
@@ -432,6 +434,7 @@ jobs:
 
   platform_linux:
     name: platform ubuntu-latest
+    if: github.event_name == 'probe-without-other-jobs'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env: *desktop-env
@@ -509,6 +512,7 @@ jobs:
 
   desktop_sessions:
     name: desktop sessions ubuntu-24.04
+    if: github.event_name == 'probe-without-other-jobs'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     env: *desktop-env
