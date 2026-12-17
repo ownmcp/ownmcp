@@ -14,7 +14,7 @@ import { Digest } from "effect/crypto";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
 import { type Journal } from "./journal.ts";
-import { fenceOf } from "./mirror-answers.ts";
+import { answerOf, fenceOf, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
@@ -408,6 +408,36 @@ describe("the mirror rules of the fixture site recipe", () => {
   test("a cached read without its own maximum age keeps its entity's 300 s", () => {
     const entityAged = validated(withOperation("getConversation", (operation) => Object.fromEntries(Object.entries(operation).filter(([name]) => name !== "cache"))));
     expect(rulesOf(entityAged)).toEqual([{ tool: "get_conversation", entity: "conversation", maxAgeMs: 300_000, key: "c-1" }]);
+  });
+
+  test("a read whose body slot carries the entity key gets the rule with that key, and a second read is answered from the mirror", async () => {
+    const posted = validated(
+      withOperation("getConversation", (operation) => ({ ...operation, method: "POST", path: "/api/conversations/lookup", request: { ...operation.request, body: { kind: "json", value: { id: "{id}" } } } })),
+    );
+    const tools = Result.getOrThrow(compileRecipe(posted, context));
+    expect(rulesOf(posted)).toEqual([{ tool: "get_conversation", entity: "conversation", maxAgeMs: 60_000, key: "c-1" }]);
+    const held = new Map<string, Held>();
+    const store = MirrorAnswers.of({
+      get: (account, entity, key) => Effect.sync(() => Option.flatMap(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`)), answerOf)),
+      update: (account, entity, key, next) => Effect.sync(() => void held.set(`${account}/${entity}/${key}`, next(Option.fromUndefinedOr(held.get(`${account}/${entity}/${key}`))))),
+    });
+    const sent: Array<string | undefined> = [];
+    const reply = (request: SessionRequest) =>
+      Effect.sync((): SessionReply => {
+        sent.push(request.body);
+        const { id } = JSON.parse(request.body ?? "{}");
+        return { status: 200, headers: {}, body: JSON.stringify({ account: "a", conversation: { id, title: "Pat", messages: [] } }) };
+      });
+    const executor: Executor = { prepare: () => Effect.void, read: reply, write: reply };
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const dispatcher = yield* dispatcherOf(journal, executor, tools).pipe(Effect.provideService(MirrorAnswers, store));
+        const read = () => Effect.map(dispatcher.dispatch({ tool: "get_conversation", input: { id: "c-1" } }), ({ value }) => value);
+        return { first: yield* read(), second: yield* read(), sent, stored: [...held.keys()] };
+      }),
+    );
+    const value = { id: "c-1", title: "Pat", messages: [] };
+    expect(observed).toEqual({ first: value, second: value, sent: [JSON.stringify({ id: "c-1" })], stored: [`${session.account}/conversation/c-1`] });
   });
 
   test("a read keys its entry with the fence string that a write to the same conversation withdraws", () => {
