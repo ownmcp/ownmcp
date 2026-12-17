@@ -68,13 +68,13 @@ const underButtons = (page: Page) =>
   );
 
 test.describe("the macOS header", () => {
-  test("closed, the opener, divider and title sit right of a 62 px slot for the window buttons", async ({ page }) => {
+  test("closed, the opener, divider and title sit right of a 67 px slot for the window buttons", async ({ page }) => {
     await toggle(page);
     const { opener, slot, divider, title } = shell(page);
-    expect(await box(slot)).toEqual({ x: 26, y: 8, width: 62, height: 48 });
-    expect(await box(opener)).toEqual({ x: 96, y: 16, width: 32, height: 32 });
-    expect((await box(divider)).x).toBe(136);
-    expect((await box(title)).x).toBe(145);
+    expect(await box(slot)).toEqual({ x: 17, y: 0, width: 67, height: 48 });
+    expect(await box(opener)).toEqual({ x: 92, y: 10, width: 28, height: 28 });
+    expect((await box(divider)).x).toBe(128);
+    expect((await box(title)).x).toBe(137);
   });
 
   test("open, the header starts 18 px right of the sidebar", async ({ page }) => {
@@ -83,13 +83,13 @@ test.describe("the macOS header", () => {
     expect((await box(slot)).width).toBe(0);
   });
 
-  test("the sidebar's 40 px top bar is a blank drag region the pointer hits directly", async ({ page }) => {
+  test("the sidebar's top bar, 48 px docked and 40 px floating, is a blank drag region the pointer hits directly", async ({ page }) => {
     const { titlebar } = shell(page);
-    expect(await box(titlebar)).toEqual({ x: 8, y: 8, width: 240, height: 40 });
+    expect(await box(titlebar)).toEqual({ x: 0, y: 0, width: 288, height: 48 });
     expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
     await narrow(page);
     await toggle(page);
-    expect(await box(titlebar)).toEqual({ x: 0, y: 0, width: 287, height: 40 });
+    expect(await box(titlebar)).toEqual({ x: 8, y: 8, width: 288, height: 40 });
     expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
   });
 

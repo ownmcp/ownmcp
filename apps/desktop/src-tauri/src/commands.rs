@@ -4,6 +4,7 @@ macro_rules! with_commands {
             links,
             links_applied,
             shown,
+            device_name,
             phases,
             phases_close,
             restart,

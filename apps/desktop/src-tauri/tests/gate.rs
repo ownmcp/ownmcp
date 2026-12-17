@@ -11,6 +11,99 @@ const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WITHIN: Duration = Duration::from_secs(90);
 
+#[cfg(target_os = "macos")]
+fn host_motion(on: Option<bool>) -> Option<bool> {
+    let domain = ["com.apple.universalaccess", "reduceMotion"];
+    let read = Command::new("defaults")
+        .arg("read")
+        .args(domain)
+        .output()
+        .ok()
+        .filter(|output| output.status.success());
+    let reduced = read.map(|output| String::from_utf8_lossy(&output.stdout).trim() == "1");
+    if let Some(on) = on {
+        let _ = Command::new("defaults")
+            .arg("write")
+            .args(domain)
+            .args(["-bool", if on { "false" } else { "true" }])
+            .status();
+    }
+    reduced.map(|reduced| !reduced)
+}
+
+#[cfg(windows)]
+fn host_motion(on: Option<bool>) -> Option<bool> {
+    let set = on.map_or(String::new(), |on| {
+        format!("[W.U]::Set(0x1043, 0, [System.IntPtr]{}, 2) | Out-Null;", u8::from(on))
+    });
+    let script = format!(
+        "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SystemParametersInfo(uint a, uint b, ref bool c, uint d); [DllImport(\"user32.dll\", EntryPoint=\"SystemParametersInfoW\")] public static extern bool Set(uint a, uint b, System.IntPtr c, uint d);'; $on = $false; [W.U]::SystemParametersInfo(0x1042, 0, [ref]$on, 0) | Out-Null; {set} $on"
+    );
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).trim() == "True")
+}
+
+#[cfg(target_os = "linux")]
+fn host_motion(_: Option<bool>) -> Option<bool> {
+    None
+}
+
+struct Motion(Option<bool>);
+
+impl Motion {
+    fn on(ci: bool) -> Motion {
+        if !ci {
+            eprintln!("host motion left as it is outside CI: {:?}", host_motion(None));
+            return Motion(None);
+        }
+        let before = host_motion(Some(true));
+        eprintln!("host motion before the gate: {before:?}, now {:?}", host_motion(None));
+        Motion(before)
+    }
+}
+
+impl Drop for Motion {
+    fn drop(&mut self) {
+        if let Some(before) = self.0 {
+            host_motion(Some(before));
+        }
+    }
+}
+
+fn closing_passes(report: &Value, ci: bool) -> bool {
+    let near = |pointer: &str, wanted: f64| {
+        report
+            .pointer(pointer)
+            .and_then(Value::as_f64)
+            .is_some_and(|found| (found - wanted).abs() <= 1.0)
+    };
+    let between = report["between"].as_u64();
+    let moved = if report["reduced"] == true {
+        !ci && between == Some(0)
+    } else {
+        between.is_some_and(|frames| frames >= 1)
+    };
+    moved && near("/open/x", 288.0) && near("/closed/x", 0.0)
+}
+
+#[test]
+fn the_closing_check_takes_a_reduced_host_only_outside_ci() {
+    let report = |reduced: bool, between: u64| serde_json::json!({ "reduced": reduced, "between": between, "open": { "x": 288 }, "closed": { "x": 0 } });
+    let verdicts = [
+        (report(false, 4), true),
+        (report(false, 4), false),
+        (report(false, 0), false),
+        (report(true, 0), false),
+        (report(true, 0), true),
+        (report(true, 3), false),
+    ]
+    .map(|(found, ci)| closing_passes(&found, ci));
+    assert_eq!(verdicts, [true, true, false, true, false, false]);
+}
+
 fn report_line(name: &str, value: &Value) {
     println!("gate-report {name} {value}");
 }
@@ -206,6 +299,8 @@ fn check(name: &str, passed: bool, detail: &Value, failures: &mut Vec<String>) {
 
 #[test]
 fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
+    let ci = std::env::var_os("CI").is_some();
+    let _motion = Motion::on(ci);
     let home = home();
     let mut failures = Vec::new();
     let mut shell = Shell::start(&home, &["ownmcp://inbox/m0007"]);
@@ -279,10 +374,22 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
         .is_some_and(|(inset, viewport)| inset >= viewport - 16.0);
     check(
         "fullscreen",
-        filled && full["sidebarRight"].as_f64().is_some_and(|right| right <= 0.0) && full["widthAfter"].as_f64() > full["widthBefore"].as_f64(),
+        filled && full["sidebarShown"] == false && full["widthAfter"].as_f64() > full["widthBefore"].as_f64(),
         &full,
         &mut failures,
     );
+
+    let frames = shell.gate("frames");
+    check(
+        "frames",
+        frames["states"].as_array().is_some_and(|states| states.len() >= 2),
+        &frames,
+        &mut failures,
+    );
+    expect("frames", &frames, "/mismatches", &serde_json::json!([]), &mut failures);
+
+    let closing = shell.gate("closing");
+    check("closing", closing_passes(&closing, ci), &closing, &mut failures);
 
     let mut kills = 0;
     let parked = loop {

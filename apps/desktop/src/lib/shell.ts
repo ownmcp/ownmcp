@@ -11,6 +11,8 @@ export const linksApplied = (subscription: number, number: number) => invoke<nul
 
 export const shown = (destination: string) => invoke("shown", { destination });
 
+export const deviceName = () => invoke<string>("device_name");
+
 export type EngineState = { readonly phase: string; readonly since: number; readonly episode: number; readonly version: string };
 
 export const engineStates = Stream.callback<EngineState>((queue) =>

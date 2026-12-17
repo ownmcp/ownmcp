@@ -270,8 +270,6 @@ impl Shell {
     }
 }
 
-pub const INSET: f64 = 8.0;
-
 pub fn closed_header(shell: &mut Shell) -> Header {
     if shell.settled_header(|_| true).expanded.as_deref() == Some("true") {
         shell.send("click sidebar");
@@ -283,7 +281,11 @@ pub fn the_page_fills_the_client_area_from_its_top(shell: &mut Shell, header: &H
     let window = shell.state();
     let inner = window.inner();
     let top = header.header.unwrap_or_else(|| panic!("the page has no header: {header:?}"));
-    assert_eq!((top.x, top.y), (INSET, INSET), "the header does not start at the inset's corner: {header:?}");
+    assert_eq!(
+        (top.x, top.y),
+        (0.0, 0.0),
+        "the closed panel's header does not start at the client area's corner: {header:?}"
+    );
     assert!(
         (header.viewport.width * window.scale - inner.width).abs() <= 1.0 && (header.viewport.height * window.scale - inner.height).abs() <= 1.0,
         "the page viewport {:?} at scale {} does not fill the client area {inner:?}",

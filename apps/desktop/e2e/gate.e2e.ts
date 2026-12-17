@@ -516,7 +516,7 @@ test("a restart counts as recovery only once the restarted engine answers", asyn
 test("the sidebar toggle is the only control that gives an app the whole window", async ({ page }) => {
   const report = await gate(page, "fullscreen");
   expect(report).toMatchObject({ controls: ["trigger"], named: 0 });
-  expect(report["sidebarRight"]).toBeLessThanOrEqual(0);
+  expect(report["sidebarShown"]).toBe(false);
   expect(report["widthAfter"]).toBeGreaterThan(Number(report["widthBefore"]));
   expect(Number(report["insetWidth"])).toBeGreaterThanOrEqual(Number(report["viewport"]) - 16);
 });

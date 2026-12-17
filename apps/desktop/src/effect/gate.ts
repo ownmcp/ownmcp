@@ -2,6 +2,9 @@ import { Effect } from "effect";
 import { engine, shown } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
 import { items } from "#fixtures";
+import { setSignedOut } from "./attention.ts";
+import { arrange, closing, compare, states } from "./frames.ts";
+import { mac } from "$lib/platform.ts";
 import { loadSaved } from "./saved.ts";
 
 type Report = Readonly<Record<string, unknown>>;
@@ -176,11 +179,28 @@ const checks: Record<string, () => Promise<Report>> = {
     await settle();
     const widthAfter = surface?.getBoundingClientRect().width ?? 0;
     const inset = document.querySelector('[data-slot="sidebar-inset"]')?.getBoundingClientRect();
-    const sidebarRight = document.querySelector('[data-slot="sidebar-container"]')?.getBoundingClientRect().right ?? null;
+    const sidebarShown = visible(document.querySelector('[data-slot="sidebar-container"]'));
     document.querySelector<HTMLElement>('[data-sidebar="trigger"]')?.click();
     await until(() => sidebarState() === "expanded");
     await until(() => document.getAnimations().length === 0, 2_000);
-    return { controls, named, widthBefore, widthAfter, sidebarRight, insetLeft: inset?.left ?? null, insetWidth: inset?.width ?? null, viewport: innerWidth };
+    return { controls, named, widthBefore, widthAfter, sidebarShown, insetLeft: inset?.left ?? null, insetWidth: inset?.width ?? null, viewport: innerWidth };
+  },
+
+  frames: async () => {
+    await visit("/inbox");
+    const named = Object.keys(states).filter((name) => name.startsWith(mac ? "macos " : "other ") && states[name]?.mode !== "floating");
+    const mismatches: string[] = [];
+    for (const name of named) {
+      await arrange(name);
+      mismatches.push(...compare(name).map((mismatch) => `${name}: ${mismatch}`));
+    }
+    await arrange(named[0] ?? "");
+    return { viewport: [innerWidth, innerHeight], states: named, mismatches };
+  },
+
+  closing: async () => {
+    await visit("/inbox");
+    return closing(mac ? "macos docked at 288 px" : "other docked at 288 px");
   },
 
   "prepare-reopen": async () => {
@@ -334,6 +354,11 @@ const checks: Record<string, () => Promise<Report>> = {
 export const installGate = () => {
   Object.assign(window, {
     __OWNMCP_GATE__: {
+      signedOut: setSignedOut,
+      frame: async (name: string) => {
+        await arrange(name);
+        return compare(name);
+      },
       run: async (name: string) => {
         const check = checks[name];
         const report = check === undefined ? { error: `no check ${name}` } : await check().catch((error: unknown) => ({ error: String(error) }));

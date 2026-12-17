@@ -369,6 +369,34 @@ fn shown(destination: String, app: AppHandle) {
 }
 
 #[tauri::command]
+async fn device_name() -> String {
+    tauri::async_runtime::spawn_blocking(device_label).await.ok().flatten().unwrap_or_default()
+}
+
+#[cfg(target_os = "macos")]
+fn device_label() -> Option<String> {
+    let output = std::process::Command::new("/usr/sbin/scutil").args(["--get", "ComputerName"]).output().ok()?;
+    let name = String::from_utf8_lossy(&output.stdout).trim().to_owned();
+    (output.status.success() && !name.is_empty()).then_some(name)
+}
+
+#[cfg(windows)]
+fn device_label() -> Option<String> {
+    std::env::var("COMPUTERNAME").ok().filter(|name| !name.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn device_label() -> Option<String> {
+    let pretty = std::fs::read_to_string("/etc/machine-info").ok().and_then(|info| {
+        info.lines()
+            .find_map(|line| line.strip_prefix("PRETTY_HOSTNAME=").map(|value| value.trim_matches('"').to_owned()))
+    });
+    pretty
+        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok().map(|name| name.trim().to_owned()))
+        .filter(|name| !name.is_empty())
+}
+
+#[tauri::command]
 fn phases(listener: Channel<Snapshot>, phases: State<'_, Phases>) -> u32 {
     phases.subscribe(listener)
 }
