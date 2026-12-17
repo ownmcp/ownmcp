@@ -4,23 +4,48 @@ import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileS
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
+import { layerDispatch, makeDispatcher, region, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
+import { filled, MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { compileRecipe } from "@ownmcp/core/recipe";
 import { Credentials, layerHeld, storeStateOf } from "@ownmcp/mirror/credential";
 import { StoreLocked } from "@ownmcp/mirror/gate";
 import { search } from "@ownmcp/mirror/search";
 import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { Cause, Context, Duration, Effect, Exit, Layer, Option, Result, Schema } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Ref, Result, type Schema, type Scope } from "effect";
+import { TestClock } from "effect/testing";
+import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
+import { makeOrigin } from "../../../packages/core/test/origin.ts";
+import { type Enrolled, layerAccounts } from "../src/accounts.ts";
 import { actionTools, platformToolOf } from "../src/actions.ts";
-import { Accounts, PlatformDispatch, PlatformTools, WriteJournal } from "../src/admission.ts";
+import { Accounts, PlatformTools, WriteJournal } from "../src/admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence } from "../src/daemon.ts";
+import { type AccountLease, type PlatformCall, PlatformDispatcher, layerPlatformDispatcher } from "../src/dispatch.ts";
 import { EngineFenced } from "../src/errors.ts";
-import { DeviceJournal, journalFile } from "../src/platform.ts";
-import { actingAs, layerProfiles, Principal, Profiles } from "../src/profiles.ts";
+import { AuthorityGate } from "../src/gate.ts";
+import { DeviceJournal, DispatchJournal, journalFile } from "../src/platform.ts";
+import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
-import { cacheRow, callAction, type Connection, platformAt, runDaemon, seedAccounts, storeRows, testEndpoint, withJournal } from "./platform-engine.ts";
+import {
+  cacheRow,
+  callAction,
+  type Connection,
+  enrolled,
+  enrolmentOf,
+  fixtureRecipe,
+  fixtureSite,
+  platformAt,
+  runDaemon,
+  scriptedLease,
+  seedAccounts,
+  storeRows,
+  testEndpoint,
+  withJournal,
+} from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -85,9 +110,9 @@ const neighbouringNtfsIds = (file: string) => {
 
 type Fixture = ReturnType<typeof platformAt>;
 
-type Platform = Context.Context<Mirror | DeviceJournal | WriteJournal>;
+type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers>;
 
-const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode>) =>
+const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));
 
 const pragma = (connection: Connection, statement: string) => {
@@ -150,6 +175,17 @@ const withFence = (root: string) =>
 
 const held = Effect.runSync(Effect.scoped(Effect.map(Layer.build(layerHeld), (context) => Context.get(context, Credentials))));
 
+const dispatcherOver = (context: Platform, accounts: ReadonlyArray<Enrolled>, lease: AccountLease["Service"]) =>
+  Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(layerAccounts), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(Ref.makeUnsafe(accounts), lease))))), (built) =>
+    Context.get(built, PlatformDispatcher),
+  );
+
+const whoamiOn = (account: string): PlatformCall => ({ tool: "whoami", account, input: {}, controls: {} });
+
+const whoami = Option.getOrThrow(Option.fromNullishOr(Result.getOrThrow(compileRecipe(fixtureRecipe, { account: "a", device: "", generation: 0, subject: "a" })).definitions.find(({ name }) => name === "whoami")));
+
+const answerOf = <A>(result: Result.Result<A, { readonly _tag: string }>) => (Result.isSuccess(result) ? result.success : result.failure._tag);
+
 describe("the engine opens its stores behind the fence", () => {
   test("S1: a second daemon on one data directory fails at the fence and opens nothing", async () => {
     const root = installation();
@@ -182,7 +218,7 @@ describe("the engine opens its stores behind the fence", () => {
     const daemonRun = runDaemon(fixture.place, target);
     try {
       const first = await Promise.race([reached.promise.then(() => "gate"), daemonRun.announced.then(() => "announced")]);
-      const reply = callAction(target, "status show");
+      const reply = callAction(target, "status show", {});
       const whileClosed = await Promise.race([reply.then(() => "reply"), Bun.sleep(300).then(() => "held")]);
       gate.resolve();
       await reply;
@@ -200,7 +236,7 @@ describe("the engine opens its stores behind the fence", () => {
     const target = testEndpoint(installation());
     const daemonRun = runDaemon(fixture.place, target);
     await daemonRun.announced;
-    const storage = await callAction(target, "storage show");
+    const storage = await callAction(target, "storage show", {});
     const listed = readdirSync(root);
     await daemonRun.stop();
     expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["engine.fence"], storage: { destinations: [], selections: [] }, keyCreations: 0 });
@@ -343,12 +379,7 @@ describe("the engine opens its stores behind the fence", () => {
     rmSync(keyFile(root, journalRef));
     writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
     const fixture = platformAt(root, { unavailable: (ref) => ref.purpose === "mirror" && ref.account === "a" });
-    let dispatched = 0;
-    const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }]) }),
-      Layer.succeed(PlatformTools)({ current: Effect.succeed([{ name: "list", effect: "read", integration: "site" }]) }),
-      Layer.succeed(PlatformDispatch)({ dispatch: () => Effect.sync(() => ++dispatched) }),
-    );
+    const { lease, acquired } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
     const seen = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
@@ -356,9 +387,9 @@ describe("the engine opens its stores behind the fence", () => {
           const { handles } = started(Context.get(context, Mirror));
           const borrowed = yield* Effect.exit(handles.borrow("a", () => Effect.void));
           yield* (yield* Profiles).setGrant(grant);
-          const tool = yield* platformToolOf({ name: "list", description: "list", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } }).pipe(Effect.provide(Layer.merge(seams, Layer.succeedContext(context))));
+          const tool = yield* platformToolOf(whoami).pipe(Effect.provideServiceEffect(PlatformDispatcher, dispatcherOver(context, [enrolled("a")], lease)));
           const answer = yield* Effect.result(tool.run({ account: "a" }).pipe(Effect.provideService(Principal, actingAs("default"))));
-          return { journal: (yield* statusOf(context)).readiness, a: storeStateOf(borrowed, true), call: Result.isFailure(answer) ? answer.failure._tag : "answered", dispatched };
+          return { journal: (yield* statusOf(context)).readiness, a: storeStateOf(borrowed, true), call: Result.isFailure(answer) ? answer.failure._tag : "answered", dispatched: acquired().length };
         }),
       ).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))),
     );
@@ -623,5 +654,140 @@ describe("the device journal keeps its own failure classes", () => {
       }),
     );
     expect(seen).toEqual({ readiness: "key_missing", log: markerBody("a"), logHits: [markerId("a")], cache: undefined, cachedHits: 0, negative: false, kept: 1 });
+  });
+});
+
+describe("the platform dispatch runs behind the device journal", () => {
+  test("S13: one start with a retained fence and journal builds the carrier and the credentials once", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    await seedClaim(root, true);
+    const fixture = platformAt(root);
+    const seen = await built(fixture, (context) => Effect.map(statusOf(context), ({ readiness }) => ({ mirror: Context.get(context, Mirror)._tag, journal: readiness })));
+    expect({ ...seen, builds: fixture.builds() }).toEqual({ mirror: "Started", journal: "ready", builds: { carrier: 1, credentials: 1 } });
+  });
+
+  test("C1: a claim that invalidates a key being filled starts its send after the fill, and the fill stores no answer", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    const filling = Deferred.makeUnsafe<void>();
+    const release = Deferred.makeUnsafe<void>();
+    const fixture = platformAt(root, { beforePut: Effect.andThen(Deferred.succeed(filling, undefined), Deferred.await(release)) });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const answers = Context.get(context, MirrorAnswers);
+        const journals = Context.get(context, DispatchJournal);
+        const journal = yield* journals.use(Effect.succeed);
+        const same = journal === (yield* journals.use(Effect.succeed));
+        const claim = yield* claimed(journal, "held");
+        const now = Date.now();
+        const fill = yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000 })));
+        yield* Deferred.await(filling);
+        const log: Array<string> = [];
+        const sending = yield* Effect.forkChild(journal.handoff(claim, Effect.sync(() => void log.push("send"))));
+        yield* Effect.sleep("100 millis");
+        const during = [...log];
+        yield* Deferred.succeed(release, undefined);
+        yield* Fiber.join(fill);
+        yield* Fiber.join(sending);
+        return { same, during, after: [...log], answer: Option.isSome(yield* answers.get("a", "message", "old")) };
+      }),
+    );
+    expect(seen).toEqual({ same: true, during: [], after: ["send"], answer: false });
+  });
+
+  test.skipIf(process.platform === "win32")("C3: a journal replaced after the start refuses the next platform call before any lease", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    await seedClaim(root, true);
+    const { lease, acquired } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
+    const seen = await built(platformAt(root), (context) =>
+      Effect.gen(function* () {
+        const { call } = yield* dispatcherOver(context, [enrolled("a")], lease);
+        const before = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+        replaced(journalFile(root));
+        const after = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+        return { before, after, acquired: acquired().length };
+      }),
+    );
+    expect(seen).toEqual({ before: { id: "a" }, after: "StoreLocked", acquired: 1 });
+  });
+
+  for (const retained of [false, true]) {
+    test(`C11: an account without a fence store ${retained ? "and with a retained, ready journal " : ""}gets StoreLocked for a live read and no lease`, async () => {
+      const root = installation();
+      if (retained) await seedClaim(root, true);
+      const { lease, acquired } = scriptedLease(() => Effect.succeed(fixtureSite().executor));
+      const seen = await built(platformAt(root), (context) =>
+        Effect.gen(function* () {
+          const { call } = yield* dispatcherOver(context, [enrolled("a")], lease);
+          const answer = answerOf(yield* Effect.result(call(whoamiOn("a"), owner)));
+          return { mirror: Context.get(context, Mirror)._tag, journal: (yield* statusOf(context)).readiness, answer, acquired: acquired().length };
+        }),
+      );
+      expect(seen).toEqual({ mirror: "Absent", journal: retained ? "ready" : "absent", answer: "StoreLocked", acquired: 0 });
+    });
+  }
+
+  test("C13: a write behind a fill that never ends releases a waiting setter at the loss point and sends no mutation", async () => {
+    const root = installation();
+    await seedAccounts(root);
+    const filling = Deferred.makeUnsafe<void>();
+    const fixture = platformAt(root, { beforePut: Effect.andThen(Deferred.succeed(filling, undefined), Effect.never) });
+    const settle = Effect.forEach(Array.from({ length: 60 }), () => Effect.yieldNow, { discard: true });
+    const seen = await built(fixture, (context) =>
+      Effect.gen(function* () {
+        const answers = Context.get(context, MirrorAnswers);
+        const journal = yield* Context.get(context, DispatchJournal).use(Effect.succeed);
+        const now = yield* Clock.currentTimeMillis;
+        yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000 })));
+        yield* Deferred.await(filling);
+        const profiles = yield* Profiles;
+        yield* profiles.setGrant(grant);
+        const principal = Result.getOrThrow(principalOf(grant.principal));
+        const read = Effect.map(profiles.grant(grant.principal), (current) => ({ principal, grant: current, accounts: [{ kind: "account" as const, account: "a", integration: "fixture" }], tools: granted.tools }));
+        const entered = Deferred.makeUnsafe<void>();
+        const watched: Journal = { ...journal, handoff: (...args) => Effect.andThen(Deferred.succeed(entered, undefined), journal.handoff(...args)) };
+        const origin = makeOrigin(site());
+        const binding: WriteBinding = { ...writeBinding, invalidates: [{ entity: "message", key: () => "old" }] };
+        const dispatcher = yield* makeDispatcher<never>(watched, limitsOf(), always, { message_send: binding }, { ...session, account: "a", scope, authorities: region((yield* AuthorityGate).holding, read) }).pipe(
+          Effect.provideService(ExecutorLease, fixedLease(origin.executor)),
+          Effect.provideService(MirrorAnswers, answers),
+          Effect.provide(layerDispatch),
+        );
+        const writing = yield* Effect.forkChild(Effect.result(dispatcher.dispatch({ tool: "message_send", input: { text: "hi" } })));
+        yield* Deferred.await(entered);
+        const zero = yield* Clock.currentTimeMillis;
+        let returned: number | null = null;
+        yield* Effect.forkChild(
+          Effect.andThen(
+            profiles.setGrant(grant),
+            Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.sync(() => void (returned = at - zero))),
+          ),
+          { startImmediately: true },
+        );
+        yield* settle;
+        const samples = yield* Effect.forEach([59_999, 1, 1], (step) =>
+          Effect.gen(function* () {
+            yield* TestClock.adjust(step);
+            yield* settle;
+            return [(yield* Clock.currentTimeMillis) - zero, returned] as const;
+          }),
+        );
+        const result = answerOf(yield* Fiber.join(writing));
+        return { samples, result, requests: origin.sent().map(({ request }) => request.operation), mutations: origin.mutations(), claims: (yield* journal.claims).map(({ state, outcome }) => [state, outcome]) };
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+    expect(seen).toEqual({
+      samples: [
+        [59_999, null],
+        [60_000, null],
+        [60_001, 60_001],
+      ],
+      result: "StoreLocked",
+      requests: ["conversation.live", "csrf.token"],
+      mutations: 0,
+      claims: [["released", "not_sent"]],
+    });
   });
 });

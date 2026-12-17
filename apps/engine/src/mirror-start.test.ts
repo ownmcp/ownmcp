@@ -12,7 +12,7 @@ import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { Context, Effect, Exit, Fiber, Layer, Logger } from "effect";
 import { layerNoPlatform } from "../test/admission-seams.ts";
-import { countedCarrier, fileCredentials, hasKey, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
+import { countedCarrier, fileCredentials, hasKey, journalServicesAt, keyFile, markerBody, markerId, migrationCopy, placeAt, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { layerActions } from "./actions.ts";
 import { daemonWith, layerMirror, Mirror, type MirrorPlace, type MirrorState, mirrorLayout, openFence } from "./daemon.ts";
 import { type Endpoint, pipeOf, socketIn } from "./endpoint.ts";
@@ -96,7 +96,7 @@ const running = async (place: MirrorPlace) => {
   const engine = Effect.scoped(
     Effect.gen(function* () {
       const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => undefined });
-      yield* daemonWith(makeToolbox({ tools: [], resources: [] }), target, Effect.void, layerActions.pipe(Layer.provide(layerNoPlatform), Layer.provideMerge(stores))).pipe(
+      yield* daemonWith(makeToolbox({ tools: [], resources: [] }), target, Effect.void, layerActions.pipe(Layer.provideMerge(layerNoPlatform), Layer.provideMerge(stores))).pipe(
         Effect.provideService(SupervisorChannel, channel),
         Effect.provideService(ShellControl, shell),
       );
@@ -279,7 +279,7 @@ describe("a daemon that starts over mirror stores", () => {
 
   test("answers without loading the carrier when the installation holds no fence store", async () => {
     const root = await installation();
-    const daemonRun = await running({ ...placeAt(root), services: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(servicesAt(root))) });
+    const daemonRun = await running({ ...placeAt(root), journalServices: Layer.effect(Carrier)(Effect.die(new Error("the carrier loaded"))).pipe(Layer.merge(journalServicesAt(root))) });
     expect(await daemonRun.listening()).toBe(true);
     expect((await daemonRun.mirror)._tag).toBe("Absent");
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
@@ -315,7 +315,7 @@ describe("a daemon that starts over mirror stores", () => {
   ])("logs the tag, catalog code and reason of %s before it answers, and keeps its path and detail out of the log", async (_, failing, expected) => {
     const root = await installation();
     expect((await prepared(root, "seed")).code).toBe(0);
-    const daemonRun = await running({ ...placeAt(root), services: Layer.mergeAll(servicesAt(root), failing) });
+    const daemonRun = await running({ ...placeAt(root), journalServices: Layer.mergeAll(journalServicesAt(root), failing) });
     expect(await daemonRun.listening()).toBe(true);
     expect(Exit.isSuccess(await daemonRun.stop())).toBe(true);
     expect({

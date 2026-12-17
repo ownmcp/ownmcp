@@ -1,24 +1,31 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { actions } from "@ownmcp/actions/registry";
+import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
+import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
+import { validateRecipe } from "@ownmcp/format/document";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { type Duration, Effect, Fiber, Layer, Logger } from "effect";
+import { preface } from "@ownmcp/protocol/interface";
+import { type Duration, Effect, Fiber, Layer, Logger, Option, Ref, Result, type Schema } from "effect";
 import { Reactivity } from "effect/reactivity";
-import { mirrorLayout, type MirrorPlace, storesFor } from "../src/daemon.ts";
-import { fencedDaemon } from "../src/engine.ts";
+import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
+import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
+import { AccountLease } from "../src/dispatch.ts";
+import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { journalFile, layerPlatform } from "../src/platform.ts";
 import { callerOver } from "../src/rpc.ts";
 import { SessionTransport } from "../src/session.ts";
+import { SettingsStores } from "../src/settings-actions.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/supervised.ts";
-import { makeToolbox } from "../src/tools.ts";
+import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
+import { withStores } from "./settings-stores.ts";
 
 export const fixtureStores = storesFor("linux");
 
@@ -37,6 +44,7 @@ export interface FixtureOptions {
   readonly unicode?: Layer.Layer<Unicode, unknown>;
   readonly commit?: (file: string) => CommitFailure | undefined;
   readonly executed?: (file: string, statement: string) => void;
+  readonly beforePut?: Effect.Effect<void>;
 }
 
 export const cacheRow = (id: string, body: string, fenceEpoch: number, kind = "message"): Observation => ({
@@ -105,11 +113,27 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
         return refused(ref) ? Effect.succeed(unavailable("Denied")) : base.create(ref, key);
       }),
   });
-  const journalServices = Layer.mergeAll(Layer.succeed(Carrier)(carrier), Layer.succeed(Credentials)(credentials), Reactivity.layer);
-  const place: MirrorPlace = { installation: root, stores: storesFor(options.platform ?? "linux"), journalServices, services: Layer.merge(journalServices, options.unicode ?? Layer.succeed(Unicode)(unicode)) };
+  const builds = { carrier: 0, credentials: 0 };
+  const journalServices = Layer.mergeAll(
+    Layer.effect(Carrier)(Effect.sync(() => ((builds.carrier += 1), carrier))),
+    Layer.effect(Credentials)(Effect.sync(() => ((builds.credentials += 1), credentials))),
+    Reactivity.layer,
+  );
+  const stores = storesFor(options.platform ?? "linux");
+  const { beforePut } = options;
+  const held: Stores =
+    beforePut === undefined
+      ? stores
+      : {
+          ...stores,
+          mirror: (pathOf, growth, fence) => (key) =>
+            Effect.map(stores.mirror(pathOf, growth, fence)(key), (lifetime) => ({ ...lifetime, mirror: { ...lifetime.mirror, put: (row: Observation) => Effect.andThen(beforePut, lifetime.mirror.put(row)) } })),
+        };
+  const place: MirrorPlace = { installation: root, stores: held, journalServices, unicode: options.unicode ?? Layer.succeed(Unicode)(unicode) };
   return {
     place,
     platform: layerPlatform(place),
+    builds: () => ({ ...builds }),
     opens: (file?: string) => (file === undefined ? [...opens.values()].reduce((total, count) => total + count, 0) : (opens.get(file) ?? 0)),
     keyCreations: () => keyCreations,
     keyLookups: () => keyLookups,
@@ -167,7 +191,7 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
 
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
-export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration) => {
+export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment) => {
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
   const announced = Promise.withResolvers<void>();
@@ -176,9 +200,14 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     Effect.scoped(
       Effect.gen(function* () {
         const { channel, shell } = yield* supervisorChannelOver({ input: () => stdin.readable, output: async () => announced.resolve() });
-        yield* fencedDaemon(makeToolbox({ tools: [], resources: [] }), place, { target, ...(wait === undefined ? {} : { wait }) }).pipe(Effect.provideService(SupervisorChannel, channel), Effect.provideService(ShellControl, shell));
+        const served = fencedDaemon(productToolbox, place, { target, ...(wait === undefined ? {} : { wait }), ...(enrolment === undefined ? {} : { enrolment }) }).pipe(
+          Effect.provideService(SupervisorChannel, channel),
+          Effect.provideService(ShellControl, shell),
+          Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
+        );
+        yield* enrolment === undefined ? served : withStores(path.join(place.installation, "settings.sqlite"), (stores) => Effect.provideService(served, SettingsStores, Option.some(stores)));
       }),
-    ).pipe(Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger))),
+    ).pipe(Effect.provide(logger)),
   );
   const exit = Effect.runPromise(Fiber.await(fiber));
   const stop = async () => {
@@ -188,14 +217,120 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
   return { logs, announced: announced.promise, exit, stop };
 };
 
-export const callAction = <Name extends "status show" | "storage show">(target: Endpoint, name: Name) =>
+export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
         const duplex = yield* connect(target);
         if (duplex === "absent") return yield* Effect.die(new Error("The daemon does not listen."));
         const call = yield* callerOver(duplex, actions);
-        return yield* call(name, {});
+        return yield* call(name, input);
       }),
     ),
   );
+
+export const fixtureRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"))));
+
+export const integration = "site";
+
+export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })) });
+
+type Special = (request: SessionRequest) => SessionReply | undefined;
+
+export const json = (status: number, body: unknown): SessionReply => ({ status, headers: {}, body: JSON.stringify(body) });
+
+const conversationOf = (id: string, account: string) => ({
+  id,
+  title: `Pat and ${account}`,
+  messages: [{ id: `${id}-m1`, text: "Message 1", sentAt: "2026-01-01T10:01:00.000Z", author: { id: "p-1", name: "Pat" }, direction: "in" }],
+});
+
+const segmentOf = (url: string) => new URL(url).pathname.split("/")[3] ?? "";
+
+export const fixtureSite = (special: Special = () => undefined) => {
+  const sent: Array<SessionRequest> = [];
+  let mutations = 0;
+  const answer = (request: SessionRequest): SessionReply => {
+    sent.push(request);
+    if (request.operation === "sendMessage") mutations += 1;
+    const given = special(request);
+    if (given !== undefined) return given;
+    switch (request.operation) {
+      case "session":
+        return json(200, { account: { id: request.account, name: request.account } });
+      case "getConversation":
+      case "liveConversation":
+        return json(200, { account: request.account, conversation: conversationOf(segmentOf(request.url), request.account) });
+      case "composeToken":
+        return json(200, { account: request.account, token: "t-1" });
+      case "sendMessage":
+        return json(201, { account: request.account, conversationId: segmentOf(request.url), messageId: `${segmentOf(request.url)}-m${mutations + 1}`, token: "t-1" });
+      default:
+        return json(404, { error: "not-found" });
+    }
+  };
+  const executor: Executor = { prepare: () => Effect.void, read: (request) => Effect.sync(() => answer(request)), write: (request) => Effect.sync(() => answer(request)) };
+  return { executor, requests: () => sent.map(({ operation }) => operation), mutations: () => mutations };
+};
+
+export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {
+  const acquired: Array<string> = [];
+  const lease: AccountLease["Service"] = { leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }) };
+  return { lease, acquired: () => [...acquired] };
+};
+
+export const enrolmentOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>, lease: AccountLease["Service"]): Enrolment =>
+  Layer.mergeAll(
+    Layer.succeed(AccountSource)({ device: "device-1", current: Ref.get(accounts) }),
+    Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()) }),
+    Layer.succeed(AccountLease)(lease),
+  );
+
+const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
+export const errorClassOf = (reply: McpReply) => {
+  const meta = reply.result?.["_meta"];
+  const error = isObject(meta) ? meta["ownmcp/error"] : undefined;
+  return isObject(error) ? error["class"] : undefined;
+};
+
+const mcpMeta = { "io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientInfo": { name: "test", version: "1.0.0" }, "io.modelcontextprotocol/clientCapabilities": {} };
+
+export type McpReply = { readonly id: number; readonly result?: { readonly [key: string]: Schema.Json }; readonly error?: { readonly code: number; readonly message: string } };
+
+export const mcpAt = async (target: Endpoint, profile: string) => {
+  const duplex = await Effect.runPromise(connect(target));
+  if (duplex === "absent") throw new Error("The daemon does not listen.");
+  await duplex.write(preface("mcp", profile));
+  const waiting = new Map<number, (reply: McpReply) => void>();
+  let changes = 0;
+  const reader = duplex.readable.getReader();
+  const decoder = new TextDecoder();
+  void (async () => {
+    let held = "";
+    for (let read = await reader.read(); !read.done; read = await reader.read()) {
+      held += decoder.decode(read.value, { stream: true });
+      for (let end = held.indexOf("\n"); end !== -1; end = held.indexOf("\n")) {
+        const message: McpReply | { readonly method: string } = JSON.parse(held.slice(0, end));
+        held = held.slice(end + 1);
+        if (!("method" in message)) waiting.get(message.id)?.(message);
+        else if (message.method === "notifications/tools/list_changed") changes += 1;
+      }
+    }
+  })().catch(() => undefined);
+  let next = 0;
+  const request = (method: string, params: { readonly [key: string]: unknown } = {}) =>
+    new Promise<McpReply>((resolve) => {
+      next += 1;
+      waiting.set(next, resolve);
+      void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: next, method, params: { ...params, _meta: mcpMeta } })}\n`));
+    });
+  const listed = async () => {
+    const { result } = await request("tools/list");
+    const tools = result?.["tools"];
+    return (Array.isArray(tools) ? tools : []).flatMap((tool) => (typeof tool === "object" && tool !== null && "name" in tool && typeof tool.name === "string" ? [tool.name] : [])).sort();
+  };
+  const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
+  const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
+  return { listed, called, listen, changes: () => changes, close: () => duplex.destroy() };
+};

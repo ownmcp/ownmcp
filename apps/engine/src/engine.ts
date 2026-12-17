@@ -9,10 +9,12 @@ import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
 import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
-import { layerActions } from "./actions.ts";
-import { type AdmissionServices, layerNoAccounts } from "./admission.ts";
+import { AccountSource, layerAccounts, layerNoSource, Recipes } from "./accounts.ts";
+import { layerActions, platformToolOf } from "./actions.ts";
+import type { AdmissionServices } from "./admission.ts";
 import { callEngine } from "./cli.ts";
 import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
+import { AccountLease, layerNoLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { dataDirectory, type Endpoint } from "./endpoint.ts";
 import { probeCarrier, probeStore } from "./probe-store.ts";
 import { probeLifecycle } from "./probe-lifecycle.ts";
@@ -75,7 +77,7 @@ const probing = () => process.env["OWNMCP_PROBE"] === "1";
 
 const installedMirror = (installation: string): MirrorPlace => {
   const journalServices = Layer.mergeAll(layerFor(), carrierInstalled, Reactivity.layer);
-  return { installation, stores: storesFor(process.platform), journalServices, services: Layer.merge(journalServices, unicodeInstalled) };
+  return { installation, stores: storesFor(process.platform), journalServices, unicode: unicodeInstalled };
 };
 
 const fenceWait = Duration.seconds(15);
@@ -87,8 +89,26 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
     if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
   });
 
-export const fencedDaemon = (toolbox: ProductToolbox, place: MirrorPlace, options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never> } = {}) =>
-  daemonWith(toolbox, options.target, fencedAt(place.installation, options.wait ?? fenceWait), layerActions.pipe(Layer.provideMerge(layerNoAccounts), Layer.provideMerge(layerPlatform(place)))).pipe(
+export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease>;
+
+const unenrolled: Enrolment = Layer.merge(layerNoSource, layerNoLease);
+
+const withPlatformTools = (toolbox: ProductToolbox) =>
+  Effect.gen(function* () {
+    const held = yield* toolbox;
+    for (const definition of yield* platformDefinitions) yield* held.add(yield* platformToolOf(definition));
+    return held;
+  });
+
+const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
+  Layer.merge(layerActions, layerPlatformDispatcher).pipe(Layer.provideMerge(Layer.merge(layerAccounts.pipe(Layer.provideMerge(enrolment)), layerPlatform(place))));
+
+export const fencedDaemon = (
+  toolbox: ProductToolbox,
+  place: MirrorPlace,
+  options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
+) =>
+  daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled)).pipe(
     Effect.provide(Layer.merge(options.daemonLayer ?? Layer.empty, layerProfiles(path.join(place.installation, "profiles.json")))),
   );
 

@@ -3,9 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Grant } from "@ownmcp/contracts/grant";
+import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
-import { Effect } from "effect";
+import { Effect, Ref } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
 import { dial, Transport } from "./transport.ts";
@@ -312,5 +316,93 @@ describe("client profiles", () => {
     await answerTo(target, "default", { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} });
     const later = await profileNow();
     expect({ unnamed: [unnamed.label, typeof unnamed.usedAt], kept: later.label, moved: later.usedAt >= named.usedAt }).toEqual({ unnamed: [undefined, "string"], kept: "labelled-assistant", moved: true });
+  });
+});
+
+describe("the platform tools of a client profile", () => {
+  test("C8: the catalog follows the grant, keeps a write tool visible after a reduction to read, and a removed name reaches no handler", async () => {
+    const root = scratch("platform-catalog");
+    await seedAccounts(root);
+    const site = fixtureSite();
+    const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+    const target = testEndpoint(scratch("platform-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease));
+    await engine.announced;
+    const client = await mcpAt(target, "default");
+    closers.push(async () => {
+      client.close();
+      await engine.stop();
+    });
+    const platform = async () => (await client.listed()).filter((name) => !name.startsWith("ownmcp_"));
+    const granted = (selection: Grant["selection"], tools: Grant["tools"] = { kind: "all" }) => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection, tools, entries: [] });
+    const recipeTools = ["get_conversation", "list_conversation_details", "list_conversations", "list_messages", "post_message", "read_conversation", "read_receipt", "send_message", "send_transport", "whoami"];
+    client.listen();
+    const without = await platform();
+    const quiet = client.changes();
+    await granted({ kind: "allAccounts", defaultLevel: "readWrite" });
+    const writable = await eventually(platform, recipeTools);
+    const added = await eventually(async () => client.changes() > quiet, true);
+    await granted({ kind: "allAccounts", defaultLevel: "read" });
+    const readable = await eventually(platform, recipeTools);
+    const write = await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+    const kept = client.changes();
+    await granted({ kind: "allAccounts", defaultLevel: "readWrite" }, { kind: "allExcept", names: ["whoami"] });
+    const removed = await eventually(platform, recipeTools.filter((name) => name !== "whoami"));
+    const retired = await eventually(async () => client.changes() > kept, true);
+    const hidden = await client.called("whoami", { account: "a" });
+    expect({ without, writable, added, readable, write: errorClassOf(write), removed, retired, hidden: hidden.error?.code, requests: site.requests() }).toEqual({
+      without: [],
+      writable: recipeTools,
+      added: true,
+      readable: recipeTools,
+      write: "GrantDenied",
+      removed: recipeTools.filter((name) => name !== "whoami"),
+      retired: true,
+      hidden: -32602,
+      requests: [],
+    });
+  });
+  test("C15: a grant change waits for a platform write that the executor holds", async () => {
+    const root = scratch("platform-gate");
+    await seedAccounts(root);
+    const site = fixtureSite();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const executor: Executor = {
+      ...site.executor,
+      write: (request) =>
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (request.operation !== "sendMessage") return;
+            entered.resolve();
+            await release.promise;
+          }),
+          site.executor.write(request),
+        ),
+    };
+    const { lease } = scriptedLease(() => Effect.succeed(executor));
+    const target = testEndpoint(scratch("platform-gate-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease));
+    await engine.announced;
+    const client = await mcpAt(target, "default");
+    closers.push(async () => {
+      release.resolve();
+      client.close();
+      await engine.stop();
+    });
+    const granted = (defaultLevel: "read" | "readWrite") => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+    await granted("readWrite");
+    const sent = client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+    await entered.promise;
+    let returned = false;
+    const reduced = granted("read").then(() => {
+      returned = true;
+    });
+    await Bun.sleep(500);
+    const whileHeld = returned;
+    release.resolve();
+    const reply = await sent;
+    await reduced;
+    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "GrantDenied", mutations: 1 });
   });
 });

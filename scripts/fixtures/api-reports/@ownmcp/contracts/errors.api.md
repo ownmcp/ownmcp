@@ -170,6 +170,13 @@ export const catalog: {
     readonly AccountRequired: {
         readonly code: "account_required";
         readonly summary: "More than one account fits, and the call names none.";
+        readonly details: (error: {
+            readonly _tag: "AccountRequired";
+            readonly choices?: readonly string[];
+        }) => readonly {
+            readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly text: string;
+        }[];
         readonly next: () => NextAction;
     };
     readonly IntegrationDisabled: {
@@ -317,7 +324,9 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly DesktopAppNotRunning: Schema.TaggedStruct<"DesktopAppNotRunning", {}>;
     readonly CaptureUnavailable: Schema.TaggedStruct<"CaptureUnavailable", {}>;
     readonly AccountPaused: Schema.TaggedStruct<"AccountPaused", {}>;
-    readonly AccountRequired: Schema.TaggedStruct<"AccountRequired", {}>;
+    readonly AccountRequired: Schema.TaggedStruct<"AccountRequired", {
+        readonly choices: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    }>;
     readonly IntegrationDisabled: Schema.TaggedStruct<"IntegrationDisabled", {}>;
     readonly CapabilityNotGranted: Schema.TaggedStruct<"CapabilityNotGranted", {}>;
     readonly CursorExpired: Schema.TaggedStruct<"CursorExpired", {}>;

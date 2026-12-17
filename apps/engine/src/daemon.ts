@@ -3,7 +3,9 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { catalog } from "@ownmcp/contracts/errors";
+import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { listed } from "@ownmcp/core/grant";
 import { journalMigrations } from "@ownmcp/core/journal";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
@@ -21,8 +23,9 @@ import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
+import { Accounts, PlatformTools } from "./admission.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
-import { actingAs, Principal, Profiles } from "./profiles.ts";
+import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
@@ -56,8 +59,10 @@ export interface MirrorPlace {
   readonly installation: string;
   readonly stores: Stores;
   readonly journalServices: Layer.Layer<JournalServices, unknown>;
-  readonly services: Layer.Layer<MirrorServices, unknown>;
+  readonly unicode: Layer.Layer<Unicode, unknown>;
 }
+
+export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
 export type MirrorState =
   | { readonly _tag: "Absent" }
@@ -103,10 +108,10 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });
 
-const started = (place: MirrorPlace, check: FenceCheck | undefined) =>
+const started = (place: MirrorPlace, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     if ((yield* Effect.sync(() => lstatSync(mirrorLayout(place.installation).fence, { throwIfNoEntry: false }))) === undefined) return { _tag: "Absent" } satisfies MirrorState;
-    const services = yield* Layer.build(place.services);
+    const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
     return yield* Effect.provideContext(
       Effect.gen(function* () {
         const fence = yield* openFence(place.installation, "retained");
@@ -134,8 +139,8 @@ export const described = (error: unknown) => {
   return `${tag}${code === undefined ? "" : ` (${code})`}${reason === undefined ? "" : `: ${reason}`}`;
 };
 
-export const layerMirror = (place: MirrorPlace, check?: FenceCheck) =>
-  Layer.effect(Mirror)(Effect.catchCause(started(place, check), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
+export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: BuiltServices = Layer.build(place.journalServices)) =>
+  Layer.effect(Mirror)(Effect.catchCause(started(place, shared, check), (cause): Effect.Effect<MirrorState> => Effect.succeed({ _tag: "Unavailable", detail: described(Cause.squash(cause)) })));
 
 const mirrorLine = (mirror: MirrorState) => {
   switch (mirror._tag) {
@@ -164,17 +169,29 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
   Effect.gen(function* () {
     const { catalog, dispatcher, desktopControl } = yield* toolbox;
     const profiles = yield* Profiles;
+    const accounts = yield* Accounts;
+    const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
     const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
     yield* Effect.logInfo(mirrorLine(yield* Mirror));
 
+    const grantedTo = (grant: Grant) =>
+      Effect.map(Effect.all({ resources: accounts.current, tools: platform.current }), ({ resources, tools }) => {
+        const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
+        return (name: string) => granted.has(name) || !tools.some((tool) => tool.name === name);
+      });
+
     const visibleTo = (profile: string) =>
-      Stream.zipLatest(catalog.tools, profiles.changes(profile)).pipe(
-        Stream.map(([tools, { desktopControl: on }]) => (on ? tools : new Map([...tools].filter(([name]) => !desktopControl(name))))),
+      Stream.zipLatestAll(catalog.tools, profiles.changes(profile), profiles.grants(stdio(profile))).pipe(
+        Stream.mapEffect(([tools, { desktopControl: on }, grant]) =>
+          Effect.map(grantedTo(grant), (granted) => new Map([...tools].filter(([name]) => granted(name) && (on || !desktopControl(name))))),
+        ),
       );
 
     const allowed = (profile: string) => (name: string) =>
-      desktopControl(name) ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl)) : Effect.succeed(true);
+      desktopControl(name)
+        ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
+        : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (granted) => granted(name)));
 
     const frontOf = (profile: string): Front => ({
       ...front,

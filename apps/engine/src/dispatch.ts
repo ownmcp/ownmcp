@@ -1,0 +1,144 @@
+import type { Controls } from "@ownmcp/contracts/controls";
+import type { ToolResultError } from "@ownmcp/contracts/errors";
+import { type Binding, type Dispatcher, layerDispatch, makeDispatcher } from "@ownmcp/core/dispatcher";
+import { AccountPaused, ExecutorLease, SessionUnavailable } from "@ownmcp/core/executor";
+import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
+import type { Journal } from "@ownmcp/core/journal";
+import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
+import type { Schedule } from "@ownmcp/core/schedule";
+import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
+import type { CompiledRecipe } from "@ownmcp/format/document";
+import { Context, Deferred, Effect, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope } from "effect";
+import { AccountSource, type Enrolled, integrationsOf, Recipes } from "./accounts.ts";
+import { DispatchJournal } from "./platform.ts";
+import { fencedFor, principalFor } from "./policy.ts";
+import type { Caller } from "./profiles.ts";
+
+export class AccountLease extends Context.Service<AccountLease, { readonly leaseOf: (account: string) => ExecutorLease["Service"] }>()("ownmcp/engine/AccountLease") {}
+
+export const layerNoLease = Layer.succeed(AccountLease)({ leaseOf: (account) => ({ acquire: () => Effect.fail(new SessionUnavailable({ account })) }) });
+
+export type PlatformCall = { readonly tool: string; readonly account?: string; readonly input: Schema.JsonObject; readonly controls: Controls };
+
+export class PlatformDispatcher extends Context.Service<PlatformDispatcher, { readonly call: (call: PlatformCall, caller: Caller) => Effect.Effect<Schema.Json, ToolResultError> }>()(
+  "ownmcp/engine/PlatformDispatcher",
+) {}
+
+const open: Effect.Effect<Schedule> = Effect.succeed({ on: false, closedDates: [], rules: [] });
+
+const storeLocked: ToolResultError = { _tag: "StoreLocked" };
+
+const compiled = (recipe: CompiledRecipe, account: string, device: string, subject: string | undefined) =>
+  Result.match(compileRecipe(recipe, { account, device, generation: 0, subject }), {
+    onSuccess: Effect.succeed,
+    onFailure: (failure) => Effect.die(new Error(`The recipe of ${recipe.document.id} does not compile: ${failure._tag}.`)),
+  });
+
+const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
+  Effect.gen(function* () {
+    const subjectOf = (origin: string) => enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
+    const subjects = [...new Set([...recipe.origins.keys()].map(subjectOf))];
+    const bySubject = new Map<string | undefined, CompiledTools>();
+    for (const subject of subjects) bySubject.set(subject, yield* compiled(recipe, enrolled.account, device, subject));
+    const [first] = bySubject.values();
+    if (first === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.document.id} declares no origin.`));
+    const bindings: { [tool: string]: Binding } = {};
+    for (const [tool, binding] of Object.entries(first.bindings)) bindings[tool] = bySubject.get(subjectOf(binding.origin))?.bindings[tool] ?? binding;
+    return { bindings, limits: first.limits };
+  });
+
+const choicesOf = (current: Authorities, tool: string) =>
+  current.accounts.flatMap((resource) => (resource.kind === "account" && Result.isSuccess(authorize(current, { tool, account: resource.account })) ? [resource.account] : []));
+
+const selected = (current: Authorities, tool: string): Effect.Effect<string, ToolResultError> => {
+  const choices = [...new Set(choicesOf(current, tool))];
+  const [only, ...others] = choices;
+  if (only === undefined) return Effect.fail(grantDenied);
+  return others.length === 0 ? Effect.succeed(only) : Effect.fail({ _tag: "AccountRequired", choices });
+};
+
+export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
+  Effect.gen(function* () {
+    const source = yield* AccountSource;
+    const recipes = yield* Recipes;
+    const leases = yield* AccountLease;
+    const journals = yield* DispatchJournal;
+    const answers = yield* MirrorAnswers;
+    const lifetime = yield* Effect.scope;
+    const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
+    const dispatchers = new Map<string, Deferred.Deferred<Dispatcher>>();
+
+    const paused = (account: string, inner: ExecutorLease["Service"]): ExecutorLease["Service"] => ({
+      acquire: (origin) => Effect.flatMap(source.current, (enrolled) => (enrolled.some((held) => held.account === account && held.paused) ? Effect.fail(new AccountPaused({ account })) : inner.acquire(origin))),
+    });
+
+    const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, fenced: Fenced, journal: Journal) =>
+      Effect.gen(function* () {
+        const { bindings, limits } = yield* boundFor(enrolled, recipe, source.device);
+        return yield* makeDispatcher<never>(journal, limits, open, bindings, { account: enrolled.account, scope, zone: "Etc/UTC", authorities: fenced }).pipe(
+          Effect.provideService(ExecutorLease, paused(enrolled.account, leases.leaseOf(enrolled.account))),
+          Effect.provideService(MirrorAnswers, answers),
+          Effect.provide(layerDispatch),
+          Effect.orDie,
+          Scope.provide(lifetime),
+        );
+      });
+
+    const dispatcherOf = (key: string, build: Effect.Effect<Dispatcher>) =>
+      Effect.suspend(() => {
+        const known = dispatchers.get(key);
+        if (known !== undefined) return Deferred.await(known);
+        const made = Deferred.makeUnsafe<Dispatcher>();
+        dispatchers.set(key, made);
+        return Effect.andThen(Effect.uninterruptible(Effect.flatMap(Effect.exit(build), (exit) => Deferred.done(made, exit))), Deferred.await(made));
+      });
+
+    const enrolledFor = (account: string, tool: string) =>
+      Effect.gen(function* () {
+        const enrolled = (yield* source.current).find((held) => held.account === account);
+        const recipe = enrolled === undefined ? Option.none() : recipes.of(enrolled.integration);
+        if (enrolled === undefined || Option.isNone(recipe) || !Object.hasOwn(recipe.value.document.tools, tool)) return yield* Effect.fail(grantDenied);
+        return { enrolled, recipe: recipe.value };
+      });
+
+    const call = ({ tool, account, input, controls }: PlatformCall, caller: Caller) =>
+      Effect.gen(function* () {
+        const principal = principalFor(caller);
+        if (Result.isFailure(principal)) return yield* Effect.fail(principal.failure);
+        const scope = scopeOf(principal.success);
+        const fenced = yield* Effect.provideContext(fencedFor(caller), policy);
+        const chosen = account ?? (yield* fenced((current) => selected(current, tool)).pipe(Effect.catchTag("Expired", () => Effect.fail(storeLocked))));
+        return yield* journals.use((journal) =>
+          Effect.gen(function* () {
+            const { enrolled, recipe } = yield* enrolledFor(chosen, tool);
+            const dispatcher = yield* dispatcherOf(JSON.stringify([chosen, scope, principal.success]), built(enrolled, recipe, scope, fenced, journal));
+            return yield* dispatcher.dispatch({ tool, input: { ...input, ...controls } });
+          }),
+        );
+      });
+
+    return { call };
+  }),
+);
+
+const objectRooted = (codec: Schema.Top, document: JsonSchema.JsonSchema): codec is Schema.Codec<unknown, JsonObject> => document["type"] === "object";
+
+const selectable = (definition: ToolDefinition) =>
+  Effect.gen(function* () {
+    const { dialect, schema, definitions } = Schema.toJsonSchemaDocument(definition.input, { onExcessProperty: "error" });
+    const properties = schema["properties"];
+    const published = { ...schema, properties: { ...(typeof properties === "object" && properties !== null ? properties : {}), account: { type: "string" } } };
+    const input = SchemaRepresentation.fromJsonSchemaDocument({ dialect, schema: published, definitions });
+    if (!objectRooted(input, published)) return yield* Effect.die(new Error(`The input of the tool ${definition.name} is no object.`));
+    const tool: ToolDefinition = { ...definition, input };
+    return tool;
+  });
+
+export const platformDefinitions = Effect.gen(function* () {
+  const source = yield* AccountSource;
+  const recipes = yield* Recipes;
+  const held = integrationsOf(yield* source.current).flatMap((integration) => Option.toArray(recipes.of(integration)));
+  const tools = yield* Effect.forEach(held, (recipe) => Effect.map(compiled(recipe, "", source.device, undefined), ({ definitions }) => definitions));
+  return yield* Effect.forEach(tools.flat(), selectable);
+});

@@ -39,6 +39,8 @@ const wrapped = (document: JsonObject, wrap: (root: JsonObject) => JsonObject): 
   return definitions === undefined ? wrap(root) : { ...wrap(root), $defs: definitions };
 };
 
+const selector = "account";
+
 const itemsOf = (properties: JsonObject): JsonObject => ({ type: "object", properties, required: ["items"], additionalProperties: false });
 
 export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool): Result.Result<ToolSchemas, Refusals> => {
@@ -75,6 +77,7 @@ export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool):
     const scope = membersOf(document, "$defs");
     for (const [field, schema] of Object.entries(membersOf(document, "properties"))) {
       const published = publishedName.get(field) ?? field;
+      if (published === selector) return refused(publishedName.has(field) ? ["tools", name, "aliases", selector] : ["operations", id, "input", "properties", field], `the input field ${selector} names the account of a call`);
       if (!agrees(declared, published, schema, scope)) return refused(["operations", id, "input", "properties", field], `the input field ${field} differs from the field of an earlier role`);
       if (!properties.has(published)) properties.set(published, schema);
     }

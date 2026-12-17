@@ -1,0 +1,34 @@
+import type { CurrentTool } from "@ownmcp/core/grant";
+import type { CompiledRecipe } from "@ownmcp/format/document";
+import { Context, Effect, Layer, Option } from "effect";
+import { Accounts, PlatformTools } from "./admission.ts";
+
+export type Binding = { readonly origin: string; readonly subject: string | undefined };
+
+export type Enrolled = { readonly account: string; readonly integration: string; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding> };
+
+export class AccountSource extends Context.Service<AccountSource, { readonly device: string; readonly current: Effect.Effect<ReadonlyArray<Enrolled>> }>()("ownmcp/engine/AccountSource") {}
+
+export class Recipes extends Context.Service<Recipes, { readonly of: (integration: string) => Option.Option<CompiledRecipe> }>()("ownmcp/engine/Recipes") {}
+
+export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.mergeAll(
+  Layer.succeed(AccountSource)({ device: "", current: Effect.succeed([]) }),
+  Layer.succeed(Recipes)({ of: () => Option.none() }),
+);
+
+export const integrationsOf = (enrolled: ReadonlyArray<Enrolled>) => [...new Set(enrolled.map(({ integration }) => integration))];
+
+const toolsOf = (integration: string, recipe: CompiledRecipe): ReadonlyArray<CurrentTool> =>
+  Object.entries(recipe.document.tools).map(([name, tool]) => ({ name, effect: tool.task.kind === "tokenThenWrite" ? "write" : "read", integration }));
+
+export const layerAccounts: Layer.Layer<Accounts | PlatformTools, never, AccountSource | Recipes> = Layer.effectContext(
+  Effect.gen(function* () {
+    const source = yield* AccountSource;
+    const recipes = yield* Recipes;
+    const accounts: Accounts["Service"] = { current: Effect.map(source.current, (enrolled) => enrolled.map(({ account, integration }) => ({ kind: "account", account, integration }))) };
+    const tools: PlatformTools["Service"] = {
+      current: Effect.map(source.current, (enrolled) => integrationsOf(enrolled).flatMap((integration) => Option.match(recipes.of(integration), { onNone: () => [], onSome: (recipe) => toolsOf(integration, recipe) }))),
+    };
+    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools));
+  }),
+);
