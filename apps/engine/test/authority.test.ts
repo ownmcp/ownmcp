@@ -328,6 +328,21 @@ describe("a write whose first reply was lost without an intent id", () => {
   });
 });
 
+describe("the attempt list of the owner", () => {
+  test("L8: three owner writes list as 2 rows with limit 2, 1 row with limit 1 and 3 rows without a limit", async () => {
+    const engine = await started(fixtureSite());
+    for (let index = 0; index < 3; index += 1) {
+      const written = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: { conversation: "c-1", text: `t${index}` }, intentId: `q${index}` });
+      if (Result.isFailure(written)) throw new Error(`write ${index} failed: ${written.failure._tag}`);
+    }
+    const lengthOf = async (input: object) => {
+      const attempts = fieldOf(outcomeOf(await actionOver(engine.target, "attempt list", { tool: "send_message", account: "a", ...input })), "attempts");
+      return Array.isArray(attempts) ? attempts.length : attempts;
+    };
+    expect({ two: await lengthOf({ limit: 2 }), one: await lengthOf({ limit: 1 }), none: await lengthOf({}) }).toEqual({ two: 2, one: 1, none: 3 });
+  });
+});
+
 describe("the first success and recovery codecs", () => {
   const firstSuccess = async () => {
     const site = lostSite();
