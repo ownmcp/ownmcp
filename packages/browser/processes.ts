@@ -100,7 +100,7 @@ const darwinPs = (args: ReadonlyArray<string>) => execFileSync("ps", args, { enc
 const endedSince = (pid: number, created: string | undefined) => {
   try {
     const [, stat, started] = /^(\S+)\s+(.*)$/.exec(darwinPs(["-o", "stat=,lstart=", "-p", String(pid)]).trim()) ?? [];
-    return stat === undefined || stat.startsWith("Z") || started !== created;
+    return stat === undefined || stat.startsWith("Z") || stat.includes("E", 1) || started !== created;
   } catch (error) {
     if (error instanceof Error && "status" in error && error.status === 1) return true;
     throw error;
