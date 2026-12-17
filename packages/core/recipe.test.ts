@@ -24,7 +24,7 @@ import { periodWindow } from "./windows.ts";
 type Json = Schema.Json;
 const isRecord = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 type Operation = { readonly request?: { readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
-type Source = { readonly auth: object; readonly operations: { readonly [id: string]: Operation } };
+type Source = { readonly auth: object; readonly operations: { readonly [id: string]: Operation }; readonly tools: { readonly [name: string]: object } };
 
 const site = new URL("../../fixtures/site/recipe/", import.meta.url);
 const source: Source = JSON.parse(readFileSync(new URL("recipe.json", site), "utf8"));
@@ -352,6 +352,31 @@ describe("the write condition", () => {
 
   test("a recipe with a write that declares no condition does not compile and names each operation's condition", () => {
     expect(compileRecipe(unconditioned, context)).toEqual(Result.fail<CompileFailure>({ _tag: "ConditionMissing", pointers: ["/operations/sendMessage/condition", "/operations/transportWrite/condition"] }));
+  });
+
+  test("a validated recipe with a single tool over a write does not compile and names the tool's operation", () => {
+    const sendDirect = {
+      ...source.operations["sendMessage"],
+      request: {
+        headers: { "x-csrf-token": "{csrf}", "x-account": "{subject}" },
+        body: { kind: "json", value: { text: "{text}" } },
+        slots: { conversation: { from: "input", field: "conversation" }, text: { from: "input", field: "text" }, csrf: { from: "auth", value: "csrf" }, subject: { from: "binding", value: "subject" } },
+      },
+      outcomes: [{ status: 201, equal: { "#/conversationId": { from: "input", field: "conversation" } }, outcome: "committed" }],
+    };
+    const document = {
+      ...source,
+      operations: { ...source.operations, sendDirect },
+      tools: { ...source.tools, send_direct: { description: "Sends a message in one request.", task: { kind: "single", operation: "sendDirect" } } },
+    };
+    const direct = validated(document);
+    expect(compileRecipe(direct, context)).toEqual(
+      Result.fail<CompileFailure>({
+        _tag: "ShapeRefused",
+        tool: "send_direct",
+        refusals: [{ declaration: "tools.send_direct.task", field: "operation", pointer: "/tools/send_direct/task/operation", reason: "a single tool binds a read, because the dispatcher has no write binding for a single task" }],
+      }),
+    );
   });
 
   test("a write without a condition is refused before its claim and sends nothing", async () => {

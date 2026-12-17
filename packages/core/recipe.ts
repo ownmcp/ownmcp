@@ -379,6 +379,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
   };
 
   const definitionOf = (name: string, tool: Tool): Result.Result<ToolDefinition, CompileFailure> => {
+    if (tool.task.kind === "single" && recipe.document.operations[tool.task.operation]?.effect === "write") {
+      return Result.fail({ _tag: "ShapeRefused", tool: name, refusals: [{ declaration: `tools.${name}.task`, field: "operation", pointer: pointerOf(["tools", name, "task", "operation"]), reason: "a single tool binds a read, because the dispatcher has no write binding for a single task" }] });
+    }
     const schemas = toolSchemasOf(recipe, name, tool);
     if (Result.isFailure(schemas)) return Result.fail({ _tag: "ShapeRefused", tool: name, refusals: schemas.failure });
     const { input, output } = schemas.success;

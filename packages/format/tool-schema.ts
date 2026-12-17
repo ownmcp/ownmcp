@@ -57,8 +57,8 @@ export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool):
   const publishedName = new Map(Object.entries(tool.aliases ?? {}).map(([alias, field]) => [field, alias]));
   const contractOf = contracts();
   const declared: Declared = new Map();
-  const properties: Record<string, Json> = {};
-  const definitions: Record<string, Json> = {};
+  const properties = new Map<string, Json>();
+  const definitions = new Map<string, Json>();
   const agrees = (members: Declared, name: string, schema: Json, scope: JsonObject) => {
     const earlier = members.get(name);
     if (earlier === undefined) {
@@ -76,11 +76,11 @@ export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool):
     for (const [field, schema] of Object.entries(membersOf(document, "properties"))) {
       const published = publishedName.get(field) ?? field;
       if (!agrees(declared, published, schema, scope)) return refused(["operations", id, "input", "properties", field], `the input field ${field} differs from the field of an earlier role`);
-      properties[published] ??= schema;
+      if (!properties.has(published)) properties.set(published, schema);
     }
     for (const [definition, schema] of Object.entries(scope)) {
       if (!agrees(declaredDefinitions, definition, schema, scope)) return refused(["operations", id, "input", "$defs", definition], `the definition ${definition} differs from the definition of an earlier role`);
-      definitions[definition] ??= schema;
+      if (!definitions.has(definition)) definitions.set(definition, schema);
     }
     for (const field of requiredOf(document)) required.add(publishedName.get(field) ?? field);
     const additional = own(document, "additionalProperties");
@@ -88,14 +88,14 @@ export const toolSchemasOf = (recipe: CompiledRecipe, name: string, tool: Tool):
   }
   const { task } = tool;
   const paging = task.kind === "listPaged" ? operationOf(task.list).declaration.paging?.kind : undefined;
-  if (paging === "cursor" || paging === "nextLink") properties["continuation"] = { type: "string" };
+  if (paging === "cursor" || paging === "nextLink") properties.set("continuation", { type: "string" });
 
   const input = imported("call", {
     type: "object",
-    ...(Object.keys(properties).length === 0 ? {} : { properties }),
+    ...(properties.size === 0 ? {} : { properties: Object.fromEntries(properties) }),
     ...(required.size === 0 ? {} : { required: [...required] }),
     additionalProperties: extras,
-    ...(Object.keys(definitions).length === 0 ? {} : { $defs: definitions }),
+    ...(definitions.size === 0 ? {} : { $defs: Object.fromEntries(definitions) }),
   });
 
   const resultOf = (): Result.Result<AuthorSchema, Refusals> => {
