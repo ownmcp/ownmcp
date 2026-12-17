@@ -13,13 +13,15 @@
     "./grant": "./grant.ts",
     "./journal": "./journal.ts",
     "./limit-store": "./limit-store.ts",
+    "./limits": "./limits.ts",
     "./mirror-answers": "./mirror-answers.ts",
     "./recipe": "./recipe.ts",
     "./retry-after": "./retry-after.ts",
     "./schedule": "./schedule.ts",
     "./schedule-store": "./schedule-store.ts",
     "./time": "./time.ts",
-    "./tool": "./tool.ts"
+    "./tool": "./tool.ts",
+    "./windows": "./windows.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",
