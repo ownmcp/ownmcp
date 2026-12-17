@@ -11,6 +11,64 @@ const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const WITHIN: Duration = Duration::from_secs(90);
 
+#[cfg(target_os = "macos")]
+fn host_motion(on: Option<bool>) -> Option<bool> {
+    let domain = ["com.apple.universalaccess", "reduceMotion"];
+    let read = Command::new("defaults")
+        .arg("read")
+        .args(domain)
+        .output()
+        .ok()
+        .filter(|output| output.status.success());
+    let reduced = read.map(|output| String::from_utf8_lossy(&output.stdout).trim() == "1");
+    if let Some(on) = on {
+        let _ = Command::new("defaults")
+            .arg("write")
+            .args(domain)
+            .args(["-bool", if on { "false" } else { "true" }])
+            .status();
+    }
+    reduced.map(|reduced| !reduced)
+}
+
+#[cfg(windows)]
+fn host_motion(on: Option<bool>) -> Option<bool> {
+    let set = on.map_or(String::new(), |on| {
+        format!("[W.U]::Set(0x1043, 0, [System.IntPtr]{}, 2) | Out-Null;", u8::from(on))
+    });
+    let script = format!(
+        "Add-Type -Namespace W -Name U -MemberDefinition '[DllImport(\"user32.dll\")] public static extern bool SystemParametersInfo(uint a, uint b, ref bool c, uint d); [DllImport(\"user32.dll\", EntryPoint=\"SystemParametersInfoW\")] public static extern bool Set(uint a, uint b, System.IntPtr c, uint d);'; $on = $false; [W.U]::SystemParametersInfo(0x1042, 0, [ref]$on, 0) | Out-Null; {set} $on"
+    );
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&output.stdout).trim() == "True")
+}
+
+#[cfg(target_os = "linux")]
+fn host_motion(_: Option<bool>) -> Option<bool> {
+    None
+}
+
+struct Motion(Option<bool>);
+
+impl Motion {
+    fn on() -> Motion {
+        let before = host_motion(Some(true));
+        eprintln!("host motion before the gate: {before:?}, now {:?}", host_motion(None));
+        Motion(before)
+    }
+}
+
+impl Drop for Motion {
+    fn drop(&mut self) {
+        if let Some(before) = self.0 {
+            host_motion(Some(before));
+        }
+    }
+}
+
 fn report_line(name: &str, value: &Value) {
     println!("gate-report {name} {value}");
 }
@@ -206,6 +264,7 @@ fn check(name: &str, passed: bool, detail: &Value, failures: &mut Vec<String>) {
 
 #[test]
 fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
+    let _motion = Motion::on();
     let home = home();
     let mut failures = Vec::new();
     let mut shell = Shell::start(&home, &["ownmcp://inbox/m0007"]);
@@ -302,7 +361,7 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     };
     check(
         "closing",
-        closing["between"].as_u64().is_some_and(|frames| frames >= 1) && near("/open/x", 288.0) && near("/closed/x", 0.0),
+        closing["reduced"] == false && closing["between"].as_u64().is_some_and(|frames| frames >= 1) && near("/open/x", 288.0) && near("/closed/x", 0.0),
         &closing,
         &mut failures,
     );
