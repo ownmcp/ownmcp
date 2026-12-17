@@ -109,7 +109,10 @@ describe("validateRecipe", () => {
   });
 
   test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
-    expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([{ declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" }]);
+    expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([
+      { declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" },
+      { declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" },
+    ]);
     expect(pointersOf(edited([["operations", "readConversation", "request", "slots", "id", "field"], "title"]))).toEqual(["/tools/read_conversation/task/read"]);
     expect(pointersOf(edited([["tools", "read_conversation", "task"], { kind: "lookupThenRead", lookup: "readConversation", read: "findConversation" }]))).toEqual(["/tools/read_conversation/task/lookup"]);
     expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", live: "liveConversation", token: "sendMessage", write: "composeToken" }]))).toEqual([
@@ -150,6 +153,19 @@ describe("validateRecipe", () => {
     const bypass = writeTools("live").map((pointer) => `${pointer} the live read declares cache maxAge 0, so the mirror never answers it`);
     expect(reasons({ maxAge: 60 })).toEqual(bypass);
     expect(reasons(undefined)).toEqual(bypass);
+  });
+
+  test("refuses a cache on a read the mirror cannot answer: a lookup's read, a detail, and a single read without its entity key in the path or query", () => {
+    const reasons = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) =>
+      Result.match(validateRecipe(edited(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    const cached = (id: string) => [["operations", id, "cache"], { maxAge: 60 }] as const;
+    expect(reasons(cached("readConversation"))).toEqual(["/tools/read_conversation/task/read readConversation declares a cache, and the mirror answers only the operation of a single tool"]);
+    expect(reasons(cached("conversationDetail"))).toEqual(["/tools/list_conversation_details/task/detail conversationDetail declares a cache, and the mirror answers only the operation of a single tool"]);
+    expect(reasons(cached("getConversation"), [["operations", "getConversation", "request", "headers"], { "x-conversation": "{id}" }], [["operations", "getConversation", "path"], "/api/conversations/current"])).toEqual([
+      "/tools/get_conversation/task/operation getConversation is cached, so it takes the key of its entity from the input in a path or query slot",
+    ]);
+    expect(reasons(cached("getConversation"), [["operations", "getConversation", "path"], "/api/conversation"], [["operations", "getConversation", "request", "query"], [{ name: "id", value: "{id}" }]])).toEqual([]);
+    expect(reasons([["operations", "getConversation", "cache"], undefined], [["operations", "getConversation", "output", "entity"], undefined])).toEqual([]);
   });
 
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {

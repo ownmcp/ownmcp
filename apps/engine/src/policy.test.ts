@@ -32,7 +32,7 @@ const read = { name: "conversation_read", description: "Reads a conversation.", 
 
 type Tools = typeof send | typeof read;
 
-const readBinding: ReadBinding = { operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance: { invocation: 1, roles: { "conversation.read": 1 } }, task: { kind: "single", read: jsonRole("conversation.read") } };
+const readBinding: ReadBinding = { output: read.output, operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance: { invocation: 1, roles: { "conversation.read": 1 } }, task: { kind: "single", read: jsonRole("conversation.read") } };
 
 const accounts: ReadonlyArray<Resource> = [{ kind: "account", account: session.account, integration: "fixture" }];
 

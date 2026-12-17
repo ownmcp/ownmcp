@@ -47,11 +47,12 @@ type Bound<T> = [T] extends [Session] ? true : false;
 export type ASessionWithAPlainStringScopeFailsTheTypeCheck = Holds<Bound<Omit<Session, "scope"> & { readonly scope: "profile-1" }> extends false ? true : false>;
 export type ASessionWithTheScopeOfAPrincipalIsAccepted = Holds<Bound<typeof session>>;
 
-const readBinding = (allowance: Allowance): ReadBinding => ({ operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
+const readBinding = (allowance: Allowance): ReadBinding => ({ output: read.output, operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
 
 const listRole = { request: requestOf("conversation.list"), decode: (reply: SessionReply) => Effect.mapError(parseList(reply.body), () => new UpstreamChanged({ operation: "conversation.list" })) };
 
 const listBinding = (allowance: Allowance): ReadBinding => ({
+  output: list.output,
   operation: "conversation.list",
   origin: fixture,
   class: "read",
@@ -1463,6 +1464,7 @@ const summaryOf = (tool: string, kind: ToolSummary["kind"], shapes: ReadonlyArra
 };
 
 const detailed: ReadBinding = {
+  output: list.output,
   operation: "conversation.list",
   origin: fixture,
   class: "read",
