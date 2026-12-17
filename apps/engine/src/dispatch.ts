@@ -1,18 +1,18 @@
 import type { Controls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher } from "@ownmcp/core/dispatcher";
+import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
 import { AccountPaused, ExecutorLease } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
-import type { Schedule } from "@ownmcp/core/schedule";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, Effect, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope } from "effect";
 import { AccountSource, type Enrolled, integrationsOf, Recipes } from "./accounts.ts";
 import { DispatchJournal } from "./platform.ts";
 import { fencedFor, principalFor } from "./policy.ts";
+import { SettingsStores } from "./settings.ts";
 import type { Caller } from "./profiles.ts";
 
 export class AccountLease extends Context.Service<AccountLease, { readonly leaseOf: (account: string) => ExecutorLease["Service"] }>()("ownmcp/engine/AccountLease") {}
@@ -27,8 +27,6 @@ type Platform = {
 export const PlatformDispatcher = Context.Reference<Platform>("ownmcp/engine/PlatformDispatcher", {
   defaultValue: () => ({ call: () => Effect.fail(grantDenied), definitionOf: () => Effect.succeedNone }),
 });
-
-const open: Effect.Effect<Schedule> = Effect.succeed({ on: false, closedDates: [], rules: [] });
 
 const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 
@@ -48,7 +46,7 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
     if (first === undefined) return yield* Effect.die(new Error(`The recipe of ${recipe.document.id} declares no origin.`));
     const bindings: { [tool: string]: Binding } = {};
     for (const [tool, binding] of Object.entries(first.bindings)) bindings[tool] = bySubject.get(subjectOf(binding.origin))?.bindings[tool] ?? binding;
-    return { bindings, limits: first.limits };
+    return bindings;
   });
 
 const definitionsOf = (source: AccountSource["Service"], recipes: Recipes["Service"]) =>
@@ -75,6 +73,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
     const answers = yield* MirrorAnswers;
+    const stores = yield* SettingsStores;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
     const dispatchers = new Map<string, Deferred.Deferred<Dispatcher>>();
@@ -85,8 +84,9 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
     const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, fenced: Fenced, journal: Journal) =>
       Effect.gen(function* () {
-        const { bindings, limits } = yield* boundFor(enrolled, recipe, source.device);
-        return yield* makeDispatcher<never>(journal, limits, open, bindings, { account: enrolled.account, scope, zone: "Etc/UTC", authorities: fenced }).pipe(
+        const bindings = yield* boundFor(enrolled, recipe, source.device);
+        const settings: Settings = (use) => stores.permitted(enrolled.account, Effect.flatMap(Effect.mapError(stores.snapshot(enrolled.account), () => new SettingsUnavailable()), use));
+        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced }).pipe(
           Effect.provideService(ExecutorLease, paused(enrolled.account, leases.leaseOf(enrolled.account))),
           Effect.provideService(MirrorAnswers, answers),
           Effect.provide(layerDispatch),

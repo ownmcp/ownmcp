@@ -7,6 +7,8 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { listed } from "@ownmcp/core/grant";
 import { journalMigrations } from "@ownmcp/core/journal";
+import { limitMigrations } from "@ownmcp/core/limit-store";
+import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
@@ -42,6 +44,10 @@ export type MirrorServices = JournalServices | Unicode;
 
 const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
 
+const settingsRef = { purpose: "journal", account: "settings", generation: "0" } as const;
+
+export const settingsMigrations = { ...scheduleMigrations, ...limitMigrations };
+
 export const storesFor = (platform: string) => ({
   mirror: (pathOf: (account: string, generation: string) => string, growth: Growth, fence?: FenceCheck) => mirrorAcquire(pathOf, platform, mirrorMigrations, growth, fence),
   journal: (file: string, generation: "fresh" | "retained") =>
@@ -50,6 +56,13 @@ export const storesFor = (platform: string) => ({
       if (locked !== undefined) return yield* locked;
       const key = yield* keyFor(journalRef, generation);
       return yield* open({ path: file, key, identity: "dispatch", generation, migrations: journalMigrations });
+    }),
+  settings: (file: string, generation: "fresh" | "retained") =>
+    Effect.gen(function* () {
+      const locked = lockOf(platform);
+      if (locked !== undefined) return yield* locked;
+      const key = yield* keyFor(settingsRef, generation);
+      return yield* open({ path: file, key, identity: "settings", generation, migrations: settingsMigrations });
     }),
 });
 
