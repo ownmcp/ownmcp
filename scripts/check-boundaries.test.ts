@@ -1088,6 +1088,10 @@ describe("checkNamedDependencies", () => {
     expect(await layered({ "bun.lock": JSON.stringify({ ...JSON.parse(lockWith({}, { "planted/deep": entry("deep@2.1.0") })), patchedDependencies: { "deep@2.0.0": "patches/deep.patch" } }), "patches/deep.patch": text }, pinned)).toEqual([
       { kind: "lock-unpatched", id: "deep@2.1.0", pinned: "deep@2.0.0" },
     ]);
+    const tarball = "deep@https://registry.test/deep/-/deep-2.1.0.tgz?package=deep@2.1.0";
+    expect(await layered({ "bun.lock": JSON.stringify({ ...JSON.parse(lockWith({}, { "planted/deep": entry(tarball) })), patchedDependencies: { "deep@2.0.0": "patches/deep.patch" } }), "patches/deep.patch": text }, pinned)).toEqual([
+      { kind: "lock-unpatched", id: tarball, pinned: "deep@2.0.0" },
+    ]);
   });
 
   test("fails a patched package in the lock closure and a listed import whose lock entry is an alias", async () => {

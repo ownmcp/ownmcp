@@ -753,7 +753,7 @@ const parseLock = (text: string): Lock => {
 };
 
 const splitId = (id: string) => {
-  const at = id.lastIndexOf("@");
+  const at = id.indexOf("@", 1);
   return { name: id.slice(0, at), version: id.slice(at + 1) };
 };
 
