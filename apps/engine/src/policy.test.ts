@@ -3,7 +3,7 @@ import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { type Dispatcher, makeDispatcher, type ReadBinding } from "@ownmcp/core/dispatcher";
+import { type Dispatcher, makeDispatcher, type ReadBinding, settingsOf } from "@ownmcp/core/dispatcher";
 import { type Executor, ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } from "@ownmcp/core/grant";
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp/core/journal";
@@ -116,8 +116,7 @@ const policed = <A, E>(setup: Setup, use: (stage: Stage) => Effect.Effect<A, E, 
           const caller = setup.caller ?? actingAs(defaultProfile);
           const dispatcher = yield* makeDispatcher<Tools>(
             setup.journal?.(journal, arm) ?? journal,
-            setup.busy === true ? limitsOf({ classLimit: 1000, routeLimit: 1000, dayLimit: 1000 }) : limitsOf(),
-            setup.schedule ?? always,
+            settingsOf(setup.busy === true ? limitsOf({ classLimit: 1000, routeLimit: 1000, dayLimit: 1000 }) : limitsOf(), setup.schedule ?? always),
             { message_send: writeBinding, conversation_read: readBinding },
             { ...session, scope: Result.match(principalFor(caller), { onFailure: () => session.scope, onSuccess: scopeOf }), authorities: yield* fencedFor(caller) },
           ).pipe(Effect.provideService(ExecutorLease, fixedLease(setup.executor?.(counted, note) ?? counted)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -459,12 +458,13 @@ describe("the bound on a setter's wait", () => {
   });
 
   test("D14g: a rollback that starts at the loss point holds the gate until it ends at 60,026 ms and not longer", async () => {
-    const admission = held();
-    const observed = await policed({ schedule: Effect.andThen(admission.stuck, always) }, ({ call, journal, origin, events, note, arm }) =>
+    const check = held();
+    const inside = (journal: Journal): Journal => ({ ...journal, admit: (budgets, admission, opened) => journal.admit(budgets, admission, (now) => Effect.andThen(check.stuck, opened?.(now) ?? Effect.void)) });
+    const observed = await policed({ journal: inside }, ({ call, journal, origin, events, note, arm }) =>
       Effect.gen(function* () {
         yield* arm({ statement: "ROLLBACK", delay: 25, end: "transaction-end" });
         const running = yield* Effect.forkChild(call("message_send", { text: "hello", intentId: "i" }));
-        yield* admission.reached;
+        yield* check.reached;
         const setter = yield* setting(opened, note);
         const samples = yield* sampled(lossSteps, setter.returned);
         return { events, samples, outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal), sent: origin.sent().length };

@@ -1,20 +1,12 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { LimitChange, LimitSet, ScheduleChange, ScheduleSet } from "@ownmcp/contracts/settings";
 import { grantDenied, managesAccount } from "@ownmcp/core/grant";
-import type { LimitStore } from "@ownmcp/core/limit-store";
-import type { Rule } from "@ownmcp/core/schedule";
-import type { Actor, Off, ScheduleStore } from "@ownmcp/core/schedule-store";
-import { Context, Effect, Option } from "effect";
+import type { Actor, Off } from "@ownmcp/core/schedule-store";
+import { Effect, Option } from "effect";
 import type { SqlError } from "effect/sql";
 import { Accounts } from "./admission.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
-
-export interface Stores {
-  readonly schedule: ScheduleStore<Rule, typeof Rule.Encoded>;
-  readonly limits: LimitStore;
-}
-
-export const SettingsStores = Context.Reference<Option.Option<Stores>>("ownmcp/engine/SettingsStores", { defaultValue: () => Option.none() });
+import { SettingsStores, type Stores } from "./settings.ts";
 
 const unknownAccount = (account: string): CatalogError => ({
   _tag: "InputInvalid",
@@ -44,9 +36,8 @@ const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) 
 const managed = <A>(account: string, change: (stores: Stores, actor: Actor) => Effect.Effect<A, CatalogError | SqlError.SqlError>) =>
   Effect.gen(function* () {
     const actor = yield* authorized(account);
-    const stores = yield* SettingsStores;
-    if (Option.isNone(stores)) return yield* Effect.die(new Error("The engine holds an account without a settings store."));
-    return yield* settled(change(stores.value, actor));
+    const settings = yield* SettingsStores;
+    return yield* settings.permitted(account, settled(settings.use(account, (stores) => change(stores, actor))));
   });
 
 export const setSchedule = (request: ScheduleSet) =>

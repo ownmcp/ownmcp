@@ -17,7 +17,7 @@ import { actionTools, layerActions } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
-import { SettingsStores, type Stores } from "./settings-actions.ts";
+import { SettingsStores, type Stores } from "./settings.ts";
 import { makeToolbox } from "./tools.ts";
 
 const message = { key: "class", name: "message" } as const;
@@ -54,9 +54,9 @@ const served = <A, E>(program: (client: Client, stores: Stores) => Effect.Effect
   const profiles = path.join(directory, "profiles.json");
   fs.writeFileSync(profiles, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
   return Effect.runPromise(
-    withStores(path.join(directory, "settings.sqlite"), (stores) =>
+    withStores(path.join(directory, "settings.sqlite"), (stores, settings) =>
       Effect.scoped(Effect.flatMap(connected, (client) => program(client, stores))).pipe(
-        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles), Layer.succeed(SettingsStores)(Option.some(stores)), seams)),
+        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles), Layer.succeed(SettingsStores)(settings), seams)),
       ),
     ),
   );
