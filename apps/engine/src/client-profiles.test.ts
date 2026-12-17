@@ -4,6 +4,7 @@ import path from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Grant } from "@ownmcp/contracts/grant";
+import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
 import { Effect, Ref } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
@@ -360,5 +361,48 @@ describe("the platform tools of a client profile", () => {
       hidden: -32602,
       requests: [],
     });
+  });
+  test("C15: a grant change waits for a platform write that the executor holds", async () => {
+    const root = scratch("platform-gate");
+    await seedAccounts(root);
+    const site = fixtureSite();
+    const entered = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const executor: Executor = {
+      ...site.executor,
+      write: (request) =>
+        Effect.andThen(
+          Effect.promise(async () => {
+            if (request.operation !== "sendMessage") return;
+            entered.resolve();
+            await release.promise;
+          }),
+          site.executor.write(request),
+        ),
+    };
+    const { lease } = scriptedLease(() => Effect.succeed(executor));
+    const target = testEndpoint(scratch("platform-gate-endpoint"));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease));
+    await engine.announced;
+    const client = await mcpAt(target, "default");
+    closers.push(async () => {
+      release.resolve();
+      client.close();
+      await engine.stop();
+    });
+    const granted = (defaultLevel: "read" | "readWrite") => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+    await granted("readWrite");
+    const sent = client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+    await entered.promise;
+    let returned = false;
+    const reduced = granted("read").then(() => {
+      returned = true;
+    });
+    await Bun.sleep(500);
+    const whileHeld = returned;
+    release.resolve();
+    const reply = await sent;
+    await reduced;
+    expect({ whileHeld, afterRelease: returned, reply: errorClassOf(reply), mutations: site.mutations() }).toEqual({ whileHeld: false, afterRelease: true, reply: "GrantDenied", mutations: 1 });
   });
 });
