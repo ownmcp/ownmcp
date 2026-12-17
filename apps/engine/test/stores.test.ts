@@ -314,7 +314,10 @@ describe("the engine opens its stores behind the fence", () => {
     const seen = await built(fixture, (context) =>
       Effect.gen(function* () {
         const before = (yield* statusOf(context)).readiness;
+        const ids = () => ({ number: fs.lstatSync(journalFile(root)).ino, bigint: fs.lstatSync(journalFile(root), { bigint: true }).ino.toString(16) });
+        const was = ids();
         replaced(journalFile(root));
+        console.log(`S6D-IDS ${JSON.stringify({ was, now: ids() })}`);
         return { before, opens: fixture.opens(journalFile(root)), after: (yield* statusOf(context)).readiness, used: yield* usedOf(context) };
       }),
     );
