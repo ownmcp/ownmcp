@@ -3,10 +3,12 @@ import path from "node:path";
 import { Clock, Effect, Schema } from "effect";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
-import { Attribution, type Candidate, type Mirror } from "./mirror.ts";
+import { fenceOf, scopeFenceOf } from "../core/mirror-answers.ts";
+import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
+import { Attribution, type Candidate, type Mirror, mirrorMigrations } from "./mirror.ts";
 import { type AccountSearch, type Hit, limits, type SearchPage, type SearchRequest, search, snippetOf, validQuery } from "./search.ts";
 import corpus from "./test/search-corpus.json";
-import { beforeFirstBody, cache, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
+import { beforeFirstBody, cache, ledger, mirrorAt, observation, runMirror, ticking, unicode, wall } from "./test/mirror-support.ts";
 import { Unicode } from "./unicode.ts";
 import { scratch } from "./test/support.ts";
 
@@ -295,7 +297,7 @@ describe("stored search", () => {
       const all = await runMirror(
         Effect.gen(function* () {
           const mirror = yield* withBodies(directory, ["needle extra"]);
-          yield* mirror.verified("granted", 0, 100);
+          yield* mirror.verified("granted", 0, 100, 0);
           return yield* pages({ query: "needle", rows: 1, bytes: 6, interval: { start: 0, end: 100 }, accounts: [account(mirror)] });
         }),
       );
@@ -312,7 +314,7 @@ describe("stored search", () => {
         Effect.gen(function* () {
           const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
           yield* mirror.put(observation("m1", "needle", { scope: "g1" }));
-          yield* mirror.verified("g1", 0, 100);
+          yield* mirror.verified("g1", 0, 100, 0);
           const moved = beforeFirstBody(mirror, Effect.orDie(mirror.put(observation("m1", "needle private", { scope: "g2", revision: 2 }))));
           return yield* search({ query: "needle", interval: { start: 0, end: 100 }, accounts: [account(moved, ["g1"])] });
         }),
@@ -361,15 +363,41 @@ describe("stored search", () => {
             { account: "b", scopes: ["granted"], mirror: second.mirror },
           ];
           const request = { query: "absent", accounts, interval: { start: 0, end: 100 } };
-          yield* first.mirror.verified("granted", 0, 60);
-          yield* first.mirror.verified("granted", 50, 100);
+          yield* first.mirror.verified("granted", 0, 60, 0);
+          yield* first.mirror.verified("granted", 50, 100, 0);
           const partly = yield* search(request);
-          yield* second.mirror.verified("granted", 0, 100);
+          yield* second.mirror.verified("granted", 0, 100, 0);
           const unchecked = yield* search({ ...request, query: "\u{1F468}\u200D\u{1F469}", rows: 1 });
           return { partly: partly.negative, unchecked: { negative: unchecked.negative, hits: unchecked.hits.length, progress: unchecked.progress.map(({ state }) => state) }, covered: (yield* search(request)).negative };
         }),
       );
       expect(outcome).toEqual({ partly: false, unchecked: { negative: false, hits: 0, progress: ["partial", "unchecked"] }, covered: true });
+    });
+  });
+});
+
+describe("coverage epochs", () => {
+  test("C3 a whole-request negative over a covered scope holds until a write to that scope's entity", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        withJournal(
+          path.join(directory, "journal.db"),
+          (journal) =>
+            Effect.gen(function* () {
+              const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
+              yield* mirror.put(observation("m1", "quiet note", { scope: "message" }));
+              yield* mirror.verified("message", 0, 10, yield* Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message"))));
+              const negative = Effect.map(search({ query: "absent", interval: { start: 0, end: 10 }, accounts: [account(mirror, ["message"])] }), (page) => page.negative);
+              const before = yield* negative;
+              const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "k")] })));
+              yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
+              yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
+              return { before, after: yield* negative };
+            }),
+          { generation: "fresh" },
+        ),
+      );
+      expect(outcome).toEqual({ before: true, after: false });
     });
   });
 });

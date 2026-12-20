@@ -4,7 +4,9 @@ import { Reactivity } from "effect/reactivity";
 import { SqlClient, type SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { Carrier } from "../carrier.ts";
-import { makeMirror, type Mirror, type MirrorOptions, mirrorMigrations, type Observation, type Retention } from "../mirror.ts";
+import type { Journal } from "../../core/journal.ts";
+import { rowFenceOf } from "../../core/mirror-answers.ts";
+import { type FenceCheck, type FenceRow, makeMirror, type Mirror, type MirrorOptions, mirrorMigrations, type Observation, type Retention, type Verdict } from "../mirror.ts";
 import { type Migrations, open } from "../store.ts";
 import { Unicode, unicodeAt } from "../unicode.ts";
 import { carrier, keyOf } from "./support.ts";
@@ -34,6 +36,17 @@ export const observation = (id: string, body: string, overrides: Partial<Observa
 });
 
 export const cache = (maxAgeMs: number): Retention => ({ class: "cache", maxAgeMs });
+
+export const nameOf = (row: FenceRow) => ("scope" in row ? row.scope : row.id);
+
+export const ledger =
+  (journal: Journal, asked?: Array<ReadonlyArray<string>>): FenceCheck =>
+  (rows) =>
+    Effect.gen(function* () {
+      asked?.push(rows.map((one) => `${one.account}:${nameOf(one)}`));
+      const states = yield* Effect.orDie(journal.fences(rows.map((one) => ({ account: one.account, entity: rowFenceOf(one) }))));
+      return rows.map((one, at): Verdict => (states[at]?.open === false && states[at]?.epoch === one.fenceEpoch ? "eligible" : "stale"));
+    });
 
 export const ticking = (step: number): Clock.Clock => {
   let now = 0;

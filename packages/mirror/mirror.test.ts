@@ -3,11 +3,13 @@ import path from "node:path";
 import { Deferred, Effect } from "effect";
 import { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
+import { fenceOf, scopeFenceOf } from "../core/mirror-answers.ts";
+import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
 import { versionsOf } from "./generation.ts";
 import { expiredEntries, type Mirror, mirrorMigrations } from "./mirror.ts";
 import { search } from "./search.ts";
 import { migrationsTable, opened } from "./store.ts";
-import { cache, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
+import { cache, ledger, mirrorAt, observation, runMirror, unicode } from "./test/mirror-support.ts";
 import { fixedGrowth, keyOf, scratch } from "./test/support.ts";
 
 const found = (mirror: Mirror, query: string) =>
@@ -246,7 +248,7 @@ describe("the mirror store", () => {
           yield* mirror.occurrence("thread", "o1", "message", "other");
           counts.push(yield* cached);
           yield* TestClock.setTime(3_500);
-          yield* mirror.verified("granted", 0, 10);
+          yield* mirror.verified("granted", 0, 10, 0);
           counts.push(yield* cached);
           yield* TestClock.setTime(4_500);
           yield* mirror.invalidate("message", "other");
@@ -421,6 +423,35 @@ describe("the mirror store", () => {
         }),
       );
       expect(outcome).toMatchObject({ positions: [1, 2, 1, 1], conflict: "conflict", heads: [2, 1], again: 2, expired: undefined, kept: { body: "settled body", conflict: true } });
+    });
+  });
+});
+
+describe("coverage epochs", () => {
+  test("C1 a range verified at the current scope fence epoch covers its scope until a write to that entity is marked", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        withJournal(
+          path.join(directory, "journal.db"),
+          (journal) =>
+            Effect.gen(function* () {
+              const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
+              const epoch = Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message")));
+              yield* mirror.verified("message", 0, 10, yield* epoch);
+              const covered = [yield* mirror.covers("message", 0, 10)];
+              const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "k")] })));
+              yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
+              covered.push(yield* mirror.covers("message", 0, 10));
+              yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
+              covered.push(yield* mirror.covers("message", 0, 10));
+              yield* mirror.verified("message", 0, 10, yield* epoch);
+              covered.push(yield* mirror.covers("message", 0, 10));
+              return { covered, epoch: yield* epoch };
+            }),
+          { generation: "fresh" },
+        ),
+      );
+      expect(outcome).toEqual({ covered: [true, false, false, true], epoch: 2 });
     });
   });
 });

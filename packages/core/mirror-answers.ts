@@ -20,6 +20,25 @@ export class MirrorAnswers extends Context.Service<
 
 export const fenceOf = (entity: string, key: string) => `${entity}:${key}`;
 
+export const scopeFenceOf = (entity: string) => entity;
+
+export const rowFenceOf = (row: { readonly kind: string; readonly id: string } | { readonly scope: string }) => ("scope" in row ? scopeFenceOf(row.scope) : fenceOf(row.kind, row.id));
+
+export const keyedOf = (fence: string) => {
+  const colon = fence.indexOf(":");
+  return colon < 0 ? undefined : { entity: fence.slice(0, colon), key: fence.slice(colon + 1) };
+};
+
+export const scopedFences = (fences: ReadonlyArray<string>) =>
+  [
+    ...new Set(
+      fences.flatMap((fence) => {
+        const keyed = keyedOf(fence);
+        return keyed === undefined ? [fence] : [fence, scopeFenceOf(keyed.entity)];
+      }),
+    ),
+  ];
+
 export const answerOf = (held: Held): Option.Option<Answer> => (held._tag === "Filled" ? Option.some({ body: held.body, readAt: held.readAt, epoch: held.epoch }) : Option.none());
 
 const ordered = (held: Held, fill: Fill): Held => {

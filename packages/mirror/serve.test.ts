@@ -3,12 +3,13 @@ import { Cause, Clock, Deferred, Effect, Exit, Fiber, Schema } from "effect";
 import { SqlClient, type SqlError } from "effect/sql";
 import { TestClock } from "effect/testing";
 import { type Journal, journalMigrations, makeJournal } from "../core/journal.ts";
+import { rowFenceOf } from "../core/mirror-answers.ts";
 import { budgetOf, withJournal, writeOf } from "../core/test/journal-store.ts";
 import { Carrier } from "./carrier.ts";
 import { type Candidate, type FenceCheck, type FenceRow, type Mirror, mirrorMigrations, type Observation, type Verdict } from "./mirror.ts";
 import { type AccountSearch, search, type SearchPage, type SearchRequest } from "./search.ts";
 import { open } from "./store.ts";
-import { cache, mirrorAt, observation, runMirror } from "./test/mirror-support.ts";
+import { cache, ledger, mirrorAt, nameOf, observation, runMirror } from "./test/mirror-support.ts";
 import { carrier, keyOf, scratch } from "./test/support.ts";
 
 const scopes = ["granted"];
@@ -31,20 +32,11 @@ const counted = (verdict: (row: FenceRow, call: number) => Verdict) => {
   const calls: Array<ReadonlyArray<string>> = [];
   const check: FenceCheck = (rows) =>
     Effect.sync(() => {
-      calls.push(rows.map((one) => one.id));
-      return rows.map((one) => verdict(one, calls.length));
+      calls.push(rows.map((one) => nameOf(one)));
+      return rows.map((one) => ("scope" in one ? "eligible" : verdict(one, calls.length)));
     });
   return { check, calls };
 };
-
-const ledger =
-  (journal: Journal, asked?: Array<ReadonlyArray<string>>): FenceCheck =>
-  (rows) =>
-    Effect.gen(function* () {
-      asked?.push(rows.map((one) => `${one.account}:${one.id}`));
-      const states = yield* Effect.orDie(journal.fences(rows.map(({ account, kind, id }) => ({ account, entity: `${kind}:${id}` }))));
-      return rows.map((one, at): Verdict => (states[at]?.open === false && states[at]?.epoch === one.fenceEpoch ? "eligible" : "stale"));
-    });
 
 const fencedAt = (file: string, check: FenceCheck, account = "a") => Effect.map(mirrorAt(file, "fresh", mirrorMigrations, { fence: { account, check } }), ({ mirror, sql }) => ({ mirror, sql }));
 
@@ -97,7 +89,7 @@ describe("get", () => {
           const verdicts: Record<string, Verdict> = { E: "eligible", S: "stale", H: "held" };
           const found: Record<string, ReadonlyArray<boolean>> = {};
           for (const fenced of [true, false]) {
-            const { mirror } = yield* mirrorAt(`${dir}/${fenced}`, "fresh", mirrorMigrations, fenced ? { fence: { account: "a", check: (rows) => Effect.succeed(rows.map((one) => verdicts[one.id] ?? "eligible")) } } : {});
+            const { mirror } = yield* mirrorAt(`${dir}/${fenced}`, "fresh", mirrorMigrations, fenced ? { fence: { account: "a", check: (rows) => Effect.succeed(rows.map((one) => verdicts[nameOf(one)] ?? "eligible")) } } : {});
             for (const id of ["E", "S", "H"]) yield* mirror.put(row(id));
             yield* mirror.put(observation("U", "untagged", { retention: cache(1_000_000) }));
             yield* mirror.put(observation("L", "log"));
@@ -115,7 +107,7 @@ describe("batches", () => {
       scratch((dir) =>
         runMirror(
           Effect.gen(function* () {
-            const { check } = counted((one) => (["2", "3"].includes(one.id) ? "stale" : "eligible"));
+            const { check } = counted((one) => (["2", "3"].includes(nameOf(one)) ? "stale" : "eligible"));
             const { mirror } = yield* fencedAt(`${dir}/m`, check);
             for (const id of ["1", "2", "3", "4", "5"]) yield* mirror.put(row(id));
             const direct = yield* mirror.candidates(yield* mirror.active, { needle, scopes, after: 0, limit: 3 });
@@ -138,7 +130,7 @@ describe("batches", () => {
           const asked: Array<ReadonlyArray<string>> = [];
           const check: FenceCheck = (rows) =>
             Effect.gen(function* () {
-              asked.push(rows.map((one) => one.id));
+              asked.push(rows.map((one) => nameOf(one)));
               if (asked.length === 2) yield* TestClock.adjust(10_000);
               return rows.map((): Verdict => "held");
             });
@@ -157,7 +149,7 @@ describe("batches", () => {
     scratch((dir) =>
       runMirror(
         Effect.gen(function* () {
-          const check: FenceCheck = (rows) => Effect.andThen(TestClock.adjust(10_000), Effect.succeed(rows.map((one): Verdict => (one.id === "2" ? "held" : "eligible"))));
+          const check: FenceCheck = (rows) => Effect.andThen(TestClock.adjust(10_000), Effect.succeed(rows.map((one): Verdict => (nameOf(one) === "2" ? "held" : "eligible"))));
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           for (let id = 1; id <= 15; id++) yield* mirror.put(row(String(id)));
           const request = { query: "zebra", accounts: [{ account: "a", mirror, scopes }], rows: 2, timeMs: 250 };
@@ -202,9 +194,9 @@ describe("final read", () => {
           const { check, calls } = counted(() => "held");
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           yield* mirror.put(row("k"));
-          yield* mirror.verified("granted", 0, 10);
+          yield* mirror.verified("granted", 0, 10, 0);
           const page = yield* search({ query: "zebra", accounts: [{ account: "a", mirror, scopes }], interval: { start: 0, end: 10 } });
-          expect({ hits: page.hits.length, negative: page.negative, calls: calls.length }).toEqual({ hits: 0, negative: false, calls: 1 });
+          expect({ hits: page.hits.length, negative: page.negative, calls: calls.length }).toEqual({ hits: 0, negative: false, calls: 2 });
         }),
       ),
     ));
@@ -297,8 +289,8 @@ describe("final read", () => {
         let early = false;
         const order: Array<string> = [];
         const { check } = counted((one, call) => {
-          order.push(`check ${one.id}`);
-          return one.id === "k" && (early || call > 1) ? "held" : "eligible";
+          order.push(`check ${nameOf(one)}`);
+          return nameOf(one) === "k" && (early || call > 1) ? "held" : "eligible";
         });
         const { mirror } = yield* fencedAt(`${dir}/m`, check);
         yield* mirror.put(sized("k", sizes[0]));
@@ -342,7 +334,7 @@ describe("final read", () => {
     scratch((dir) =>
       runMirror(
         Effect.gen(function* () {
-          const { check, calls } = counted((one, call) => ((call === 2 || call === 5) && one.id === "k1" ? "held" : "eligible"));
+          const { check, calls } = counted((one, call) => ((call === 2 || call === 5) && nameOf(one) === "k1" ? "held" : "eligible"));
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           for (const id of ["k1", "k2", "q"]) yield* mirror.put(row(id));
           const page = yield* search({ query: "zebra", accounts: [{ account: "a", scopes, mirror }], rows: 2 });
@@ -401,7 +393,7 @@ describe("final read", () => {
           const { check, calls } = counted(() => (held ? "held" : "eligible"));
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           yield* mirror.put(row("k"));
-          yield* mirror.verified("granted", 0, 10);
+          yield* mirror.verified("granted", 0, 10, 0);
           const during = aroundBody(mirror, (_, read) =>
             Effect.tap(
               read,
@@ -411,7 +403,7 @@ describe("final read", () => {
             ),
           );
           const page = yield* search({ query: "zebra", accounts: [{ account: "a", scopes, mirror: during }], interval: { start: 0, end: 10 } });
-          expect({ hits: page.hits.length, exhausted: page.exhausted, negative: page.negative, calls }).toEqual({ hits: 0, exhausted: true, negative: false, calls: [["k"], ["k"], ["k"]] });
+          expect({ hits: page.hits.length, exhausted: page.exhausted, negative: page.negative, calls }).toEqual({ hits: 0, exhausted: true, negative: false, calls: [["k"], ["k"], ["k"], ["granted"]] });
         }),
       ),
     ));
@@ -423,9 +415,9 @@ describe("final read", () => {
           const calls: Array<ReadonlyArray<string>> = [];
           const check: FenceCheck = (rows) =>
             Effect.gen(function* () {
-              calls.push(rows.map((one) => one.id));
+              calls.push(rows.map((one) => nameOf(one)));
               if (calls.length === 2) yield* TestClock.adjust(10_000);
-              return rows.map((one): Verdict => (calls.length > 1 && one.id === "k" ? "held" : "eligible"));
+              return rows.map((one): Verdict => (calls.length > 1 && nameOf(one) === "k" ? "held" : "eligible"));
             });
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           for (const id of ["k", "q"]) yield* mirror.put(sized(id, 606));
@@ -662,7 +654,7 @@ describe("late changes over a journal", () => {
                 const epochs: Array<string> = [];
                 const check: FenceCheck = (rows) =>
                   Effect.gen(function* () {
-                    const states = yield* Effect.orDie(journal.fences(rows.map(({ account, kind, id }) => ({ account, entity: `${kind}:${id}` }))));
+                    const states = yield* Effect.orDie(journal.fences(rows.map((one) => ({ account: one.account, entity: rowFenceOf(one) }))));
                     epochs.push(...rows.map((one, at) => `${one.fenceEpoch}/${states[at]?.epoch}`));
                     return yield* ledger(journal)(rows);
                   });
@@ -910,8 +902,8 @@ describe("late changes without a journal", () => {
           Effect.gen(function* () {
             let initial = true;
             let late = true;
-            const { mirror } = yield* fencedAt(`${dir}/m`, (rows) => Effect.succeed(rows.map((one): Verdict => (!initial && !late && one.id === "k" ? "held" : "eligible"))));
-            yield* mirror.verified("granted", 0, 10);
+            const { mirror } = yield* fencedAt(`${dir}/m`, (rows) => Effect.succeed(rows.map((one): Verdict => (!initial && !late && nameOf(one) === "k" ? "held" : "eligible"))));
+            yield* mirror.verified("granted", 0, 10, 0);
             yield* mirror.put(row("p", prior === "found" ? "zebra" : prior === "uncertain" ? "oversize" : "other"));
             yield* mirror.put(row("k", "other"));
             yield* mirror.put(row("q", "zebra"));
@@ -1151,7 +1143,7 @@ describe("seeded changes", () => {
               armed = false;
               return change;
             });
-          const check: FenceCheck = (rows) => Effect.andThen(reached("check", plan.target), Effect.sync(() => rows.map((one): Verdict => (stale.has(`${one.account}:${one.id}`) ? "stale" : "eligible"))));
+          const check: FenceCheck = (rows) => Effect.andThen(reached("check", plan.target), Effect.sync(() => rows.map((one): Verdict => (stale.has(`${one.account}:${nameOf(one)}`) ? "stale" : "eligible"))));
           const targets: Array<AccountSearch> = [];
           for (const account of plan.accounts) {
             const { mirror } = yield* fencedAt(`${dir}/${account.name}`, check, account.name);
@@ -1213,7 +1205,7 @@ describe("reconcile at open", () => {
           );
           const points: Array<number> = [];
           const { mirror, sql } = yield* mirrorAt(file, "retained", mirrorMigrations, {
-            fence: { account: "a", check: (rows) => Effect.andThen(Effect.yieldNow, Effect.succeed(rows.map((one): Verdict => (one.id === "S" ? "stale" : "eligible")))) },
+            fence: { account: "a", check: (rows) => Effect.andThen(Effect.yieldNow, Effect.succeed(rows.map((one): Verdict => (nameOf(one) === "S" ? "stale" : "eligible")))) },
             atCommitPoint: () =>
               Effect.gen(function* () {
                 const client = yield* SqlClient.SqlClient;

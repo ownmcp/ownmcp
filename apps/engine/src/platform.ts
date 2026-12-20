@@ -3,7 +3,7 @@ import path from "node:path";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
 import { scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
-import { fenceOf, MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
@@ -171,7 +171,7 @@ const fencesOf =
       readiness === "absent"
         ? Effect.succeed(rows.map((row): Verdict => (row.fenceEpoch === 0 ? "eligible" : "stale")))
         : device()
-            .use((journal) => journal.fences(rows.map(({ account, kind, id }) => ({ account, entity: fenceOf(kind, id) }))))
+            .use((journal) => journal.fences(rows.map((row) => ({ account: row.account, entity: rowFenceOf(row) }))))
             .pipe(
               Effect.map((states) => rows.map((row, at): Verdict => (states[at]?.open === false && states[at]?.epoch === row.fenceEpoch ? "eligible" : "stale"))),
               Effect.orElseSucceed(() => rows.map((): Verdict => "held")),
