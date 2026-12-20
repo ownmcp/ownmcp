@@ -87,6 +87,20 @@ for (const width of [1120, 390]) {
       ]);
     });
 
+    test("the last checked account stays checked, and All off keeps the first account", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
+      await chip(page, "alex-morgan").click();
+      await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "true");
+      await chip(page, "All").click();
+      await expect(chip(page, "All")).toHaveAttribute("aria-checked", "true");
+      await expect(chip(page, "morgan-media")).toHaveAttribute("aria-checked", "true");
+      await chip(page, "All").click();
+      await expect(chip(page, "All")).toHaveAttribute("aria-checked", "mixed");
+      await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "true");
+      await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "false");
+      await expect(page.locator("#settings-for")).toHaveText("Settings for 1 of 8 accounts");
+    });
+
     test("a touch swipe scrolls only the chip row", async ({ page, browserName }) => {
       test.skip(browserName !== "chromium", "Chromium alone takes a touch gesture over CDP.");
       await open(page, "/assistant/claude-desktop/linkedin");
