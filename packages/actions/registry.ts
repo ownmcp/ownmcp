@@ -241,7 +241,7 @@ export const clientGrant = action("client grant", {
 });
 
 export const accountList = action("account list", {
-  description: "Lists the accounts on this device that the caller's grant covers, each with its selector, its label, its integration and whether it is active, paused or signed out, ordered by integration and selector.",
+  description: "Lists the accounts on this device that the caller's grant opens at read or read and write, each with its selector, its label, its integration and whether it is active, paused or signed out, ordered by integration and selector.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",
