@@ -50,6 +50,10 @@ jobs:
               exit 1
             fi
           fi
+      - &hold-the-chrome-build
+        name: Turn off the Google updater and record the Chrome build
+        if: runner.os == 'macOS'
+        run: bash .github/chrome-stable.sh hold
       - &pin
         name: Require the lockfile and an exact Bun pin
         run: |
@@ -201,6 +205,10 @@ jobs:
           else
             bun run e2e:browser
           fi
+      - &compare-the-chrome-build
+        name: Compare the Chrome build with the one at the job start
+        if: runner.os == 'macOS'
+        run: bash .github/chrome-stable.sh unchanged
       - &keyring-debs
         name: Describe the packages of the GNOME keyring
         id: keyring-debs
@@ -457,6 +465,7 @@ jobs:
     steps: &platform
       - *checkout
       - *verify
+      - *hold-the-chrome-build
       - *pin
       - *setup-bun
       - *compare-bun
@@ -489,11 +498,13 @@ jobs:
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
+      - *compare-the-chrome-build
       - *keyring-debs
       - *keyring-debs-cache
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
+      - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
       - *build-the-interface
       - *test-the-interface

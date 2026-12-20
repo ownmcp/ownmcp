@@ -60,7 +60,11 @@ export const data = Effect.acquireRelease(
 export const started = (directory: string, inFlight?: number) =>
   Effect.flatMap(locate, ({ executable }) => generation({ executable, layout: legacyLayout(directory), admission: Effect.void, ...(inFlight === undefined ? {} : { inFlight }) }));
 
-export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", { step: Schema.String, waitedMs: Schema.Number }) {}
+export class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {
+  step: Schema.String,
+  waitedMs: Schema.Number,
+  diagnosis: Schema.optionalKey(Schema.Struct({ sample: Schema.String, version: Schema.String })),
+}) {}
 
 const stalled = (step: string, since: number) => Effect.flatMap(Clock.currentTimeMillis, (now) => Effect.fail(new Stalled({ step, waitedMs: now - since })));
 
@@ -83,20 +87,59 @@ export const waitFor = <A, E>(step: string, read: Effect.Effect<A, E>, holds: (v
     ),
   );
 
+const callGraphOf = (report: string) => report.slice(Math.max(0, report.indexOf("Call graph:"))).split("\n").slice(0, 200).join("\n");
+
+const sampled = (pid: number) =>
+  process.platform !== "darwin" || Bun.which("sample") === null
+    ? Effect.succeed("no sample on this platform")
+    : Effect.orElseSucceed(
+        Effect.tryPromise(async () => {
+          const child = Bun.spawn(["sample", String(pid), "0", "-mayDie", "-file", "/dev/stdout"], { stdout: "pipe", stderr: "ignore", timeout: 3_000, killSignal: "SIGKILL" });
+          const [report] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+          return child.signalCode === null ? callGraphOf(report) : `no report within 3 s: ${report}`;
+        }),
+        () => "sample failed to run",
+      );
+
+const diagnosisOf = (browser: Generation) =>
+  Effect.all({
+    sample: sampled(browser.pid),
+    version: Effect.match(browser.call("Browser.getVersion", undefined, undefined, Duration.seconds(2)), {
+      onFailure: (failure) => `no answer within 2 s: ${failure._tag}`,
+      onSuccess: (version) => `answered: ${JSON.stringify(version)}`,
+    }),
+  });
+
+const diagnosed =
+  (browser: Generation) =>
+  <A, E>(effect: Effect.Effect<A, E | Stalled>) =>
+    Effect.catchIf(
+      effect,
+      (error): error is Stalled => error instanceof Stalled,
+      (stalled) =>
+        Effect.flatMap(diagnosisOf(browser), (diagnosis) => {
+          console.log(`Stalled at ${stalled.step}\nBrowser.getVersion: ${diagnosis.version}\nsample of Chrome ${browser.pid}:\n${diagnosis.sample}`);
+          return Effect.fail(new Stalled({ step: stalled.step, waitedMs: stalled.waitedMs, diagnosis }));
+        }),
+    );
+
 export const opened = (browser: Generation, origin: string) =>
   Effect.gen(function* () {
     const { targetId } = yield* Effect.flatMap(
-      named(`Target.createTarget for ${origin}/`)(browser.call("Target.createTarget", { url: `${origin}/`, background: true })),
+      diagnosed(browser)(named(`Target.createTarget for ${origin}/`)(browser.call("Target.createTarget", { url: `${origin}/`, background: true }))),
       Schema.decodeUnknownEffect(Created),
     );
-    const { sessionId } = yield* Effect.flatMap(named(`Target.attachToTarget for ${origin}/`)(browser.call("Target.attachToTarget", { targetId, flatten: true })), Schema.decodeUnknownEffect(Attached));
+    const { sessionId } = yield* Effect.flatMap(
+      diagnosed(browser)(named(`Target.attachToTarget for ${origin}/`)(browser.call("Target.attachToTarget", { targetId, flatten: true }))),
+      Schema.decodeUnknownEffect(Attached),
+    );
     const evaluate = (expression: string) =>
       Effect.map(
         Effect.flatMap(named(`Runtime.evaluate ${expression}`)(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)), Schema.decodeUnknownEffect(Evaluated)),
         (evaluated) => evaluated.result.value,
       );
     const until = (expression: string) =>
-      Effect.asVoid(waitFor(`until ${expression}`, Effect.catchTag(evaluate(expression), "Refused", () => Effect.succeed(undefined)), (value) => value === true, Duration.seconds(10)));
+      Effect.asVoid(diagnosed(browser)(waitFor(`until ${expression}`, Effect.catchTag(evaluate(expression), "Refused", () => Effect.succeed(undefined)), (value) => value === true, Duration.seconds(10))));
     yield* until(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`);
     return { targetId, evaluate, until };
   });
