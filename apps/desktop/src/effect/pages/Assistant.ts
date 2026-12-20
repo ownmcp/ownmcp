@@ -199,7 +199,7 @@ export const AssistantNoDeps = Html.component({
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),
                         ),
-                        h.span.class("flex size-8 shrink-0 items-center justify-center rounded-lg").children(Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4" })),
+                        h.span.class("hidden size-8 shrink-0 items-center justify-center rounded-lg sm:flex").children(Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4" })),
                         ),
                       ),
                     ),
@@ -213,7 +213,7 @@ export const AssistantNoDeps = Html.component({
                         key: "new-accounts-level",
                         props: { open: model.menuOpen, items: levels, disabled: model.saving },
                         trigger: (element) =>
-                          Button(h, { variant: "ghost", element, class: "w-47 shrink-0 justify-between pr-2" })
+                          Button(h, { variant: "ghost", element, class: "w-36 shrink-0 justify-between sm:w-47 sm:pr-2" })
                             .attr("aria-describedby", "new-accounts")
                             .children(levelWord[newAccountsLevel(access.draft.grant)], Icon(h, ChevronDownIcon, { class: "text-muted-foreground" })),
                         onOpenChange: (open) => AssistantMessage.ChangedMenu({ open }),
