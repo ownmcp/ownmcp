@@ -413,6 +413,28 @@ export const actionOver = (target: Endpoint, name: string, input: unknown) =>
     ),
   );
 
+export const shifted = () => {
+  const real = Clock.Clock.defaultValue();
+  let offset = 0;
+  const millis = () => real.currentTimeMillisUnsafe() + offset;
+  const nanos = () => real.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n;
+  const clock: Clock.Clock = {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: nanos,
+    currentTimeNanos: Effect.sync(nanos),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => real.sleep(duration),
+  };
+  return {
+    clock,
+    at: (iso: string) => {
+      offset = Date.parse(iso) - real.currentTimeMillisUnsafe();
+    },
+  };
+};
+
 export const entryProfiles = ["default", "local", "local-user"] as const;
 
 export const entryEngine = async (made: () => string, accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock) => {

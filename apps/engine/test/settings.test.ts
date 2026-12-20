@@ -4,10 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
-import { Clock, DateTime, Effect, Ref, Result } from "effect";
+import { Clock, DateTime, Deferred, Effect, Option, Ref, Result } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
-import { settingsFile } from "../src/platform.ts";
-import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { journalFile, settingsFile } from "../src/platform.ts";
+import type { Executor } from "@ownmcp/core/executor";
+import { makeJournal } from "@ownmcp/core/journal";
+import { makeSettings } from "../src/settings.ts";
+import { servicesAt } from "./mirror-start.ts";
+import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -31,31 +35,9 @@ const installed = async () => {
   return root;
 };
 
-const shifted = () => {
-  const real = Clock.Clock.defaultValue();
-  let offset = 0;
-  const millis = () => real.currentTimeMillisUnsafe() + offset;
-  const nanos = () => real.currentTimeNanosUnsafe() + BigInt(offset) * 1_000_000n;
-  const clock: Clock.Clock = {
-    currentTimeMillisUnsafe: millis,
-    currentTimeMillis: Effect.sync(millis),
-    currentTimeNanosUnsafe: nanos,
-    currentTimeNanos: Effect.sync(nanos),
-    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
-    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
-    sleep: (duration) => real.sleep(duration),
-  };
-  return {
-    clock,
-    at: (iso: string) => {
-      offset = Date.parse(iso) - real.currentTimeMillisUnsafe();
-    },
-  };
-};
-
-const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}) => {
+const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}, executor: Executor = site.executor) => {
   const target = testEndpoint(made());
-  const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+  const { lease } = scriptedLease(() => Effect.succeed(executor));
   const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease), clock);
   await daemon.announced;
   let stopped = false;
@@ -175,6 +157,150 @@ describe("the settings each admission reads", () => {
 });
 
 const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+
+const rowsOf = (answer: Answer) => {
+  const limits = Result.isSuccess(answer) ? fieldOf(answer.success, "limits") : undefined;
+  return Array.isArray(limits) ? limits.map((row: unknown) => ({ ...(isRecord(row) ? row : {}), resetAt: isoOf(fieldOf(row, "resetAt")) })) : answer;
+};
+
+describe("the limits limit show names", () => {
+  test("a half share of a class limit set to 8 shows per key the configured limit with its revision, the maximum, the effective 4, the spent count and the scope install, also after a restart", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await withJournal(root, "retained", (journal) => journal.setShare("a", "class", "read", 1, 2));
+    await limitTo(engine, root, readClass, 8);
+    await whoami(engine.target);
+    await whoami(engine.target);
+    const before = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    await engine.stop();
+    const again = await engineAt(root, site, time.clock);
+    const after = rowsOf(await actionOver(again.target, "limit show", { account: "a" }));
+    const { revision } = await shown(root, readClass);
+    const keyed = (rows: unknown) => (Array.isArray(rows) ? rows.map((row: unknown) => [fieldOf(row, "key"), fieldOf(row, "name"), fieldOf(row, "effective"), fieldOf(row, "spent"), fieldOf(row, "scope")]) : rows);
+    const seen: unknown = { read: Array.isArray(before) ? before[0] : before, keys: keyed(before), same: after };
+    expect(seen).toEqual({
+      read: { key: "class", name: "read", configured: { limit: 8, revision }, maximum: 1000, effective: 4, shared: true, spent: 2, remaining: 2, scope: "install", resetAt: "2027-03-11T00:00:00.000Z" },
+      keys: [
+        ["class", "read", 4, 2, "install"],
+        ["class", "message", 20, 0, "install"],
+        ["route", "api", 30, 2, "install"],
+        ["route", "send", 30, 0, "install"],
+        ["day", null, 2000, 2, "install"],
+      ],
+      same: before,
+    });
+  });
+});
+
+const stepping = (first: string, then: string): Clock.Clock => {
+  const real = Clock.Clock.defaultValue();
+  let reads = 0;
+  const millis = () => {
+    reads += 1;
+    return Date.parse(reads === 1 ? first : then);
+  };
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => real.sleep(duration),
+  };
+};
+
+describe("the window limit show reads", () => {
+  test("a limit show that starts one millisecond before midnight takes the spent count and the reset of the read class from the same day", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T23:59:59.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await whoami(engine.target);
+    await engine.stop();
+    const rows = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const journal = makeJournal(yield* fixtureStores.journal(journalFile(root), "retained"));
+          const sql = yield* fixtureStores.settings(settingsFile(root), "retained");
+          const settings = yield* makeSettings({ use: (work) => work(sql) }, () => Effect.succeed(Option.some(fixtureRecipe.document.limits)), "Etc/UTC", (account, budget, names, at) => journal.balances(account, budget, names, at));
+          return yield* Effect.provideService(settings.limits("a"), Clock.Clock, stepping("2027-03-10T23:59:59.999Z", "2027-03-11T00:00:00.000Z"));
+        }),
+      ).pipe(Effect.provide(servicesAt(root)), Effect.orDie),
+    );
+    const read = rows.find((row) => row.key === "class" && row.name === "read");
+    expect({ spent: read?.spent, resetAt: isoOf(read?.resetAt) }).toEqual({ spent: 1, resetAt: "2027-03-11T00:00:00.000Z" });
+  });
+
+  test("an exhausted route names the reset the next call is refused until", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await limitTo(engine, root, { account: "a", key: "route", name: "api" }, 1);
+    await whoami(engine.target);
+    const rows = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    const next = await whoami(engine.target);
+    const api = Array.isArray(rows) ? rows.find((row) => fieldOf(row, "key") === "route" && fieldOf(row, "name") === "api") : rows;
+    expect({ spent: fieldOf(api, "spent"), remaining: fieldOf(api, "remaining"), resetAt: fieldOf(api, "resetAt"), next: [refusal(next), isoOf(resetOf(next))] }).toEqual({
+      spent: 1,
+      remaining: 0,
+      resetAt: isoOf(resetOf(next)),
+      next: ["RateLimited", isoOf(resetOf(next))],
+    });
+  });
+});
+
+const frozen = (iso: string): Clock.Clock => {
+  const real = Clock.Clock.defaultValue();
+  const millis = () => Date.parse(iso);
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => real.sleep(duration),
+  };
+};
+
+describe("the route reset limit show names during a call", () => {
+  test("while a read holds the only slot of route api, limit show names the reset that refuses the next read", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const hold = { armed: false, reached: Deferred.makeUnsafe<void>(), release: Deferred.makeUnsafe<void>() };
+    const executor: Executor = {
+      ...site.executor,
+      read: (request) =>
+        Effect.suspend(() => {
+          if (!hold.armed) return site.executor.read(request);
+          hold.armed = false;
+          return Effect.andThen(Deferred.succeed(hold.reached, undefined), Effect.andThen(Deferred.await(hold.release), site.executor.read(request)));
+        }),
+    };
+    const engine = await engineAt(root, site, frozen("2027-03-10T10:00:00.000Z"), {}, executor);
+    await limitTo(engine, root, { account: "a", key: "route", name: "api" }, 1);
+    hold.armed = true;
+    const first = whoami(engine.target);
+    await Effect.runPromise(Deferred.await(hold.reached));
+    const rows = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    const next = await whoami(engine.target);
+    await Effect.runPromise(Deferred.succeed(hold.release, undefined));
+    const done = await first;
+    const api = Array.isArray(rows) ? rows.find((row) => fieldOf(row, "key") === "route" && fieldOf(row, "name") === "api") : rows;
+    expect({ inFlight: { spent: fieldOf(api, "spent"), remaining: fieldOf(api, "remaining"), resetAt: fieldOf(api, "resetAt") }, refused: [refusal(next), isoOf(resetOf(next))], first: refusal(done) }).toEqual({
+      inFlight: { spent: 1, remaining: 0, resetAt: "2027-03-10T10:01:00.000Z" },
+      refused: ["RateLimited", "2027-03-10T10:01:00.000Z"],
+      first: "passed",
+    });
+  });
+});
 
 describe("restoring a configured limit", () => {
   test("a limit set from 6 to 10 is restored to 6 after a restart and a day edit, and a client whose grant was revoked keeps the setting and its receipts", async () => {

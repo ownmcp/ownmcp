@@ -625,7 +625,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const slots = yield* freePlaces(account, names.route, routeLimit.limit, now);
       return {
         class: { limit: budget.classLimit, effective: classLimit.limit, shared: classLimit.shared, spent: yield* spentIn(account, "class", names.class, budget.classWindow(now).start) },
-        route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length },
+        route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length, resetAt: slots.free.length < routeLimit.limit ? slots.resetAt : null },
         day: { limit: budget.dayLimit, effective: dayLimit.limit, shared: dayLimit.shared, spent: yield* spentIn(account, "day", "", budget.dayWindow(now).start) },
       };
     });

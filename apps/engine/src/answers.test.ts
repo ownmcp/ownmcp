@@ -301,7 +301,7 @@ describe("answers", () => {
         yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put({ ...cacheRow("L", "log row", 0), retention: { class: "log" } }), mirror.remove("message", "T", "message", 5))));
         yield* fill("k", "X", base, base + 5, 0);
         const claim = yield* claimed(["k"]);
-        const debits = Effect.orDie(journal.balances("a", budgetOf(), { class: "message", route: "send" }));
+        const debits = Effect.orDie(journal.balances("a", budgetOf(), { class: "message", route: "send" }, base));
         const counters = yield* debits;
         const broken: Journal = { ...journal, handoff: () => Effect.die(new Error("The journal stopped before the marker.")) };
         const exit = yield* Effect.exit(journalOf(broken).handoff(claim, Effect.void));

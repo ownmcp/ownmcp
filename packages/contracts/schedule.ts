@@ -17,7 +17,7 @@ const LocalTime = Schema.String.check(Schema.isPattern(/^(?:(?:[01]\d|2[0-3]):[0
 
 export const CalendarDate = Schema.String.check(Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/u));
 
-const ActionClass = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
+export const ActionClass = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
 
 export const Rule = Schema.Struct({
   weekdays: Schema.NonEmptyArray(Weekday),

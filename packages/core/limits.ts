@@ -23,9 +23,13 @@ export interface Balance {
   readonly spent: number;
 }
 
+export interface RouteBalance extends Balance {
+  readonly resetAt: number | null;
+}
+
 export interface Balances {
   readonly class: Balance;
-  readonly route: Balance;
+  readonly route: RouteBalance;
   readonly day: Balance;
 }
 

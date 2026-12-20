@@ -2,7 +2,7 @@ import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contr
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
-import { LimitChange, LimitSet, ScheduleChange, ScheduleOff, ScheduleSet } from "@ownmcp/contracts/settings";
+import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
@@ -260,6 +260,17 @@ export const toolCall = action("tool call", {
   error: CatalogError,
 });
 
+export const scheduleShow = action("schedule show", {
+  description:
+    "Returns the working times of one account with their revisions and, per rule, its next opening and closing from the instant from (now when absent) in the rule's zone. With classes it also returns the joint openings of those classes from from until until (seven days later when absent, at most 366 days) and the admission decision at from.",
+  effect: "read",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: ScheduleShow,
+  success: ScheduleShown,
+  error: CatalogError,
+});
+
 export const scheduleSet = action("schedule set", {
   description:
     "Changes the working times of one account in one of three forms: one rule with its revision, the ordered list of rules with the aggregate revision, or a restore of a rule's earlier value by the id of the change that replaced it.",
@@ -280,6 +291,17 @@ export const scheduleOff = action("schedule off", {
   revisionRead: "schedule show",
   payload: ScheduleOff,
   success: ScheduleChange,
+  error: CatalogError,
+});
+
+export const limitShow = action("limit show", {
+  description:
+    "Returns per action class, route and the day total of one account the configured limit with its revision, the integration's maximum, the effective limit after any share, the spent and remaining count in the current window, its reset and the scope install.",
+  effect: "read",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: LimitShow,
+  success: LimitShown,
   error: CatalogError,
 });
 
@@ -315,7 +337,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, attemptList, toolCall, scheduleSet, scheduleOff, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 
