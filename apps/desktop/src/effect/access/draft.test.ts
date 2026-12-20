@@ -260,6 +260,13 @@ describe("a refused Save after the owner decided on a pending action", () => {
     expect(payload(rebased).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
   });
 
+  test("names an action accepted on two accounts once", () => {
+    const both = toggle(toggle(start(pending, "r1", [alex, sam]), alex, send, true), sam, send, true);
+    const other = grantOf({ ...pending, entries: [entry(alex, "readWrite"), entry(consulting, "read"), entry(sam, "readWrite")] });
+    const rebased = rebase(both, { grant: other, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant.known).toEqual([send.name]);
+  });
+
   test("sends no acceptance after the owner makes the action unknown again", () => {
     const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
     const once = rebase(accepted, { grant: known, revision: "r2" }, accounts).draft;

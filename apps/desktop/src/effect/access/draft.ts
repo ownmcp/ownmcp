@@ -43,7 +43,7 @@ export const allows = (level: Level, effect: CurrentTool["effect"]) => grants(le
 
 const without = <A>(items: ReadonlyArray<A>, drop: ReadonlyArray<A>) => items.filter((item) => !drop.includes(item));
 
-const union = <A>(items: ReadonlyArray<A>, add: ReadonlyArray<A>) => [...items, ...add.filter((item) => !items.includes(item))];
+const union = <A>(items: ReadonlyArray<A>, add: ReadonlyArray<A>) => [...items, ...new Set(add.filter((item) => !items.includes(item)))];
 
 const upsert = (grant: Grant, account: Account, change: (entry: Entry) => Entry): Grant => {
   const current = entryOf(grant, account) ?? { kind: "account" as const, account: account.account, integration: account.integration, level: levelOf(grant, account), exceptions: [] };
