@@ -16,7 +16,9 @@ const stroke = (page: import("@playwright/test").Page, selector: string) =>
       const style = getComputedStyle(node);
       return Number(style.opacity) > 0 && style.visibility !== "hidden" && style.display !== "none";
     });
-    return { offset: getComputedStyle(path).strokeDashoffset, painted: shown && (box.width > 0 || box.height > 0) };
+    const style = getComputedStyle(path);
+    const stroked = style.stroke !== "none" && Number.parseFloat(style.strokeWidth) > 0 && Number(style.strokeOpacity) > 0;
+    return { offset: style.strokeDashoffset, painted: shown && stroked && (box.width > 0 || box.height > 0) };
   });
 
 test("a checked checkbox shows its tick and a mixed one its minus", async ({ page }) => {
