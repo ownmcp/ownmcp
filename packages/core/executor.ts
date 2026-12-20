@@ -26,6 +26,7 @@ export interface SessionReply {
   readonly status: number;
   readonly headers: Readonly<Record<string, string>>;
   readonly body: string;
+  readonly redirect?: string;
 }
 
 export class SessionChanged extends Schema.TaggedError<SessionChanged>()("SessionChanged", { account: Schema.String }) {}
@@ -68,6 +69,10 @@ export type DecodeFailure = UpstreamChanged | OriginDenied | Redirected | Sessio
 export interface Role<I, O> {
   request(input: I): SessionRequest;
   decode(reply: SessionReply, input: I): Effect.Effect<O, DecodeFailure>;
+}
+
+export interface ProbeRole extends Role<void, string | undefined> {
+  readonly observesRedirect: boolean;
 }
 
 const readWith = <I, O>(role: Role<I, O>, input: I) => readRequest(role, role.request(input), input);

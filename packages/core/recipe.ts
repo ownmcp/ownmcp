@@ -14,6 +14,7 @@ import {
   type CookieHeader,
   type DecodeFailure,
   OriginDenied,
+  type ProbeRole,
   Redirected,
   Rejected,
   type Role,
@@ -40,8 +41,6 @@ export type CompileFailure =
   | { readonly _tag: "ConditionMissing"; readonly pointers: readonly [string, ...Array<string>] }
   | { readonly _tag: "ProbeUnbuilt"; readonly origin: string; readonly operation: string }
   | { readonly _tag: "ShapeRefused"; readonly tool: string; readonly refusals: Refusals };
-
-export type ProbeRole = Role<void, string | undefined>;
 
 export interface CompiledTools {
   readonly bindings: { readonly [tool: string]: Binding };
@@ -159,15 +158,25 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return throttled(operation, reply, zeroEffect);
   };
 
-  const checkpointed = (reply: SessionReply) => {
-    if (reply.status >= 300 && reply.status < 400) return false;
+  const markers = document.auth.checkpoint ?? [];
+
+  const located = (operation: CompiledOperation, reply: SessionReply) => {
+    const sent = Result.getOrUndefined(requestOf(operation, {}, none));
+    const location = reply.redirect ?? Object.entries(reply.headers).find(([name]) => name.toLowerCase() === "location")?.[1];
+    const target = sent === undefined || location === undefined ? null : URL.parse(location, sent.url);
+    if (sent === undefined || target === null || target.origin !== new URL(sent.url).origin) return false;
+    return markers.some((marker) => "location" in marker && target.pathname.startsWith(marker.location));
+  };
+
+  const checkpointed = (operation: CompiledOperation, reply: SessionReply) => {
+    if (reply.status >= 300 && reply.status < 400) return located(operation, reply);
     const body = readBody(reply.body);
-    return (document.auth.checkpoint ?? []).some((marker) => ("text" in marker ? reply.body.includes(marker.text) : "selector" in marker && selected(body, marker.selector) !== undefined));
+    return markers.some((marker) => ("text" in marker ? reply.body.includes(marker.text) : "selector" in marker && selected(body, marker.selector) !== undefined));
   };
 
   const classified = (operation: CompiledOperation) => (reply: SessionReply) =>
     Effect.gen(function* () {
-      if (probes.has(operation.id) && checkpointed(reply)) return yield* new Rejected({ operation: operation.id, error: "AccountCheckpoint" });
+      if (probes.has(operation.id) && checkpointed(operation, reply)) return yield* new Rejected({ operation: operation.id, error: "AccountCheckpoint" });
       if (reply.status >= 300 && reply.status < 400) return yield* new Redirected({ operation: operation.id });
       const mapped = mappedError(operation, reply, false);
       if (mapped !== undefined) return yield* mapped;
@@ -402,6 +411,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       onFailure: () => Result.fail({ _tag: "ProbeUnbuilt", origin, operation: operation.id }),
       onSuccess: (request) =>
         Result.succeed({
+          observesRedirect: markers.some((marker) => "location" in marker),
           request: () => request,
           decode: (reply) =>
             Effect.map(classified(operation)(reply), () => {

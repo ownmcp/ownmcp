@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
 import { ceilings, makeDispatcher, type WriteBinding } from "@ownmcp/core/dispatcher";
-import { type ExecutorFailure, fixedLease, ExecutorLease, type Role, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
+import { type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import type { WriteTool } from "@ownmcp/core/tool";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
@@ -20,7 +20,9 @@ import { account, probeAt, type Recipe } from "./test/chrome.ts";
 
 const origin = "http://127.0.0.1:8787";
 
-type Answer = PageOutcome | "pipeLost" | "evaluationLost" | "stalled";
+type Moved = { readonly moved: { readonly to: string; readonly from?: string; readonly session?: string } };
+
+type Answer = PageOutcome | Moved | "pipeLost" | "evaluationLost" | "stalled";
 
 const fetched: ReadonlySet<string> = new Set(["reply", "redirected", "failed", "timeout", "ceiling"]);
 
@@ -31,6 +33,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     const queue = [...answers];
     const sent: Array<PageRequest> = [];
     let fetches = 0;
+    let observing = 0;
     const evaluated = (expression: string) => {
       if (expression === bindingMarker) return Effect.succeed({ result: { value: true } });
       const request: PageRequest = JSON.parse(expression.slice(expression.lastIndexOf(")(") + 2, -1));
@@ -40,6 +43,12 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
       if (answer === "pipeLost") return Effect.fail(new NoAnswer({ method: "Runtime.evaluate" }));
       if (answer === "evaluationLost") return Effect.succeed({ result: {}, exceptionDetails: { text: "lost" } });
       if (answer === "stalled") return Effect.andThen(Deferred.succeed(stalled, undefined), Effect.never);
+      if ("moved" in answer) {
+        fetches += 1;
+        const { to, from = request.url, session = "s" } = answer.moved;
+        const event: Event = { method: "Network.requestWillBeSent", sessionId: session, params: { request: { url: to }, redirectResponse: { url: from, status: 302 } } };
+        return Effect.as(PubSub.publish(events, event), { result: { value: { kind: "redirected" } } });
+      }
       if (fetched.has(answer.kind)) fetches += 1;
       return Effect.succeed({ result: { value: answer } });
     };
@@ -66,15 +75,18 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
               return evaluated(String(Reflect.get(params ?? {}, "expression")));
             case "Network.getCookies":
               return Effect.succeed({ cookies: [] });
+            case "Network.enable":
+              observing += 1;
+              return Effect.succeed({});
             default:
               return Effect.succeed({});
           }
         }),
     };
-    return { generation, sent, fetches: () => fetches, stalled: Deferred.await(stalled) };
+    return { generation, sent, fetches: () => fetches, observing: () => observing, stalled: Deferred.await(stalled) };
   });
 
-const boundOn = (generation: Generation, proof: Role<void, string | undefined>) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", account, subject: "a", origin, proof });
+const boundOn = (generation: Generation, proof: ProbeRole) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", account, subject: "a", origin, proof });
 
 const reply = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): PageOutcome => ({ kind: "reply", status, headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 
@@ -83,6 +95,10 @@ const signedInA = reply(200, { account: { id: "a", name: "Ada" } });
 const conversation: SessionRequest = { account, operation: "message.list", method: "GET", url: `${origin}/api/conversations/c-1/messages`, subject: { reply: ["account", "id"] } };
 
 const checkpointed = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ text: "Verify it is you" }] } });
+
+const located = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ location: "/checkpoint/" }] } });
+
+const challenge = `${origin}/checkpoint/challenge/token-7`;
 
 const classOf = (failure: ExecutorFailure | undefined) => {
   if (failure?._tag !== "ProofFailed") return { failure: failure?._tag };
@@ -99,7 +115,7 @@ const classOf = (failure: ExecutorFailure | undefined) => {
   }
 };
 
-const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversation, proof: Role<void, string | undefined> = probeAt(origin)) =>
+const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversation, proof: ProbeRole = probeAt(origin)) =>
   Effect.gen(function* () {
     const double = yield* doubled(answers);
     const executor = yield* boundOn(double.generation, proof);
@@ -108,7 +124,7 @@ const read = (answers: ReadonlyArray<Answer>, request: SessionRequest = conversa
     return { result, evaluations: double.sent.length, fetches: double.fetches(), sent: double.sent };
   }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
 
-const counted = async (answers: ReadonlyArray<Answer>, request?: SessionRequest, proof?: Role<void, string | undefined>) => {
+const counted = async (answers: ReadonlyArray<Answer>, request?: SessionRequest, proof?: ProbeRole) => {
   const { result, fetches } = await read(answers, request, proof);
   return { result, fetches };
 };
@@ -171,7 +187,7 @@ describe("the proof exchange behind a simulated page", () => {
       headers: { "csrf-token": "t-1" },
       cookieHeaders: { "x-csrf-token": { cookie: "csrf", transform: "unquote" } },
     };
-    const declared: Role<void, string | undefined> = { request: () => sentProbe, decode: probe.decode };
+    const declared: ProbeRole = { ...probe, request: () => sentProbe };
     const same = await read([signedInA], sentProbe, declared);
     const near = await Promise.all(
       [
@@ -236,7 +252,7 @@ const sendBinding: WriteBinding = {
 
 const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedInA, reply(200, { account: "a", token: "t-1" }), signedInA, { kind: "ready" }];
 
-const written = (proofInWrite: Answer, proof: Role<void, string | undefined> = probeAt(origin), repeated = false) =>
+const written = (proofInWrite: Answer, proof: ProbeRole = probeAt(origin), repeated = false) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-proof-"))),
@@ -268,6 +284,39 @@ const written = (proofInWrite: Answer, proof: Role<void, string | undefined> = p
     );
   }).pipe(Effect.scoped, runAt);
 
+describe("the probe redirect observed through network events", () => {
+  const observedRead = (answer: Answer, proof: ProbeRole) =>
+    Effect.gen(function* () {
+      const double = yield* doubled([answer]);
+      const executor = yield* boundOn(double.generation, proof);
+      const exit = yield* Effect.exit(executor.read(conversation));
+      const failure = Option.getOrUndefined(Exit.findErrorOption(exit));
+      return { result: classOf(failure), fetches: double.fetches(), observing: double.observing(), traced: JSON.stringify(failure ?? {}).includes("token-7") };
+    }).pipe(Effect.runPromise);
+
+  test("settles a redirect of this session's probe by the role's location marker, and leaves every other redirect Redirected with no trace of the target", async () => {
+    const marked = probeAt(origin, located);
+    const [checkpoint, login, foreign, otherSession, otherRequest, unmarked] = await Promise.all([
+      observedRead({ moved: { to: challenge } }, marked),
+      observedRead({ moved: { to: `${origin}/login` } }, marked),
+      observedRead({ moved: { to: "http://127.0.0.1:8788/checkpoint/challenge/token-7" } }, marked),
+      observedRead({ moved: { to: challenge, session: "other" } }, marked),
+      observedRead({ moved: { to: challenge, from: `${origin}/api/conversations` } }, marked),
+      observedRead({ moved: { to: challenge } }, probeAt(origin)),
+    ]);
+    const observed = { checkpoint, login, foreign, otherSession, otherRequest, unmarked };
+    const redirected = (observing: number) => ({ result: { proof: "Redirected" as const }, fetches: 1, observing, traced: false });
+    expect(observed).toEqual({
+      checkpoint: { result: { proof: "Rejected", error: "AccountCheckpoint" }, fetches: 1, observing: 1, traced: false },
+      login: redirected(1),
+      foreign: redirected(1),
+      otherSession: redirected(1),
+      otherRequest: redirected(1),
+      unmarked: redirected(0),
+    });
+  });
+});
+
 describe("the dispatcher over the proof exchange", () => {
   test("a write whose proof is redirected or throttled after the dispatch marker settles as rejected with no mutation, and a throttled one is refused locally on the next call", async () => {
     const redirect = await written({ kind: "redirected" });
@@ -281,6 +330,12 @@ describe("the dispatcher over the proof exchange", () => {
       cooldown: { first: until, again: until, claims: [["settled", "rejected"]], history: ["cooldown"], mutations: 0 },
       declared: { first: fallback, claims: [["settled", "rejected"]], mutations: 0 },
     });
+  });
+
+  test("a write whose proof is redirected to a declared checkpoint after the dispatch marker settles as rejected AccountCheckpoint with no mutation", async () => {
+    const held = await written({ moved: { to: challenge } }, probeAt(origin, located));
+    const checkpoint: ToolResultError = { _tag: "AccountCheckpoint" };
+    expect({ first: held.first, claims: held.claims, mutations: held.mutations }).toEqual({ first: checkpoint, claims: [["settled", "rejected"]], mutations: 0 });
   });
 
   test("a proof that outlasts the time ceiling inside the write leaves the outcome unknown with no mutation", async () => {

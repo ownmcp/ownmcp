@@ -45,6 +45,7 @@ const accountSent = (operation: Operation): Operation => ({
 });
 const unmapped = validated({ ...source, auth: { ...source.auth, errors: [{ status: 401, error: "SignedOut" }] } });
 const checkpointed = validated({ ...source, auth: { ...source.auth, checkpoint: [{ text: "Verify it is you" }, { selector: "#/challenge" }] } });
+const located = validated({ ...source, auth: { ...source.auth, checkpoint: [{ location: "/checkpoint/" }] } });
 const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", site)), recipe)).cases;
 const caseOf = (tool: string, id: string) => {
   const found = cases.find((replayCase) => replayCase.tool === tool && replayCase.id === id);
@@ -113,7 +114,7 @@ const recorded = (replayCase: ReplayCase) => {
       const { reply } = exchange;
       if (reply === undefined) return Effect.fail(new ReplyLost({ operation: request.operation }));
       const body = "text" in reply ? reply.text : "json" in reply ? JSON.stringify(reply.json) : "";
-      return Effect.succeed<SessionReply>({ status: reply.status, headers: reply.headers ?? {}, body });
+      return Effect.succeed<SessionReply>({ status: reply.status, headers: reply.headers ?? {}, body, ...(reply.redirect === undefined ? {} : { redirect: reply.redirect }) });
     });
   const prepare = (request: SessionRequest) => {
     const missing = Object.entries(request.cookieHeaders ?? {}).find(([, { cookie }]) => replayCase.cookies?.[cookie] === undefined);
@@ -436,6 +437,61 @@ describe("the probe roles", () => {
       text: { outcome: { error: "AccountCheckpoint" }, sent: 1, claims: ["settled rejected"] },
       selector: { outcome: { error: "AccountCheckpoint" }, sent: 1, claims: ["settled rejected"] },
       other: { outcome: { error: "SignedOut" }, sent: 1, claims: ["settled rejected"] },
+    });
+  });
+});
+
+describe("a probe redirect to a declared location", () => {
+  const origin = "http://127.0.0.1:8787";
+  const decoded = (document: CompiledRecipe, reply: Partial<SessionReply>) =>
+    runAt(
+      Effect.gen(function* () {
+        const role = Result.getOrThrow(compileRecipe(document, context)).probes[origin];
+        if (role === undefined) return "no role";
+        const result = yield* Effect.result(role.decode({ status: 302, headers: {}, body: "", ...reply }, undefined));
+        if (Result.isSuccess(result)) return result.success ?? "nothing";
+        return result.failure._tag === "Rejected" ? result.failure.error : result.failure._tag;
+      }),
+    );
+
+  test("is AccountCheckpoint through the probe role, by observed target or Location header, and other targets stay Redirected", async () => {
+    const observed = {
+      relative: await decoded(located, { redirect: "/checkpoint/challenge/token-7" }),
+      absolute: await decoded(located, { status: 303, redirect: `${origin}/checkpoint/lg/token-7` }),
+      header: await decoded(located, { headers: { Location: "/checkpoint/challenge" } }),
+      elsewhere: await decoded(located, { redirect: "/login" }),
+      sibling: await decoded(located, { redirect: "/checkpoints" }),
+      foreign: await decoded(located, { redirect: "http://127.0.0.1:8788/checkpoint/challenge" }),
+      quoted: await decoded(located, { status: 200, body: JSON.stringify({ account: { id: "a" }, text: "Open /checkpoint/challenge to continue" }) }),
+      unmarked: await decoded(recipe, { redirect: "/checkpoint/challenge" }),
+    };
+    const observes = (document: CompiledRecipe) => Object.values(Result.getOrThrow(compileRecipe(document, context)).probes).map((role) => role.observesRedirect);
+    expect({ observed, observes: { located: observes(located), body: observes(checkpointed), none: observes(recipe) } }).toEqual({
+      observed: {
+        relative: "AccountCheckpoint",
+        absolute: "AccountCheckpoint",
+        header: "AccountCheckpoint",
+        elsewhere: "Redirected",
+        sibling: "Redirected",
+        foreign: "Redirected",
+        quoted: "a",
+        unmarked: "Redirected",
+      },
+      observes: { located: [true, true], body: [false, false], none: [false, false] },
+    });
+  });
+
+  test("settles a recorded probe read as AccountCheckpoint through the core replay, and another read redirected there stays Redirected", async () => {
+    const tools = Result.getOrThrow(compileRecipe(located, context));
+    const page = caseOf("list_conversations", "first-page");
+    const toCheckpoint = { status: 302, redirect: "/checkpoint/challenge/token-7" };
+    const observed = {
+      probe: await replayed(withReply(caseOf("whoami", "signed-in"), 0, toCheckpoint), {}, tools),
+      read: await replayed(withReply(page, 0, toCheckpoint), page.input, tools),
+    };
+    expect(observed).toEqual({
+      probe: { outcome: { error: "AccountCheckpoint" }, sent: 1, claims: ["settled rejected"] },
+      read: { outcome: { error: "Redirected" }, sent: 1, claims: ["settled rejected"] },
     });
   });
 });
