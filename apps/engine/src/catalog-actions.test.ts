@@ -130,8 +130,9 @@ describe("account list", () => {
     });
   });
 
-  test("lists only the accounts that a client's grant covers", async () => {
-    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "s-2", integration: "site", level: "none", exceptions: [] }] };
+  test("lists to a client only the accounts that its grant opens at read or read and write", async () => {
+    const entry = (account: string, level: "none" | "read") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
+    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [entry("s-1", "none"), entry("s-2", "read")] };
     expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-2", label: "Fixture site 2", integration: "site", state: "paused" }] });
   });
 });

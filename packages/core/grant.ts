@@ -83,10 +83,10 @@ export const grants = (level: Level, right: Right, effect: Effect): boolean => {
 
 const entryOf = (grant: Grant, resource: Resource) => grant.entries.find((entry) => entry.kind === resource.kind && idOf(entry) === idOf(resource) && entry.integration === resource.integration);
 
-const resourceLevel = (grant: Grant, resource: Resource): Level =>
+export const resourceLevel = (grant: Grant, resource: Resource): Level =>
   entryOf(grant, resource)?.level ?? (grant.selection.kind === "allAccounts" && resource.kind === "account" ? grant.selection.defaultLevel : "none");
 
-export const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
+const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
 
 const excepts = (grant: Grant, resource: Resource, tool: CurrentTool) => (grant.newTools === "off" && !grant.known.includes(tool.name)) || entryOf(grant, resource)?.exceptions.includes(tool.name) === true;
 

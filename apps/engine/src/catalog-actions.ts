@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountList, IntegrationAction, IntegrationActions, IntegrationActionsRequest } from "@ownmcp/contracts/grant";
-import { covers } from "@ownmcp/core/grant";
+import { resourceLevel } from "@ownmcp/core/grant";
 import { summarize, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Option, Order, Result } from "effect";
 import { type Enrolled, Installed } from "./accounts.ts";
@@ -18,7 +18,7 @@ const visibleTo = <A extends Enrolled>(enrolled: ReadonlyArray<A>) =>
     const principal = yield* Principal;
     if (principal._tag === "Owner") return enrolled;
     const grant = yield* (yield* Profiles).grant(stdio(principal.profile));
-    return enrolled.filter(({ account, integration }) => covers(grant, { kind: "account", account, integration }));
+    return enrolled.filter(({ account, integration }) => resourceLevel(grant, { kind: "account", account, integration }) !== "none");
   });
 
 export const listAccounts = Effect.gen(function* () {
