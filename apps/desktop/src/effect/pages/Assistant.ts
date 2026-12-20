@@ -1,11 +1,17 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
-import type { CatalogError } from "@ownmcp/contracts/errors";
-import { Effect, Schema, Stream } from "effect";
+import { catalog, CatalogError } from "@ownmcp/contracts/errors";
+import { Level } from "@ownmcp/contracts/grant";
+import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
+import { Access, Listed, SavePayload } from "../access/contract.ts";
+import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
+import { accessReads, accountRows, accountsOf, DraftModel, dirty, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { Button } from "../ui/button.ts";
+import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
-import { BotIcon } from "../ui/icons.ts";
+import { BotIcon, ChevronDownIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { lastUse } from "./Assistants.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
@@ -15,6 +21,15 @@ const AssistantMessage = UiSchema.TaggedEnum({
   Failed: { failure: Schema.String, at: Schema.Number },
   Toggled: { desktopControl: Schema.Boolean },
   Grouped: { profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), at: Schema.Number },
+  AccessRead: { snapshot: Snapshot },
+  AccessFailed: { error: CatalogError },
+  ChangedMenu: { open: Schema.Boolean },
+  PickedNewAccounts: { level: Level },
+  Cancelled: {},
+  SaveRequested: {},
+  Saved: { access: Access },
+  Conflicted: { snapshot: Snapshot },
+  SaveRefused: { error: CatalogError },
 });
 
 const AssistantEvents = UiSchema.TaggedEnum({
@@ -42,32 +57,94 @@ class GroupClient extends Command.Service<GroupClient>()("ownmcp/GroupClient", {
   static readonly layer = this.toLayer((payload) => Effect.map(inTurn(Effect.scoped(Effect.flatMap(engine, (client) => client["client group"](payload)))), grouped));
 }
 
+class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
+  args: { id: Schema.String, payload: SavePayload },
+  success: AssistantMessage,
+}) {
+  static readonly layer = this.toLayer(({ id, payload }) =>
+    Effect.map(save(id, payload), (saving) => {
+      switch (saving._tag) {
+        case "Saved":
+          return AssistantMessage.Saved({ access: saving.access });
+        case "Conflicted":
+          return AssistantMessage.Conflicted({ snapshot: saving.snapshot });
+        case "Refused":
+          return AssistantMessage.SaveRefused({ error: saving.error });
+      }
+    }),
+  );
+}
+
 const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
+
+const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
+
+const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
+
+const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
+
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Schema.Array(Listed), changed: Schema.Array(Schema.String) });
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
   props: Schema.Struct({ id: Schema.String }),
-  model: Schema.Struct({ profile: Schema.NullOr(ClientProfile), failure: Schema.NullOr(Schema.String), pending: Schema.Boolean, now: Schema.Number }),
+  model: Schema.Struct({
+    profile: Schema.NullOr(ClientProfile),
+    failure: Schema.NullOr(Schema.String),
+    pending: Schema.Boolean,
+    now: Schema.Number,
+    access: Schema.NullOr(AccessView),
+    accessFailure: Schema.NullOr(Schema.String),
+    saving: Schema.Boolean,
+    menuOpen: Schema.Boolean,
+  }),
   message: AssistantMessage,
   events: AssistantEvents,
 }).make({
-  init: () => ({ profile: null, failure: null, pending: false, now: 0 }),
-  update: ($, message) =>
-    AssistantMessage.match(message, {
+  init: () => ({ profile: null, failure: null, pending: false, now: 0, access: null, accessFailure: null, saving: false, menuOpen: false }),
+  update: ($, message) => {
+    const access = $.model.access;
+    return AssistantMessage.match(message, {
       Read: ({ profile, at }) => $.evolve({ profile, failure: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }).emit(AssistantEvents.Named({ label: $.model.profile === null ? null : nameOf($.model.profile) })),
       Toggled: ({ desktopControl }) => $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.id, desktopControl })),
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
-    }),
+      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts }, accessFailure: null }),
+      AccessFailed: ({ error }) => $.evolve({ accessFailure: catalog[error._tag].summary }),
+      ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
+      PickedNewAccounts: ({ level }) =>
+        access === null || level === newAccountsLevel(access.draft.grant)
+          ? $.evolve({ menuOpen: false })
+          : $.evolve({ menuOpen: false, access: { ...access, draft: setNewAccounts(access.draft, accountsOf(access.accounts), level) } }),
+      Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, accountsOf(access.accounts)), changed: [] } })),
+      SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveAccess.make({ id: $.props.id, payload: payload(access.draft) }))),
+      Saved: ({ access: saved }) =>
+        access === null
+          ? $.evolve({ saving: false })
+          : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
+      Conflicted: ({ snapshot }) =>
+        $.evolve({ saving: false, accessFailure: null, access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts } }),
+      SaveRefused: ({ error }) => $.evolve({ saving: false, accessFailure: catalog[error._tag].summary }),
+    });
+  },
   subscriptions: ({ props }) => [
     Subscription.make(
       `profile ${props.id}`,
       rereading(profileOf(props.id)).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ profile: read.answer, at: read.at })))),
     ),
+    Subscription.make(
+      `access ${props.id}`,
+      accessReads(props.id).pipe(
+        Stream.map((result) => (Result.isSuccess(result) ? AssistantMessage.AccessRead({ snapshot: result.success }) : AssistantMessage.AccessFailed({ error: result.failure }))),
+      ),
+    ),
   ],
   view: (h, model) => {
     const profile = model.profile;
+    const access = model.access;
+    const editing = access !== null && dirty(access.draft);
+    const failure = model.failure ?? model.accessFailure;
     return h.div.class("contents").children(
       profile === null
         ? null
@@ -78,8 +155,51 @@ export const AssistantNoDeps = Html.component({
                 h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
                 h.p.class("text-muted-foreground truncate text-sm leading-5").children(`On this device, ${lastUse(profile, model.now).toLowerCase()}`),
               ),
+              editing
+                ? h.div.class("flex shrink-0 items-center gap-2").children(
+                    Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
+                    Button(h, { props: { disabled: model.saving }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
+                  )
+                : null,
             ),
-            h.section.class("flex flex-col gap-2").children(
+            access === null
+              ? null
+              : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
+                  h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${nameOf(profile)} can use`),
+                  access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
+                  h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
+                    ...accountRows(access.draft, access.accounts).map((row) =>
+                      h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                        h.div.class("flex min-w-0 grow flex-col").children(
+                          h.p.class("truncate text-sm leading-5 font-medium").children(row.label),
+                          h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.integration),
+                        ),
+                        h.div.class("flex w-36 shrink-0 flex-col").children(
+                          h.p.class("text-sm leading-5").children(levelWord[row.level]),
+                          row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),
+                        ),
+                      ),
+                    ),
+                    h.li.key("new-accounts").class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                      h.div.class("flex min-w-0 grow flex-col").children(
+                        h.p.attr("id", "new-accounts").class("truncate text-sm leading-5 font-medium").children("New accounts"),
+                        h.p.class("text-muted-foreground truncate text-sm leading-5").children("Accounts you add later"),
+                      ),
+                      DropdownMenu(h, {
+                        key: "new-accounts-level",
+                        props: { open: model.menuOpen, items: levels, disabled: model.saving },
+                        trigger: (element) =>
+                          Button(h, { variant: "ghost", element, class: "w-36 shrink-0 justify-between" })
+                            .attr("aria-describedby", "new-accounts")
+                            .children(levelWord[newAccountsLevel(access.draft.grant)], Icon(h, ChevronDownIcon, { class: "text-muted-foreground" })),
+                        onOpenChange: (open) => AssistantMessage.ChangedMenu({ open }),
+                        onPick: (level) => AssistantMessage.PickedNewAccounts({ level }),
+                      }),
+                    ),
+                  ),
+                  access.draft.grant.newTools === "off" ? h.p.class("text-muted-foreground text-sm leading-5").children("New actions start off") : null,
+                ),
+            h.section.key("control").class("flex flex-col gap-2").children(
               h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children(`In OwnMCP, ${nameOf(profile)} can`),
               h.div.class("bg-background overflow-hidden rounded-[10px] border").children(
                 h.div.class("flex h-14 items-center gap-3 px-4").children(
@@ -95,9 +215,9 @@ export const AssistantNoDeps = Html.component({
               ),
             ),
           ),
-      model.failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(model.failure),
+      failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure),
     );
   },
 });
 
-export const Assistant = AssistantNoDeps.pipe(Component.provide(GroupClient.layer));
+export const Assistant = AssistantNoDeps.pipe(Component.provide([GroupClient.layer, SaveAccess.layer]));

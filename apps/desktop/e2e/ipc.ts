@@ -1,4 +1,5 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
+import type { Grant } from "@ownmcp/contracts/grant";
 import type { Link } from "../src/lib/links.ts";
 import type { EngineState } from "../src/lib/shell.ts";
 
@@ -6,15 +7,22 @@ type Listener = { readonly onmessage: (message: unknown) => void };
 
 type Restart = { readonly episode: number; readonly settle: (accepted: boolean) => void };
 
+type Listed = { readonly account: string; readonly integration: string; readonly label?: string };
+
+type Access = { grant: Grant; revision: string; accounts: readonly Listed[] };
+
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
+  access: Access;
+  readonly saves: unknown[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
   readonly answer: (index: number, accepted: boolean) => void;
   readonly held: () => number;
+  readonly refused: () => number;
   readonly release: () => void;
 };
 
@@ -45,6 +53,28 @@ const answers: Readonly<Record<string, unknown>> = {
   "client group": { id: "claude-desktop", label: "Claude Desktop", desktopControl: true },
 };
 
+const isSave = (payload: unknown): payload is { readonly grant: Grant; readonly expectedRevision: string } => typeof payload === "object" && payload !== null && "grant" in payload && "expectedRevision" in payload;
+
+let revisions = 1;
+
+const answerOf = (tag: string, payload: unknown): unknown => {
+  const access = window.ownmcpShell.access;
+  switch (tag) {
+    case "client access":
+      return { grant: access.grant, revision: access.revision };
+    case "account list":
+      return { accounts: access.accounts };
+    case "client grant":
+      if (!isSave(payload)) return undefined;
+      window.ownmcpShell.saves.push(payload);
+      revisions += 1;
+      window.ownmcpShell.access = { ...access, grant: payload.grant, revision: `r${revisions}` };
+      return { grant: payload.grant, revision: `r${revisions}` };
+    default:
+      return answers[tag];
+  }
+};
+
 const phases = new Map<number, Listener>();
 let subscribed = 0;
 let snapshot: EngineState | undefined;
@@ -52,6 +82,7 @@ const held: Array<() => void> = [];
 const restarts: Restart[] = [];
 const connections = new Map<number, Listener>();
 let opened = 0;
+let refused = 0;
 
 const reply = (body: unknown, connection: number) => {
   const engine = connections.get(connection);
@@ -61,7 +92,7 @@ const reply = (body: unknown, connection: number) => {
     const request: unknown = JSON.parse(line);
     if (typeof request !== "object" || request === null || !("_tag" in request) || request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
     const tag = String(request.tag);
-    const value = answers[tag];
+    const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
     const send = () => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer));
     if (window.ownmcpShell.holding.includes(tag)) held.push(send);
@@ -73,6 +104,21 @@ window.ownmcpShell = {
   answering: false,
   holding: [],
   links: [],
+  access: {
+    grant: {
+      principal: { entry: "stdio", profile: "claude-desktop" },
+      selection: { kind: "allAccounts", defaultLevel: "readWrite" },
+      newTools: "level",
+      known: [],
+      entries: [{ kind: "account", account: "alex-morgan-consulting", integration: "linkedin", level: "read", exceptions: ["send_message"] }],
+    },
+    revision: "r1",
+    accounts: [
+      { account: "alex-morgan", integration: "linkedin" },
+      { account: "alex-morgan-consulting", integration: "linkedin" },
+    ],
+  },
+  saves: [],
   phase: (state) => {
     snapshot = state;
     for (const listener of phases.values()) listener.onmessage(state);
@@ -81,6 +127,7 @@ window.ownmcpShell = {
   restarts: () => restarts.map((restart) => restart.episode),
   answer: (index, accepted) => restarts[index]?.settle(accepted),
   held: () => held.length,
+  refused: () => refused,
   release: () => {
     window.ownmcpShell.holding = [];
     for (const send of held.splice(0)) send();
@@ -117,7 +164,10 @@ mockIPC((command, payload) => {
       return null;
     case "rpc_open": {
       const incoming = window.ownmcpShell.answering ? listenerOf(payload, "incoming") : undefined;
-      if (incoming === undefined) return Promise.reject("The engine is not ready.");
+      if (incoming === undefined) {
+        refused += 1;
+        return Promise.reject("The engine is not ready.");
+      }
       opened += 1;
       connections.set(opened, incoming);
       return opened;

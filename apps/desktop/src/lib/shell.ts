@@ -1,7 +1,9 @@
-import { connect } from "@ownmcp/actions/client";
+import { connect, connectCaller } from "@ownmcp/actions/client";
+import type { Declared } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Effect, Queue, Stream } from "effect";
+import type { RpcGroup } from "effect/rpc";
 import { Socket } from "effect/socket";
 import type { Delivery } from "./links.ts";
 
@@ -48,7 +50,8 @@ const engineStreams = Effect.acquireRelease(
 
 const unopened: CatalogError = { _tag: "OutcomeUnknown" };
 
-export const engine = Effect.flatMap(
-  Effect.mapError(engineStreams, () => unopened),
-  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => connect(socket)),
-);
+const engineSocket = Effect.flatMap(Effect.mapError(engineStreams, () => unopened), (streams) => Socket.fromTransformStream(Effect.succeed(streams)));
+
+export const engine = Effect.flatMap(engineSocket, (socket) => connect(socket));
+
+export const engineCaller = <Rpcs extends Declared>(rpcs: RpcGroup.RpcGroup<Rpcs>) => Effect.flatMap(engineSocket, (socket) => connectCaller(rpcs)(socket));

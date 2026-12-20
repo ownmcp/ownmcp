@@ -159,7 +159,7 @@ export const setNewAccounts = (draft: Draft, accounts: ReadonlyArray<Account>, l
   return { ...next, grant: { ...next.grant, selection } };
 };
 
-const levelWord: Record<Level, string> = { none: "No access", read: "Read only", readWrite: "Read and write" };
+export const levelWord: Record<Level, string> = { none: "No access", read: "Read only", readWrite: "Read and write" };
 
 export const levelLine = (draft: Draft, name: Name): string | null => {
   const levels = draft.checked.map((account) => [account, levelOf(draft.grant, account)] as const);
