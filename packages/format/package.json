@@ -9,6 +9,7 @@
     "./cases": "./cases.ts",
     "./diff": "./diff.ts",
     "./directory": "./directory.ts",
+    "./evidence": "./evidence.ts",
     "./document": "./document.ts",
     "./profile": "./profile.ts",
     "./replay": "./replay.ts",

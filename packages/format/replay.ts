@@ -1,8 +1,8 @@
 import { Effect, Ref, Result, Schema } from "effect";
 import { type Binding, type Call, type Coverage, type ErrorClass, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, translateInput } from "./document.ts";
+import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
-import { canonicalJson } from "./json.ts";
 import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request.ts";
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
@@ -49,22 +49,6 @@ interface Called {
   readonly next: string | undefined;
   readonly request: ConcreteRequest;
 }
-
-export interface PageBinding {
-  readonly account: string;
-  readonly device: string;
-  readonly generation: number;
-}
-
-interface Sequence extends PageBinding {
-  readonly operation: string;
-  readonly filter: JsonObject;
-  readonly epoch: Json | undefined;
-  readonly identities: ReadonlyArray<Json>;
-  readonly valid: boolean;
-}
-
-type Anchor = Sequence | "start" | "unanchored";
 
 type Values = NonNullable<PagePosition["values"]>;
 
@@ -345,33 +329,11 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           return { value: projected.success, body, next: next.success, request };
         });
 
-      const page = (id: string, operation: CompiledOperation, called: Called, issued: string | undefined, anchor: Anchor) => {
-        if (issued !== undefined) sequences.delete(issued);
-        const evidence = operation.declaration.evidence;
-        if (evidence === undefined || anchor === "unanchored") return;
-        const base = anchor === "start" ? undefined : anchor;
-        const filter = Object.fromEntries(evidence.filter.flatMap((name) => (Object.hasOwn(input, name) ? [[name, input[name] ?? null] as const] : [])));
-        const epoch = evidence.epoch === undefined ? undefined : selected(called.body, evidence.epoch);
-        const rows = Array.isArray(called.value) ? called.value : [];
-        const identities = rows.map((row) => (isObject(row) ? own(row, evidence.identity) : undefined));
-        const known = new Set(base?.identities.map(canonicalJson));
-        const fresh = identities.every((identity) => {
-          if (identity === undefined || identity === null) return false;
-          const key = canonicalJson(identity);
-          if (known.has(key)) return false;
-          known.add(key);
-          return true;
-        });
-        const covered = Array.isArray(called.value) && rows.every((row) => isObject(row) && evidence.covered.every((field) => Object.hasOwn(row, field)));
-        const start: Sequence = base ?? { operation: id, filter, epoch, identities: [], valid: true, account: binding.account, device: binding.device, generation: binding.generation };
-        const matching = sameJson(start.filter, filter) && sameJson(start.epoch ?? null, epoch ?? null) && start.account === binding.account && start.generation === binding.generation;
-        const dated = evidence.epoch === undefined || epoch !== undefined;
-        const sequence: Sequence = { ...start, identities: [...start.identities, ...identities.flatMap((identity) => (identity === undefined ? [] : [identity]))], valid: start.valid && fresh && covered && matching && dated };
-        const end = selected(called.body, evidence.end) === true;
-        if (end && issued === undefined && sequence.valid) {
-          coverage.push({ operation: id, scope: evidence.scope, filter: sequence.filter, order: evidence.order, account: sequence.account, generation: sequence.generation, identities: sequence.identities });
-        }
-        if (!end && issued !== undefined) sequences.set(issued, sequence);
+      const page = (id: string, operation: CompiledOperation, called: Called, issued: string | undefined) => {
+        const { evidence } = operation.declaration;
+        if (evidence === undefined) return;
+        const covered = advance(sequences, pageOf(id, evidence, binding, { input, body: called.body, value: called.value, consumed: continuation, issued }));
+        if (covered !== undefined) coverage.push(covered);
       };
 
       const paged = (id: string, roles: Map<RoleName, Json>) =>
@@ -384,11 +346,10 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           }
           const bound = readPosition(id, continuation, paging, binding, input);
           if (Result.isFailure(bound)) return yield* refused(bound.failure);
-          const anchor: Anchor = continuation === undefined ? "start" : (sequences.get(continuation) ?? "unanchored");
           const called = yield* call(id, roles, bound.success ?? {});
           const issued = issuePosition(id, paging, binding, input, called);
           if (Result.isFailure(issued)) return yield* refused(issued.failure);
-          page(id, operation, called, issued.success, anchor);
+          page(id, operation, called, issued.success);
           return issued.success === undefined ? { items: called.value } : { items: called.value, continuation: issued.success };
         });
 
