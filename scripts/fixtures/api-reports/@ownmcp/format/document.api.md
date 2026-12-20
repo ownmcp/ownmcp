@@ -368,6 +368,7 @@ export const RecipeDocument: Schema.Struct<{
     }>>;
     readonly tools: Schema.$Record<Schema.String, Schema.Struct<{
         readonly description: Schema.NonEmptyString;
+        readonly group: Schema.optionalKey<Schema.NonEmptyString>;
         readonly task: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
             readonly kind: Schema.Literal<"single">;
             readonly operation: Schema.String;
@@ -393,6 +394,7 @@ export const RecipeDocument: Schema.Struct<{
         readonly aliases: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
     }>>;
     readonly entities: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+        readonly label: Schema.optionalKey<Schema.NonEmptyString>;
         readonly schema: Schema.Codec<Schema.Json, Schema.Json, never, never>;
         readonly key: Schema.String;
         readonly class: Schema.Literals<readonly ["cache", "log"]>;

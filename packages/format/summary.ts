@@ -1,5 +1,5 @@
 import { Result, Schema, SchemaIssue } from "effect";
-import type { CompiledRecipe, RoleName, Task } from "./document.ts";
+import type { CompiledOperation, CompiledRecipe, RoleName, Task } from "./document.ts";
 import { rolesOf } from "./document.ts";
 
 const Count = Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER }));
@@ -49,10 +49,17 @@ export interface Cost {
   readonly day: number;
 }
 
+export interface EntityKind {
+  readonly id: string;
+  readonly label?: string;
+}
+
 export interface ToolSummary {
   readonly tool: string;
   readonly kind: Task["kind"];
+  readonly group?: string;
   readonly effect: "read" | "write";
+  readonly entities: ReadonlyArray<EntityKind>;
   readonly operations: ReadonlyArray<string>;
   readonly origins: ReadonlyArray<string>;
   readonly methods: ReadonlyArray<string>;
@@ -74,6 +81,13 @@ const exact = (value: number, role?: RoleName) => {
 };
 const distinct = <A>(values: ReadonlyArray<A>): ReadonlyArray<A> => [...new Set(values)];
 const sum = (values: ReadonlyArray<number>) => values.reduce((total, value) => exact(total + value), 0);
+const entityKindsOf = (recipe: CompiledRecipe, operations: ReadonlyArray<CompiledOperation>): ReadonlyArray<EntityKind> =>
+  distinct(operations.flatMap(({ declaration }) => [...(declaration.output.entity === undefined ? [] : [declaration.output.entity]), ...(declaration.rows ?? []).map(({ entity }) => entity), ...(declaration.invalidates ?? []).map(({ entity }) => entity)]))
+    .toSorted()
+    .map((id) => {
+      const label = recipe.document.entities?.[id]?.label;
+      return label === undefined ? { id } : { id, label };
+    });
 const located = SchemaIssue.makeFormatterStandardSchemaV1();
 const decodePolicy = Schema.decodeUnknownResult(Policy);
 
@@ -84,7 +98,7 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
   if (Result.isFailure(decoded)) return Result.fail({ _tag: "PolicyInvalid", issues: located(decoded.failure.issue).issues.map(({ message }) => message) });
   const retries = new Map(Object.entries(decoded.success.retries ?? {}));
   const transportRetries = new Map(Object.entries(decoded.success.transportRetries ?? {}));
-  const { task } = declared;
+  const { task, group } = declared;
   const bound = rolesOf(task).flatMap(([role, id]) => {
     const operation = recipe.operations.get(id);
     return operation === undefined ? [] : [{ role, id, operation }];
@@ -124,7 +138,9 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
     return Result.succeed({
       tool,
       kind: task.kind,
+      ...(group === undefined ? {} : { group }),
       effect: roles.some((role) => role.effect === "write") ? "write" : "read",
+      entities: entityKindsOf(recipe, bound.map(({ operation }) => operation)),
       operations: distinct(roles.map((role) => role.operation)),
       origins: distinct(roles.map((role) => role.origin)),
       methods: distinct(roles.map((role) => role.method)),

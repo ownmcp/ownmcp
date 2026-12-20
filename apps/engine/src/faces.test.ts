@@ -200,7 +200,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "attempt show", "attempt list", "tool call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "account list", "integration actions", "attempt show", "attempt list", "tool call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -208,6 +208,7 @@ describe("one action on every face", () => {
         ["ownmcp_settings_show", reads],
         ["ownmcp_settings_set", { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true }],
         ["ownmcp_client_list", reads],
+        ["ownmcp_account_list", reads],
         ["ownmcp_attempt_show", reads],
         ["ownmcp_attempt_list", reads],
         ["ownmcp_schedule_show", reads],
@@ -241,7 +242,7 @@ describe("one action on every face", () => {
     const shell = await desktop();
     const client = await mcp(shell.env);
     const { tools } = await within(client.listTools());
-    const names = ["schema", "status show", "settings show", "settings set", "client list", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"];
+    const names = ["schema", "status show", "settings show", "settings set", "client list", "account list", "attempt show", "attempt list", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"];
     const viaCli = await Promise.all(names.map(async (name) => JSON.parse((await cli(shell.env, ["schema", "--action", name, "--json"])).stdout)));
     const viaMcp = await Promise.all(names.map(async (name) => (await within(client.callTool({ name: "ownmcp_schema", arguments: { action: name } }))).structuredContent));
     expect({ viaMcp, listed: tools.map((tool) => ({ input: tool.inputSchema, output: tool.outputSchema })) }).toEqual({
@@ -252,14 +253,15 @@ describe("one action on every face", () => {
 });
 
 describe("the MCP tool list of a profile", () => {
-  test("F5: holds attempt show and attempt list and none of client access, client grant and client group", async () => {
+  test("F5: holds attempt show and attempt list and none of client access, client grant, client group and integration actions", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
-    const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_attempt_show", "ownmcp_attempt_list"];
+    const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_integration_actions", "ownmcp_attempt_show", "ownmcp_attempt_list"];
     expect(named.map((name) => [name, listed.includes(name)])).toEqual([
       ["ownmcp_client_access", false],
       ["ownmcp_client_grant", false],
       ["ownmcp_client_group", false],
+      ["ownmcp_integration_actions", false],
       ["ownmcp_attempt_show", true],
       ["ownmcp_attempt_list", true],
     ]);

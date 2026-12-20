@@ -14,6 +14,10 @@ export class AccountSource extends Context.Service<
 
 export class Recipes extends Context.Service<Recipes, { readonly of: (integration: string) => Option.Option<CompiledRecipe> }>()("ownmcp/engine/Recipes") {}
 
+export type Installed = { readonly enrolled: Effect.Effect<ReadonlyArray<Enrolled>>; readonly recipeOf: Recipes["Service"]["of"] };
+
+export const Installed = Context.Reference<Installed>("ownmcp/engine/Installed", { defaultValue: () => ({ enrolled: Effect.succeed([]), recipeOf: () => Option.none() }) });
+
 export const layerNoSource: Layer.Layer<AccountSource | Recipes> = Layer.mergeAll(
   Layer.succeed(AccountSource)({ device: "", current: Effect.succeed([]), changes: Stream.make([]) }),
   Layer.succeed(Recipes)({ of: () => Option.none() }),
@@ -33,6 +37,6 @@ export const layerAccounts: Layer.Layer<Accounts | PlatformTools, never, Account
     const tools: PlatformTools["Service"] = {
       current: Effect.map(source.current, (enrolled) => integrationsOf(enrolled).flatMap((integration) => Option.match(recipes.of(integration), { onNone: () => [], onSome: (recipe) => toolsOf(integration, recipe) }))),
     };
-    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools));
+    return Context.make(Accounts, accounts).pipe(Context.add(PlatformTools, tools), Context.add(Installed, { enrolled: source.current, recipeOf: recipes.of }));
   }),
 );

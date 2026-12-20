@@ -86,7 +86,7 @@ const entryOf = (grant: Grant, resource: Resource) => grant.entries.find((entry)
 const resourceLevel = (grant: Grant, resource: Resource): Level =>
   entryOf(grant, resource)?.level ?? (grant.selection.kind === "allAccounts" && resource.kind === "account" ? grant.selection.defaultLevel : "none");
 
-const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
+export const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
 
 const excepts = (grant: Grant, resource: Resource, tool: CurrentTool) => (grant.newTools === "off" && !grant.known.includes(tool.name)) || entryOf(grant, resource)?.exceptions.includes(tool.name) === true;
 

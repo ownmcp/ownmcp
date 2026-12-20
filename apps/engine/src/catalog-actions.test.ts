@@ -1,0 +1,131 @@
+import { describe, expect, test } from "bun:test";
+import fs from "node:fs";
+import path from "node:path";
+import { accountList, actions, integrationActions, wholeWrite } from "@ownmcp/actions/registry";
+import type { Grant, IntegrationActions } from "@ownmcp/contracts/grant";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { Effect, Layer, Option, Result, Schema } from "effect";
+import { RpcClient, RpcServer } from "effect/rpc";
+import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
+import { scratch } from "../test/harness.ts";
+import { type Enrolled, Installed } from "./accounts.ts";
+import { layerActionsFor } from "./actions.ts";
+import { actingAs, type Caller, layerProfiles, owner } from "./profiles.ts";
+
+type Node = { [name: string]: unknown };
+
+const source = fs.readFileSync(new URL("../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8");
+const at = (node: Node, ...keys: ReadonlyArray<string>) => keys.reduce<Node>((current, key) => current[key] as Node, node);
+const recipeWith = (edit: (document: Node) => void): CompiledRecipe => {
+  const document = JSON.parse(source) as Node;
+  edit(document);
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(document))));
+};
+
+const site = "http://127.0.0.1:8787";
+const transport = "http://127.0.0.1:8788";
+
+const plain = recipeWith(() => {});
+
+const classified = recipeWith((document) => {
+  at(document, "operations", "sendMessage").origin = transport;
+  at(document, "operations", "sendMessage").invalidates = [{ entity: "conversation", key: "conversation" }, { entity: "message", key: "conversation" }];
+  at(document, "tools", "send_message").group = "Messages";
+  at(document, "entities", "conversation").label = "Conversation";
+});
+
+const hidingGrant: Grant = {
+  principal: { entry: "stdio", profile: "default" },
+  selection: { kind: "allAccounts", defaultLevel: "read" },
+  newTools: "off",
+  known: ["whoami"],
+  entries: [{ kind: "account", account: "a1", integration: "site", level: "read", exceptions: ["send_message", "read_conversation"] }],
+};
+
+const store = (grants: ReadonlyArray<Grant>) => {
+  const file = path.join(scratch("catalog-actions"), "profiles.json");
+  fs.writeFileSync(file, JSON.stringify({ profiles: [{ id: "default", desktopControl: true }, { id: "work", desktopControl: true }], grants }));
+  return file;
+};
+
+const installed = (enrolled: ReadonlyArray<Enrolled>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
+  Layer.succeed(Installed)({ enrolled: Effect.succeed(enrolled), recipeOf: (integration) => Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined) });
+
+const connected = Effect.gen(function* () {
+  const onRequest = yield* wholeWrite(actions);
+  const { client, write } = yield* RpcClient.makeNoSerialization(actions, { onFromClient: ({ message }): Effect.Effect<void> => server.write(0, message, { onRequest }) });
+  const server = yield* RpcServer.makeNoSerialization(actions, { onFromServer: write });
+  return client;
+});
+
+const served = <A, E>(caller: Caller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) => {
+  const seams = Layer.mergeAll(layerNoPlatform, accountsOf([{ kind: "account", account: "a1", integration: "site" }]));
+  const layer = Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), layerProfiles(store(grants)).pipe(Layer.provide(seams)));
+  return Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.merge(layer, catalog))));
+};
+
+const wire = <S extends Schema.Codec<unknown, unknown>>(schema: S, value: S["Type"]): S["Type"] =>
+  Schema.decodeUnknownSync(schema)(JSON.parse(JSON.stringify(Schema.encodeUnknownSync(schema)(value, { onExcessProperty: "error" }))), { onExcessProperty: "error" });
+
+const actionsOf = (recipe: CompiledRecipe, integration = "site") =>
+  served(owner, [hidingGrant], installed([{ account: "a1", integration: "site", paused: false, bindings: [] }], { site: recipe }), (client) =>
+    Effect.map(client["integration actions"]({ integration }), (answer) => wire(integrationActions.successSchema, answer)),
+  );
+
+const byName = (answer: IntegrationActions, name: string) => answer.actions.find((action) => action.name === name);
+
+describe("integration actions", () => {
+  test("reports effect, origins, group and entity kinds per action, lists actions the grant hides, and carries no method or route", async () => {
+    const answer = await actionsOf(classified);
+    expect(byName(answer, "send_message")).toStrictEqual({
+      name: "send_message",
+      effect: "write",
+      origins: [site, transport],
+      group: "Messages",
+      entities: [{ id: "conversation", label: "Conversation" }, { id: "message" }],
+    });
+    expect(byName(answer, "read_conversation")).toStrictEqual({ name: "read_conversation", effect: "read", origins: [site], entities: [{ id: "conversation", label: "Conversation" }, { id: "message" }] });
+    expect(answer.actions.map(({ name }) => name)).toEqual(Object.keys(classified.document.tools).toSorted());
+    expect([...new Set(answer.actions.flatMap((action) => Object.keys(action)))].toSorted()).toEqual(["effect", "entities", "group", "name", "origins"]);
+  });
+
+  test("names the second origin of a write role moved there", async () => {
+    expect(byName(await actionsOf(classified), "send_message")?.origins).toEqual([site, transport]);
+  });
+
+  test("leaves group and label absent for a recipe without them", async () => {
+    const answer = await actionsOf(plain);
+    expect(byName(answer, "send_message")).toStrictEqual({ name: "send_message", effect: "write", origins: [site], entities: [{ id: "conversation" }] });
+  });
+
+  test("refuses an integration without a recipe at its field", async () => {
+    const refused = await served(owner, [], installed([], { site: plain }), (client) => Effect.flip(client["integration actions"]({ integration: "other" })));
+    expect(refused._tag === "InputInvalid" ? refused.paths : refused._tag).toEqual(["/integration"]);
+  });
+});
+
+const accounts: ReadonlyArray<Enrolled> = [
+  { account: "s-2", integration: "site", paused: true, bindings: [] },
+  { account: "o-1", integration: "other", paused: false, bindings: [] },
+  { account: "s-1", integration: "site", paused: false, bindings: [] },
+];
+
+const listed = (caller: Caller, grants: ReadonlyArray<Grant>) =>
+  served(caller, grants, installed(accounts, { site: plain }), (client) => Effect.map(client["account list"]({}), (answer) => wire(accountList.successSchema, answer)));
+
+describe("account list", () => {
+  test("lists active and paused accounts of every integration by integration, then selector", async () => {
+    expect(await listed(owner, [])).toStrictEqual({
+      accounts: [
+        { selector: "o-1", label: "other 1", integration: "other", state: "active" },
+        { selector: "s-1", label: "Fixture site 1", integration: "site", state: "active" },
+        { selector: "s-2", label: "Fixture site 2", integration: "site", state: "paused" },
+      ],
+    });
+  });
+
+  test("lists only the accounts that a client's grant covers", async () => {
+    const named: Grant = { principal: { entry: "stdio", profile: "work" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "s-2", integration: "site", level: "none", exceptions: [] }] };
+    expect(await listed(actingAs("work"), [named])).toStrictEqual({ accounts: [{ selector: "s-2", label: "Fixture site 2", integration: "site", state: "paused" }] });
+  });
+});

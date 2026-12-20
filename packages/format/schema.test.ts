@@ -39,12 +39,16 @@ describe("the emitted JSON Schema documents", () => {
     extended.operations.listConversations.evidence = { scope: "account", filter: [], order: "newestFirst", identity: "id", covered: ["id"], end: "#/end" };
     extended.operations.listConversations.paging = { kind: "nextLink", next: "#/next", values: ["after"] };
     extended.tools.list_conversations.aliases = { size: "limit" };
+    extended.tools.send_message.group = "Messages";
+    extended.entities.conversation.label = "Conversation";
     Object.assign(extended.entities.message, { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" });
     const unknown = structuredClone(extended);
     unknown.operations.sendMessage.outcomes[0].outcome = "applied";
     const linkless = structuredClone(extended);
     delete linkless.operations.listConversations.paging.values;
-    expect([validateRecipe(extended), validateRecipe(unknown), validateRecipe(linkless)]).toEqual([true, false, false]);
+    const ungrouped = structuredClone(extended);
+    ungrouped.tools.send_message.group = "";
+    expect([validateRecipe(extended), validateRecipe(unknown), validateRecipe(linkless), validateRecipe(ungrouped)]).toEqual([true, false, false, false]);
     const [first] = cases.cases;
     const continued = { ...first, binding: { account: "a", device: "d", generation: 1, subject: "me" }, expect: { result: { id: "me" }, write: "committed" }, then: [{ follow: true, expect: { error: "InputInvalid" } }], coverage: [], exchanges: [{ request: first.exchanges[0].request }] };
     expect([validateCases({ ...cases, cases: [continued] }), validateCases({ ...cases, cases: [{ ...continued, expect: { result: 1, write: "sent" } }] })]).toEqual([true, false]);

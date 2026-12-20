@@ -73,7 +73,7 @@ describe("the grant and attempt actions", () => {
 });
 
 describe("the audience of each action", () => {
-  test("F6: names who calls each of the 18 actions and the entries it answers on", () => {
+  test("F6: names who calls each of the 20 actions and the entries it answers on", () => {
     const owner = { audience: "owner", entries: ["ipc", "cli"] } as const;
     const desktop = { audience: "owner", entries: ["ipc", "cli", "mcpDesktopControl"] } as const;
     const client = { audience: "client", entries: ["ipc", "cli", "mcp"] } as const;
@@ -86,6 +86,8 @@ describe("the audience of each action", () => {
       "client group": owner,
       "client access": owner,
       "client grant": owner,
+      "account list": desktop,
+      "integration actions": owner,
       "attempt show": client,
       "attempt list": client,
       "tool call": owner,

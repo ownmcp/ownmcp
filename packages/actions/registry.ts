@@ -1,6 +1,6 @@
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { AccountList, GrantAccess, GrantSave, IntegrationActions, IntegrationActionsRequest, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -240,6 +240,26 @@ export const clientGrant = action("client grant", {
   error: CatalogError,
 });
 
+export const accountList = action("account list", {
+  description: "Lists the accounts on this device that the caller's grant covers, each with its selector, its label, its integration and whether it is active, paused or signed out, ordered by integration and selector.",
+  effect: "read",
+  audience: "owner",
+  mcp: "desktopControl",
+  payload: Schema.Struct({}),
+  success: AccountList,
+  error: CatalogError,
+});
+
+export const integrationActions = action("integration actions", {
+  description: "Lists every action of one installed integration by name, each with its effect across all roles, its origins, its group and the entity kinds it touches, whatever a client's grant allows.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: IntegrationActionsRequest,
+  success: IntegrationActions,
+  error: CatalogError,
+});
+
 export const attemptShow = action("attempt show", {
   description: "Returns the state of an earlier write by its tool, account and intent id, or by its attempt id. The caller needs its current write grant for the tool and account of that write, and the read sends nothing to a platform.",
   effect: "read",
@@ -350,7 +370,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, accountList, integrationActions, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

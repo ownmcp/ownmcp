@@ -51,3 +51,31 @@ export type GrantSave = typeof GrantSave.Type;
 export const GrantAccess = Schema.Struct({ grant: Grant, revision: GrantRevision });
 
 export type GrantAccess = typeof GrantAccess.Type;
+
+export const AccountState = Schema.Literals(["active", "paused", "signedOut"]);
+
+export type AccountState = typeof AccountState.Type;
+
+export const AccountList = Schema.Struct({ accounts: Schema.Array(Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, state: AccountState })) });
+
+export type AccountList = typeof AccountList.Type;
+
+export const IntegrationActionsRequest = Schema.Struct({ integration: Schema.String });
+
+export type IntegrationActionsRequest = typeof IntegrationActionsRequest.Type;
+
+const EntityKind = Schema.Struct({ id: Schema.String, label: Schema.optionalKey(Schema.String) });
+
+export const IntegrationAction = Schema.Struct({
+  name: Schema.String,
+  effect: Schema.Literals(["read", "write"]),
+  origins: Schema.Array(Schema.String),
+  group: Schema.optionalKey(Schema.String),
+  entities: Schema.Array(EntityKind),
+});
+
+export type IntegrationAction = typeof IntegrationAction.Type;
+
+export const IntegrationActions = Schema.Struct({ integration: Schema.String, actions: Schema.Array(IntegrationAction) });
+
+export type IntegrationActions = typeof IntegrationActions.Type;
