@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Deferred, Effect, Fiber, Layer, Result, type Schema, type Scope, SubscriptionRef } from "effect";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
@@ -15,7 +16,7 @@ import { regranted } from "../test/grants.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -57,7 +58,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
       ),
     );
     const tools = new Map<string, EngineTool>();
-    for (const definition of yield* Effect.provideContext(platformDefinitions, services)) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
     const call = (caller: Caller, name: string, input: Schema.Json) =>
       Effect.suspend(() => {
         const tool = tools.get(name);
@@ -253,5 +254,41 @@ describe("the platform tools over the engine's MCP front", () => {
       requests: ["getConversation"],
       claims: [["getConversation", "settled", "rejected"]],
     });
+  });
+});
+
+type RecipeSource = { readonly operations: { readonly [id: string]: { origin: string } }; tools: { readonly [name: string]: unknown } };
+
+const mixedRecipe = () => {
+  const source: RecipeSource = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8"));
+  const sendMessage = source.operations["sendMessage"];
+  if (sendMessage !== undefined) sendMessage.origin = "http://127.0.0.1:8788";
+  source.tools = Object.fromEntries(Object.entries(source.tools).map(([name, tool]) => [`mixed_${name}`, tool]));
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(source))));
+};
+
+describe("an installed recipe that does not compile", () => {
+  test("leaves out only its integration: the daemon starts, logs the integration with the reason and serves the other integration", async () => {
+    const site = fixtureSite();
+    const mixed = mixedRecipe();
+    const root = installation();
+    await seedAccounts(root);
+    const accounts: ReadonlyArray<Enrolled> = [enrolled("a"), { account: "b", integration: "mixed", paused: false, bindings: [...mixed.origins.keys()].map((origin) => ({ origin, subject: "b" })) }];
+    const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+    const target = testEndpoint(installation());
+    const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(sourceWith(accounts), lease, new Map([[integration, fixtureRecipe], ["mixed", mixed]])));
+    await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon stopped at start: ${String(exit)}`)))]);
+    await grantOver(target, everyAccount, ["a"]);
+    const client = await mcpAt(target, "default");
+    const listed = await client.listed();
+    const whoami = await client.called("whoami", { account: "a" });
+    client.close();
+    await daemon.stop();
+    expect({
+      mixed: listed.filter((name) => name.startsWith("mixed_")),
+      whoami: listed.includes("whoami"),
+      answer: whoami.result?.["structuredContent"],
+      logged: daemon.logs.filter((line) => line.includes("does not compile")),
+    }).toEqual({ mixed: [], whoami: true, answer: { id: "a" }, logged: ["The recipe of mixed does not compile: OriginsMixed. Its tools stay off."] });
   });
 });

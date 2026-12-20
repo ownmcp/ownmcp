@@ -99,8 +99,15 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
     const added = new Set<string>();
+    const reported = new Set<string>();
     const addNew = Effect.gen(function* () {
-      for (const definition of yield* platformDefinitions) {
+      const { definitions, refused } = yield* platformDefinitions;
+      for (const { integration, reason } of refused) {
+        if (reported.has(integration)) continue;
+        reported.add(integration);
+        yield* Effect.logWarning(`The recipe of ${integration} does not compile: ${reason}. Its tools stay off.`);
+      }
+      for (const definition of definitions) {
         if (added.has(definition.name)) continue;
         added.add(definition.name);
         yield* held.add(yield* platformToolOf(definition));

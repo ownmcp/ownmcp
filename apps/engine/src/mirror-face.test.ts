@@ -140,7 +140,7 @@ const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => p
     ),
   );
   const tools = new Map<string, EngineTool>();
-  for (const definition of yield* Effect.provideContext(platformDefinitions, services)) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+  for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
   const read = (id: string) =>
     Effect.suspend(() => {
       const tool = tools.get("get_conversation");

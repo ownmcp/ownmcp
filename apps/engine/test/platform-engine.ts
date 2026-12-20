@@ -7,7 +7,7 @@ import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
 import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
-import { validateRecipe } from "@ownmcp/format/document";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/credential";
 import type { Observation } from "@ownmcp/mirror/mirror";
@@ -362,13 +362,15 @@ export type Source = SubscriptionRef.SubscriptionRef<ReadonlyArray<Enrolled>>;
 
 export const sourceWith = (accounts: ReadonlyArray<Enrolled>): Source => Effect.runSync(SubscriptionRef.make(accounts));
 
-const sourceOf = (accounts: Source) =>
+const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([[integration, fixtureRecipe]]);
+
+const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
   Layer.mergeAll(
     Layer.succeed(AccountSource)({ device: "device-1", current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
-    Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()), logoOf: (named) => (named === integration ? Option.some(fixtureLogo) : Option.none()) }),
+    Layer.succeed(Recipes)({ of: (named) => Option.fromUndefinedOr(recipes.get(named)), logoOf: (named) => (recipes.has(named) ? Option.some(fixtureLogo) : Option.none()) }),
   );
 
-export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"]): Enrolment => Layer.merge(sourceOf(accounts), Layer.succeed(AccountLease)(lease));
+export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], recipes = fixtureRecipes): Enrolment => Layer.merge(sourceOf(accounts, recipes), Layer.succeed(AccountLease)(lease));
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
