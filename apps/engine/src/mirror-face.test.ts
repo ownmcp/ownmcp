@@ -15,6 +15,7 @@ import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { layerActionsFor, platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { layerNoAccounts } from "../test/admission-seams.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 import { layerSettings, SettingsStores } from "./settings.ts";
 import { setSchedule } from "./settings-actions.ts";
@@ -35,7 +36,7 @@ const installation = () => {
   return directory;
 };
 
-const grantOf = (selection: Grant["selection"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries: [] });
+const grantOf = (selection: Grant["selection"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries: [] });
 
 const profile = actingAs("default");
 
@@ -172,7 +173,7 @@ const composed = Effect.gen(function* () {
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
   const root = installation();
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
-  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))));
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))));
 };
 
 describe("a recipe read with a mirror rule through the platform tool", () => {

@@ -81,18 +81,24 @@ export const grants = (level: Level, right: Right, effect: Effect): boolean => {
   return effect === "read" || level === "readWrite";
 };
 
-const selected = (tools: Grant["tools"], name: string) => (tools.kind === "all" ? true : tools.kind === "named" ? tools.names.includes(name) : !tools.names.includes(name));
-
 const entryOf = (grant: Grant, resource: Resource) => grant.entries.find((entry) => entry.kind === resource.kind && idOf(entry) === idOf(resource) && entry.integration === resource.integration);
 
 const resourceLevel = (grant: Grant, resource: Resource): Level =>
   entryOf(grant, resource)?.level ?? (grant.selection.kind === "allAccounts" && resource.kind === "account" ? grant.selection.defaultLevel : "none");
 
-const levelFor = (grant: Grant, resources: ReadonlyArray<Resource>, id: string, tool: CurrentTool): Level => {
+const covers = (grant: Grant, resource: Resource) => entryOf(grant, resource) !== undefined || (grant.selection.kind === "allAccounts" && resource.kind === "account");
+
+const excepts = (grant: Grant, resource: Resource, tool: CurrentTool) => (grant.newTools === "off" && !grant.known.includes(tool.name)) || entryOf(grant, resource)?.exceptions.includes(tool.name) === true;
+
+const holderOf = (grant: Grant, resources: ReadonlyArray<Resource>, id: string, tool: CurrentTool) => {
   const held = resources.filter((candidate) => idOf(candidate) === id && candidate.integration === tool.integration);
   const [only] = held;
-  if (only === undefined || held.length > 1 || entryOf(grant, only)?.exceptions.includes(tool.name) === true) return "none";
-  return resourceLevel(grant, only);
+  return only !== undefined && held.length === 1 && covers(grant, only) && !excepts(grant, only, tool) ? only : undefined;
+};
+
+const levelFor = (grant: Grant, resources: ReadonlyArray<Resource>, id: string, tool: CurrentTool): Level => {
+  const holder = holderOf(grant, resources, id, tool);
+  return holder === undefined ? "none" : resourceLevel(grant, holder);
 };
 
 export const managesAccount = (grant: Grant, resources: ReadonlyArray<Resource>, account: string) => {
@@ -101,7 +107,7 @@ export const managesAccount = (grant: Grant, resources: ReadonlyArray<Resource>,
 };
 
 export const listed = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>): ReadonlyArray<CurrentTool> =>
-  tools.filter((tool) => selected(grant.tools, tool.name) && resources.some((resource) => levelFor(grant, resources, idOf(resource), tool) !== "none"));
+  tools.filter((tool) => resources.some((resource) => holderOf(grant, resources, idOf(resource), tool) !== undefined));
 
 export const checkGrant = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>, call: Call): Result.Result<Authority, Unlisted | GrantDenied> => {
   const tool = listed(grant, resources, tools).find(({ name }) => name === call.tool);

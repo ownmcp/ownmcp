@@ -16,7 +16,7 @@ export const principal = Result.getOrThrow(profileOf("profile-1"));
 
 export const grantedFor = (tools: { readonly [name: string]: Access }): Extract<Authorities, { readonly grant: unknown }> => ({
   principal,
-  grant: { principal: { entry: "stdio", profile: principal.profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] },
+  grant: { principal: { entry: "stdio", profile: principal.profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] },
   accounts: [{ kind: "account", account: "account-a", integration: "fixture" }],
   tools: Object.entries(tools).map(([name, effect]) => ({ name, effect, integration: "fixture" })),
 });

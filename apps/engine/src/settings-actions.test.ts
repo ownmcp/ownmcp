@@ -30,7 +30,7 @@ const ErrorMeta = Schema.Struct({ class: Schema.String, details: Schema.optional
 
 const Reply = Schema.Struct({ id: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])), result: Schema.optionalKey(Schema.Struct({ _meta: Schema.optionalKey(Schema.Struct({ [errorMeta]: Schema.optionalKey(ErrorMeta) })) })) });
 
-const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const seams = Layer.mergeAll(
   Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
@@ -56,7 +56,7 @@ const served = <A, E>(program: (client: Client, stores: Stores) => Effect.Effect
   return Effect.runPromise(
     withStores(path.join(directory, "settings.sqlite"), (stores, settings) =>
       Effect.scoped(Effect.flatMap(connected, (client) => program(client, stores))).pipe(
-        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles), Layer.succeed(SettingsStores)(settings), seams)),
+        Effect.provide(Layer.mergeAll(layerActions.pipe(Layer.provide(seams)), layerProfiles(profiles).pipe(Layer.provide(seams)), Layer.succeed(SettingsStores)(settings), seams)),
       ),
     ),
   );

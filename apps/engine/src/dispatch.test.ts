@@ -10,6 +10,7 @@ import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { layerSettings } from "./settings.ts";
+import { layerNoAccounts } from "../test/admission-seams.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
@@ -30,7 +31,7 @@ const installation = () => {
 const grantOf = (selection: Grant["selection"], levels: { readonly [account: string]: Level } = {}): Grant => ({
   principal: { entry: "stdio", profile: "default" },
   selection,
-  tools: { kind: "all" },
+  newTools: "level", known: [],
   entries: Object.entries(levels).map(([account, level]) => ({ kind: "account", account, integration: "site", level, exceptions: [] })),
 });
 
@@ -68,7 +69,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
   const root = installation();
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
-  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))));
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))));
 };
 
 const profile = actingAs("default");

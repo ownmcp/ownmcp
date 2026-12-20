@@ -2,10 +2,11 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Deferred, Effect, Fiber, Option, Result, Stream } from "effect";
-import { checkGrant } from "@ownmcp/core/grant";
+import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
+import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { scratch } from "../test/harness.ts";
-import { closedGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
+import { Accounts } from "./admission.ts";
+import { closedGrant, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
   profiles: [
@@ -20,12 +21,14 @@ const storeWith = (contents: object | string) => {
   return file;
 };
 
-const opened = <A, E>(file: string, program: Effect.Effect<A, E>) => Effect.runPromise(Effect.provide(program, layerProfiles(file)));
+const opened = <A, E>(file: string, program: Effect.Effect<A, E>, inventory: ReadonlyArray<Resource> = []) =>
+  Effect.runPromise(Effect.provide(program, layerProfiles(file).pipe(Layer.provide(Layer.succeed(Accounts)({ current: Effect.succeed(inventory) })))));
 
 const granted = (profile: string): Grant => ({
   principal: { entry: "stdio", profile },
   selection: { kind: "allAccounts", defaultLevel: "readWrite" },
-  tools: { kind: "all" },
+  newTools: "level",
+  known: [],
   entries: [{ kind: "account", account: "a1", integration: "site", level: "read", exceptions: ["site_message_send"] }],
 });
 
@@ -153,5 +156,123 @@ describe("grant storage", () => {
       }),
     );
     expect([...seen]).toEqual([closedGrant(stdio("work")), granted("work")]);
+  });
+});
+
+const account = (id: string): Resource => ({ kind: "account", account: id, integration: "site" });
+
+const connection = (id: string): Resource => ({ kind: "connection", connection: id, integration: "site" });
+
+const site = (name: string, effect: CurrentTool["effect"]): CurrentTool => ({ name, effect, integration: "site" });
+
+const catalog = [site("list_messages", "read"), site("send_message", "write"), site("whoami", "read")];
+
+const decided = (grant: Grant, held: ReadonlyArray<Resource>, tool: string, on: string, tools: ReadonlyArray<CurrentTool> = catalog) =>
+  Result.match(checkGrant(grant, held, tools, { tool, account: on }), { onFailure: (refusal) => refusal._tag, onSuccess: () => "allowed" });
+
+const listedOn = (grant: Grant, held: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool> = catalog) => listed(grant, held, tools).map(({ name }) => name);
+
+const legacy = (selection: Grant["selection"], tools: object, entries: ReadonlyArray<object>) => ({ principal: { entry: "stdio", profile: "default" }, selection, tools, entries });
+
+const defaultGrant = Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("default")));
+
+describe("the starting grant of a client profile", () => {
+  test("a fresh store holds all accounts at Read and write before the first account, gives that account Read and write, and keeps a saved reduction after reopening", async () => {
+    const file = path.join(scratch("fresh-profiles"), "profiles.json");
+    const reduced: Grant = { ...freshGrant(stdio("default")), selection: { kind: "allAccounts", defaultLevel: "read" } };
+    const fresh = await opened(
+      file,
+      Effect.gen(function* () {
+        const grant = yield* defaultGrant;
+        const first = [decided(grant, [account("a1")], "send_message", "a1"), decided(grant, [account("a1")], "list_messages", "a1")];
+        yield* (yield* Profiles).setGrant(reduced);
+        return { selection: grant.selection, newTools: grant.newTools, entries: grant.entries, first };
+      }),
+    );
+    const reopened = await opened(file, defaultGrant, [account("a1")]);
+    expect({ fresh, reopened: [reopened.selection, decided(reopened, [account("a1")], "send_message", "a1")] }).toEqual({
+      fresh: { selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", entries: [], first: ["allowed", "allowed"] },
+      reopened: [{ kind: "allAccounts", defaultLevel: "read" }, "GrantDenied"],
+    });
+  });
+
+  test("a default profile stored without a grant and a default profile added to a store that lacks one still cannot send", async () => {
+    const used = await opened(storeWith(withoutGrants), defaultGrant, [account("a1")]);
+    const appended = await opened(storeWith({ profiles: [{ id: "work", desktopControl: true }] }), defaultGrant, [account("a1")]);
+    expect({ used: decided(used, [account("a1")], "send_message", "a1"), appended: decided(appended, [account("a1")], "send_message", "a1") }).toEqual({ used: "Unlisted", appended: "Unlisted" });
+  });
+});
+
+describe("the migration of a stored tool selection", () => {
+  test("turns named tools into new tools off with those names known, so a tool the recipe adds later stays unlisted", async () => {
+    const file = storeWith({ profiles: [{ id: "default", desktopControl: true }], grants: [legacy({ kind: "allAccounts", defaultLevel: "readWrite" }, { kind: "named", names: ["list_messages"] }, [])] });
+    const grant = await opened(file, defaultGrant, [account("a1")]);
+    const later = [...catalog, site("star_message", "write")];
+    expect({ rules: [grant.newTools, grant.known], listed: listedOn(grant, [account("a1"), account("a2")], later), call: decided(grant, [account("a1")], "send_message", "a1", later) }).toEqual({
+      rules: ["off", ["list_messages"]],
+      listed: ["list_messages"],
+      call: "Unlisted",
+    });
+  });
+
+  test("gives each current account of an all accounts grant its own entry without the excluded tool, keeps it after reopening, and leaves a later account without it", async () => {
+    const file = storeWith({ profiles: [{ id: "default", desktopControl: true }], grants: [legacy({ kind: "allAccounts", defaultLevel: "readWrite" }, { kind: "allExcept", names: ["whoami"] }, [])] });
+    await opened(file, defaultGrant, [account("a1")]);
+    const stored = JSON.parse(fs.readFileSync(file, "utf8")) as { readonly grants: ReadonlyArray<Record<string, unknown>> };
+    const held = [account("a1"), account("a2")];
+    const grant = await opened(file, defaultGrant, held);
+    expect({
+      stored: stored.grants.map((each) => [each["tools"], each["newTools"]]),
+      existing: ["list_messages", "send_message", "whoami"].map((tool) => decided(grant, held, tool, "a1")),
+      later: ["list_messages", "whoami"].map((tool) => decided(grant, held, tool, "a2")),
+      listed: listedOn(grant, held),
+    }).toEqual({
+      stored: [[undefined, "level"]],
+      existing: ["allowed", "allowed", "Unlisted"],
+      later: ["GrantDenied", "Unlisted"],
+      listed: ["list_messages", "send_message"],
+    });
+  });
+
+  test("adds the excluded tool to the exceptions of a named grant and gives an enrolled account outside it no entry", async () => {
+    const onA = { kind: "account", account: "a", integration: "site", level: "readWrite", exceptions: ["send_message"] };
+    const file = storeWith({ profiles: [{ id: "default", desktopControl: true }], grants: [legacy({ kind: "namedAccounts" }, { kind: "allExcept", names: ["whoami"] }, [onA])] });
+    const held = [account("a"), account("b")];
+    const grant = await opened(file, defaultGrant, held);
+    expect({
+      entries: grant.entries.map((entry) => [entry.kind === "account" ? entry.account : entry.connection, entry.exceptions]),
+      listed: listedOn(grant, held),
+      a: decided(grant, held, "list_messages", "a"),
+      b: decided(grant, held, "list_messages", "b"),
+    }).toEqual({
+      entries: [["a", ["send_message", "whoami"]]],
+      listed: ["list_messages"],
+      a: "allowed",
+      b: "GrantDenied",
+    });
+  });
+
+  test("keeps the excluded tool off on an explicit connection entry, and a listener on the grant sees the same list", async () => {
+    const onC1 = { kind: "connection", connection: "c1", integration: "site", level: "readWrite", exceptions: [] };
+    const file = storeWith({ profiles: [{ id: "default", desktopControl: true }], grants: [legacy({ kind: "allAccounts", defaultLevel: "read" }, { kind: "allExcept", names: ["whoami"] }, [onC1])] });
+    const held = [account("a1"), connection("c1")];
+    const { grant, heard } = await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const heard = yield* profiles.grants(stdio("default")).pipe(Stream.take(1), Stream.runCollect);
+        return { grant: yield* profiles.grant(stdio("default")), heard: [...heard] };
+      }),
+      held,
+    );
+    expect({
+      connection: ["whoami", "send_message"].map((tool) => decided(grant, held, tool, "c1")),
+      listener: heard.map((each) => listedOn(each, held)),
+      onConnectionAlone: listedOn(grant, [connection("c1")]),
+    }).toEqual({
+      connection: ["Unlisted", "allowed"],
+      listener: [["list_messages", "send_message"]],
+      onConnectionAlone: ["list_messages", "send_message"],
+    });
   });
 });

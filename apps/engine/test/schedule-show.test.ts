@@ -40,7 +40,7 @@ const fieldOf = (value: unknown, ...keys: ReadonlyArray<string>): unknown => key
 
 const isoOf = (value: unknown) => (DateTime.isDateTime(value) ? DateTime.formatIso(value) : value);
 
-const granted = (profile: string): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] });
+const granted = (profile: string): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
 
 const started = async (clock?: Clock.Clock) => {
   const engine = await entryEngine(made, [enrolled("a")], fixtureSite(), clock);

@@ -35,7 +35,7 @@ const read: CurrentTool = { name: "site_messages_list", effect: "read", integrat
 const write: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
 const tools = [read, write];
 
-const allAccounts = (defaultLevel: Level, fields: Partial<Grant> = {}): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [], ...fields });
+const allAccounts = (defaultLevel: Level, fields: Partial<Grant> = {}): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [], ...fields });
 
 const answer = (grant: Grant, call: Call, current: ReadonlyArray<CurrentTool> = tools, held: ReadonlyArray<Resource> = accounts) =>
   Result.match(checkGrant(grant, held, current, call), { onFailure: (refusal) => refusal._tag, onSuccess: (authority) => `${authority.tool} on ${authority.account}` });
@@ -55,7 +55,7 @@ export type AProfileFromProfileOfIsAPrincipal = Holds<Named<Profiled>>;
 export type AFenceThatFailsGrantDeniedIsAFence = Holds<Provides<typeof refused>>;
 
 describe("checkGrant", () => {
-  test("hides a read that no grant covers, keeps a write visible under read and denies it, and hides a retired name", () => {
+  test("keeps a write visible under read and denies it, keeps every tool visible under none and denies it, and hides a retired name", () => {
     const retired = [write];
     expect({
       readWrite: [names(allAccounts("readWrite")), answer(allAccounts("readWrite"), { tool: write.name, account: "a1" })],
@@ -65,16 +65,43 @@ describe("checkGrant", () => {
     }).toEqual({
       readWrite: [[read.name, write.name], `${write.name} on a1`],
       reducedToRead: [[read.name, write.name], `${read.name} on a1`, "GrantDenied"],
-      reducedToNone: [[], "Unlisted", "Unlisted"],
+      reducedToNone: [[read.name, write.name], "GrantDenied", "GrantDenied"],
       retired: [[write.name], "Unlisted"],
     });
   });
 
-  test("applies entries, tool exceptions and tool selections, and denies an unknown account like an ungranted one", () => {
+  test("lists a tool on a named account at none and denies its call, and unlists it once the entry goes or holds an exception for it", () => {
+    const send: CurrentTool = { name: "send_message", effect: "write", integration: "site" };
+    const entry = { kind: "account", account: "a1", integration: "site", level: "none", exceptions: [] } as const;
+    const named = (entries: Grant["entries"]): Grant => ({ principal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries });
+    const seen = (grant: Grant) => [names(grant, [send]), answer(grant, { tool: send.name, account: "a1" }, [send])];
+    expect({ atNone: seen(named([entry])), removed: seen(named([])), excepted: seen(named([{ ...entry, exceptions: [send.name] }])) }).toEqual({
+      atNone: [[send.name], "GrantDenied"],
+      removed: [[], "Unlisted"],
+      excepted: [[], "Unlisted"],
+    });
+  });
+
+  test("under new tools off unlists a tool outside the known names on every covered account and on one added later, and keeps a known tool", () => {
+    const off = allAccounts("readWrite", { newTools: "off", known: [read.name], entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [] }] });
+    const later: ReadonlyArray<Resource> = [...accounts, { kind: "account", account: "a3", integration: "site" }];
+    expect({
+      now: [names(off), answer(off, { tool: write.name, account: "a1" }), answer(off, { tool: write.name, account: "a2" }), answer(off, { tool: read.name, account: "a2" })],
+      later: [names(off, tools, later), answer(off, { tool: write.name, account: "a3" }, tools, later), answer(off, { tool: read.name, account: "a3" }, tools, later)],
+      atLevel: names({ ...off, newTools: "level" }),
+    }).toEqual({
+      now: [[read.name], "Unlisted", "Unlisted", `${read.name} on a2`],
+      later: [[read.name], "Unlisted", `${read.name} on a3`],
+      atLevel: [read.name, write.name],
+    });
+  });
+
+  test("applies entries and tool exceptions, and denies an unknown account like an ungranted one", () => {
     const named: Grant = {
       principal,
       selection: { kind: "namedAccounts" },
-      tools: { kind: "all" },
+      newTools: "level",
+      known: [],
       entries: [
         { kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [write.name] },
         { kind: "account", account: "a9", integration: "site", level: "readWrite", exceptions: [] },
@@ -84,13 +111,9 @@ describe("checkGrant", () => {
     expect({
       named: [names(named), answer(named, { tool: read.name, account: "a1" }), answer(named, { tool: write.name, account: "a1" }), answer(named, { tool: read.name, account: "a2" }), answer(named, { tool: read.name, account: "a9" })],
       defaulted: [answer(defaulted, { tool: write.name, account: "a1" }), answer(defaulted, { tool: write.name, account: "a2" }), answer(defaulted, { tool: read.name, account: "a3" })],
-      allExcept: names(allAccounts("readWrite", { tools: { kind: "allExcept", names: [write.name] } })),
-      namedTools: names(allAccounts("readWrite", { tools: { kind: "named", names: [write.name] } })),
     }).toEqual({
       named: [[read.name], `${read.name} on a1`, "Unlisted", "GrantDenied", "GrantDenied"],
       defaulted: [`${write.name} on a1`, "GrantDenied", "GrantDenied"],
-      allExcept: [read.name],
-      namedTools: [write.name],
     });
   });
 

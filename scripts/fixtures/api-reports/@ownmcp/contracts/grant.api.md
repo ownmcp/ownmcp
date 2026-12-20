@@ -39,12 +39,8 @@ export const Grant: Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"namedAccounts">;
     }>]>;
-    readonly tools: Schema.Union<readonly [Schema.Struct<{
-        readonly kind: Schema.Literal<"all">;
-    }>, Schema.Struct<{
-        readonly kind: Schema.Literals<readonly ["allExcept", "named"]>;
-        readonly names: Schema.$Array<Schema.String>;
-    }>]>;
+    readonly newTools: Schema.Literals<readonly ["level", "off"]>;
+    readonly known: Schema.$Array<Schema.String>;
     readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
         readonly integration: Schema.String;
         readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;

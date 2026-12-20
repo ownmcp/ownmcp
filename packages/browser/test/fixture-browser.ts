@@ -10,7 +10,7 @@ import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt,
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
 
-const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
 const temporary = (prefix: string) => mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", prefix));
 

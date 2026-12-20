@@ -762,7 +762,7 @@ describe("writes through two aliases of one operation", () => {
         const origin = recorded(caseOf("send_message", "committed"));
         const resources = [{ kind: "account", account: session.account, integration: "site" }] as const;
         const tools = ["send_message", "post_message"].map((name) => ({ name, integration: "site", effect: "write" }) as const);
-        const authorities = { grant: { principal: { entry: "stdio", profile: session.scope }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] }, accounts: resources, tools } as const;
+        const authorities = { grant: { principal: { entry: "stdio", profile: session.scope }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] }, accounts: resources, tools } as const;
         const under = (store: Journal, lease: ExecutorLease["Service"]) =>
           makeDispatcher<never>(store, settingsOf(compiled.limits, always), compiled.bindings, { ...session, authorities: fencedBy(Effect.succeed({ ...authorities, principal })) }).pipe(
             Effect.provideService(ExecutorLease, lease),

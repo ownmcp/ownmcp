@@ -156,7 +156,7 @@ describe("the settings each admission reads", () => {
   });
 });
 
-const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const rowsOf = (answer: Answer) => {
   const limits = Result.isSuccess(answer) ? fieldOf(answer.success, "limits") : undefined;

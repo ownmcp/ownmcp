@@ -39,7 +39,7 @@ const temporary = (prefix: string) => {
   return directory;
 };
 
-const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
 const sourceOf = (accounts: ReadonlyArray<string>) => Ref.makeUnsafe<ReadonlyArray<Enrolled>>(accounts.map((account) => enrolled(account)));
 

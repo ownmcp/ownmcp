@@ -41,7 +41,7 @@ const tools: ReadonlyArray<CurrentTool> = [
   { name: read.name, effect: "read", integration: "fixture" },
 ];
 
-const opened: Grant = { principal: stdio(defaultProfile), selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+const opened: Grant = { principal: stdio(defaultProfile), selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
 const revoked = closedGrant(stdio(defaultProfile));
 

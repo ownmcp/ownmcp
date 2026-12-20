@@ -103,7 +103,11 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
   });
 
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
-  Layer.merge(layerActions, layerPlatformDispatcher).pipe(Layer.provideMerge(Layer.merge(layerAccounts, layerSettings).pipe(Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))))));
+  Layer.merge(layerActions, layerPlatformDispatcher).pipe(
+    Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))),
+    Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
+    Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
+  );
 
 export const fencedDaemon = (
   toolbox: ProductToolbox,
@@ -111,7 +115,7 @@ export const fencedDaemon = (
   options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
 ) =>
   daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled(place.installation))).pipe(
-    Effect.provide(Layer.merge(options.daemonLayer ?? Layer.empty, layerProfiles(path.join(place.installation, "profiles.json")))),
+    Effect.provide(options.daemonLayer ?? Layer.empty),
   );
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>

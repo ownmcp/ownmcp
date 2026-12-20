@@ -34,7 +34,7 @@ const started = async (site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock
   return { ...engine, stop };
 };
 
-const levelled = (profile: string, defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+const levelled = (profile: string, defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const granted = async (target: Parameters<typeof callAction>[0], profiles: ReadonlyArray<string> = entryProfiles) => {
   for (const profile of profiles) await callAction(target, "client grant", levelled(profile, "readWrite"));

@@ -18,7 +18,7 @@ const list: CurrentTool = { name: "site_messages_list", effect: "read", integrat
 const grantOf = (principal: Grant["principal"], level: Level): Grant => ({
   principal,
   selection: { kind: "allAccounts", defaultLevel: "readWrite" },
-  tools: { kind: "all" },
+  newTools: "level", known: [],
   entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }],
 });
 
@@ -68,7 +68,7 @@ describe("the attempt read by attempt id", () => {
   const handle = (attemptId: string, principal: Grant["principal"] = owner, tool = send.name): Scope => ({ ...scope(`k-${attemptId}`, principal), tool, attemptId });
   const both = (level: Level, a2: Level): Authorities => ({
     principal: principalIn(owner),
-    grant: { principal: owner, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }, { kind: "account", account: "a2", integration: "site", level: a2, exceptions: [] }] },
+    grant: { principal: owner, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }, { kind: "account", account: "a2", integration: "site", level: a2, exceptions: [] }] },
     accounts: [{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }],
     tools: [list, send, post],
   });
@@ -202,7 +202,7 @@ describe("the attempt list under the current authority", () => {
   const show: CurrentTool = { name: "site_message_show", effect: "read", integration: "site" };
   const current = (level: Level): Authorities => ({
     principal: Result.getOrThrow(principalOf(profile)),
-    grant: { principal: profile, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }] } satisfies Grant,
+    grant: { principal: profile, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "a1", integration: "site", level, exceptions: [] }] } satisfies Grant,
     accounts: [{ kind: "account", account: "a1", integration: "site" }],
     tools: [send, show],
   });

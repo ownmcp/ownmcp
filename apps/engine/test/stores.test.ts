@@ -29,6 +29,7 @@ import { layerSettings } from "../src/settings.ts";
 import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
 import { DeviceJournal, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
+import { layerNoAccounts } from "./admission-seams.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
@@ -62,7 +63,7 @@ const installation = () => {
 
 const journalRef = { purpose: "journal", account: "dispatch", generation: "0" } as const;
 
-const grant: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+const grant: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
 const scope = scopeOf(Result.getOrThrow(principalOf(grant.principal)));
 
@@ -392,7 +393,7 @@ describe("the engine opens its stores behind the fence", () => {
           const answer = yield* Effect.result(tool.run({ account: "a" }).pipe(Effect.provideService(Principal, actingAs("default"))));
           return { journal: (yield* statusOf(context)).readiness, a: storeStateOf(borrowed, true), call: Result.isFailure(answer) ? answer.failure._tag : "answered", dispatched: acquired().length };
         }),
-      ).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))),
+      ).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))),
     );
     expect(seen).toEqual({ journal: "key_missing", a: "locked", call: "StoreLocked", dispatched: 0 });
   });
@@ -426,7 +427,7 @@ describe("the engine opens its stores behind the fence", () => {
     const root = installation();
     const id = await seedClaim(root, true);
     writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
-    const postOnly: Grant = { ...grant, tools: { kind: "named", names: ["post"] } };
+    const postOnly: Grant = { ...grant, newTools: "off", known: ["post"] };
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
         yield* (yield* Profiles).setGrant(postOnly);
@@ -445,7 +446,7 @@ describe("the engine opens its stores behind the fence", () => {
         if (show === undefined) return yield* Effect.die(new Error("The engine lists no attempt show tool."));
         const read = (input: Schema.Json) => Effect.map(Effect.result(Effect.map(show.run(input), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), (result) => (Result.isFailure(result) ? result.failure._tag : result.success));
         return [yield* read({ tool: "post", account: "a", intentId: "i-1" }), yield* read({ attemptId: id })];
-      }).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))),
+      }).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))),
     );
     expect(seen).toEqual(["GrantDenied", "GrantDenied"]);
   });

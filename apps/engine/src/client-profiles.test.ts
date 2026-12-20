@@ -334,10 +334,13 @@ describe("the platform tools of a client profile", () => {
       await engine.stop();
     });
     const platform = async () => (await client.listed()).filter((name) => !name.startsWith("ownmcp_"));
-    const granted = (selection: Grant["selection"], tools: Grant["tools"] = { kind: "all" }) => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection, tools, entries: [] });
+    const granted = (selection: Grant["selection"], rules: Pick<Grant, "newTools" | "known"> = { newTools: "level", known: [] }) =>
+      callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection, ...rules, entries: [] });
     const recipeTools = ["get_conversation", "list_conversation_details", "list_conversations", "list_messages", "post_message", "read_conversation", "read_receipt", "send_message", "send_transport", "whoami"];
     client.listen();
-    const without = await platform();
+    const fresh = await platform();
+    await granted({ kind: "namedAccounts" });
+    const without = await eventually(platform, []);
     const quiet = client.changes();
     await granted({ kind: "allAccounts", defaultLevel: "readWrite" });
     const writable = await eventually(platform, recipeTools);
@@ -346,11 +349,12 @@ describe("the platform tools of a client profile", () => {
     const readable = await eventually(platform, recipeTools);
     const write = await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
     const kept = client.changes();
-    await granted({ kind: "allAccounts", defaultLevel: "readWrite" }, { kind: "allExcept", names: ["whoami"] });
+    await granted({ kind: "allAccounts", defaultLevel: "readWrite" }, { newTools: "off", known: recipeTools.filter((name) => name !== "whoami") });
     const removed = await eventually(platform, recipeTools.filter((name) => name !== "whoami"));
     const retired = await eventually(async () => client.changes() > kept, true);
     const hidden = await client.called("whoami", { account: "a" });
-    expect({ without, writable, added, readable, write: errorClassOf(write), removed, retired, hidden: hidden.error?.code, requests: site.requests() }).toEqual({
+    expect({ fresh, without, writable, added, readable, write: errorClassOf(write), removed, retired, hidden: hidden.error?.code, requests: site.requests() }).toEqual({
+      fresh: recipeTools,
       without: [],
       writable: recipeTools,
       added: true,
@@ -390,7 +394,7 @@ describe("the platform tools of a client profile", () => {
       client.close();
       await engine.stop();
     });
-    const granted = (defaultLevel: "read" | "readWrite") => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+    const granted = (defaultLevel: "read" | "readWrite") => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
     await granted("readWrite");
     const sent = client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
     await entered.promise;
