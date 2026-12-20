@@ -31,4 +31,10 @@ describe("integration actions", () => {
     expect(common).toBe("https://www.linkedin.com");
     expect(actions.map((action) => ownOrigins(action, common))).toEqual([[], ["api.linkedin.com"]]);
   });
+
+  test("names no common website when no website has most actions", () => {
+    const actions = [offered("get_conversation", { origins: ["https://app.example.com"] }), offered("send_transport", { origins: ["https://transport.example.com"] })];
+    expect(commonOrigin(actions)).toBeNull();
+    expect(actions.map((action) => ownOrigins(action, null))).toEqual([["app.example.com"], ["transport.example.com"]]);
+  });
 });

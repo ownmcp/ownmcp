@@ -13,7 +13,8 @@ export const siteOf = (origin: string) => URL.parse(origin)?.hostname.replace(/^
 export const commonOrigin = (actions: ReadonlyArray<IntegrationAction>): string | null => {
   const counts = new Map<string, number>();
   for (const origin of actions.flatMap((action) => action.origins)) counts.set(origin, (counts.get(origin) ?? 0) + 1);
-  return [...counts].reduce<readonly [string, number] | null>((best, next) => (best === null || next[1] > best[1] ? next : best), null)?.[0] ?? null;
+  const best = [...counts].reduce<readonly [string, number] | null>((top, next) => (top === null || next[1] > top[1] ? next : top), null);
+  return best !== null && best[1] * 2 > actions.length ? best[0] : null;
 };
 
 export const ownOrigins = (action: IntegrationAction, common: string | null) => action.origins.filter((origin) => origin !== common).map(siteOf);
