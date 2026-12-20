@@ -7,6 +7,7 @@ import { Digest } from "effect/crypto";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { ceilings, makeDispatcher, type ReadBinding, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease } from "./executor.ts";
+import type { Authorities } from "./grant.ts";
 import { answerOf, type EntityRef, filled, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, fixture, grantedFor, jsonRole, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
@@ -100,7 +101,15 @@ const conversationOne: ReadonlyArray<EntityRef> = [{ entity: "conversation", key
 
 type Parts = { readonly lookups: () => number; readonly fills: () => number; readonly claims: Effect.Effect<number>; readonly seed: (key: string, body: Schema.Json) => Effect.Effect<void> };
 
-const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effect.Effect<A>, pauses: Pauses = {}, invalidates = conversationOne, binding: ReadBinding = showBinding) =>
+const readWrite = grantedFor({ conversation_show: "read", message_send: "write" });
+
+const staged = <A>(
+  use: (call: Call, shown: () => number, parts: Parts) => Effect.Effect<A>,
+  pauses: Pauses = {},
+  invalidates = conversationOne,
+  binding: ReadBinding = showBinding,
+  authorities: Effect.Effect<Authorities> = Effect.succeed(readWrite),
+) =>
   Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-mirror-answers-"))).pipe(
     Effect.flatMap((directory) =>
       Effect.ensuring(
@@ -131,7 +140,7 @@ const staged = <A>(use: (call: Call, shown: () => number, parts: Parts) => Effec
                 journal,
                 settingsOf(limitsOf(), always),
                 { conversation_show: binding, message_send: { ...writeBinding, invalidates } },
-                { ...session, authorities: fencedBy(Effect.succeed(grantedFor({ conversation_show: "read", message_send: "write" }))) },
+                { ...session, authorities: fencedBy(authorities) },
               ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               const seed = (key: string, body: Schema.Json) =>
@@ -420,6 +429,31 @@ describe("mirror answers in the dispatcher's read path", () => {
       ),
     );
     expect(observed).toEqual({ first: { reads: 1 }, second: { reads: 1 }, requests: 1 });
+  });
+
+  test("a read whose grant is revoked while its request runs is refused and not stored, and after a new grant the next read goes to the origin", async () => {
+    const held = pause();
+    let current: Authorities = readWrite;
+    const observed = await runAt(
+      staged(
+        (call, shown, { fills }) =>
+          Effect.gen(function* () {
+            const reading = yield* Effect.forkChild(call("conversation_show", { conversation: "c1" }));
+            yield* held.reached;
+            current = grantedFor({ message_send: "write" });
+            yield* held.open;
+            const revoked = yield* Fiber.join(reading);
+            current = readWrite;
+            const retry = yield* call("conversation_show", { conversation: "c1" });
+            return { revoked, retry, requests: shown(), fills: fills() };
+          }),
+        { afterShow: [held] },
+        conversationOne,
+        showBinding,
+        Effect.sync(() => current),
+      ),
+    );
+    expect(observed).toEqual({ revoked: "GrantDenied", retry: { reads: 2 }, requests: 2, fills: 1 });
   });
 
   test("a read with no context subject returns an eligible mirror row with no claim, is SignedOut without one, and refuses an invalid input before the lookup", async () => {
