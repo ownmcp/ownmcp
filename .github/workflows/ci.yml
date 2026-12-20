@@ -207,7 +207,7 @@ jobs:
           fi
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
-        if: runner.os == 'macOS'
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
         run: bash .github/chrome-stable.sh unchanged
       - &keyring-debs
         name: Describe the packages of the GNOME keyring
