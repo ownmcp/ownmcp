@@ -8,6 +8,7 @@ import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { renderCommits } from "./commits.ts";
 import { HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
+import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant } from "./pages/Assistant.ts";
 import { Assistants } from "./pages/Assistants.ts";
@@ -317,7 +318,7 @@ export const App = Html.component({
                     const app = appById(params.id);
                     return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
                   },
-                  Activity: () => h.p.class("text-muted-foreground text-sm").children("No activity yet."),
+                  Activity: () => Activity(h),
                   Assistants: () => Assistants(h, { key: "/assistants" }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { id: params.id }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
