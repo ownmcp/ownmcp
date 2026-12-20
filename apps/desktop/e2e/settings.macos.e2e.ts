@@ -10,7 +10,7 @@ const rows = (page: import("@playwright/test").Page) =>
     })),
   );
 
-test("Settings shows the frame's rows in the frame's order with the frame's text, running and stopped", async ({ page }) => {
+test("Settings shows its rows in order with their text, running and stopped", async ({ page }) => {
   await page.goto("/settings");
   await running(page, "running");
   await expect(page.getByText("OwnMCP 0.1.0", { exact: true })).toBeVisible();

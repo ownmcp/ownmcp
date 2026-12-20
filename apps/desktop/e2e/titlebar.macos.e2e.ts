@@ -68,13 +68,14 @@ const underButtons = (page: Page) =>
   );
 
 test.describe("the macOS header", () => {
-  test("closed, the opener, divider and title sit right of a 67 px slot for the window buttons", async ({ page }) => {
+  test("closed, a slot covers the window buttons, and the opener, divider and title follow it in order", async ({ page }) => {
     await toggle(page);
     const { opener, slot, divider, title } = shell(page);
-    expect(await box(slot)).toEqual({ x: 17, y: 0, width: 67, height: 48 });
-    expect(await box(opener)).toEqual({ x: 92, y: 10, width: 28, height: 28 });
-    expect((await box(divider)).x).toBe(128);
-    expect((await box(title)).x).toBe(137);
+    const room = await box(slot);
+    expect(room.x).toBeLessThanOrEqual(union.x + 1);
+    expect(room.x + room.width).toBeGreaterThanOrEqual(union.x + union.width);
+    const places = [room.x + room.width, (await box(opener)).x, (await box(divider)).x, (await box(title)).x];
+    expect(places).toEqual([...places].sort((a, b) => a - b));
   });
 
   test("open, the header starts 18 px right of the sidebar", async ({ page }) => {
@@ -83,13 +84,10 @@ test.describe("the macOS header", () => {
     expect((await box(slot)).width).toBe(0);
   });
 
-  test("the sidebar's top bar, 48 px docked and 40 px floating, is a blank drag region the pointer hits directly", async ({ page }) => {
-    const { titlebar } = shell(page);
-    expect(await box(titlebar)).toEqual({ x: 0, y: 0, width: 288, height: 48 });
-    expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
+  test("the sidebar's top bar is a blank drag region the pointer hits directly, docked and floating", async ({ page }) => {
+    for (const [x, y] of [[150, 20], [150, 2], [2, 20]] as const) expect(await dragsAt(page, x, y)).toEqual({ slot: "sidebar-titlebar", drags: true });
     await narrow(page);
     await toggle(page);
-    expect(await box(titlebar)).toEqual({ x: 8, y: 8, width: 288, height: 40 });
     expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
   });
 

@@ -116,7 +116,7 @@ export const SettingsNoDeps = Html.component({
     return h.div.class("contents").children(
       h.section.class("flex flex-col gap-2").children(
         h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children("This device"),
-        h.div.class("bg-background divide-border outline-border flex flex-col divide-y overflow-hidden rounded-[10px] outline -outline-offset-1").children(
+        h.div.class("bg-background divide-border flex flex-col divide-y overflow-hidden rounded-[10px] border").children(
           row(h).children(
             h.div.class("flex min-w-0 grow flex-col").children(
               Label(h, { class: "truncate text-sm leading-5 font-medium" }).attr("for", "autostart").children("Open at login"),
@@ -133,7 +133,7 @@ export const SettingsNoDeps = Html.component({
                   h.p.class("truncate text-sm leading-5 font-medium").children(recovery.title),
                   h.p.class("text-muted-foreground truncate text-xs leading-4").children(recovery.sentence),
                 ),
-                Button(h, { class: "h-7 gap-1.5 px-2.5", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
+                Button(h, { class: "h-7 gap-1.5 rounded-lg px-2.5", props: { disabled: recovery.action !== "ready" }, onPress: SettingsMessage.ClickedRestart({ episode }) })
                   .attr("data-test", "restart-engine")
                   .children(Icon(h, RotateCwIcon), "Restart engine"),
               )
