@@ -1,11 +1,11 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { catalog, CatalogError } from "@ownmcp/contracts/errors";
-import { Level } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, Level } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { Access, Listed, SavePayload } from "../access/contract.ts";
+import { Listed } from "../access/contract.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Badge } from "../ui/badge.ts";
@@ -29,7 +29,7 @@ const AssistantMessage = UiSchema.TaggedEnum({
   PickedNewAccounts: { level: Level },
   Cancelled: {},
   SaveRequested: {},
-  Saved: { access: Access },
+  Saved: { access: GrantAccess },
   SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
 });
 
@@ -59,7 +59,7 @@ class GroupClient extends Command.Service<GroupClient>()("ownmcp/GroupClient", {
 }
 
 class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
-  args: { id: Schema.String, payload: SavePayload },
+  args: { id: Schema.String, payload: GrantSave },
   success: AssistantMessage,
 }) {
   static readonly layer = this.toLayer(({ id, payload }) =>

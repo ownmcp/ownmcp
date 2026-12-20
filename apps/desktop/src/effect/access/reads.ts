@@ -1,10 +1,10 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { Grant, type Level } from "@ownmcp/contracts/grant";
+import { Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
-import { Access, Listed, listAccounts, readAccess, readOffering, type SavePayload, saveGrant } from "./contract.ts";
+import { Listed, listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
 import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
@@ -20,7 +20,7 @@ export const DraftModel = Schema.Struct({
 
 const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, names: Schema.Array(Schema.String) }));
 
-export const Snapshot = Schema.Struct({ access: Access, accounts: Schema.Array(Listed), offered: Offered });
+export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: Schema.Array(Listed), offered: Offered });
 
 export type Snapshot = typeof Snapshot.Type;
 
@@ -66,9 +66,9 @@ export const received = (draft: Draft | null, changed: ReadonlyArray<string>, sn
   return { draft: rebased.draft, changed: [...changed, ...rebased.changed.filter((name) => !changed.includes(name))] };
 };
 
-export type Saving = { readonly _tag: "Saved"; readonly access: Access } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
+export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
 
-export const save = (profile: string, body: typeof SavePayload.Type): Effect.Effect<Saving> =>
+export const save = (profile: string, body: GrantSave): Effect.Effect<Saving> =>
   Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> =>
     Result.isSuccess(result)
       ? Effect.succeed({ _tag: "Saved", access: result.success })
