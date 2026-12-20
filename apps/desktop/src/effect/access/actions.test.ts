@@ -22,6 +22,7 @@ describe("integration actions", () => {
     expect(matches(inbox, "Read inbox")).toBe(true);
     expect(matches(inbox, "conversations")).toBe(true);
     expect(matches(inbox, "jobs")).toBe(false);
+    expect(matches(offered("whoami"), "other data")).toBe(true);
   });
 
   test("names the common website once and each other website on its action", () => {

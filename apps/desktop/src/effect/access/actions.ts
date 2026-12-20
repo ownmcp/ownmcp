@@ -25,5 +25,5 @@ export const touches = (action: IntegrationAction) => {
 
 export const matches = (action: IntegrationAction, query: string) => {
   const needle = query.trim().toLowerCase();
-  return needle === "" || [action.name, actionTitle(action.name), ...action.entities.flatMap((entity) => [entity.id, entity.label ?? ""])].some((text) => text.toLowerCase().includes(needle));
+  return needle === "" || [action.name, actionTitle(action.name), touches(action), ...action.entities.map((entity) => entity.id)].some((text) => text.toLowerCase().includes(needle));
 };

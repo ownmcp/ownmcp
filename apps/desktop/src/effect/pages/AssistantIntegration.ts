@@ -6,8 +6,8 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
-import { type Account, type Action, cycle, type Draft, keyOf, levelLine, payload, saveNote, start, stateOf } from "../access/draft.ts";
-import { accessReads, accountsOf, DraftModel, dirty, type Listed, received, save, Snapshot } from "../access/reads.ts";
+import { type Account, type Action, cycle, type Draft, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
+import { accessReads, accountsOf, DraftModel, dirty, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
@@ -61,7 +61,9 @@ type AccessView = typeof AccessView.Type;
 
 const ownAccounts = (accounts: ReadonlyArray<Listed>, integration: string): ReadonlyArray<Account> => accountsOf(accounts.filter((held) => held.integration === integration));
 
-const withChecked = (draft: Draft, checked: ReadonlyArray<Account>): Draft => ({ ...draft, checked, cycles: new Map() });
+const sameAccounts = (left: ReadonlyArray<Account>, right: ReadonlyArray<Account>) => left.length === right.length && left.every((account) => right.some((held) => keyOf(held) === keyOf(account)));
+
+const withChecked = (draft: Draft, checked: ReadonlyArray<Account>): Draft => (sameAccounts(draft.checked, checked) ? { ...draft, checked } : { ...draft, checked, cycles: new Map() });
 
 const checkedAfter = (previous: AccessView | null, accounts: ReadonlyArray<Account>, opened: string | null) => {
   const kept = accounts.filter((account) => (previous === null ? account.account === opened : previous.draft.checked.some((held) => keyOf(held) === keyOf(account))));
@@ -115,22 +117,28 @@ export const AssistantIntegrationNoDeps = Html.component({
   update: ($, message) => {
     const access = $.model.access;
     const { integration } = $.props;
-    const label = (next: AccessView | null) => next?.offered[integration]?.label ?? integration;
-    const named = (profile: ClientProfile | null, next: AccessView | null) => IntegrationEvents.Named({ label: profile === null ? null : `${nameOf(profile)} / ${label(next)}` });
+    const label = (next: AccessView | null) => next?.offered[integration]?.label ?? null;
+    const named = (profile: ClientProfile | null, next: AccessView | null) => IntegrationEvents.Named({ label: profile === null ? null : `${nameOf(profile)} / ${label(next) ?? integration}` });
     const edit = (change: (draft: Draft, accounts: ReadonlyArray<Account>) => Draft) =>
       access === null ? $ : $.evolve({ access: { ...access, draft: change(access.draft, ownAccounts(access.accounts, integration)) } });
     const actionsNamed = (names: ReadonlyArray<string>): ReadonlyArray<Action> =>
       (access?.offered[integration]?.actions ?? []).filter((action) => names.includes(action.name)).map((action) => actionOf(integration, action));
     const refreshed = (snapshot: Snapshot) => viewOf(access, snapshot, integration, $.props.account);
     return IntegrationMessage.match(message, {
-      Read: ({ profile }) => $.evolve({ profile, failure: null }).emit(named(profile, access)),
+      Read: ({ profile }) => {
+        const evolved = $.evolve({ profile, failure: null });
+        return access === null && $.model.accessFailure === null ? evolved : evolved.emit(named(profile, access));
+      },
       Failed: ({ failure }) => $.evolve({ failure }).emit(named($.model.profile, access)),
       AccessRead: ({ snapshot }) => {
         const next = refreshed(snapshot);
         const evolved = $.evolve({ access: next, accessFailure: null });
-        return $.model.profile !== null && label(access) !== label(next) ? evolved.emit(named($.model.profile, next)) : evolved;
+        return $.model.profile !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
       },
-      AccessFailed: ({ error }) => $.evolve({ accessFailure: catalog[error._tag].summary }),
+      AccessFailed: ({ error }) => {
+        const evolved = $.evolve({ accessFailure: catalog[error._tag].summary });
+        return $.model.profile !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
+      },
       PickedAccount: ({ key, checked }) =>
         edit((draft, accounts) => {
           const next = accounts.filter((account) => (keyOf(account) === key ? checked : draft.checked.some((held) => keyOf(held) === keyOf(account))));
@@ -172,7 +180,9 @@ export const AssistantIntegrationNoDeps = Html.component({
     const searching = model.query.trim() !== "";
     const found = new Set(offering.actions.filter((action) => matches(action, model.query)).map((action) => action.name));
     const editing = dirty(draft);
-    const note = editing ? saveNote(draft, accounts, actions) : null;
+    const labelFor = labelOf(access.accounts);
+    const name = (account: Account) => labelFor(keyOf(account));
+    const note = editing ? saveNote(draft, accounts, actions, name) : null;
 
     const row = (action: Action) => {
       const state = stateOf(draft, accounts, action);
@@ -180,7 +190,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       const where = [offered === undefined ? "Other data" : touches(offered), ...(offered === undefined ? [] : ownOrigins(offered, common).map((site) => `on ${site}`))].join(", ");
       const box = `action-${action.name}`;
       const locked = state._tag === "locked";
-      const reason = state._tag === "locked" || state._tag === "mixed" ? state.reason : null;
+      const reason = state._tag === "locked" ? state.reason : state._tag === "mixed" ? mixedReason(state.on, draft.checked, name) : null;
       return h.li.key(action.name).attr("data-action", action.name).class("flex items-start gap-3 px-4 py-3").children(
         Checkbox(h, {
           key: box,
@@ -206,7 +216,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       if (all.length === 0 || shown.length === 0) return null;
       const level = sectionLevel(draft, effect);
       const collective = collectiveState(draft, accounts, all);
-      const line = level === "Differs" ? levelLine(draft) : null;
+      const line = level === "Differs" ? levelLine(draft, name) : null;
       return h.section.key(effect).attr("aria-labelledby", `${effect}-heading`).class("flex flex-col gap-3").children(
         h.div.class("bg-background flex flex-col gap-3 rounded-[10px] border p-4 md:flex-row md:items-center").children(
           h.div.class("flex min-w-0 grow flex-col").children(
@@ -260,9 +270,9 @@ export const AssistantIntegrationNoDeps = Html.component({
             )
           : null,
       ),
-      access.changed.length === 0 ? null : h.p.key("changed").attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
+      access.changed.length === 0 ? null : h.p.key("changed").attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelFor))),
       AccountChips(h, {
-        accounts: accounts.map((account) => ({ key: keyOf(account), label: access.accounts.find((held) => held.integration === integration && held.selector === account.account)?.label ?? account.account })),
+        accounts: accounts.map((account) => ({ key: keyOf(account), label: name(account) })),
         checked: draft.checked.map(keyOf),
         onToggle: (key, checked) => IntegrationMessage.PickedAccount({ key, checked }),
         onAll: (checked) => IntegrationMessage.PickedAll({ checked }),

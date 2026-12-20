@@ -14,21 +14,24 @@ const actions = [
 
 const selectors = ["alex-morgan", "alex-morgan-consulting", "alex-recruiting", "morgan-sales", "alex-ventures", "morgan-talent", "alex-research", "morgan-media"];
 
-type Setup = { readonly accounts?: number; readonly newTools?: "level" | "off"; readonly known?: ReadonlyArray<string> };
+type Setup = { readonly accounts?: number; readonly newTools?: "level" | "off"; readonly known?: ReadonlyArray<string>; readonly labelled?: boolean; readonly inboxOff?: boolean };
 
-const open = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [] }: Setup = {}) => {
+const labelled = (selector: string) => selector.split("-").map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(" ");
+
+const open = async (page: Page, path: string, { accounts = 8, newTools = "level", known = [], labelled: named = false, inboxOff = false }: Setup = {}) => {
   await page.goto(path);
   await page.evaluate(
-    ({ held, actions, newTools, known }) => {
+    ({ held, actions, newTools, known, inboxOff }) => {
       const access = window.ownmcpShell.access;
+      const entries = inboxOff ? access.grant.entries.map((entry) => ({ ...entry, exceptions: [...entry.exceptions, "read_inbox"] })) : access.grant.entries;
       window.ownmcpShell.access = {
         ...access,
-        accounts: held.map((selector) => ({ selector, label: selector, integration: "linkedin", state: "active" as const })),
-        grant: { ...access.grant, newTools, known: [...known] },
+        accounts: held.map(([selector, label]) => ({ selector, label, integration: "linkedin", state: "active" as const })),
+        grant: { ...access.grant, newTools, known: [...known], entries },
         integrations: { linkedin: { label: "LinkedIn", logo: "<svg/>", actions } },
       };
     },
-    { held: selectors.slice(0, accounts), actions, newTools, known },
+    { held: selectors.slice(0, accounts).map((selector) => [selector, named ? labelled(selector) : selector] as const), actions, newTools, known, inboxOff },
   );
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
   await running(page);
@@ -183,6 +186,7 @@ for (const width of [1120, 390]) {
       await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
       const sent = await saves(page);
       expect(sent).toHaveLength(1);
+      expect(await page.evaluate(() => window.ownmcpShell.attempts())).toBe(1);
       expect(sent[0]).toMatchObject({ expectedRevision: "r1", grant: { known: [...unknownOne, "search_messages"] }, edit: { removed: [] } });
       expect(sent[0].edit.accepted).toEqual(selectors.map((account) => ({ resource: { kind: "account", account, integration: "linkedin" }, names: ["search_messages"] })));
     });
@@ -198,6 +202,7 @@ for (const width of [1120, 390]) {
       });
       await page.getByRole("button", { name: "Save" }).click();
       await expect(page.getByText("alex-morgan-consulting changed outside this page.", { exact: true })).toBeVisible();
+      await expect(page.getByRole("alert")).toHaveCount(0);
       await expect(row(page, "read_inbox").getByRole("checkbox")).not.toBeChecked();
       expect(await saves(page)).toEqual([]);
       await page.getByRole("button", { name: "Save" }).click();
@@ -211,6 +216,66 @@ for (const width of [1120, 390]) {
           expect.objectContaining({ account: "alex-morgan", exceptions: ["read_inbox"] }),
         ]),
       );
+    });
+
+    test("messages name accounts by their label", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { labelled: true, inboxOff: true });
+      await row(page, "view_profile").getByRole("checkbox").click();
+      await expect(page.locator("[data-slot=save-note]")).toHaveText("1 change on Alex Morgan");
+      await chip(page, "Alex Morgan Consulting").click();
+      await expect(row(page, "read_inbox")).toContainText("On for Alex Morgan only");
+      await expect(section(page, "write").locator("[data-slot=level-line]")).toHaveText("Alex Morgan has Read and write, Alex Morgan Consulting has Read only.");
+      await page.evaluate(() => {
+        const access = window.ownmcpShell.access;
+        const entries = access.grant.entries.map((held) => (held.kind === "account" && held.account === "alex-morgan-consulting" ? { ...held, level: "none" as const } : held));
+        window.ownmcpShell.access = { ...access, revision: "r2", grant: { ...access.grant, entries } };
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(page.getByText("Alex Morgan Consulting changed outside this page.", { exact: true })).toBeVisible();
+    });
+
+    test("turning an action off and on again leaves nothing to save", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
+      const box = row(page, "read_inbox").getByRole("checkbox");
+      await box.click();
+      await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+      await box.click();
+      await expect(box).toBeChecked();
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+    });
+
+    test("the third click restores the mix after a reread in between", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { inboxOff: true });
+      await chip(page, "alex-morgan-consulting").click();
+      const box = row(page, "read_inbox").getByRole("checkbox");
+      await expect(box).toHaveAttribute("aria-checked", "mixed");
+      await box.click();
+      await expect(box).toHaveAttribute("aria-checked", "true");
+      await box.click();
+      await expect(box).toHaveAttribute("aria-checked", "false");
+      await page.evaluate(() => {
+        const access = window.ownmcpShell.access;
+        const linkedin = access.integrations["linkedin"];
+        if (linkedin !== undefined) window.ownmcpShell.access = { ...access, integrations: { linkedin: { ...linkedin, label: "LinkedIn Pages" } } };
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(page.getByRole("heading", { level: 2, name: "LinkedIn Pages" })).toBeVisible();
+      await box.click();
+      await expect(box).toHaveAttribute("aria-checked", "mixed");
+    });
+
+    test("the heading stays busy until the integration's name arrives", async ({ page }) => {
+      await page.goto("/assistant/claude-desktop/linkedin");
+      await page.evaluate(() => {
+        window.ownmcpShell.holding = ["integration actions"];
+      });
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+      await running(page);
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
+      await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute("aria-busy", "true");
+      await page.evaluate(() => window.ownmcpShell.release());
+      await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
+      await expect(page.getByRole("heading", { level: 1 })).not.toHaveAttribute("aria-busy", "true");
     });
 
     test("the search matches names and what an action touches, and keeps sections and groups", async ({ page }) => {

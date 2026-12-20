@@ -28,6 +28,7 @@ export type MockedShell = {
   readonly answer: (index: number, accepted: boolean) => void;
   readonly held: () => number;
   readonly refused: () => number;
+  readonly attempts: () => number;
   readonly release: () => void;
 };
 
@@ -60,9 +61,8 @@ const answers: Readonly<Record<string, unknown>> = {
 
 const isSave = (payload: unknown): payload is { readonly grant: Grant; readonly expectedRevision: string } => typeof payload === "object" && payload !== null && "grant" in payload && "expectedRevision" in payload;
 
-const conflictRead = "schedule show";
-
 let revisions = 1;
+let attempts = 0;
 
 const answerOf = (tag: string, payload: unknown): unknown => {
   const access = window.ownmcpShell.access;
@@ -78,8 +78,9 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     }
     case "client grant":
       if (!isSave(payload)) return undefined;
+      attempts += 1;
       if (window.ownmcpShell.refusing !== null) return { refused: window.ownmcpShell.refusing };
-      if (payload.expectedRevision !== access.revision) return { refused: { _tag: "SettingsConflict", read: conflictRead } };
+      if (payload.expectedRevision !== access.revision) return { refused: { _tag: "SettingsConflict", read: "client access" } };
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
       window.ownmcpShell.access = { ...access, grant: payload.grant, revision: `r${revisions}` };
@@ -154,6 +155,7 @@ window.ownmcpShell = {
   answer: (index, accepted) => restarts[index]?.settle(accepted),
   held: () => held.length,
   refused: () => refused,
+  attempts: () => attempts,
   release: () => {
     window.ownmcpShell.holding = [];
     for (const send of held.splice(0)) send();
