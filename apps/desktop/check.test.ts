@@ -54,11 +54,11 @@ const faults: ReadonlyArray<readonly [string, Fault]> = [
 ];
 
 describe("the desktop type check", () => {
-  test.concurrent("passes the tree with no diagnostic", async () => {
+  test("passes the tree with no diagnostic", async () => {
     expect(await check()).toEqual({ exitCode: 0, output: "" });
   });
 
-  test.concurrent.each(faults)("fails %s and names its file and line", async (_, fault) => {
+  test.each(faults)("fails %s and names its file and line", async (_, fault) => {
     const { exitCode, output } = await check(fault);
     expect(exitCode).toBe(1);
     expect(output).toContain(`${fault.file}(${fault.line},`);
