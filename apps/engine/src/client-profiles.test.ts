@@ -584,7 +584,8 @@ describe("the platform tools of a client profile", () => {
     const cliRead = await accessAt(target);
     const cli = refusalOf(await commandLine(target, ["client", "grant", "--input", inputFile("conflict-input", { grant: fromCli, expectedRevision: cliRead.revision, edit: noEdit }), "--json"]));
     const refused = await actionOver(target, "client grant", { grant: { ...app.grant, entries: [entryOf("a", "none")] }, expectedRevision: app.revision, edit: noEdit });
-    const stored = JSON.parse(fs.readFileSync(path.join(root, "profiles.json"), "utf8")).grants.find((grant: Grant) => grant.principal.entry === "stdio" && grant.principal.profile === "default");
+    const file = path.join(root, "profiles.json");
+    const stored = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")).grants.find((grant: Grant) => grant.principal.entry === "stdio" && grant.principal.profile === "default") : "absent";
     expect({ cli, refused: Result.isFailure(refused) ? refused.failure : "saved", stored }).toEqual({ cli: "saved", refused: { _tag: "SettingsConflict", read: "client access" }, stored: fromCli });
   });
 
