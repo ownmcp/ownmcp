@@ -259,13 +259,13 @@ export const Sidebar = <Msg>(
     return h.div.attr("data-slot", "sidebar-mobile").forward((content) =>
       h.div.children(
         sidebar.openMobile
-          ? sidebar.backdrop(h.div.class(cn("data-open:animate-in data-open:fade-in-0 fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs", options.backdrop))).attrs({ "data-open": "", "data-slot": "sidebar-backdrop" })
+          ? sidebar.backdrop(h.div.class(cn("fixed inset-0 z-50 bg-black/10 supports-backdrop-filter:backdrop-blur-xs", options.backdrop))).attrs({ "data-open": "", "data-slot": "sidebar-backdrop" })
           : null,
         sidebar
           .sheet(
             h.div.class(
               cn(
-                "bg-sidebar text-sidebar-foreground fixed top-(--top-notices-height,0px) bottom-0 z-50 flex h-auto w-(--sidebar-width) flex-col p-0 shadow-lg transition-transform duration-200 ease-in-out",
+                "bg-sidebar text-sidebar-foreground fixed top-(--top-notices-height,0px) bottom-0 z-50 flex h-auto w-(--sidebar-width) flex-col p-0 shadow-lg transition-transform duration-200 ease-sidebar",
                 side === "left" ? "left-0 border-r" : "right-0 border-l",
                 sidebar.openMobile ? "translate-x-0" : side === "left" ? "-translate-x-full" : "translate-x-full",
                 !sidebar.openMobile && "invisible",

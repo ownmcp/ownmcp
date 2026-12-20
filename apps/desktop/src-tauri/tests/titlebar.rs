@@ -525,8 +525,8 @@ fn the_three_buttons_sit_at_17_40_63_open_closed_floating_and_after_a_zoom() {
     let floating = shell.until_header("the floating sidebar", |header| shows(header, "floating", "true"));
     assert_eq!(
         floating.sidebar.map(|sidebar| (sidebar.x, sidebar.y)),
-        Some((8.0, 8.0)),
-        "the floating sidebar does not stand 8 px inside the window's corner: {floating:?}"
+        Some((0.0, 0.0)),
+        "the sheet does not start at the window's corner: {floating:?}"
     );
     expect_design(&mut shell, "with the sidebar floating");
     shell.zoom_and_restore(|shell| shell.send("press zoom"));

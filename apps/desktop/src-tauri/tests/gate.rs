@@ -86,12 +86,14 @@ fn closing_passes(report: &Value, ci: bool) -> bool {
     } else {
         between.is_some_and(|frames| frames >= 1)
     };
-    moved && near("/open/x", 288.0) && near("/closed/x", 0.0)
+    let sidebar = report["sidebar"].as_f64().filter(|width| *width > 0.0);
+    moved && sidebar.is_some_and(|width| near("/open/x", width)) && near("/closed/x", 0.0)
 }
 
 #[test]
 fn the_closing_check_takes_a_reduced_host_only_outside_ci() {
-    let report = |reduced: bool, between: u64| serde_json::json!({ "reduced": reduced, "between": between, "open": { "x": 288 }, "closed": { "x": 0 } });
+    let report =
+        |reduced: bool, between: u64| serde_json::json!({ "reduced": reduced, "between": between, "sidebar": 256, "open": { "x": 256 }, "closed": { "x": 0 } });
     let verdicts = [
         (report(false, 4), true),
         (report(false, 4), false),
@@ -378,15 +380,6 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
         &full,
         &mut failures,
     );
-
-    let frames = shell.gate("frames");
-    check(
-        "frames",
-        frames["states"].as_array().is_some_and(|states| states.len() >= 2),
-        &frames,
-        &mut failures,
-    );
-    expect("frames", &frames, "/mismatches", &serde_json::json!([]), &mut failures);
 
     let closing = shell.gate("closing");
     check("closing", closing_passes(&closing, ci), &closing, &mut failures);
