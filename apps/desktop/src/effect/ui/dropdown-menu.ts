@@ -15,6 +15,7 @@ export const dropdownMenuItemClass =
  *
  * ```ts
  * DropdownMenu(h, {
+ *   key: "new-accounts",
  *   props: { open: model.open, items: [{ value: "none", label: "No access" }, { value: "read", label: "Read only" }] },
  *   trigger: (element) => Button(h, { variant: "outline", element }).children("Read only"),
  *   onOpenChange: (open) => Message.ChangedOpen({ open }),
@@ -25,6 +26,7 @@ export const dropdownMenuItemClass =
 export const DropdownMenu = <Msg, V extends string>(
   h: Html.H<Msg>,
   options: {
+    readonly key: string
     readonly props: {
       readonly open: boolean
       readonly items: ReadonlyArray<{ readonly value: V; readonly label: string; readonly disabled?: boolean | undefined }>
@@ -39,6 +41,7 @@ export const DropdownMenu = <Msg, V extends string>(
   const values = new Set<string>(options.props.items.map((item) => item.value))
   const known = (value: string): value is V => values.has(value)
   return MenuPrimitive(h, {
+    key: options.key,
     props: { ...options.props, side: "bottom", align: "start", sideOffset: 4 },
     onEmit: {
       RequestedOpen: () => options.onOpenChange(true),

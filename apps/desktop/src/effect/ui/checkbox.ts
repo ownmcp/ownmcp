@@ -20,6 +20,7 @@ const stateOf = (parts: { readonly checked: boolean; readonly indeterminate: boo
  *
  * ```ts
  * Checkbox(h, {
+ *   key: "send-messages",
  *   props: { checked: model.on, id: "send-messages" },
  *   label: "Send messages",
  *   onToggle: ({ checked }) => Message.Toggled({ checked })
@@ -29,6 +30,7 @@ const stateOf = (parts: { readonly checked: boolean; readonly indeterminate: boo
 export const Checkbox = <Msg>(
   h: Html.H<Msg>,
   options: {
+    readonly key: string
     readonly props: CheckboxProps
     readonly onToggle?: ((event: { readonly checked: boolean }) => NoInfer<Msg> | undefined) | undefined
     readonly label?: string | undefined
@@ -36,6 +38,7 @@ export const Checkbox = <Msg>(
   }
 ) =>
   CheckboxPrimitive(h, {
+    key: options.key,
     props: options.props,
     onEmit: { Toggled: (event) => options.onToggle?.(event) },
     view: (checkbox) =>

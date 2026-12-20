@@ -10,7 +10,13 @@ test.beforeEach(async ({ page }) => {
 const stroke = (page: import("@playwright/test").Page, selector: string) =>
   page.locator(selector).evaluate((path) => {
     const box = path.getBoundingClientRect();
-    return { offset: getComputedStyle(path).strokeDashoffset, painted: box.width > 0 || box.height > 0 };
+    const chain: Element[] = [];
+    for (let node: Element | null = path; node !== null; node = node.parentElement) chain.push(node);
+    const shown = chain.every((node) => {
+      const style = getComputedStyle(node);
+      return Number(style.opacity) > 0 && style.visibility !== "hidden" && style.display !== "none";
+    });
+    return { offset: getComputedStyle(path).strokeDashoffset, painted: shown && (box.width > 0 || box.height > 0) };
   });
 
 test("a checked checkbox shows its tick and a mixed one its minus", async ({ page }) => {
@@ -47,6 +53,20 @@ test("the select opens by keyboard, picks, closes on Escape and returns focus", 
   await expect(page.getByRole("listbox")).toBeHidden();
   await expect(trigger).toBeFocused();
   await expect(trigger).toHaveText("Not allowed");
+});
+
+test("a second select picks by keyboard next to the first", async ({ page }) => {
+  const reads = page.locator("#differs");
+  await reads.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  expect(await reads.evaluate((element) => document.querySelectorAll(`#${CSS.escape(element.getAttribute("aria-controls") ?? "")}`).length)).toBe(1);
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(reads).toHaveText(/^(Allowed|Not allowed)$/);
+  await expect(reads).toBeFocused();
+  await expect(page.locator("#writes")).toHaveText("Allowed");
 });
 
 test("a select without a value shows its placeholder", async ({ page }) => {

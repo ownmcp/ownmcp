@@ -23,11 +23,12 @@ export const scrollAreaFadeClass =
  * `fade` covers an edge with hidden content with a 40 px fade, from the kit's
  * `data-overflow-x-start` and `data-overflow-x-end`.
  *
- * `ScrollArea(h, { orientation: "horizontal", fade: true, label: "Accounts" }, chips)`
+ * `ScrollArea(h, { key: "accounts", orientation: "horizontal", fade: true, label: "Accounts" }, chips)`
  */
 export const ScrollArea = <Msg>(
   h: Html.H<Msg>,
   options: {
+    readonly key: string
     readonly orientation?: ScrollAreaOrientation | undefined
     readonly fade?: boolean | undefined
     readonly label?: string | undefined
@@ -38,6 +39,7 @@ export const ScrollArea = <Msg>(
 ) => {
   const orientation = options.orientation ?? "vertical"
   return ScrollAreaPrimitive(h, {
+    key: options.key,
     view: (area) =>
       area
         .root(h.div.class(cn(scrollAreaClass, options.fade === true && scrollAreaFadeClass, options.class)))

@@ -29,6 +29,7 @@ export const popoverResetClass = "m-0 overflow-visible border-0 bg-transparent p
  *
  * ```ts
  * Select(h, {
+ *   key: "writes",
  *   props: { open: model.open, value: model.writes, items: [{ value: "allowed", label: "Allowed" }, { value: "blocked", label: "Not allowed" }], placeholder: "Differs" },
  *   label: "Writes",
  *   onOpenChange: (open) => Message.ChangedOpen({ open }),
@@ -39,6 +40,7 @@ export const popoverResetClass = "m-0 overflow-visible border-0 bg-transparent p
 export const Select = <Msg, V extends string>(
   h: Html.H<Msg>,
   options: {
+    readonly key: string
     readonly props: {
       readonly open: boolean
       readonly items: ReadonlyArray<SelectItem<V>>
@@ -57,7 +59,8 @@ export const Select = <Msg, V extends string>(
   const values = new Set<string>(options.props.items.map((item) => item.value))
   const known = (value: unknown): value is V => typeof value === "string" && values.has(value)
   return SelectPrimitive(h, {
-    props: { ...options.props, alignItemWithTrigger: false, side: "bottom", align: "start", sideOffset: 4 },
+    key: options.key,
+    props: { ...options.props, alignItemWithTrigger: false, side: "bottom", sideOffset: 4 },
     onEmit: {
       RequestedOpen: () => options.onOpenChange(true),
       RequestedClose: () => options.onOpenChange(false),

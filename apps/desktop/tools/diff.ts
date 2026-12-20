@@ -45,7 +45,7 @@ const recipeOf = (svelte: string): Recipe => {
   };
 };
 
-const classes = (value: string) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !effectOnly.has(token)));
+const classes = (value: string, skip: ReadonlySet<string> = new Set()) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !skip.has(token)));
 
 const differences = (ours: Set<string>, theirs: Set<string>) => [...[...ours].filter((token) => !theirs.has(token)).map((token) => `+${token}`), ...[...theirs].filter((token) => !ours.has(token)).map((token) => `-${token}`)];
 
@@ -67,7 +67,7 @@ for (const axis of axes) {
   }
   for (const [value, theirs] of Object.entries(values)) {
     const ours = buttonVariants({ [axis]: value } as Parameters<typeof buttonVariants>[0]);
-    const delta = differences(classes(ours), classes(`${starter.base} ${defaults(axis)} ${theirs}`));
+    const delta = differences(classes(ours, effectOnly), classes(`${starter.base} ${defaults(axis)} ${theirs}`, effectOnly));
     console.log(`${delta.length === 0 ? "same" : "DIFF"}  button ${axis}=${value}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
     if (delta.length > 0) failures.push(`button ${axis}=${value}`);
   }

@@ -60,19 +60,21 @@ const Scene = Html.component({
   view: (h, model) =>
     h.main.class("flex flex-col items-start gap-6 p-6 text-sm").children(
       h.section.attr("data-test", "checkboxes").class("flex items-center gap-4").children(
-        Checkbox(h, { props: { checked: true, id: "checked" }, label: "Checked" }),
-        Checkbox(h, { props: { indeterminate: true, id: "mixed" }, label: "Mixed" }),
-        Checkbox(h, { props: { checked: model.checked, id: "toggle" }, label: "Toggle", onToggle: ({ checked }) => SceneMessage.Toggled({ checked }) }),
-        Checkbox(h, { props: { checked: true, disabled: true, id: "disabled" }, label: "Disabled" }),
+        Checkbox(h, { key: "checked", props: { checked: true, id: "checked" }, label: "Checked" }),
+        Checkbox(h, { key: "mixed", props: { indeterminate: true, id: "mixed" }, label: "Mixed" }),
+        Checkbox(h, { key: "toggle", props: { checked: model.checked, id: "toggle" }, label: "Toggle", onToggle: ({ checked }) => SceneMessage.Toggled({ checked }) }),
+        Checkbox(h, { key: "disabled", props: { checked: true, disabled: true, id: "disabled" }, label: "Disabled" }),
       ),
       h.section.attr("data-test", "selects").class("flex items-center gap-4").children(
         Select(h, {
+          key: "writes",
           props: { open: model.selectOpen, items: access, value: model.writes, id: "writes" },
           label: "Writes",
           onOpenChange: (open) => SceneMessage.ChangedSelect({ open }),
           onPick: (value) => SceneMessage.PickedAccess({ value }),
         }),
         Select(h, {
+          key: "reads",
           props: { open: model.mixedOpen, items: access, value: model.mixed, placeholder: "Differs", id: "differs" },
           label: "Reads",
           onOpenChange: (open) => SceneMessage.ChangedMixedSelect({ open }),
@@ -81,6 +83,7 @@ const Scene = Html.component({
       ),
       h.section.attr("data-test", "menu").class("flex items-center gap-4").children(
         DropdownMenu(h, {
+          key: "level",
           props: { open: model.menuOpen, items: levels },
           trigger: (element) => Button(h, { variant: "outline", element }).attr("id", "level").children(levels.find((level) => level.value === model.level)?.label ?? ""),
           onOpenChange: (open) => SceneMessage.ChangedMenu({ open }),
@@ -90,11 +93,11 @@ const Scene = Html.component({
       h.section.attr("data-test", "chips").class("w-[250px]").children(
         ScrollArea(
           h,
-          { orientation: "horizontal", fade: true, label: "Accounts", contentClass: "flex gap-2 pb-2" },
+          { key: "chips", orientation: "horizontal", fade: true, label: "Accounts", contentClass: "flex gap-2 pb-2" },
           ...accounts.map((account) => Button(h, { variant: "outline", size: "sm", class: "w-[120px] shrink-0 justify-start" }).attr("data-test", "chip").children(account)),
         ),
       ),
-      h.section.attr("data-test", "short").class("w-[250px]").children(ScrollArea(h, { orientation: "horizontal", fade: true, label: "One account" }, h.span.children("alex-morgan"))),
+      h.section.attr("data-test", "short").class("w-[250px]").children(ScrollArea(h, { key: "short", orientation: "horizontal", fade: true, label: "One account" }, h.span.children("alex-morgan"))),
     ),
 })
 
