@@ -554,4 +554,10 @@ describe("the stored observation of a recipe read", () => {
     const seen = await storedConversation(root, ["Ada"]);
     expect({ ...seen, stored: storeRows(root, "a", "SELECT scope FROM entity WHERE kind = 'conversation'") }).toEqual({ scope: "conversation", hits: { Ada: ["conversation/c-4"] }, stored: [["conversation"]] });
   });
+
+  test("B1 a search matches the declared title alone: the legacy id and a name in the body find nothing beyond the title", async () => {
+    const root = await installation();
+    const seen = await storedConversation(root, ["old-4", "ol", "Ada", "Max"]);
+    expect(seen.hits).toEqual({ "old-4": [], ol: [], Ada: ["conversation/c-4"], Max: ["conversation/c-4"] });
+  });
 });
