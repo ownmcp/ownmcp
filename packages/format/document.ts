@@ -635,8 +635,9 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         return;
       }
       if ((operation.cache?.maxAge ?? entity?.maxAge ?? 0) === 0) return;
-      const keyed = entity !== undefined && Object.values(operation.request?.slots ?? {}).some((slot) => slot.from === "input" && slot.field === entity.key);
-      if (!keyed) refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
+      const fields = Object.values(operation.request?.slots ?? {}).flatMap((slot) => (slot.from === "input" ? [slot.field] : []));
+      if (entity === undefined || !fields.includes(entity.key)) refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
+      else if (fields.some((field) => field !== entity.key)) refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
     });
     for (const [field, [first, ...later]] of inputs) {
       if (first === undefined || later.length === 0) continue;

@@ -174,6 +174,19 @@ describe("validateRecipe", () => {
     expect(reasons([["operations", "getConversation", "cache"], undefined], [["operations", "getConversation", "output", "entity"], undefined])).toEqual([]);
   });
 
+  test("refuses a cache on a single read whose request takes an input field besides the entity key, because the key names no variant", () => {
+    const reasons = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) =>
+      Result.match(validateRecipe(edited(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    const localized = [
+      [["operations", "getConversation", "input"], { type: "object", properties: { id: { type: "string" }, locale: { type: "string" } }, required: ["id", "locale"] }],
+      [["operations", "getConversation", "request", "query"], [{ name: "locale", value: "{locale}" }]],
+      [["operations", "getConversation", "request", "slots", "locale"], { from: "input", field: "locale" }],
+      [["tools", "get_conversation", "inputDependent"], ["title"]],
+    ] as const;
+    expect(reasons(...localized)).toEqual(["/tools/get_conversation/task/operation getConversation is cached, so its request takes no input field but the key id"]);
+    expect(reasons(...localized, [["operations", "getConversation", "cache"], { maxAge: 0 }])).toEqual([]);
+  });
+
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {
     expect(pointersOf(edited([["entities", "conversation", "schema", "properties", "id"], { type: "string", description: "Stable conversation ID" }]))).toEqual([]);
     const shared = (schema: unknown, required: ReadonlyArray<string>) => ({ type: "object", properties: { with: schema, mode: { type: "string" } }, required });
