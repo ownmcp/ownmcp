@@ -347,19 +347,21 @@ describe("the platform tools of a client profile", () => {
     const added = await eventually(async () => client.changes() > quiet, true);
     await granted({ kind: "allAccounts", defaultLevel: "read" });
     const readable = await eventually(platform, recipeTools);
-    const write = await client.called("send_message", { conversation: "c-1", text: "hi", intentId: "i-1" });
+    const write = await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+    const absent = await client.called("send_message", { account: "ghost", conversation: "c-1", text: "hi", intentId: "i-2" });
     const kept = client.changes();
     await granted({ kind: "allAccounts", defaultLevel: "readWrite" }, { newTools: "off", known: recipeTools.filter((name) => name !== "whoami") });
     const removed = await eventually(platform, recipeTools.filter((name) => name !== "whoami"));
     const retired = await eventually(async () => client.changes() > kept, true);
     const hidden = await client.called("whoami", { account: "a" });
-    expect({ fresh, without, writable, added, readable, write: errorClassOf(write), removed, retired, hidden: hidden.error?.code, requests: site.requests() }).toEqual({
+    expect({ fresh, without, writable, added, readable, write: errorClassOf(write), absent: errorClassOf(absent), removed, retired, hidden: hidden.error?.code, requests: site.requests() }).toEqual({
       fresh: recipeTools,
       without: [],
       writable: recipeTools,
       added: true,
       readable: recipeTools,
       write: "GrantDenied",
+      absent: "GrantDenied",
       removed: recipeTools.filter((name) => name !== "whoami"),
       retired: true,
       hidden: -32602,

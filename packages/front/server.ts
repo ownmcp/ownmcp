@@ -105,7 +105,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
         name,
         ...(title === undefined ? {} : { title }),
         description: describe(definition),
-        inputSchema: yield* inputSchemaOf(input, journaled),
+        inputSchema: yield* inputSchemaOf(definition.advertised ?? input, journaled),
         outputSchema: journaled ? { type: "object", ...documentOf(output) } : documentOf(output),
         annotations,
         ...(meta === undefined ? {} : { _meta: meta }),

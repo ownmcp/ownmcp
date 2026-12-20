@@ -150,7 +150,7 @@ const withProperties = <T extends ToolDefinition>(definition: T, added: JsonObje
 
 const selectable = (definition: ToolDefinition) => withProperties(definition, { account: { type: "string" }, ...(definition.annotations.readOnlyHint ? readControlProperties : {}) });
 
-export const withoutAccount = <T extends ToolDefinition>(definition: T) => withProperties(definition, { account: false });
+export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effect.map(withProperties(definition, { account: false }), ({ input }): T => ({ ...definition, advertised: input }));
 
 export const platformDefinitions = Effect.gen(function* () {
   const definitions = yield* definitionsOf(yield* AccountSource, yield* Recipes);
