@@ -94,6 +94,21 @@ describe("a refused Save", () => {
     expect(rebased.changed).toEqual(["alex-morgan-consulting"]);
   });
 
+  test("keeps an account out that the command line removed after a level edit", () => {
+    const grant = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite")] });
+    const draft = setLevel(start(grant, "r1", [alex]), alex, "read");
+    const fresh = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(consulting, "readWrite")] });
+    const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
+    expect(rebased.draft.grant.entries).toEqual([entry(consulting, "readWrite")]);
+    expect(rebased.changed).toEqual(["alex-morgan"]);
+  });
+
+  test("keeps the edit of an account that still has no entry of its own", () => {
+    const draft = setLevel(start(grantOf({}), "r1", [alex]), alex, "read");
+    const fresh = grantOf({ entries: [entry(consulting, "read")] });
+    expect(rebase(draft, { grant: fresh, revision: "r2" }, accounts).draft.grant.entries).toEqual([entry(consulting, "read"), entry(alex, "read")]);
+  });
+
   test("leaves out an exception edit on an account the command line removed", () => {
     const grant = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(alex, "readWrite"), entry(consulting, "readWrite")] });
     const draft = toggle(start(grant, "r1", [alex]), alex, send, false);

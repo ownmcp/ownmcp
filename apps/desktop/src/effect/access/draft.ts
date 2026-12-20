@@ -183,7 +183,7 @@ const accountFromKey = (key: string): Account => {
   return { kind: "account", integration, account: rest.join("/") };
 };
 
-type EntryEdit = { readonly key: string; readonly entry: Entry; readonly level: Level | undefined; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
+type EntryEdit = { readonly key: string; readonly entry: Entry; readonly saved: boolean; readonly level: Level | undefined; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
 
 const editsOf = (draft: Draft): ReadonlyArray<EntryEdit> =>
   draft.grant.entries.flatMap((entry) => {
@@ -193,7 +193,7 @@ const editsOf = (draft: Draft): ReadonlyArray<EntryEdit> =>
     const add = without(entry.exceptions, before?.exceptions ?? []);
     const remove = without(before?.exceptions ?? [], entry.exceptions);
     const level = entry.level === beforeLevel ? undefined : entry.level;
-    return level === undefined && add.length === 0 && remove.length === 0 ? [] : [{ key, entry, level, add, remove }];
+    return level === undefined && add.length === 0 && remove.length === 0 ? [] : [{ key, entry, saved: before !== undefined, level, add, remove }];
   });
 
 const sameEntry = (left: Entry | undefined, right: Entry | undefined) =>
@@ -205,10 +205,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const prepared = selectionChanged ? materialize(base, accounts) : base;
   const entries = editsOf(draft).reduce<ReadonlyArray<Entry>>((current, edit) => {
     const found = current.find((entry) => entryKey(entry) === edit.key);
-    if (found === undefined) {
-      if (edit.level === undefined || edit.entry.kind !== "account") return current;
-      return [...current, { ...edit.entry, level: edit.level, exceptions: edit.add }];
-    }
+    if (found === undefined) return edit.saved || prepared.grant.selection.kind !== "allAccounts" ? current : [...current, edit.entry];
     const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
     return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
   }, prepared.grant.entries);
