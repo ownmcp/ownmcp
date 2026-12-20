@@ -736,7 +736,7 @@ describe("the attempt migration", () => {
         ),
       "fresh",
     );
-  const cut = { ...journalMigrations, "6_cut": Effect.die(new Error("cut after the attempt migration ran")) };
+  const cut = { ...journalMigrations, "7_cut": Effect.die(new Error("cut after the attempt migration ran")) };
 
   test("a cut before the commit keeps the old schema, and the store after the commit finds every original intent, answers incomplete and sends nothing again", async () => {
     await scratch((file) =>
@@ -1005,7 +1005,7 @@ describe("fence readers", () => {
             Effect.gen(function* () {
               const write = yield* journal.admit(budgetOf(), writeOf({ invalidates: ["message:k", "conversation:c"] }));
               const read = yield* journal.admit(budgetOf(), readOf());
-              expect({ write: yield* journal.invalidated(write.claim.id), read: yield* journal.invalidated(read.claim.id) }).toEqual({ write: ["conversation:c", "message:k"], read: [] });
+              expect({ write: yield* journal.invalidated(write.claim.id), read: yield* journal.invalidated(read.claim.id) }).toEqual({ write: ["conversation", "conversation:c", "message", "message:k"], read: [] });
             }),
           fresh,
         ),
@@ -1049,6 +1049,27 @@ describe("fence readers", () => {
             }),
           fresh,
         ),
+      ),
+    );
+  });
+});
+
+describe("the scope fence migration", () => {
+  test("a write claimed before the migration raises the scope fence of its entity when it is marked", async () => {
+    await scratch((file) =>
+      runAt(
+        Effect.gen(function* () {
+          const { "6_scope_fence": _, ...before } = journalMigrations;
+          const claim = yield* withJournal(file, (journal) => Effect.map(journal.admit(budgetOf(), writeOf({ invalidates: ["message:k"] })), ({ claim }) => claim.id), { generation: "fresh", migrations: before });
+          yield* withSql(file, before, (sql) => sql`DELETE FROM invalidation WHERE instr(entity, ':') = 0`);
+          const observed = yield* withJournal(file, (journal) =>
+            Effect.gen(function* () {
+              yield* sent(journal, claim);
+              return { invalidated: yield* journal.invalidated(claim), scope: yield* journal.fenceOf("account-a", "message"), key: yield* journal.fenceOf("account-a", "message:k") };
+            }),
+          );
+          expect(observed).toEqual({ invalidated: ["message", "message:k"], scope: 1, key: 1 });
+        }),
       ),
     );
   });

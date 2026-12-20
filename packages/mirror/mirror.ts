@@ -61,11 +61,15 @@ type CandidateRow = Omit<Candidate, "attribution"> & { readonly attribution: str
 
 export type Verdict = "eligible" | "stale" | "held";
 
-export type FenceRow = { readonly account: string; readonly kind: string; readonly id: string; readonly fenceEpoch: number };
+export type Fenceable = ({ readonly kind: string; readonly id: string } | { readonly scope: string }) & { readonly fenceEpoch: number };
+
+export type FenceRow = Fenceable & { readonly account: string };
 
 export type FenceCheck = (rows: ReadonlyArray<FenceRow>) => Effect.Effect<ReadonlyArray<Verdict>>;
 
 export type Fenced = { readonly account: string; readonly check: FenceCheck };
+
+type Range = { readonly scope: string; readonly start: number; readonly end: number; readonly fenceEpoch: number | null };
 
 type Verdicted = { readonly kind: string; readonly id: string; readonly retentionClass: Retention["class"]; readonly fenceEpoch: number | null };
 
@@ -188,28 +192,44 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     yield* transacted(Effect.void);
 
     const { active, indexed, opened, checked, reindexed } = makeGenerations(sql, unicode, transacted, options.growth);
-    const verdicts = (rows: ReadonlyArray<Verdicted>): Effect.Effect<ReadonlyArray<Verdict>> =>
+    const judged = (questions: ReadonlyArray<Fenceable | Verdict>): Effect.Effect<ReadonlyArray<Verdict>> =>
       Effect.gen(function* () {
         const { fence } = options;
-        if (fence === undefined) return rows.map((): Verdict => "eligible");
-        const asked = rows.flatMap((row) => (row.retentionClass === "cache" && row.fenceEpoch !== null ? [{ account: fence.account, kind: row.kind, id: row.id, fenceEpoch: row.fenceEpoch }] : []));
+        if (fence === undefined) return questions.map((): Verdict => "eligible");
+        const asked = questions.flatMap((question): ReadonlyArray<FenceRow> => (typeof question === "string" ? [] : [{ ...question, account: fence.account }]));
         const answers = asked.length === 0 ? [] : yield* fence.check(asked);
         let at = 0;
-        return rows.map((row): Verdict => (row.retentionClass === "log" ? "eligible" : row.fenceEpoch === null ? "stale" : (answers[at++] ?? "held")));
+        return questions.map((question): Verdict => (typeof question === "string" ? question : (answers[at++] ?? "held")));
+      });
+
+    const verdicts = (rows: ReadonlyArray<Verdicted>) =>
+      judged(rows.map((row): Fenceable | Verdict => (row.retentionClass === "log" ? "eligible" : row.fenceEpoch === null ? "stale" : { kind: row.kind, id: row.id, fenceEpoch: row.fenceEpoch })));
+
+    const rangeVerdicts = (ranges: ReadonlyArray<Range>) => judged(ranges.map(({ scope, fenceEpoch }): Fenceable | Verdict => (fenceEpoch === null ? "stale" : { scope, fenceEpoch })));
+
+    const staleOf = <R>(rows: ReadonlyArray<R>, judge: (batch: ReadonlyArray<R>) => Effect.Effect<ReadonlyArray<Verdict>>) =>
+      Effect.gen(function* () {
+        const removed: Array<R> = [];
+        for (let start = 0; start < rows.length; start += reconcileBatch) {
+          const batch = rows.slice(start, start + reconcileBatch);
+          const answers = yield* judge(batch);
+          for (const [at, row] of batch.entries()) if (answers[at] === "stale") removed.push(row);
+        }
+        return removed;
       });
 
     const reconciled = Effect.gen(function* () {
       if (options.fence === undefined) return;
       const rows = yield* sql<Verdicted & { readonly entry: number }>`SELECT entry, kind, id, class AS retentionClass, fence_epoch AS fenceEpoch FROM entity WHERE class = 'cache' AND removed_at IS NULL ORDER BY entry`;
-      const removed: number[] = [];
-      for (let start = 0; start < rows.length; start += reconcileBatch) {
-        const batch = rows.slice(start, start + reconcileBatch);
-        const answers = yield* verdicts(batch);
-        for (const [at, row] of batch.entries()) if (answers[at] === "stale") removed.push(row.entry);
-      }
-      if (removed.length === 0) return;
+      const ranges = yield* sql<Range & { readonly range: number }>`SELECT rowid AS range, scope, start, end, fence_epoch AS fenceEpoch FROM coverage ORDER BY rowid`;
+      const removed = yield* staleOf(rows, verdicts);
+      const uncovered = yield* staleOf(ranges, rangeVerdicts);
+      if (removed.length === 0 && uncovered.length === 0) return;
       yield* sql.withTransaction(
-        Effect.forEach(removed, (entry) => Effect.andThen(unindexed(sql, entry), sql`DELETE FROM entity WHERE entry = ${entry}`), { discard: true }),
+        Effect.andThen(
+          Effect.forEach(removed, ({ entry }) => Effect.andThen(unindexed(sql, entry), sql`DELETE FROM entity WHERE entry = ${entry}`), { discard: true }),
+          Effect.forEach(uncovered, ({ range }) => sql`DELETE FROM coverage WHERE rowid = ${range}`, { discard: true }),
+        ),
       );
     });
 
@@ -332,15 +352,18 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const checkpoint = (scope: string) => Effect.map(sql<{ readonly head: number }>`SELECT head FROM checkpoint WHERE scope = ${scope}`, (rows) => rows[0]?.head ?? 0);
 
-    const verified = (scope: string, start: number, end: number) =>
-      written(Effect.flatMap(now, (at) => sql`INSERT INTO coverage (scope, start, end, verified_at) VALUES (${scope}, ${start}, ${end}, ${at})`));
+    const verified = (scope: string, start: number, end: number, fenceEpoch: number) =>
+      written(Effect.flatMap(now, (at) => sql`INSERT INTO coverage (scope, start, end, verified_at, fence_epoch) VALUES (${scope}, ${start}, ${end}, ${at}, ${fenceEpoch})`));
 
     const covers = (scope: string, start: number, end: number) =>
-      Effect.map(sql<{ readonly start: number; readonly end: number }>`SELECT start, end FROM coverage WHERE scope = ${scope} ORDER BY start`, (intervals) => {
+      Effect.gen(function* () {
+        const ranges = yield* sql<Range>`SELECT scope, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} ORDER BY start`;
+        const answers = yield* rangeVerdicts(ranges);
         let reached = start;
-        for (const interval of intervals) {
-          if (interval.start > reached) break;
-          reached = Math.max(reached, interval.end);
+        for (const [at, range] of ranges.entries()) {
+          if (answers[at] !== "eligible") continue;
+          if (range.start > reached) break;
+          reached = Math.max(reached, range.end);
         }
         return reached >= end;
       });

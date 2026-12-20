@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Journal } from "@ownmcp/core/journal";
-import { filled, type Held } from "@ownmcp/core/mirror-answers";
+import { filled, type Held, scopeFenceOf } from "@ownmcp/core/mirror-answers";
 import { search } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
@@ -499,4 +499,25 @@ describe("answers", () => {
       );
       expect(seen).toEqual({ rolledBack: { rows: 0, state: "claimed", epoch: 0 }, overlapped: { tag: "Withheld", rows: 0, got: false }, later: [JSON.stringify("Z")] });
     });
+});
+
+describe("coverage epochs", () => {
+  test("C2 a restart after a write to a covered scope's entity removes that coverage row and keeps the others", async () => {
+    const root = await installation();
+    const covered = () => storeRows(root, "a", "SELECT scope FROM coverage ORDER BY scope").map(([scope]) => scope);
+    const before = await opened(root, ({ journal, writes, handles, claimed }) =>
+      Effect.gen(function* () {
+        const epochOf = (entity: string) => Effect.orDie(journal.fenceOf("a", scopeFenceOf(entity)));
+        const message = yield* epochOf("message");
+        const conversation = yield* epochOf("conversation");
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.verified("message", 0, 10, message), mirror.verified("conversation", 0, 10, conversation))));
+        const claim = yield* claimed(["k"]);
+        yield* Effect.orDie(writes.handoff(claim, Effect.void));
+        yield* committed(journal, claim);
+        return covered();
+      }),
+    );
+    const after = await opened(root, () => Effect.sync(covered));
+    expect({ before, after }).toEqual({ before: ["conversation", "message"], after: ["conversation"] });
+  });
 });

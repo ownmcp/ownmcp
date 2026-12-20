@@ -2,6 +2,7 @@ import { Clock, Context, Effect, Option, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import { AttemptRecord } from "@ownmcp/contracts/attempt";
 import { LimitKey } from "@ownmcp/contracts/settings";
+import { scopedFences } from "./mirror-answers.ts";
 
 export const slotSpan = 60_000;
 export const contentWindow = 600_000;
@@ -100,6 +101,10 @@ export const journalMigrations = {
   "5_tool": Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`ALTER TABLE claim ADD COLUMN tool TEXT`;
+  }),
+  "6_scope_fence": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`INSERT OR IGNORE INTO invalidation (claim, entity) SELECT claim, substr(entity, 1, instr(entity, ':') - 1) FROM invalidation WHERE instr(entity, ':') > 0`;
   }),
 };
 
@@ -446,7 +451,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
           yield* sql`INSERT INTO claim_role (claim, role, operation, class, class_start, route, weight, multiplicity, class_units, attempts, handoffs)
             VALUES (${id}, ${role.role}, ${role.operation}, ${role.class}, ${startOf(role.class)}, ${role.route}, ${role.weight}, ${role.multiplicity}, ${classUnitsOf(role)}, ${role.attempts}, ${role.handoffs})`;
         }
-        for (const entity of admission.invalidates ?? []) yield* sql`INSERT INTO invalidation (claim, entity) VALUES (${id}, ${entity})`;
+        for (const entity of scopedFences(admission.invalidates ?? [])) yield* sql`INSERT INTO invalidation (claim, entity) VALUES (${id}, ${entity})`;
         yield* at("claim");
         const entry: Entry = { _tag: "Claimed", claim: { id, account, scope: admission.scope, operation: admission.operation, state: "claimed", outcome: null, repeatOf: admission.repeatOf ?? null } };
         return entry;

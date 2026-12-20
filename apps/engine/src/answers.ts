@@ -1,16 +1,11 @@
 import { type Journal, NotDispatchable } from "@ownmcp/core/journal";
-import { type Answer, fenceOf, type Held, MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { Effect, Exit, Option, Schema, Scope, Semaphore } from "effect";
 import { SqlError } from "effect/sql";
 import type { DeviceJournal } from "./platform.ts";
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
-
-const keyOf = (fence: string) => {
-  const colon = fence.indexOf(":");
-  return { entity: fence.slice(0, colon), key: fence.slice(colon + 1) };
-};
 
 export interface AnswersOptions {
   readonly handles: Pick<Handles, "borrow">;
@@ -36,11 +31,8 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
 
   const withdrawn = (account: string, fences: ReadonlyArray<string>) =>
     Effect.forEach(
-      fences,
-      (fence) => {
-        const { entity, key } = keyOf(fence);
-        return Effect.ignore(handles.borrow(account, ({ mirror }) => mirror.invalidate(entity, key)));
-      },
+      fences.flatMap((fence) => keyedOf(fence) ?? []),
+      ({ entity, key }) => Effect.ignore(handles.borrow(account, ({ mirror }) => mirror.invalidate(entity, key))),
       { discard: true },
     );
 
