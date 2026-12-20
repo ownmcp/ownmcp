@@ -108,10 +108,14 @@ export type ProcessTable = Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
 export const settledRows = (system: NodeJS.Platform, layouts: ReadonlyArray<Layout>, within: Duration.Duration, table: ProcessTable = processTable(system)) =>
   Effect.gen(function* () {
     const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(within);
+    let rows = yield* table;
     for (;;) {
-      const rows = yield* table;
-      if (layouts.every((layout) => holdersOf(system, rows, layout.profile).unreadable.length === 0) || (yield* Clock.currentTimeMillis) >= deadline) return rows;
-      yield* Effect.sleep(Duration.millis(100));
+      if (layouts.every((layout) => holdersOf(system, rows, layout.profile).unreadable.length === 0)) return rows;
+      const remaining = deadline - (yield* Clock.currentTimeMillis);
+      if (remaining <= 0) return rows;
+      const next = yield* Effect.timeoutOption(Effect.andThen(Effect.sleep(Duration.millis(Math.min(100, remaining))), table), Duration.millis(remaining));
+      if (Option.isNone(next)) return rows;
+      rows = next.value;
     }
   });
 

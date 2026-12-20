@@ -1,5 +1,5 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
@@ -95,7 +95,14 @@ const openArguments = () => {
 
 let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
-const darwinPs = (args: ReadonlyArray<string>) => execFileSync("ps", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } });
+const listingBuffer = 64 * 1024 * 1024;
+
+const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv; readonly windowsHide?: boolean }, signal: AbortSignal) =>
+  new Promise<string>((resolve, reject) => {
+    execFile(command, args, { ...options, encoding: "utf8", maxBuffer: listingBuffer, signal }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
+  });
+
+const darwinPs = (args: ReadonlyArray<string>) => execFileSync("ps", args, { encoding: "utf8", maxBuffer: listingBuffer, env: { ...process.env, LC_ALL: "C" } });
 
 const endedSince = (pid: number, created: string | undefined) => {
   try {
@@ -120,7 +127,8 @@ export const darwinRows = (listing: string) => {
   });
 };
 
-const darwinTable = () => darwinRows(darwinPs(["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="]));
+const darwinTable = async (signal: AbortSignal) =>
+  darwinRows(await listed("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { env: { ...process.env, LC_ALL: "C" } }, signal));
 
 const windowsScript = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
@@ -214,13 +222,15 @@ export const windowsRows = (listing: string) => {
   });
 };
 
-export const windowsListing = () => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsScript], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+const windowsCommand = ["-NoProfile", "-NonInteractive", "-Command", windowsScript];
 
-const windowsTable = () => windowsRows(windowsListing());
+export const windowsListing = () => execFileSync("powershell.exe", windowsCommand, { encoding: "utf8", maxBuffer: listingBuffer, windowsHide: true });
+
+const windowsTable = async (signal: AbortSignal) => windowsRows(await listed("powershell.exe", windowsCommand, { windowsHide: true }, signal));
 
 export const processTable = (system: NodeJS.Platform = process.platform) =>
-  Effect.try({
-    try: (): ReadonlyArray<Row> => (system === "win32" ? windowsTable() : system === "darwin" ? darwinTable() : linuxTable()),
+  Effect.tryPromise({
+    try: async (signal): Promise<ReadonlyArray<Row>> => (system === "win32" ? windowsTable(signal) : system === "darwin" ? darwinTable(signal) : linuxTable()),
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
   });
 

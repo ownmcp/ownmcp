@@ -128,6 +128,11 @@ const tableOf = (unreadableReads: number) => {
   return Effect.sync((): ReadonlyArray<Row> => (reads++ < unreadableReads ? [exiting] : []));
 };
 
+const stalledAfter = (unreadableReads: number) => {
+  let reads = 0;
+  return Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (reads++ < unreadableReads ? Effect.succeed([exiting]) : Effect.never));
+};
+
 const outcomeOf = <A>(exit: Exit.Exit<A, { readonly _tag: string; readonly reason?: string }> | undefined) => {
   if (exit === undefined) return "waiting";
   if (Exit.isSuccess(exit)) return exit.value;
@@ -163,6 +168,16 @@ describe("the profile checks while a Chrome process exits", () => {
     await withData(async (data) => {
       const layouts = [accountLayout(data, "a"), legacyLayout(data)];
       expect(await observed(resetProfiles(layouts, "linux", tableOf(3)), [Duration.millis(350)])).toEqual([{ _tag: "Cleared", profiles: layouts.map((layout) => layout.profile) }]);
+    });
+  });
+
+  test("U4: a listing that stalls after an unreadable row ends the check before a generation start and the reset once 25 s end, and not before", async () => {
+    await withData(async (data, layout) => {
+      const steps = [Duration.millis(24_950), Duration.millis(50)];
+      expect({
+        start: await observed(clearLeftovers(layout, "linux", stalledAfter(1)), steps),
+        reset: await observed(resetProfiles([layout], "linux", stalledAfter(1)), steps),
+      }).toEqual({ start: ["waiting", "ProfileHeld unverifiable"], reset: ["waiting", { _tag: "Pending", profile: legacyLayout(data).profile }] });
     });
   });
 });
