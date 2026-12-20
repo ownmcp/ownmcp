@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Effect, Exit, Option } from "effect";
-import { processTable } from "./processes.ts";
+import { Duration, Effect, Exit, Fiber, Option } from "effect";
+import { TestClock } from "effect/testing";
+import { processTable, type Row } from "./processes.ts";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, writeRecord } from "./profile.ts";
 import { longRunning, run, withData } from "./test/support.ts";
 
@@ -118,4 +119,86 @@ describe("the browser profile of each account", () => {
       });
     });
   }, 60_000);
+});
+
+const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: "1", zombie: false, args: undefined };
+
+const tableOf = (unreadableReads: number) => {
+  let reads = 0;
+  return Effect.sync((): ReadonlyArray<Row> => (reads++ < unreadableReads ? [exiting] : []));
+};
+
+const stalledAfter = (unreadableReads: number) => {
+  let reads = 0;
+  return Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (reads++ < unreadableReads ? Effect.succeed([exiting]) : Effect.never));
+};
+
+const outcomeOf = <A>(exit: Exit.Exit<A, { readonly _tag: string; readonly reason?: string }> | undefined) => {
+  if (exit === undefined) return "waiting";
+  if (Exit.isSuccess(exit)) return exit.value;
+  return Option.match(Exit.findErrorOption(exit), { onNone: () => "defect", onSome: (error) => `${error._tag} ${error.reason ?? ""}`.trim() });
+};
+
+const observed = <A>(check: Effect.Effect<A, { readonly _tag: string; readonly reason?: string }>, steps: ReadonlyArray<Duration.Duration>) =>
+  Effect.gen(function* () {
+    const fiber = yield* Effect.forkChild(check);
+    const seen: Array<unknown> = [];
+    for (const step of steps) {
+      yield* TestClock.adjust(step);
+      seen.push(outcomeOf(fiber.pollUnsafe()));
+    }
+    yield* Fiber.interrupt(fiber);
+    return seen;
+  }).pipe(Effect.provide(TestClock.layer()), Effect.runPromise);
+
+describe("the profile checks while a Chrome process exits", () => {
+  test("U1: a Chrome row that is unreadable while it exits and then leaves the table lets the check clear the profile", async () => {
+    await withData(async (_, layout) => {
+      expect(await observed(clearLeftovers(layout, "linux", tableOf(3)), [Duration.millis(350)])).toEqual([0]);
+    });
+  });
+
+  test("U2: a row that stays unreadable fails the check before a generation start as unverifiable once 25 s end, and not before", async () => {
+    await withData(async (_, layout) => {
+      expect(await observed(clearLeftovers(layout, "linux", tableOf(Number.POSITIVE_INFINITY)), [Duration.millis(24_850), Duration.millis(200)])).toEqual(["waiting", "ProfileHeld unverifiable"]);
+    });
+  });
+
+  test("U3: a reset over two layouts waits out a Chrome row that is unreadable while it exits and then clears both profiles", async () => {
+    await withData(async (data) => {
+      const layouts = [accountLayout(data, "a"), legacyLayout(data)];
+      expect(await observed(resetProfiles(layouts, "linux", tableOf(3)), [Duration.millis(350)])).toEqual([{ _tag: "Cleared", profiles: layouts.map((layout) => layout.profile) }]);
+    });
+  });
+
+  test("U4: a listing that stalls after an unreadable row ends the check before a generation start and the reset once 25 s end, and not before", async () => {
+    await withData(async (data, layout) => {
+      const steps = [Duration.millis(24_950), Duration.millis(50)];
+      expect({
+        start: await observed(clearLeftovers(layout, "linux", stalledAfter(1)), steps),
+        reset: await observed(resetProfiles([layout], "linux", stalledAfter(1)), steps),
+      }).toEqual({ start: ["waiting", "ProfileHeld unverifiable"], reset: ["waiting", { _tag: "Pending", profile: legacyLayout(data).profile }] });
+    });
+  });
+
+  test("U5: a recorded holder that outlives its end after a long unreadable row fails the check as lingering once 25 s end from the call, and not before", async () => {
+    await withData(async (_, layout) => {
+      const holder: Row = { pid: 4243, name: undefined, owner: undefined, parent: 1, group: 4243, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+      await run(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
+      let reads = 0;
+      const table = Effect.sync((): ReadonlyArray<Row> => (reads++ < 200 ? [exiting, holder] : [holder]));
+      const check = clearLeftovers(layout, "linux", table, Duration.seconds(25), Duration.seconds(25), Effect.succeed([holder]));
+      expect(await observed(check, [Duration.millis(24_950), Duration.millis(100)])).toEqual(["waiting", "ProfileHeld lingering"]);
+    });
+  });
+
+  test("U6: a first listing that stalls ends the check before a generation start and the reset once 25 s end, and not before", async () => {
+    await withData(async (data, layout) => {
+      const steps = [Duration.millis(24_950), Duration.millis(100)];
+      expect({
+        start: await observed(clearLeftovers(layout, "linux", Effect.never), steps),
+        reset: await observed(resetProfiles([layout], "linux", Effect.never), steps),
+      }).toEqual({ start: ["waiting", "SetupFailed"], reset: ["waiting", "SetupFailed"] });
+    });
+  });
 });

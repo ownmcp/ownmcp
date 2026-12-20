@@ -5,8 +5,8 @@ import { mkdirSync, symlinkSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { Effect } from "effect";
-import { darwinRows, holdersOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
+import { Duration, Effect, Option } from "effect";
+import { darwinRows, holdersOf, identityOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
 import { longRunning } from "./test/support.ts";
 
 const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
@@ -80,6 +80,26 @@ describe("profile holders", () => {
     }
   });
 
+  test.skipIf(process.platform !== "darwin")("on macOS a cancelled listing stops at the check of a row without arguments, and a cancelled identity check returns nothing", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    const exited = longRunning([`--user-data-dir=${path.join(root, "profile")}`]);
+    try {
+      await Bun.sleep(300);
+      const listing = execFileSync("ps", ["-ww", "-o", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command=", "-p", String(exited.pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
+      exited.kill("SIGKILL");
+      await exited.exited;
+      const rows = await darwinRows(listing, AbortSignal.abort()).then(
+        () => "listed",
+        (error: unknown) => (error instanceof Error ? error.name : "failed"),
+      );
+      const identity = await Effect.runPromise(Effect.timeoutOption(identityOf("darwin", process.pid), Duration.millis(1)));
+      expect({ rows, identity: Option.isNone(identity) }).toEqual({ rows: "AbortError", identity: true });
+    } finally {
+      exited.kill("SIGKILL");
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test.skipIf(process.platform !== "darwin")("on macOS a process that ends after the listing holds nothing, and a running one still holds the profile", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
     const profile = path.join(root, "profile");
@@ -94,7 +114,7 @@ describe("profile holders", () => {
       await exited.exited;
       zombie.kill("SIGKILL");
       Bun.sleepSync(100);
-      const rows = darwinRows(listing);
+      const rows = await darwinRows(listing);
       expect({ ...held("darwin", rows, profile), listed: rows.map((row) => row.pid).toSorted((a, b) => a - b) }).toEqual({ holders: [running.pid], unreadable: [], listed: [running.pid, exited.pid, zombie.pid].toSorted((a, b) => a - b) });
     } finally {
       for (const child of [running, exited, zombie]) child.kill("SIGKILL");

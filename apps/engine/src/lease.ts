@@ -1,11 +1,11 @@
 import { type AppChromeExecutor, bindAppChrome } from "@ownmcp/browser/executor";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
-import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, readRecord } from "@ownmcp/browser/profile";
+import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, settledRows } from "@ownmcp/browser/profile";
 import { type Generation, generation } from "@ownmcp/browser/supervisor";
 import { type Executor, type ExecutorFailure, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema, Scope } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Layer, Option, Result, Schema, Scope } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountSource, Recipes } from "./accounts.ts";
 import { AccountLease } from "./dispatch.ts";
@@ -22,13 +22,16 @@ const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optional
 
 const loadWithin = Duration.seconds(10);
 
-type Table = ReturnType<typeof processTable>;
+const recoverWithin = Duration.seconds(1);
 
-const recovered = (layout: Layout, name: string, table: Table) =>
-  Effect.matchEffect(clearLeftovers(layout, process.platform, table), {
-    onFailure: (failure) => Effect.logWarning(`chrome of ${name} not recovered: ${failure._tag}, ${failure._tag === "ProfileHeld" ? failure.reason : failure.detail}`),
-    onSuccess: (ended) => (ended === 0 ? Effect.void : Effect.logInfo(`chrome of ${name} recovered: ${ended} processes ended`)),
-  });
+const recovered = (layout: Layout, name: string, rows: ProcessTable, fresh: ProcessTable, deadline: number) =>
+  Effect.matchEffect(
+    Effect.flatMap(Clock.currentTimeMillis, (now) => clearLeftovers(layout, process.platform, rows, Duration.millis(Math.max(0, deadline - now)), Duration.zero, fresh)),
+    {
+      onFailure: (failure) => Effect.logWarning(`chrome of ${name} not recovered: ${failure._tag}, ${failure._tag === "ProfileHeld" ? failure.reason : failure.detail}`),
+      onSuccess: (ended) => (ended === 0 ? Effect.void : Effect.logInfo(`chrome of ${name} recovered: ${ended} processes ended`)),
+    },
+  );
 
 const tabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
@@ -47,13 +50,14 @@ const tabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailab
     return { targetId, evaluate: (expression: string) => Effect.mapError(evaluate(expression), () => unavailable) };
   }).pipe(Effect.mapError(() => unavailable));
 
-export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: Table = processTable()) =>
+export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable()) =>
   Layer.effect(AccountLease)(
     Effect.gen(function* () {
       const layouts: ReadonlyArray<readonly [Layout, string]> = [...(yield* accountLayouts(data)).map((layout) => [layout, `account ${layout.account}`] as const), [legacyLayout(data), "the legacy profile"]];
       const recorded = yield* Effect.filter(layouts, ([layout]) => Effect.map(readRecord(layout), Option.isSome));
-      const rows = yield* Effect.cached(table);
-      for (const [layout, name] of recorded) yield* recovered(layout, name, rows);
+      const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(recoverWithin);
+      const rows = yield* Effect.cached(settledRows(process.platform, recorded.map(([layout]) => layout), recoverWithin, table));
+      for (const [layout, name] of recorded) yield* recovered(layout, name, rows, table, deadline);
       const source = yield* AccountSource;
       const recipes = yield* Recipes;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;

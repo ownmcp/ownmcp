@@ -1,5 +1,5 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
@@ -95,32 +95,44 @@ const openArguments = () => {
 
 let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
-const darwinPs = (args: ReadonlyArray<string>) => execFileSync("ps", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, LC_ALL: "C" } });
+const listingBuffer = 64 * 1024 * 1024;
 
-const endedSince = (pid: number, created: string | undefined) => {
+const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv; readonly windowsHide?: boolean }, signal: AbortSignal) =>
+  new Promise<string>((resolve, reject) => {
+    execFile(command, args, { ...options, encoding: "utf8", maxBuffer: listingBuffer, signal }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
+  });
+
+const darwinEnvironment = () => ({ ...process.env, LC_ALL: "C" });
+
+const exitedWith = (error: unknown, code: number) => error instanceof Error && "code" in error && error.code === code;
+
+const endedSince = async (pid: number, created: string | undefined, signal: AbortSignal) => {
   try {
-    const [, stat, started] = /^(\S+)\s+(.*)$/.exec(darwinPs(["-o", "stat=,lstart=", "-p", String(pid)]).trim()) ?? [];
+    const [, stat, started] = /^(\S+)\s+(.*)$/.exec((await listed("ps", ["-o", "stat=,lstart=", "-p", String(pid)], { env: darwinEnvironment() }, signal)).trim()) ?? [];
     return stat === undefined || stat.startsWith("Z") || started !== created;
   } catch (error) {
-    if (error instanceof Error && "status" in error && error.status === 1) return true;
+    if (exitedWith(error, 1)) return true;
     throw error;
   }
 };
 
-export const darwinRows = (listing: string) => {
+export const darwinRows = async (listing: string, signal: AbortSignal = new AbortController().signal) => {
   const argumentsOf = (darwinArguments ??= openArguments());
-  return listing.split("\n").flatMap((line): Array<Row> => {
+  const rows: Array<Row> = [];
+  for (const line of listing.split("\n")) {
     const match = darwinLine.exec(line);
-    if (match === null) return [];
+    if (match === null) continue;
     const pid = Number(match[1]);
     const created = match[6];
     const args = match[7]?.includes("user-data-dir") ? argumentsOf(pid) : [];
-    const ended = args === undefined && endedSince(pid, created);
-    return [{ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created, zombie: ended || (match[5]?.startsWith("Z") ?? false), args }];
-  });
+    const ended = args === undefined && (await endedSince(pid, created, signal));
+    rows.push({ pid, name: undefined, owner: Number(match[2]), parent: Number(match[3]), group: Number(match[4]), created, zombie: ended || (match[5]?.startsWith("Z") ?? false), args });
+  }
+  return rows;
 };
 
-const darwinTable = () => darwinRows(darwinPs(["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="]));
+const darwinTable = async (signal: AbortSignal) =>
+  darwinRows(await listed("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { env: darwinEnvironment() }, signal), signal);
 
 const windowsScript = [
   "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
@@ -214,24 +226,28 @@ export const windowsRows = (listing: string) => {
   });
 };
 
-export const windowsListing = () => execFileSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsScript], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, windowsHide: true });
+const windowsCommand = ["-NoProfile", "-NonInteractive", "-Command", windowsScript];
 
-const windowsTable = () => windowsRows(windowsListing());
+export const windowsListing = () => execFileSync("powershell.exe", windowsCommand, { encoding: "utf8", maxBuffer: listingBuffer, windowsHide: true });
+
+const windowsTable = async (signal: AbortSignal) => windowsRows(await listed("powershell.exe", windowsCommand, { windowsHide: true }, signal));
 
 export const processTable = (system: NodeJS.Platform = process.platform) =>
-  Effect.try({
-    try: (): ReadonlyArray<Row> => (system === "win32" ? windowsTable() : system === "darwin" ? darwinTable() : linuxTable()),
+  Effect.tryPromise({
+    try: async (signal): Promise<ReadonlyArray<Row>> => (system === "win32" ? windowsTable(signal) : system === "darwin" ? darwinTable(signal) : linuxTable()),
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
   });
 
-export const identityOf = (system: NodeJS.Platform, pid: number) => {
-  if (system === "linux") return linuxRow(pid)?.created;
-  try {
-    return execFileSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } }).trim() || undefined;
-  } catch {
-    return undefined;
-  }
-};
+export const identityOf = (system: NodeJS.Platform, pid: number) =>
+  system === "linux"
+    ? Effect.sync(() => linuxRow(pid)?.created)
+    : Effect.map(
+        Effect.orElseSucceed(
+          Effect.tryPromise((signal) => listed("ps", ["-o", "lstart=", "-p", String(pid)], { env: darwinEnvironment() }, signal)),
+          () => "",
+        ),
+        (text) => text.trim() || undefined,
+      );
 
 const pathOf = (system: NodeJS.Platform) => (system === "win32" ? path.win32 : path.posix);
 
