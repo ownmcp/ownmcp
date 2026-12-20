@@ -63,6 +63,17 @@ describe("the New accounts row", () => {
   });
 });
 
+describe("New accounts back at its saved level", () => {
+  test("leaves the saved selection and entries, for named and for all accounts", () => {
+    const named = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(consulting, "read")] });
+    const there = setNewAccounts(start(named, "r1", [consulting]), accounts, "read");
+    expect(setNewAccounts(there, accounts, "none").grant).toEqual(named);
+    const all = grantOf({ entries: [entry(consulting, "read", [send.name])] });
+    const away = setNewAccounts(start(all, "r1", [consulting]), accounts, "none");
+    expect(setNewAccounts(away, accounts, "readWrite").grant).toEqual(all);
+  });
+});
+
 describe("the Save payload", () => {
   test("sends one exception change and leaves the rest of the grant as saved", () => {
     const grant = grantOf({ known: [inbox.name], entries: [entry(alex, "readWrite"), entry(sam, "read", [apply.name])] });
@@ -116,6 +127,13 @@ describe("a refused Save", () => {
     const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
     expect(rebased.draft.grant).toEqual(fresh);
     expect(levelOf(rebased.draft.grant, alex)).toBe("none");
+  });
+
+  test("names an account that gains a newly known action", () => {
+    const grant = grantOf({ selection: { kind: "namedAccounts" }, newTools: "off", known: [inbox.name], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite", [send.name])] });
+    const draft = setNewAccounts(start(grant, "r1", [alex]), accounts, "read");
+    const fresh = { ...grant, known: [inbox.name, send.name] };
+    expect(rebase(draft, { grant: fresh, revision: "r2" }, accounts).changed).toEqual(["alex-morgan"]);
   });
 
   test("leaves out an exception edit on an account the command line removed", () => {

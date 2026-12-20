@@ -146,9 +146,18 @@ export const materialize = (draft: Draft, accounts: ReadonlyArray<Account>): Dra
   grant: accounts.reduce((grant, account) => (entryOf(grant, account) === undefined ? upsert(grant, account, (entry) => entry) : grant), draft.grant),
 });
 
+const materialized = (draft: Draft, entry: Entry) =>
+  entry.kind === "account" &&
+  entry.exceptions.length === 0 &&
+  !draft.saved.entries.some((saved) => entryKey(saved) === entryKey(entry)) &&
+  entry.level === levelOf(draft.saved, accountFromKey(`${entry.integration}/${entry.account}`));
+
 export const setNewAccounts = (draft: Draft, accounts: ReadonlyArray<Account>, level: Level): Draft => {
+  const selection: Grant["selection"] = level === "none" ? { kind: "namedAccounts" } : { kind: "allAccounts", defaultLevel: level };
+  if (JSON.stringify(selection) === JSON.stringify(draft.saved.selection))
+    return { ...draft, grant: { ...draft.grant, selection: draft.saved.selection, entries: draft.grant.entries.filter((entry) => !materialized(draft, entry)) } };
   const next = materialize(draft, accounts);
-  return { ...next, grant: { ...next.grant, selection: level === "none" ? { kind: "namedAccounts" } : { kind: "allAccounts", defaultLevel: level } } };
+  return { ...next, grant: { ...next.grant, selection } };
 };
 
 const levelWord: Record<Level, string> = { none: "No access", read: "Read only", readWrite: "Read and write" };
@@ -216,7 +225,9 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     selection: selectionChanged ? draft.grant.selection : prepared.grant.selection,
     known: union(prepared.grant.known, without(draft.grant.known, draft.saved.known)),
   };
-  const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)));
+  const learned = fresh.grant.newTools === "off" ? without(fresh.grant.known, draft.saved.known) : [];
+  const gained = (account: Account) => levelOf(fresh.grant, account) !== "none" && learned.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name));
+  const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)) || gained(account));
   return { draft: { ...prepared, grant, accepted: draft.accepted }, changed: changed.map((account) => account.account) };
 };
 
