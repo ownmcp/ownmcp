@@ -122,13 +122,18 @@ const declined = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: Re
       : [];
 };
 
+const excepted = (saved: Grant, grant: Grant, entries: ReadonlyArray<Entry>, { edit }: GrantSave): ReadonlyArray<Entry> => {
+  const kept = entries.map((entry) => ({ ...entry, exceptions: unionOf(saved.entries.find((held) => sameResource(held, entry))?.exceptions ?? [], entry.exceptions) }));
+  const defaultLevel = defaultOf(grant);
+  if (defaultLevel === undefined) return kept;
+  const omitted = saved.entries.filter((held) => held.kind === "account" && held.exceptions.length > 0 && !entries.some((entry) => sameResource(entry, held)) && !edit.removed.some((removed) => sameResource(removed, held)));
+  return [...kept, ...omitted.map((held) => ({ ...held, level: defaultLevel }))];
+};
+
 export const committed = (saved: Grant, save: GrantSave, { resources, tools }: Inventory): Grant => {
   const grant = selected(save);
   const entries = filled(saved, grant, save, resources);
-  if (saved.newTools === "level" && grant.newTools === "off") {
-    const kept = entries.map((entry) => ({ ...entry, exceptions: unionOf(saved.entries.find((held) => sameResource(held, entry))?.exceptions ?? [], entry.exceptions) }));
-    return { ...grant, known: unionOf(tools.map((tool) => tool.name)), entries: kept };
-  }
+  if (saved.newTools === "level" && grant.newTools === "off") return { ...grant, known: unionOf(tools.map((tool) => tool.name)), entries: excepted(saved, grant, entries, save) };
   const exceptionsOf = declined(saved, grant, save, resources);
   const defaultLevel = defaultOf(grant);
   const defaulted = defaultLevel === undefined ? [] : accountsAt(resources).filter((account) => !entries.some((entry) => sameResource(entry, account)));

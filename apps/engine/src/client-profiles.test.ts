@@ -660,4 +660,22 @@ describe("the platform tools of a client profile", () => {
       revision,
     });
   });
+
+  const switchedOff = async (label: string, level: "read" | "readWrite") => {
+    const { target, send, client, outcome } = await servedWith(label, [enrolled("a"), enrolled("b")]);
+    const fresh = await accessAt(target);
+    const excepted = await saveAt(target, { grant: { ...fresh.grant, selection: { kind: "allAccounts", defaultLevel: level }, entries: [entryOf("a", "readWrite", ["send_message"])] }, expectedRevision: fresh.revision, edit: noEdit });
+    const request = { grant: { ...excepted.grant, newTools: "off", entries: [] }, expectedRevision: excepted.revision, edit: noEdit };
+    const cli = refusalOf(await commandLine(target, ["client", "grant", "--input", inputFile(`${label}-input`, request), "--json"]));
+    const { grant } = await accessAt(target);
+    return { cli, entries: grant.entries, send: await send("a"), read: outcome(await client.called("whoami", { account: "a" })) };
+  };
+
+  test("K2: switching new tools to off without the entry of an account under all accounts keeps its saved exception", async () => {
+    expect(await switchedOff("off-omitted-entry", "readWrite")).toEqual({ cli: "saved", entries: [entryOf("a", "readWrite", ["send_message"])], send: "GrantDenied", read: "success" });
+  });
+
+  test("K2: switching new tools to off without the entry of an account gives it the payload's Read only with its saved exception", async () => {
+    expect(await switchedOff("off-omitted-read", "read")).toEqual({ cli: "saved", entries: [entryOf("a", "read", ["send_message"])], send: "GrantDenied", read: "success" });
+  });
 });
