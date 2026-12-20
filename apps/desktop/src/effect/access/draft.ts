@@ -205,7 +205,10 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const prepared = selectionChanged ? materialize(base, accounts) : base;
   const entries = editsOf(draft).reduce<ReadonlyArray<Entry>>((current, edit) => {
     const found = current.find((entry) => entryKey(entry) === edit.key);
-    if (found === undefined) return [...current, edit.entry];
+    if (found === undefined) {
+      if (edit.level === undefined || edit.entry.kind !== "account") return current;
+      return [...current, { ...edit.entry, level: edit.level, exceptions: edit.add }];
+    }
     const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
     return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
   }, prepared.grant.entries);

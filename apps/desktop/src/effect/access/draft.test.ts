@@ -93,4 +93,14 @@ describe("a refused Save", () => {
     expect(rebased.draft.grant.entries).toEqual([entry(alex, "readWrite", [send.name]), entry(consulting, "read")]);
     expect(rebased.changed).toEqual(["alex-morgan-consulting"]);
   });
+
+  test("leaves out an exception edit on an account the command line removed", () => {
+    const grant = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(alex, "readWrite"), entry(consulting, "readWrite")] });
+    const draft = toggle(start(grant, "r1", [alex]), alex, send, false);
+    const fresh = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(consulting, "readWrite")] });
+    const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
+    expect(rebased.draft.grant.entries).toEqual([entry(consulting, "readWrite")]);
+    expect(levelOf(rebased.draft.grant, alex)).toBe("none");
+    expect(rebased.changed).toEqual(["alex-morgan"]);
+  });
 });
