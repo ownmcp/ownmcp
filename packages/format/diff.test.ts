@@ -631,6 +631,7 @@ describe("the encoded projection of a native codec", () => {
           delete operation["evidence"];
         }
         if ((operation["invalidates"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["invalidates"];
+        if ((operation["rows"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["rows"];
       }
     };
     const unused = (document: Node) => {

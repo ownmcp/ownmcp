@@ -869,7 +869,21 @@
                 "rows": {
                   "type": "array",
                   "items": {
-                    "type": "string"
+                    "type": "object",
+                    "properties": {
+                      "pointer": {
+                        "type": "string"
+                      },
+                      "entity": {
+                        "type": "string",
+                        "pattern": "^[A-Za-z][A-Za-z0-9_]{0,63}$"
+                      }
+                    },
+                    "required": [
+                      "pointer",
+                      "entity"
+                    ],
+                    "additionalProperties": false
                   }
                 }
               },

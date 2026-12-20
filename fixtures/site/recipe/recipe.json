@@ -46,7 +46,7 @@
       "route": "api",
       "cache": { "maxAge": 60 },
       "subject": "#/account",
-      "rows": ["#/messages"]
+      "rows": [{ "pointer": "#/messages", "entity": "message" }]
     },
     "findConversation": {
       "origin": "http://127.0.0.1:8787",
@@ -75,7 +75,7 @@
       "weight": 1,
       "route": "api",
       "subject": "#/account",
-      "rows": ["#/messages"]
+      "rows": [{ "pointer": "#/messages", "entity": "message" }]
     },
     "listConversations": {
       "origin": "http://127.0.0.1:8787",
@@ -106,7 +106,7 @@
       "weight": 1,
       "route": "api",
       "subject": "#/account",
-      "rows": ["#/messages"]
+      "rows": [{ "pointer": "#/messages", "entity": "message" }]
     },
     "listMessages": {
       "origin": "http://127.0.0.1:8787",
