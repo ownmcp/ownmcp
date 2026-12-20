@@ -16,6 +16,7 @@ import { classMaximum, withStores } from "../test/settings-stores.ts";
 import { actionTools, layerActions } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
@@ -96,12 +97,12 @@ describe("settings setters", () => {
         const profiles = yield* Profiles;
         const set = (account: string, limit: number) =>
           Effect.flatMap(revisionOf(stores), (expectedRevision) => Effect.map(mcp("ownmcp_limit_set", { account, ...message, limit, expectedRevision }), (result) => (Result.isFailure(result) ? result.failure._tag : Schema.decodeUnknownSync(Applied)(result.success).status)));
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const granted = yield* set("a1", 8);
         const foreign = yield* set("a2", 9);
-        yield* profiles.setGrant(grantOf("default", "read"));
+        yield* regranted(grantOf("default", "read"));
         const reading = yield* set("a1", 9);
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         yield* profiles.setGroup("default", false);
         const groupOff = yield* set("a1", 9);
         const receipts = yield* stores.limits.receipts("a1");
@@ -129,7 +130,7 @@ describe("settings setters", () => {
   test("a limit above the class maximum returns InputInvalid with the maximum on the command line and over MCP, and the stored limit stays", async () => {
     const seen = await served((client, stores) =>
       Effect.gen(function* () {
-        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const expectedRevision = yield* revisionOf(stores);
         const above = { account: "a1", ...message, limit: classMaximum + 1, expectedRevision };
         const command = yield* Effect.result(client["limit set"](above));
@@ -146,7 +147,7 @@ describe("settings setters", () => {
     const json = { weekdays: ["monday"], start: "09:00", end: "16:00", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" };
     const seen = await served((client, stores) =>
       Effect.gen(function* () {
-        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const empty = yield* stores.schedule.show("a1");
         const replaced = yield* client["schedule set"]({ account: "a1", rules: [{ rule }, { rule: { ...rule, weekdays: ["wednesday"], start: "08:00", end: "18:00" } }], expectedRevision: empty.revision });
         const off = yield* client["schedule off"]({ account: "a1", expectedRevision: replaced.revision });

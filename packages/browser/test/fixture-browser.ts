@@ -6,7 +6,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "@ownmcp/fixture-site";
 import { Effect } from "effect";
 import type { Enrolled } from "../../../apps/engine/src/accounts.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint } from "../../../apps/engine/test/platform-engine.ts";
+import { callAction, chromeEnrolment, grantOver, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint } from "../../../apps/engine/test/platform-engine.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
 
@@ -55,7 +55,7 @@ const composed = <A>(accounts: ReadonlyArray<string>, use: (engine: Engine) => P
             const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
             await daemon.announced;
             const used = await (async () => {
-              await callAction(target, "client grant", everyAccount);
+              await grantOver(target, everyAccount, accounts);
               const client = await mcpAt(target, "default");
               try {
                 return await use({ site, root, client, signedIn: chrome.signedIn });

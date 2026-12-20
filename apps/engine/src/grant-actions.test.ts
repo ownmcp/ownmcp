@@ -3,13 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { type CurrentTool, scopeOf } from "@ownmcp/core/grant";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Entry, Grant, GrantEdit, Level } from "@ownmcp/contracts/grant";
+import { type CurrentTool, listed, type Resource, scopeOf } from "@ownmcp/core/grant";
 import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
+import { noEdit, regranted } from "../test/grants.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
@@ -51,16 +53,79 @@ const served = <A, E>(file: string, principal: Caller, seams: Layer.Layer<Admiss
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
     const file = store();
+    const pathsOf = <A>(result: Result.Result<A, CatalogError>) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" });
     const answers = await served(file, owner, layerNoPlatform, (client) =>
-      Effect.all({
-        written: Effect.map(Effect.result(client["client grant"](grantOf("work", "readWrite"))), outcome),
-        unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
+      Effect.gen(function* () {
+        const { revision } = yield* client["client access"]({ principal: stdio("work") });
+        return {
+          written: outcome(yield* Effect.result(Effect.map(client["client grant"]({ grant: grantOf("work", "readWrite"), expectedRevision: revision, edit: noEdit }), ({ grant }) => grant))),
+          unknownRead: pathsOf(yield* Effect.result(client["client access"]({ principal: stdio("ghost") }))),
+          unknownSave: pathsOf(yield* Effect.result(client["client grant"]({ grant: grantOf("ghost", "readWrite"), expectedRevision: revision, edit: noEdit }))),
+        };
       }),
     );
     const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("work"))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(layerNoAccounts)))));
     const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
-    const listed = tools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant");
-    expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknown: ["/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
+    const listed = tools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant" || name === "ownmcp_client_access");
+    expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknownRead: ["/principal/profile"], unknownSave: ["/grant/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
+  });
+});
+
+describe("client grant against its revision", () => {
+  const a1 = { kind: "account", account: "a1", integration: "site" } as const;
+  const a2 = { kind: "account", account: "a2", integration: "site" } as const;
+  const c1 = { kind: "connection", connection: "c1", integration: "site" } as const;
+  const held = (resource: Resource, level: Level, exceptions: ReadonlyArray<string> = []): Entry => ({ ...resource, level, exceptions });
+  const named = (entries: ReadonlyArray<Entry>): Grant => ({ principal: stdio("default"), selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries });
+  const seamsWith = (resources: ReadonlyArray<Resource>) =>
+    Layer.mergeAll(
+      accountsOf(resources),
+      Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
+      Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
+    );
+  const savedFrom = (resources: ReadonlyArray<Resource>, saved: Grant, edited: Grant, edit: GrantEdit = noEdit) =>
+    served(store(), owner, seamsWith(resources), (client) =>
+      Effect.gen(function* () {
+        yield* regranted(saved);
+        const { revision } = yield* client["client access"]({ principal: stdio("default") });
+        return (yield* client["client grant"]({ grant: edited, expectedRevision: revision, edit })).grant;
+      }),
+    );
+
+  test("K2: a change of only the default gives each current account its saved level and no entry to an unselected connection", async () => {
+    const saved = await savedFrom([a1, c1], grantOf("default", "readWrite"), grantOf("default", "read"));
+    const names = (resources: ReadonlyArray<Resource>) => listed(saved, resources, [send]).map(({ name }) => name);
+    expect({ entries: saved.entries, onConnection: names([c1]), onAccount: names([a1]) }).toEqual({ entries: [held(a1, "readWrite")], onConnection: [], onAccount: [send.name] });
+  });
+
+  test("K2: an exception change on a known name keeps every other entry as saved, those of a connection and of an absent account included", async () => {
+    const absent = { kind: "account", account: "z9", integration: "site" } as const;
+    const others = [held(a2, "read", ["site_messages_list"]), held(c1, "read"), { ...absent, level: "readWrite" as const, exceptions: [] }];
+    const edited = named([held(a1, "readWrite", [send.name]), ...others]);
+    expect(await savedFrom([a1, a2, c1], named([held(a1, "readWrite"), ...others]), edited)).toEqual(edited);
+  });
+
+  test("K2: No access on an entry without a removal keeps the entry and the named selection", async () => {
+    const edited = named([held(a1, "none")]);
+    expect(await savedFrom([a1], named([held(a1, "readWrite")]), edited)).toEqual(edited);
+  });
+
+  test("K2: a removal from named accounts keeps an account the payload leaves out without an entry", async () => {
+    const a3 = { kind: "account", account: "a3", integration: "site" } as const;
+    const edited = named([held(a1, "readWrite")]);
+    expect(await savedFrom([a1, a2, a3], named([held(a1, "readWrite"), held(a2, "readWrite"), held(a3, "readWrite")]), edited, { accepted: [], removed: [a3] })).toEqual(edited);
+  });
+
+  test("K2: two successive Saves, each with the revision the one before returned, both succeed", async () => {
+    const outcomes = await served(store(), owner, seamsWith([a1]), (client) =>
+      Effect.gen(function* () {
+        const first = yield* client["client access"]({ principal: stdio("default") });
+        const second = yield* client["client grant"]({ grant: grantOf("default", "read"), expectedRevision: first.revision, edit: noEdit });
+        const third = yield* Effect.result(client["client grant"]({ grant: grantOf("default", "readWrite"), expectedRevision: second.revision, edit: noEdit }));
+        return Result.match(third, { onFailure: (error) => error._tag, onSuccess: ({ grant }) => grant.selection });
+      }),
+    );
+    expect(outcomes).toEqual({ kind: "allAccounts", defaultLevel: "readWrite" });
   });
 });
 
@@ -88,13 +153,13 @@ describe("attempt show", () => {
           Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account, intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
         const withoutDesktopControl = tools.map((tool) => tool.definition.name).filter((name) => !toolbox.desktopControl(name));
-        yield* profiles.setGrant(grantOf("default", "read"));
+        yield* regranted(grantOf("default", "read"));
         const readOnly = yield* call("a1");
         const lookupsReadOnly = lookups;
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const granted = yield* call("a1");
         const lookupsGranted = lookups;
-        yield* profiles.setGrant(onlyA2);
+        yield* regranted(onlyA2);
         const otherAccount = yield* call("a1");
         return { withoutDesktopControl, readOnly, lookupsReadOnly, granted, lookupsGranted, otherAccount, lookupsOtherAccount: lookups - lookupsGranted };
       }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
@@ -139,10 +204,10 @@ describe("attempt show", () => {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
         const show = Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { attemptId: "h1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         const profiles = yield* Profiles;
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const granted = yield* show;
         const lookupsGranted = lookups;
-        yield* profiles.setGrant(reduced);
+        yield* regranted(reduced);
         const denied = yield* show;
         return { granted, lookupsGranted, denied, lookupsDenied: lookups - lookupsGranted };
       }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
@@ -168,13 +233,13 @@ describe("attempt show", () => {
     const asCaller = await served(file, actingAs("default"), seams, (client) =>
       Effect.gen(function* () {
         const profiles = yield* Profiles;
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const settled = outcome(yield* Effect.result(client["attempt show"](read("k1"))));
         const unused = outcome(yield* Effect.result(client["attempt show"](read("k9"))));
         const before = lookups;
-        yield* profiles.setGrant(grantOf("default", "read"));
+        yield* regranted(grantOf("default", "read"));
         const reduced = outcome(yield* Effect.result(client["attempt show"](read("k1"))));
-        yield* profiles.setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         return { settled, unused, reduced, lookupsAfterReduction: lookups - before };
       }),
     );
@@ -195,7 +260,7 @@ describe("attempt show", () => {
       }),
     );
     const read = { tool: send.name, account: "a1", intentId: "k1" };
-    await Effect.runPromise(Effect.flatMap(Profiles, (store) => Effect.forEach(profiles, (profile) => store.setGrant(grantOf(profile, "readWrite")))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(layerNoAccounts)))));
+    await Effect.runPromise(Effect.forEach(profiles, (profile) => regranted(grantOf(profile, "readWrite"))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(layerNoAccounts)))));
     const rpc = [];
     for (const profile of profiles) rpc.push(await served(file, actingAs(profile), seams, (client) => Effect.map(Effect.result(client["attempt show"](read)), outcome)));
     const mcp = await Effect.runPromise(
@@ -218,7 +283,7 @@ describe("attempt show", () => {
         find: () =>
           Effect.gen(function* () {
             lookups += 1;
-            yield* Effect.orDie((yield* Profiles).setGrant(grantOf("default", "read")));
+            yield* Effect.orDie(regranted(grantOf("default", "read")));
             return Option.some(found);
           }),
       }),
@@ -226,7 +291,7 @@ describe("attempt show", () => {
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
-        yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
+        yield* regranted(grantOf("default", "readWrite"));
         const answer = yield* Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         return { answer, lookups };
       }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),

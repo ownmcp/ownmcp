@@ -20,6 +20,7 @@ import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { fencedFor, principalFor } from "./policy.ts";
 import { actingAs, type Caller, closedGrant, owner, Profiles, stdio } from "./profiles.ts";
 
@@ -106,7 +107,7 @@ const policed = <A, E>(setup: Setup, use: (stage: Stage) => Effect.Effect<A, E, 
       journalMigrations,
       (sql) =>
         Effect.gen(function* () {
-          yield* (yield* Profiles).setGrant(opened);
+          yield* regranted(opened);
           const journal = makeJournal(sql);
           const origin = makeOrigin(site());
           const events: Array<readonly [string, number]> = [];
@@ -144,7 +145,7 @@ const setting = (grant: Grant, note: Note = () => Effect.void) =>
     let returned: number | null = null;
     const fiber = yield* Effect.forkChild(
       Effect.gen(function* () {
-        yield* (yield* Profiles).setGrant(grant);
+        yield* regranted(grant);
         returned = yield* since;
         yield* note("setter");
       }),

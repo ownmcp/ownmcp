@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { BunServices } from "@effect/platform-bun";
 import { type ActionName, actions, type Input } from "@ownmcp/actions/registry";
+import { type Grant, GrantAccess } from "@ownmcp/contracts/grant";
 import { type Executor, type ExecutorLease, type SessionReply, type SessionRequest, SessionUnavailable } from "@ownmcp/core/executor";
 import { type Journal, makeJournal } from "@ownmcp/core/journal";
 import { validateRecipe } from "@ownmcp/format/document";
@@ -12,7 +13,7 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Result, type Schema, SubscriptionRef } from "effect";
+import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
@@ -251,6 +252,14 @@ export const callAction = <Name extends ActionName>(target: Endpoint, name: Name
 export const fixtureRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"))));
 
 export const integration = "site";
+
+export const grantOver = async (target: Endpoint, grant: Grant, present: ReadonlyArray<string> = []) => {
+  const { revision } = Schema.decodeUnknownSync(GrantAccess)(await callAction(target, "client access", { principal: grant.principal }));
+  const unheld = present.filter((account) => !grant.entries.some((entry) => entry.kind === "account" && entry.account === account && entry.integration === integration)).map((account) => ({ kind: "account" as const, account, integration }));
+  const { selection } = grant;
+  const exact: Grant = selection.kind === "allAccounts" ? { ...grant, entries: [...grant.entries, ...unheld.map((account) => ({ ...account, level: selection.defaultLevel, exceptions: [] }))] } : grant;
+  return callAction(target, "client grant", { grant: exact, expectedRevision: revision, edit: { accepted: [], removed: selection.kind === "allAccounts" ? [] : unheld } });
+};
 
 export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })) });
 

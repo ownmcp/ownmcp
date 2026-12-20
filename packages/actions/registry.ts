@@ -1,6 +1,6 @@
 import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contracts/attempt";
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
-import { Grant } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
 import { Observation } from "@ownmcp/contracts/result";
 import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
@@ -218,13 +218,25 @@ export const clientGroup = action("client group", {
   error: CatalogError,
 });
 
+export const clientAccess = action("client access", {
+  description: "Returns the saved grant of one client profile or of the desktop with its revision, which client grant takes as expectedRevision.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({ principal: GrantPrincipal }),
+  success: GrantAccess,
+  error: CatalogError,
+});
+
 export const clientGrant = action("client grant", {
-  description: "Replaces the grant of one client profile or of the desktop, which says which accounts, connections and tools that principal may read or write, and returns it.",
+  description:
+    "Replaces the grant of one client profile or of the desktop against the revision that client access returned, and returns the saved grant with its new revision. edit names, per account or connection, the new tools the user accepted, and the accounts that leave the selection.",
   effect: "write",
   audience: "owner",
   mcp: "none",
-  payload: Grant,
-  success: Grant,
+  revisionRead: "client access",
+  payload: GrantSave,
+  success: GrantAccess,
   error: CatalogError,
 });
 
@@ -338,7 +350,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientGrant, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

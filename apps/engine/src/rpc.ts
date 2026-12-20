@@ -1,8 +1,9 @@
 import { connect, connectCaller } from "@ownmcp/actions/client";
-import { type ActionServices, actions, type Declared, wholeWrite } from "@ownmcp/actions/registry";
+import { type ActionServices, actions, type Declared, revisionReadOf, wholeWrite } from "@ownmcp/actions/registry";
+import { CatalogError, invalidInputFor } from "@ownmcp/contracts/errors";
 import { preface } from "@ownmcp/protocol/interface";
-import { Context, Deferred, Effect, Layer } from "effect";
-import { type Rpc, type RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
+import { Context, Deferred, Effect, Layer, Schema, Stream } from "effect";
+import { Rpc, RpcGroup, RpcSerialization, RpcServer } from "effect/rpc";
 import { NetAddress } from "effect/net";
 import { Socket, SocketServer } from "effect/socket";
 import type { Endpoint } from "./endpoint.ts";
@@ -46,15 +47,42 @@ const acceptedSocket = (duplex: Duplex): Socket.Socket => {
   });
 };
 
-export const serveGroup = <Rpcs extends Rpc.Any>(group: RpcGroup.RpcGroup<Rpcs>) => (duplex: Duplex) =>
+const strict = { onExcessProperty: "error" } as const;
+
+const isCatalogError = Schema.is(CatalogError);
+
+const onWire = (rpc: Declared) => Rpc.make(rpc._tag, { payload: Schema.Json, success: rpc.successSchema, error: rpc.errorSchema }).annotateMerge(rpc.annotations);
+
+type Accessed<Rpcs extends Declared> = Effect.Success<ReturnType<RpcGroup.RpcGroup<Rpcs>["accessHandler"]>>;
+
+const decodingHandlers = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) =>
+  Effect.map(
+    Effect.forEach([...group.requests.values()], (rpc) =>
+      Effect.map(group.accessHandler(rpc._tag) as Effect.Effect<Accessed<Rpcs>, never, Rpc.ToHandler<Rpcs>>, (handle) => {
+        const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
+        const refused = invalidInputFor(revisionReadOf(rpc));
+        const decoded = (payload: unknown, options: Parameters<typeof handle>[1]) =>
+          Effect.flatMap(Effect.mapError(decode(payload), refused), (input) => {
+            const result = handle(input as Rpc.Payload<Rpcs>, options);
+            return Stream.isStream(result) ? Effect.die(new Error(`The action ${rpc._tag} streams, and the engine serves no stream.`)) : Effect.catch(result, (error) => (isCatalogError(error) ? Effect.fail(error) : Effect.die(error)));
+          });
+        return [rpc._tag, decoded] as const;
+      }),
+    ),
+    (handlers) => Object.fromEntries(handlers),
+  );
+
+export const serveGroup = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>) => (duplex: Duplex) =>
   Effect.gen(function* () {
+    const wire = RpcGroup.make(...[...group.requests.values()].map(onWire));
+    const handlers = yield* wire.toHandlers(decodingHandlers(group));
     const socket = acceptedSocket(duplex);
     const ended = yield* Deferred.make<void>();
     const server = Layer.succeed(SocketServer.SocketServer)({
       address: NetAddress.unixPathAddress("ownmcp-engine"),
       run: (handle) => Effect.andThen(Effect.ensuring(Effect.orDie(handle(socket)), Deferred.succeed(ended, undefined)), Effect.never),
     });
-    const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(group), (onRequest) => Effect.forkScoped(RpcServer.make(group, { onRequest }))));
+    const serving = Layer.effectDiscard(Effect.flatMap(wholeWrite(group), (onRequest) => Effect.forkScoped(Effect.provideContext(RpcServer.make(wire, { onRequest }), handlers))));
     yield* Layer.build(serving.pipe(Layer.provide(RpcServer.layerProtocolSocketServer), Layer.provide([server, RpcSerialization.layerNdjson])));
     yield* Deferred.await(ended);
   }).pipe(Effect.scoped);

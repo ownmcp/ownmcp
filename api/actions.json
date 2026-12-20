@@ -292,8 +292,8 @@
         "additionalProperties": false
       }
     },
-    "client grant": {
-      "effect": "write",
+    "client access": {
+      "effect": "read",
       "mcp": "none",
       "audience": "owner",
       "input": {
@@ -340,263 +340,502 @@
                 "additionalProperties": false
               }
             ]
-          },
-          "selection": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "allAccounts"
-                    ]
-                  },
-                  "defaultLevel": {
-                    "type": "string",
-                    "enum": [
-                      "none",
-                      "read",
-                      "readWrite"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "defaultLevel"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "namedAccounts"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "newTools": {
-            "type": "string",
-            "enum": [
-              "level",
-              "off"
-            ]
-          },
-          "known": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "entries": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "account"
-                      ]
-                    },
-                    "account": {
-                      "type": "string"
-                    },
-                    "integration": {
-                      "type": "string"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": [
-                        "none",
-                        "read",
-                        "readWrite"
-                      ]
-                    },
-                    "exceptions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "account",
-                    "integration",
-                    "level",
-                    "exceptions"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "connection"
-                      ]
-                    },
-                    "connection": {
-                      "type": "string"
-                    },
-                    "integration": {
-                      "type": "string"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": [
-                        "none",
-                        "read",
-                        "readWrite"
-                      ]
-                    },
-                    "exceptions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "connection",
-                    "integration",
-                    "level",
-                    "exceptions"
-                  ],
-                  "additionalProperties": false
-                }
-              ]
-            }
           }
         },
         "required": [
-          "principal",
-          "selection",
-          "newTools",
-          "known",
-          "entries"
+          "principal"
         ],
         "additionalProperties": false
       },
       "output": {
         "type": "object",
         "properties": {
-          "principal": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "entry": {
-                    "type": "string",
-                    "enum": [
-                      "stdio"
-                    ]
+          "grant": {
+            "type": "object",
+            "properties": {
+              "principal": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
                   },
-                  "profile": {
-                    "type": "string",
-                    "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "entry",
-                  "profile"
-                ],
-                "additionalProperties": false
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "entry": {
-                    "type": "string",
-                    "enum": [
-                      "desktop"
-                    ]
+              "selection": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "allAccounts"
+                        ]
+                      },
+                      "defaultLevel": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "read",
+                          "readWrite"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "defaultLevel"
+                    ],
+                    "additionalProperties": false
                   },
-                  "profile": {
-                    "not": {}
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "namedAccounts"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
                   }
-                },
-                "required": [
-                  "entry"
-                ],
-                "additionalProperties": false
-              }
-            ]
-          },
-          "selection": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "allAccounts"
-                    ]
-                  },
-                  "defaultLevel": {
-                    "type": "string",
-                    "enum": [
-                      "none",
-                      "read",
-                      "readWrite"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind",
-                  "defaultLevel"
-                ],
-                "additionalProperties": false
+                ]
               },
-              {
-                "type": "object",
-                "properties": {
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "namedAccounts"
-                    ]
-                  }
-                },
-                "required": [
-                  "kind"
-                ],
-                "additionalProperties": false
+              "newTools": {
+                "type": "string",
+                "enum": [
+                  "level",
+                  "off"
+                ]
+              },
+              "known": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account"
+                          ]
+                        },
+                        "account": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "connection"
+                          ]
+                        },
+                        "connection": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "connection",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
               }
-            ]
+            },
+            "required": [
+              "principal",
+              "selection",
+              "newTools",
+              "known",
+              "entries"
+            ],
+            "additionalProperties": false
           },
-          "newTools": {
-            "type": "string",
-            "enum": [
-              "level",
-              "off"
-            ]
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant",
+          "revision"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "client grant": {
+      "effect": "write",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "grant": {
+            "type": "object",
+            "properties": {
+              "principal": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "allAccounts"
+                        ]
+                      },
+                      "defaultLevel": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "read",
+                          "readWrite"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "defaultLevel"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "namedAccounts"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "newTools": {
+                "type": "string",
+                "enum": [
+                  "level",
+                  "off"
+                ]
+              },
+              "known": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account"
+                          ]
+                        },
+                        "account": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "connection"
+                          ]
+                        },
+                        "connection": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "connection",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "principal",
+              "selection",
+              "newTools",
+              "known",
+              "entries"
+            ],
+            "additionalProperties": false
           },
-          "known": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
+          "expectedRevision": {
+            "type": "string"
           },
-          "entries": {
-            "type": "array",
-            "items": {
-              "anyOf": [
-                {
+          "edit": {
+            "type": "object",
+            "properties": {
+              "accepted": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "resource": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "account"
+                              ]
+                            },
+                            "account": {
+                              "type": "string"
+                            },
+                            "integration": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "account",
+                            "integration"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "connection"
+                              ]
+                            },
+                            "connection": {
+                              "type": "string"
+                            },
+                            "integration": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "connection",
+                            "integration"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "names": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "resource",
+                    "names"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "removed": {
+                "type": "array",
+                "items": {
                   "type": "object",
                   "properties": {
                     "kind": {
@@ -610,79 +849,236 @@
                     },
                     "integration": {
                       "type": "string"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": [
-                        "none",
-                        "read",
-                        "readWrite"
-                      ]
-                    },
-                    "exceptions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
-                    }
-                  },
-                  "required": [
-                    "account",
-                    "integration",
-                    "level",
-                    "exceptions"
-                  ],
-                  "additionalProperties": false
-                },
-                {
-                  "type": "object",
-                  "properties": {
-                    "kind": {
-                      "type": "string",
-                      "enum": [
-                        "connection"
-                      ]
-                    },
-                    "connection": {
-                      "type": "string"
-                    },
-                    "integration": {
-                      "type": "string"
-                    },
-                    "level": {
-                      "type": "string",
-                      "enum": [
-                        "none",
-                        "read",
-                        "readWrite"
-                      ]
-                    },
-                    "exceptions": {
-                      "type": "array",
-                      "items": {
-                        "type": "string"
-                      }
                     }
                   },
                   "required": [
                     "kind",
-                    "connection",
-                    "integration",
-                    "level",
-                    "exceptions"
+                    "account",
+                    "integration"
                   ],
                   "additionalProperties": false
                 }
-              ]
-            }
+              }
+            },
+            "required": [
+              "accepted",
+              "removed"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
-          "principal",
-          "selection",
-          "newTools",
-          "known",
-          "entries"
+          "grant",
+          "expectedRevision",
+          "edit"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "grant": {
+            "type": "object",
+            "properties": {
+              "principal": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "stdio"
+                        ]
+                      },
+                      "profile": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+                      }
+                    },
+                    "required": [
+                      "entry",
+                      "profile"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "entry": {
+                        "type": "string",
+                        "enum": [
+                          "desktop"
+                        ]
+                      },
+                      "profile": {
+                        "not": {}
+                      }
+                    },
+                    "required": [
+                      "entry"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "selection": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "allAccounts"
+                        ]
+                      },
+                      "defaultLevel": {
+                        "type": "string",
+                        "enum": [
+                          "none",
+                          "read",
+                          "readWrite"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind",
+                      "defaultLevel"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "namedAccounts"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "kind"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "newTools": {
+                "type": "string",
+                "enum": [
+                  "level",
+                  "off"
+                ]
+              },
+              "known": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "entries": {
+                "type": "array",
+                "items": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "account"
+                          ]
+                        },
+                        "account": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "account",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "kind": {
+                          "type": "string",
+                          "enum": [
+                            "connection"
+                          ]
+                        },
+                        "connection": {
+                          "type": "string"
+                        },
+                        "integration": {
+                          "type": "string"
+                        },
+                        "level": {
+                          "type": "string",
+                          "enum": [
+                            "none",
+                            "read",
+                            "readWrite"
+                          ]
+                        },
+                        "exceptions": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "kind",
+                        "connection",
+                        "integration",
+                        "level",
+                        "exceptions"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              }
+            },
+            "required": [
+              "principal",
+              "selection",
+              "newTools",
+              "known",
+              "entries"
+            ],
+            "additionalProperties": false
+          },
+          "revision": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant",
+          "revision"
         ],
         "additionalProperties": false
       }
@@ -6158,5 +6554,12 @@
         }
       }
     }
+  },
+  "breaking": {
+    "base": "sha256:da23fbc5a7a88d2e4bc87e13c3e6776df5dce14f97b327a5fd0cad0da9dbd065",
+    "candidate": "sha256:1d12c8c03088c9daf221e8d074924f82d6f802263ea74f79fb40ad6cebce6adf",
+    "names": [
+      "client grant"
+    ]
   }
 }

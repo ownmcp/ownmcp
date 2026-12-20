@@ -200,7 +200,7 @@ describe("one action on every face", () => {
     const described = JSON.parse((await cli(shell.env, ["schema", "--action", "settings set", "--json"])).stdout);
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => [tool.name, tool.annotations]);
     expect({ names, described: [described.name, described.effect, described.input.required, described.input.additionalProperties], listed }).toEqual({
-      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client grant", "attempt show", "attempt list", "tool call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"] },
+      names: { names: ["schema", "status show", "settings show", "settings set", "client list", "client group", "client access", "client grant", "attempt show", "attempt list", "tool call", "schedule show", "schedule set", "schedule off", "limit show", "limit set", "storage show", "storage reclaim"] },
       described: ["settings set", "write", ["autostart"], false],
       listed: [
         ["ownmcp_schema", reads],
@@ -252,11 +252,12 @@ describe("one action on every face", () => {
 });
 
 describe("the MCP tool list of a profile", () => {
-  test("F5: holds attempt show and attempt list and neither client grant nor client group", async () => {
+  test("F5: holds attempt show and attempt list and none of client access, client grant and client group", async () => {
     const shell = await desktop();
     const listed = (await within((await mcp(shell.env)).listTools())).tools.map((tool) => tool.name);
-    const named = ["ownmcp_client_grant", "ownmcp_client_group", "ownmcp_attempt_show", "ownmcp_attempt_list"];
+    const named = ["ownmcp_client_access", "ownmcp_client_grant", "ownmcp_client_group", "ownmcp_attempt_show", "ownmcp_attempt_list"];
     expect(named.map((name) => [name, listed.includes(name)])).toEqual([
+      ["ownmcp_client_access", false],
       ["ownmcp_client_grant", false],
       ["ownmcp_client_group", false],
       ["ownmcp_attempt_show", true],

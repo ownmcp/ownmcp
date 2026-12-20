@@ -60,6 +60,128 @@ export const Grant: Schema.Struct<{
 export type Grant = typeof Grant.Type;
 
 // @public (undocumented)
+export const GrantAccess: Schema.Struct<{
+    readonly grant: Schema.Struct<{
+        readonly principal: Schema.Union<readonly [Schema.Struct<{
+            readonly entry: Schema.Literal<"stdio">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly entry: Schema.Literal<"desktop">;
+            readonly profile: Schema.optionalKey<Schema.Never>;
+        }>]>;
+        readonly selection: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"allAccounts">;
+            readonly defaultLevel: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"namedAccounts">;
+        }>]>;
+        readonly newTools: Schema.Literals<readonly ["level", "off"]>;
+        readonly known: Schema.$Array<Schema.String>;
+        readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.withDecodingDefaultKey<Schema.Literal<"account">, never>;
+            readonly account: Schema.String;
+        }>, Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.Literal<"connection">;
+            readonly connection: Schema.String;
+        }>]>>;
+    }>;
+    readonly revision: Schema.String;
+}>;
+
+// @public (undocumented)
+export type GrantAccess = typeof GrantAccess.Type;
+
+// @public (undocumented)
+export const GrantEdit: Schema.Struct<{
+    readonly accepted: Schema.$Array<Schema.Struct<{
+        readonly resource: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"account">;
+            readonly account: Schema.String;
+            readonly integration: Schema.String;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"connection">;
+            readonly connection: Schema.String;
+            readonly integration: Schema.String;
+        }>]>;
+        readonly names: Schema.$Array<Schema.String>;
+    }>>;
+    readonly removed: Schema.$Array<Schema.Struct<{
+        readonly kind: Schema.Literal<"account">;
+        readonly account: Schema.String;
+        readonly integration: Schema.String;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type GrantEdit = typeof GrantEdit.Type;
+
+// @public (undocumented)
+export const GrantRevision: Schema.String;
+
+// @public (undocumented)
+export const GrantSave: Schema.Struct<{
+    readonly grant: Schema.Struct<{
+        readonly principal: Schema.Union<readonly [Schema.Struct<{
+            readonly entry: Schema.Literal<"stdio">;
+            readonly profile: Schema.String;
+        }>, Schema.Struct<{
+            readonly entry: Schema.Literal<"desktop">;
+            readonly profile: Schema.optionalKey<Schema.Never>;
+        }>]>;
+        readonly selection: Schema.Union<readonly [Schema.Struct<{
+            readonly kind: Schema.Literal<"allAccounts">;
+            readonly defaultLevel: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+        }>, Schema.Struct<{
+            readonly kind: Schema.Literal<"namedAccounts">;
+        }>]>;
+        readonly newTools: Schema.Literals<readonly ["level", "off"]>;
+        readonly known: Schema.$Array<Schema.String>;
+        readonly entries: Schema.$Array<Schema.Union<readonly [Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.withDecodingDefaultKey<Schema.Literal<"account">, never>;
+            readonly account: Schema.String;
+        }>, Schema.Struct<{
+            readonly integration: Schema.String;
+            readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
+            readonly exceptions: Schema.$Array<Schema.String>;
+            readonly kind: Schema.Literal<"connection">;
+            readonly connection: Schema.String;
+        }>]>>;
+    }>;
+    readonly expectedRevision: Schema.String;
+    readonly edit: Schema.Struct<{
+        readonly accepted: Schema.$Array<Schema.Struct<{
+            readonly resource: Schema.Union<readonly [Schema.Struct<{
+                readonly kind: Schema.Literal<"account">;
+                readonly account: Schema.String;
+                readonly integration: Schema.String;
+            }>, Schema.Struct<{
+                readonly kind: Schema.Literal<"connection">;
+                readonly connection: Schema.String;
+                readonly integration: Schema.String;
+            }>]>;
+            readonly names: Schema.$Array<Schema.String>;
+        }>>;
+        readonly removed: Schema.$Array<Schema.Struct<{
+            readonly kind: Schema.Literal<"account">;
+            readonly account: Schema.String;
+            readonly integration: Schema.String;
+        }>>;
+    }>;
+}>;
+
+// @public (undocumented)
+export type GrantSave = typeof GrantSave.Type;
+
+// @public (undocumented)
 export const Level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
 
 // @public (undocumented)
@@ -76,6 +198,20 @@ export const Principal: Schema.Union<readonly [Schema.Struct<{
 
 // @public (undocumented)
 export type Principal = typeof Principal.Type;
+
+// @public (undocumented)
+export const Resource: Schema.Union<readonly [Schema.Struct<{
+    readonly kind: Schema.Literal<"account">;
+    readonly account: Schema.String;
+    readonly integration: Schema.String;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"connection">;
+    readonly connection: Schema.String;
+    readonly integration: Schema.String;
+}>]>;
+
+// @public (undocumented)
+export type Resource = typeof Resource.Type;
 
 // (No @packageDocumentation comment for this package)
 

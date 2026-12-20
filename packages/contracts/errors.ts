@@ -16,7 +16,7 @@ export const JsonPointer = Schema.String.check(Schema.isPattern(/^(?:\/(?:[^~/]|
 
 const Deadline = { until: Instant, untilOrigin: Origin };
 
-export const SettingsRead = Schema.Literals(["schedule show", "limit show"]);
+export const SettingsRead = Schema.Literals(["schedule show", "limit show", "client access"]);
 
 export type SettingsRead = typeof SettingsRead.Type;
 

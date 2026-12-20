@@ -26,7 +26,7 @@ export const catalog: {
                 readonly origin: "integration" | "core" | "provider" | "caller" | "unknown";
                 readonly text: string;
             }[]];
-            readonly read?: "schedule show" | "limit show";
+            readonly read?: "schedule show" | "limit show" | "client access";
             readonly reason?: "intentConflict";
             readonly paths?: readonly string[];
         }) => {
@@ -57,7 +57,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_the_user";
         } | {
-            readonly read: "schedule show" | "limit show";
+            readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
     };
@@ -83,7 +83,7 @@ export const catalog: {
         } | {
             readonly kind: "ask_the_user";
         } | {
-            readonly read: "schedule show" | "limit show";
+            readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
     };
@@ -306,7 +306,7 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
             readonly text: Schema.String;
         }>>;
         readonly paths: Schema.optionalKey<Schema.$Array<Schema.String>>;
-        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
+        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
@@ -352,10 +352,10 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
     }>;
     readonly SettingsConflict: Schema.TaggedStruct<"SettingsConflict", {
-        read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     }>;
     readonly SettingHistoryUnavailable: Schema.TaggedStruct<"SettingHistoryUnavailable", {
-        read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     }>;
 }>]>;
 
@@ -375,7 +375,7 @@ export type Detail = typeof Detail.Type;
 export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     readonly details: Schema.Struct<{
         readonly paths: Schema.$Array<Schema.String>;
-        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show"]>>;
+        readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
@@ -395,7 +395,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
-        readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
@@ -416,7 +416,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
-        readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+        readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>[]]>;
@@ -455,7 +455,7 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_the_user">;
 }>, Schema.Struct<{
-    readonly read: Schema.Literals<readonly ["schedule show", "limit show"]>;
+    readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     readonly kind: Schema.Literal<"read_current_settings">;
 }>]>;
 
@@ -474,7 +474,7 @@ export const pointerOf: (path: ReadonlyArray<PropertyKey | {
 }>) => string;
 
 // @public (undocumented)
-export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit show"]>;
+export const SettingsRead: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
 
 // @public (undocumented)
 export type SettingsRead = typeof SettingsRead.Type;

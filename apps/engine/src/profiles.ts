@@ -1,10 +1,11 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { type Entry, Grant, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
-import { idOf, type Resource } from "@ownmcp/core/grant";
+import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { type CurrentTool, idOf, type Resource } from "@ownmcp/core/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
@@ -17,8 +18,11 @@ export type Profiles = {
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
   readonly grants: (principal: GrantPrincipal) => Stream.Stream<Grant>;
-  readonly setGrant: (grant: Grant) => Effect.Effect<Grant, CatalogError>;
+  readonly access: (principal: GrantPrincipal) => Effect.Effect<GrantAccess, CatalogError>;
+  readonly save: (save: GrantSave, inventory: Effect.Effect<Inventory>) => Effect.Effect<GrantAccess, CatalogError>;
 };
+
+export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool> };
 
 type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[] };
 
@@ -86,6 +90,68 @@ export const migrated = (grant: Legacy, inventory: ReadonlyArray<Resource>): Gra
   }
 };
 
+const sameResource = (one: Resource | Entry, other: Resource | Entry) => one.kind === other.kind && idOf(one) === idOf(other) && one.integration === other.integration;
+
+const levelUnder = (grant: Grant, account: Resource): Level => grant.entries.find((entry) => sameResource(entry, account))?.level ?? (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
+
+const defaultOf = (grant: Grant) => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : undefined);
+
+const accountsAt = (resources: ReadonlyArray<Resource>) => resources.filter((resource) => resource.kind === "account");
+
+const entryAt = (resource: Resource & { readonly kind: "account" }, level: Level, exceptions: ReadonlyArray<string>): Entry => ({ kind: "account", account: resource.account, integration: resource.integration, level, exceptions });
+
+const unionOf = (...names: ReadonlyArray<ReadonlyArray<string>>) => [...new Set(names.flat())];
+
+const selected = ({ grant, edit }: GrantSave): Grant => ({
+  ...grant,
+  selection: grant.selection.kind === "allAccounts" && edit.removed.length > 0 ? { kind: "namedAccounts" } : grant.selection,
+  entries: grant.entries.filter((entry) => !edit.removed.some((removed) => sameResource(removed, entry))),
+});
+
+const filled = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>): ReadonlyArray<Entry> => {
+  if (grant.selection.kind === saved.selection.kind && defaultOf(grant) === defaultOf(saved)) return grant.entries;
+  const unheld = accountsAt(resources).filter((account) => !grant.entries.some((entry) => sameResource(entry, account)) && !edit.removed.some((removed) => sameResource(removed, account)));
+  return [...grant.entries, ...unheld.map((account) => saved.entries.find((entry) => sameResource(entry, account)) ?? entryAt(account, levelUnder(saved, account), []))];
+};
+
+const declined = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>) => {
+  const added = saved.newTools === "off" ? grant.known.filter((name) => !saved.known.includes(name)) : [];
+  return (resource: Resource | Entry) =>
+    resources.some((present) => sameResource(present, resource))
+      ? added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name)))
+      : [];
+};
+
+const excepted = (saved: Grant, grant: Grant, entries: ReadonlyArray<Entry>, { edit }: GrantSave): ReadonlyArray<Entry> => {
+  const kept = entries.map((entry) => ({ ...entry, exceptions: unionOf(saved.entries.find((held) => sameResource(held, entry))?.exceptions ?? [], entry.exceptions) }));
+  const defaultLevel = defaultOf(grant);
+  if (defaultLevel === undefined) return kept;
+  const omitted = saved.entries.filter((held) => held.kind === "account" && held.exceptions.length > 0 && !entries.some((entry) => sameResource(entry, held)) && !edit.removed.some((removed) => sameResource(removed, held)));
+  return [...kept, ...omitted.map((held) => ({ ...held, level: defaultLevel }))];
+};
+
+export const committed = (saved: Grant, save: GrantSave, { resources, tools }: Inventory): Grant => {
+  const grant = selected(save);
+  const entries = filled(saved, grant, save, resources);
+  if (saved.newTools === "level" && grant.newTools === "off") return { ...grant, known: unionOf(tools.map((tool) => tool.name)), entries: excepted(saved, grant, entries, save) };
+  const exceptionsOf = declined(saved, grant, save, resources);
+  const defaultLevel = defaultOf(grant);
+  const defaulted = defaultLevel === undefined ? [] : accountsAt(resources).filter((account) => !entries.some((entry) => sameResource(entry, account)));
+  const joined = defaulted.flatMap((account) => {
+    const exceptions = exceptionsOf(account);
+    return exceptions.length === 0 || defaultLevel === undefined ? [] : [entryAt(account, defaultLevel, exceptions)];
+  });
+  return { ...grant, entries: [...entries.map((entry) => ({ ...entry, exceptions: unionOf(entry.exceptions, exceptionsOf(entry)) })), ...joined] };
+};
+
+const encodeGrant = Schema.encodeSync(Schema.toCodecJson(Grant));
+
+export const revisionOf = (grant: Grant) => createHash("sha256").update(JSON.stringify(encodeGrant(grant))).digest("base64url");
+
+const accessOf = (grant: Grant): GrantAccess => ({ grant, revision: revisionOf(grant) });
+
+const conflict: CatalogError = { _tag: "SettingsConflict", read: "client access" };
+
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
@@ -102,18 +168,20 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));
   const grantOf = (state: Held, principal: GrantPrincipal) => state.grants.find((grant) => holds(grant, principal));
   const admits = (state: Held, principal: GrantPrincipal) => principal.entry === "desktop" || state.profiles.some((profile) => profile.id === principal.profile);
-  const commit = <A>(id: string, update: (state: Held) => readonly [A, Held] | undefined) =>
-    SubscriptionRef.modifyEffect(held, (state) => {
-      const updated = update(state);
-      if (updated === undefined) return Effect.fail(unknownProfile(id));
-      return Effect.as(Effect.mapError(save(updated[1]), () => unsaved), updated);
-    });
+  const commit = <A>(id: string, update: (state: Held) => Effect.Effect<readonly [A, Held] | undefined, CatalogError>) =>
+    SubscriptionRef.modifyEffect(held, (state) =>
+      Effect.flatMap(update(state), (updated) => {
+        if (updated === undefined) return Effect.fail(unknownProfile(id));
+        return Effect.as(Effect.mapError(save(updated[1]), () => unsaved), updated);
+      }),
+    );
+  const idOfPrincipal = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : principal.profile);
   const change = (id: string, update: (profile: Profile) => Profile) =>
     commit(id, (state) => {
       const current = state.profiles.find((profile) => profile.id === id);
-      if (current === undefined) return undefined;
+      if (current === undefined) return Effect.succeed(undefined);
       const next = update(current);
-      return [next, { ...state, profiles: state.profiles.map((profile) => (profile.id === id ? next : profile)) }];
+      return Effect.succeed([next, { ...state, profiles: state.profiles.map((profile) => (profile.id === id ? next : profile)) }] as const);
     });
   return {
     all: Effect.map(SubscriptionRef.get(held), ({ profiles }) => profiles),
@@ -133,11 +201,20 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         Stream.filter((grant): grant is Grant => grant !== undefined),
         Stream.changesWith((before, after) => before === after),
       ),
-    setGrant: (grant) =>
+    access: (principal) =>
+      Effect.flatMap(SubscriptionRef.get(held), (state) => (admits(state, principal) ? Effect.succeed(accessOf(grantOf(state, principal) ?? closedGrant(principal))) : Effect.fail(unknownProfile(idOfPrincipal(principal))))),
+    save: (request, inventory) =>
       gate.changing(
-        commit(grant.principal.entry === "desktop" ? "desktop" : grant.principal.profile, (state) =>
-          admits(state, grant.principal) ? [grant, { ...state, grants: [...state.grants.filter((held) => !holds(held, grant.principal)), grant] }] : undefined,
-        ),
+        commit(idOfPrincipal(request.grant.principal), (state) => {
+          const { principal } = request.grant;
+          if (!admits(state, principal)) return Effect.succeed(undefined);
+          const saved = grantOf(state, principal) ?? closedGrant(principal);
+          if (revisionOf(saved) !== request.expectedRevision) return Effect.fail(conflict);
+          return Effect.map(inventory, (current) => {
+            const next = committed(saved, request, current);
+            return [accessOf(next), { ...state, grants: [...state.grants.filter((other) => !holds(other, principal)), next] }] as const;
+          });
+        }),
       ),
   };
 };

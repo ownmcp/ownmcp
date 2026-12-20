@@ -30,6 +30,7 @@ import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
 import { DeviceJournal, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
 import { accountsOf, layerNoAccounts } from "./admission-seams.ts";
+import { regranted } from "./grants.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
@@ -389,7 +390,7 @@ describe("the engine opens its stores behind the fence", () => {
           const context = yield* Layer.build(fixture.platform);
           const { handles } = started(Context.get(context, Mirror));
           const borrowed = yield* Effect.exit(handles.borrow("a", () => Effect.void));
-          yield* (yield* Profiles).setGrant(grant);
+          yield* regranted(grant);
           const tool = yield* platformToolOf(whoami).pipe(Effect.provideServiceEffect(PlatformDispatcher, dispatcherOver(context, [enrolled("a")], lease)));
           const answer = yield* Effect.result(tool.run({ account: "a" }).pipe(Effect.provideService(Principal, actingAs("default"))));
           return { journal: (yield* statusOf(context)).readiness, a: storeStateOf(borrowed, true), call: Result.isFailure(answer) ? answer.failure._tag : "answered", dispatched: acquired().length };
@@ -431,7 +432,7 @@ describe("the engine opens its stores behind the fence", () => {
     const postOnly: Grant = { ...grant, newTools: "off", known: ["post"] };
     const seen = await built(platformAt(root), (context) =>
       Effect.gen(function* () {
-        yield* (yield* Profiles).setGrant(postOnly);
+        yield* regranted(postOnly);
         const seams = Layer.mergeAll(
           accountsOf([{ kind: "account", account: "a", integration: "site" }]),
           Layer.succeed(PlatformTools)({
@@ -746,7 +747,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
         yield* Deferred.await(filling);
         const profiles = yield* Profiles;
-        yield* profiles.setGrant(grant);
+        yield* regranted(grant);
         const principal = Result.getOrThrow(principalOf(grant.principal));
         const read = Effect.map(profiles.grant(grant.principal), (current) => ({ principal, grant: current, accounts: [{ kind: "account" as const, account: "a", integration: "fixture" }], tools: granted.tools }));
         const entered = Deferred.makeUnsafe<void>();
@@ -764,7 +765,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         let returned: number | null = null;
         yield* Effect.forkChild(
           Effect.andThen(
-            profiles.setGrant(grant),
+            regranted(grant),
             Effect.flatMap(Clock.currentTimeMillis, (at) => Effect.sync(() => void (returned = at - zero))),
           ),
           { startImmediately: true },
