@@ -73,7 +73,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0005_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, "0006_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -167,10 +167,10 @@ describe("the mirror store", () => {
       const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
       expect({ beforeCommit, afterCommit }).toEqual({
         beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
-        afterCommit: { history: [1, 2, 3, 4], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: [1, 2, 3, 4, 5], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
       });
-      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
-      expect(resumed.put).toEqual({ history: [1, 2, 3, 4], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
       expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });
@@ -248,7 +248,7 @@ describe("the mirror store", () => {
           yield* mirror.occurrence("thread", "o1", "message", "other");
           counts.push(yield* cached);
           yield* TestClock.setTime(3_500);
-          yield* mirror.verified("granted", 0, 10, 0);
+          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0 });
           counts.push(yield* cached);
           yield* TestClock.setTime(4_500);
           yield* mirror.invalidate("message", "other");
@@ -437,14 +437,14 @@ describe("coverage epochs", () => {
             Effect.gen(function* () {
               const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
               const epoch = Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message")));
-              yield* mirror.verified("message", 0, 10, yield* epoch);
+              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch });
               const covered = [yield* mirror.covers("message", 0, 10)];
               const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "k")] })));
               yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
               covered.push(yield* mirror.covers("message", 0, 10));
               yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
               covered.push(yield* mirror.covers("message", 0, 10));
-              yield* mirror.verified("message", 0, 10, yield* epoch);
+              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch });
               covered.push(yield* mirror.covers("message", 0, 10));
               return { covered, epoch: yield* epoch };
             }),

@@ -95,7 +95,7 @@ export const Operation = Schema.Struct({
   outcomes: Schema.optionalKey(Schema.NonEmptyArray(Predicate)),
   condition: Schema.optionalKey(Schema.Struct({ provider: Schema.NonEmptyString, mismatch: HttpStatus })),
   evidence: Schema.optionalKey(Evidence),
-  rows: Schema.optionalKey(Schema.Array(Schema.String)),
+  rows: Schema.optionalKey(Schema.Array(Schema.Struct({ pointer: Schema.String, entity: Name }))),
 });
 export type Operation = typeof Operation.Type;
 
@@ -518,15 +518,17 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (!Object.hasOwn(document.limits.routes, operation.route)) refuse(at("route"), `limits declares no route ${operation.route}`);
     const entity = operation.output.entity;
     if (entity !== undefined && !Object.hasOwn(entities, entity)) refuse(at("output", "entity"), `entities declares no ${entity}`);
-    const entityKey = entity === undefined ? undefined : entityKeys.get(entity);
-    if (entity !== undefined && entityKey !== undefined && output !== undefined) {
+    const keyed = (name: string, record: Json | undefined, definitions: JsonObject) => {
+      const entityKey = entityKeys.get(name);
+      const key = own(entities, name)?.key ?? "";
+      const declared = own(propertiesOf(record), key);
+      return entityKey === undefined || (declared !== undefined && requiredOf(record).includes(key) && contractOf(declared, definitions) === entityKey);
+    };
+    if (entity !== undefined && output !== undefined) {
       const schema = operation.output.schema;
       const definitions = definitionsOf(schema);
-      const record = resolved(isObject(schema) && schema["type"] === "array" ? schema["items"] : schema, definitions);
-      const key = own(entities, entity)?.key ?? "";
-      const declared = own(propertiesOf(record), key);
-      if (declared === undefined || !requiredOf(record).includes(key) || contractOf(declared, definitions) !== entityKey) {
-        refuse(at("output", "schema"), `the output of the entity ${entity} declares its key ${key} as a required field with the key schema of the entity`);
+      if (!keyed(entity, resolved(isObject(schema) && schema["type"] === "array" ? schema["items"] : schema, definitions), definitions)) {
+        refuse(at("output", "schema"), `the output of the entity ${entity} declares its key ${own(entities, entity)?.key ?? ""} as a required field with the key schema of the entity`);
       }
     }
     if (operation.effect === "write" && operation.cache !== undefined) refuse(at("cache"), "a write is never cached");
@@ -563,6 +565,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const schema = operation.output.schema;
       const row = isObject(schema) && schema["type"] === "array" ? resolved(schema["items"], definitionsOf(schema)) : undefined;
       if (operation.paging === undefined) refuse(at("evidence"), "read evidence belongs to a paged list");
+      if (operation.output.entity === undefined) refuse(at("output"), "a list with read evidence names the entity of its rows");
       if (!isObject(row)) refuse(at("evidence"), "a list with read evidence returns an array of rows");
       else {
         if (!Object.hasOwn(propertiesOf(row), evidence.identity) || !requiredOf(row).includes(evidence.identity)) refuse(at("evidence", "identity"), `the identity ${evidence.identity} is a required field of each row`);
@@ -578,10 +581,15 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       selectorAt(at("evidence", "end"), evidence.end);
     }
     if (operation.paging !== undefined && operation.cache !== undefined) refuse(at("cache"), "a paged list is never cached");
-    (operation.rows ?? []).forEach((fragment, index) => {
-      const selector = selectorAt(at("rows", index), fragment);
-      const target = selector === undefined ? undefined : schemaAt(operation.output.schema, selector.path, definitionsOf(operation.output.schema));
-      if (selector !== undefined && !(isObject(target) && target["type"] === "array")) refuse(at("rows", index), `the output schema declares no array at ${fragment}`);
+    (operation.rows ?? []).forEach(({ pointer, entity: rowEntity }, index) => {
+      const definitions = definitionsOf(operation.output.schema);
+      const selector = selectorAt(at("rows", index, "pointer"), pointer);
+      const target = selector === undefined ? undefined : schemaAt(operation.output.schema, selector.path, definitions);
+      if (selector !== undefined && !(isObject(target) && target["type"] === "array")) refuse(at("rows", index, "pointer"), `the output schema declares no array at ${pointer}`);
+      if (!Object.hasOwn(entities, rowEntity)) refuse(at("rows", index, "entity"), `entities declares no ${rowEntity}`);
+      else if (isObject(target) && target["type"] === "array" && !keyed(rowEntity, resolved(target["items"], definitions), definitions)) {
+        refuse(at("rows", index, "entity"), `the rows at ${pointer} declare the key ${own(entities, rowEntity)?.key ?? ""} of the entity ${rowEntity} as a required field with the key schema of the entity`);
+      }
     });
     if (origin !== undefined && input !== undefined && output !== undefined && projection !== undefined) compiled.set(id, { id, origin, declaration: operation, input, output, projection });
   }

@@ -389,7 +389,7 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["operations", "transportSession"], { origin: transport, method: "GET", path: "/session", input: { type: "object" }, projection: { id: "#/id" }, output: { schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, effect: "read", class: "read", weight: 1, route: "api", subject: "#/id" }],
   [["operations", "readConversation", "subject"], "#/account"],
   [["operations", "readConversation", "output", "schema", "properties", "messages"], { type: "array", items: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }],
-  [["operations", "readConversation", "rows"], ["#/messages"]],
+  [["operations", "readConversation", "rows"], [{ pointer: "#/messages", entity: "message" }]],
   [["operations", "sendMessage", "request", "headers", "x-account"], "{subject}"],
   [["operations", "sendMessage", "request", "slots", "subject"], { from: "binding", value: "subject" }],
   [["operations", "sendMessage", "outcomes"], outcomes],
@@ -520,6 +520,15 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "listConversations", "cache"], { maxAge: 60 }])).toEqual(["/operations/listConversations/cache"]);
   });
 
+  test("refuse read evidence on a list that names no entity of its rows, at the output", () => {
+    const unnamed = (id: string) => refusalsOf(edited([["operations", id, "output", "entity"], undefined]));
+    expect({ fixture: refusalsOf(source), conversations: unnamed("listConversations"), messages: unnamed("listMessages") }).toEqual({
+      fixture: [],
+      conversations: [{ declaration: "operations.listConversations", field: "output", pointer: "/operations/listConversations/output" }],
+      messages: [{ declaration: "operations.listMessages", field: "output", pointer: "/operations/listMessages/output" }],
+    });
+  });
+
   test("take only declared paging values from a next link, each name once, apart from the fixed query arguments", () => {
     expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["unread"]])).toEqual(["/operations/listMessages/paging/values/0"]);
     expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["after", "after"]])).toEqual(["/operations/listMessages/paging/values/1"]);
@@ -583,9 +592,20 @@ describe("the format mechanisms", () => {
   });
 
   test("name row-bearing arrays by output pointers that the output schema declares as arrays", () => {
-    expect(withMechanisms([["operations", "readConversation", "rows"], ["#/missing"]])).toEqual(["/operations/readConversation/rows/0"]);
-    expect(withMechanisms([["operations", "readConversation", "rows"], ["#/title"]])).toEqual(["/operations/readConversation/rows/0"]);
-    expect(withMechanisms([["operations", "readConversation", "rows"], ["messages"]])).toEqual(["/operations/readConversation/rows/0"]);
-    expect(withMechanisms([["operations", "listConversations", "rows"], ["#"]])).toEqual([]);
+    const rows = (id: string, pointer: string) => withMechanisms([["operations", id, "rows"], [{ pointer, entity: "message" }]]);
+    expect(rows("readConversation", "#/missing")).toEqual(["/operations/readConversation/rows/0/pointer"]);
+    expect(rows("readConversation", "#/title")).toEqual(["/operations/readConversation/rows/0/pointer"]);
+    expect(rows("readConversation", "messages")).toEqual(["/operations/readConversation/rows/0/pointer"]);
+    expect(rows("listConversations", "#")).toEqual([]);
+  });
+
+  test("name the entity of each row-bearing array, whose rows declare its key", () => {
+    const label = { schema: { type: "object", properties: { name: { type: "string" } }, required: ["name"] }, key: "name", class: "cache", maxAge: 0 };
+    const rowsOf = (entity: string) => refusalsOf(edited([["entities", "label"], label], [["operations", "readConversation", "rows"], [{ pointer: "#/messages", entity }]]));
+    expect({ message: rowsOf("message"), unknown: rowsOf("person"), unkeyed: rowsOf("label") }).toEqual({
+      message: [],
+      unknown: [{ declaration: "operations.readConversation.rows", field: "entity", pointer: "/operations/readConversation/rows/0/entity" }],
+      unkeyed: [{ declaration: "operations.readConversation.rows", field: "entity", pointer: "/operations/readConversation/rows/0/entity" }],
+    });
   });
 });

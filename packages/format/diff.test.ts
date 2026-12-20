@@ -626,12 +626,18 @@ describe("the encoded projection of a native codec", () => {
       delete at(document, "views")[name];
       for (const operation of Object.values(at(document, "operations")) as Array<Node>) {
         const output = at(operation, "output");
-        if (output["entity"] === name) delete output["entity"];
+        if (output["entity"] === name) {
+          delete output["entity"];
+          delete operation["evidence"];
+        }
         if ((operation["invalidates"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["invalidates"];
+        if ((operation["rows"] as Array<Node> | undefined)?.some(({ entity }) => entity === name)) delete operation["rows"];
       }
     };
     const unused = (document: Node) => {
       delete at(document, "operations", "readReceipt", "output")["entity"];
+      delete at(document, "operations", "listMessages", "output")["entity"];
+      delete at(document, "operations", "listMessages")["evidence"];
       delete at(document, "entities", "message")["direction"];
       delete at(document, "entities", "message")["author"];
     };

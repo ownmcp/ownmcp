@@ -10,6 +10,8 @@
     "./diff": "./diff.ts",
     "./directory": "./directory.ts",
     "./document": "./document.ts",
+    "./evidence": "./evidence.ts",
+    "./json": "./json.ts",
     "./profile": "./profile.ts",
     "./replay": "./replay.ts",
     "./request": "./request.ts",

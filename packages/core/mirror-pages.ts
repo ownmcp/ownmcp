@@ -1,0 +1,24 @@
+import type { Attribution } from "@ownmcp/contracts/result";
+import type { Page } from "@ownmcp/format/evidence";
+import { Context, type Effect, type Schema } from "effect";
+
+export type StoredRow = { readonly key: string; readonly body: Schema.Json; readonly text: string; readonly attribution: Attribution };
+
+export type PageRule = {
+  readonly entity: string;
+  readonly scope: (filter: Schema.JsonObject) => string;
+  readonly rows: (value: Schema.Json) => ReadonlyArray<StoredRow>;
+};
+
+export type Paged = { readonly value: Schema.Json; readonly page?: Page };
+
+export type PageFill = {
+  readonly page: Page;
+  readonly entity: string;
+  readonly scope: string;
+  readonly rows: ReadonlyArray<StoredRow>;
+  readonly readAt: number;
+  readonly fenceEpoch: number;
+};
+
+export class MirrorPages extends Context.Service<MirrorPages, { readonly paged: (account: string, fill: PageFill) => Effect.Effect<void> }>()("ownmcp/core/MirrorPages") {}

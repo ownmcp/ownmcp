@@ -4,8 +4,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { errorMeta, toToolResult } from "@ownmcp/contracts/errors";
-import { type RecordedBody, type ReplayCase, validateCases } from "@ownmcp/format/cases";
+import { type Coverage, type RecordedBody, type ReplayCase, validateCases } from "@ownmcp/format/cases";
 import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { advance, type Sequence } from "@ownmcp/format/evidence";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
 import { matches } from "@ownmcp/format/request";
 import { summarizeTool } from "@ownmcp/format/summary";
@@ -15,6 +16,7 @@ import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
 import { type Journal } from "./journal.ts";
 import { answerOf, fenceOf, type Held, MirrorAnswers } from "./mirror-answers.ts";
+import { MirrorPages } from "./mirror-pages.ts";
 import { type CompileFailure, type CompiledTools, compileRecipe, compileTools, type RecipeContext } from "./recipe.ts";
 import { layerZones } from "./schedule.ts";
 import { always, fencedBy, grantedFor, principal, session } from "./test/dispatch.ts";
@@ -128,9 +130,25 @@ const recorded = (replayCase: ReplayCase) => {
 const grantedTools = (tools: CompiledTools) =>
   fencedBy(Effect.succeed(grantedFor(Object.fromEntries(Object.entries(tools.bindings).map(([name, binding]) => [name, binding?.task.kind === "tokenThenWrite" ? "write" : "read"])))));
 
-const dispatcherOf = (journal: Journal, executor: Executor, tools: CompiledTools = compiled) =>
+const recordingPages = () => {
+  const sequences = new Map<string, Sequence>();
+  const coverage: Coverage[] = [];
+  let filled = 0;
+  const pages = MirrorPages.of({
+    paged: (_, fill) =>
+      Effect.sync(() => {
+        filled += 1;
+        const covered = advance(sequences, fill.page);
+        if (covered !== undefined) coverage.push(covered);
+      }),
+  });
+  return { pages, coverage: (): ReadonlyArray<Coverage> => [...coverage], filled: () => filled };
+};
+
+const dispatcherOf = (journal: Journal, executor: Executor, tools: CompiledTools = compiled, pages = recordingPages().pages) =>
   makeDispatcher<never>(journal, settingsOf(tools.limits, always), tools.bindings, { ...session, authorities: grantedTools(tools) }).pipe(
     Effect.provideService(ExecutorLease, fixedLease(executor)),
+    Effect.provideService(MirrorPages, pages),
     Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
   );
 
@@ -176,7 +194,8 @@ const coreCalls = (replayCase: ReplayCase) =>
       const origin = recorded(replayCase);
       const tools = Result.getOrThrow(compileRecipe(recipe, contextOf(replayCase)));
       const definition = definitionOf(tools, replayCase.tool);
-      const dispatcher = yield* dispatcherOf(journal, origin.executor, tools);
+      const recording = recordingPages();
+      const dispatcher = yield* dispatcherOf(journal, origin.executor, tools, recording.pages);
       const writes = tools.bindings[replayCase.tool]?.task.kind === "tokenThenWrite";
       const calls: CallVerdict[] = [];
       const published: Array<{ readonly call: number; readonly side: "input" | "output"; readonly fits: boolean }> = [];
@@ -195,7 +214,7 @@ const coreCalls = (replayCase: ReplayCase) =>
           write: write === null ? undefined : write,
         });
       }
-      return { calls, published, exchanges: origin.sent().length, strays: origin.strays() };
+      return { calls, published, exchanges: origin.sent().length, strays: origin.strays(), coverage: recording.coverage(), filled: recording.filled() };
     }),
   );
 
@@ -787,5 +806,72 @@ describe("writes through two aliases of one operation", () => {
 
   test("a retry through the other alias that never reaches the dispatch marker keeps the admitting tool", async () => {
     expect(await resumedThroughAlias(true)).toEqual({ resumed: { error: "SessionUnavailable" }, stored: Option.some(["send_message", "not_sent"]), elsewhere: false, sent: 0 });
+  });
+});
+
+describe("paged evidence through the compiled bindings", () => {
+  test.each(named)("the recorded case %s certifies the coverage of the shared sequence rule and of cases.json", async (_, replayCase) => {
+    const format = await Effect.runPromise(runCase(recipe, replayCase));
+    const { coverage } = await coreRunOf(replayCase);
+    expect({ shared: coverage, recorded: coverage }).toEqual({ shared: format.coverage, recorded: replayCase.coverage ?? [] });
+  });
+
+  test("only full-sequence, sixteen and thread-complete close a certified pass", async () => {
+    const certified = await Promise.all(named.map(async ([name, replayCase]) => ({ name, ranges: (await coreRunOf(replayCase)).coverage.length })));
+    expect(certified.filter(({ ranges }) => ranges > 0)).toEqual([
+      { name: "list_conversations/full-sequence", ranges: 1 },
+      { name: "list_conversations/sixteen", ranges: 1 },
+      { name: "list_messages/thread-complete", ranges: 1 },
+    ]);
+  });
+
+  test("a closed pass whose last page repeats an identity certifies nothing, and a fresh last page certifies the pass", async () => {
+    const twoPages = (last: { readonly id: string; readonly title: string }): ReplayCase => {
+      const full = caseOf("list_conversations", "full-sequence");
+      const [first, second] = full.exchanges;
+      if (first === undefined || second === undefined) throw new Error("full-sequence holds three exchanges.");
+      const page = { account: { id: "a" }, items: [last], next: null, end: true, epoch: 1 };
+      return { ...full, id: "repeated", then: [{ follow: true, expect: { result: { items: [last] } } }], exchanges: [first, { ...second, reply: { status: 200, json: page } }] };
+    };
+    const coverageOf = async (replayCase: ReplayCase) => ({ format: (await Effect.runPromise(runCase(recipe, replayCase))).coverage, core: (await coreCalls(replayCase)).coverage });
+    const repeated = await coverageOf(twoPages({ id: "c-2", title: "Lee and Ada" }));
+    const fresh = await coverageOf(twoPages({ id: "c-3", title: "Kim and Ada" }));
+    const certified: Coverage = { operation: "listConversations", scope: "account", filter: {}, order: "listed", account: "a", generation: 0, identities: ["c-1", "c-2", "c-3"] };
+    expect({ repeated, fresh }).toEqual({ repeated: { format: [], core: [] }, fresh: { format: [certified], core: [certified] } });
+  });
+
+  test("a page whose next cursor does not decode answers UpstreamChanged and fills nothing", async () => {
+    const full = caseOf("list_conversations", "full-sequence");
+    const [first, second] = full.exchanges;
+    if (first === undefined || second === undefined) throw new Error("full-sequence holds three exchanges.");
+    const page = { account: { id: "a" }, items: [{ id: "c-3", title: "Kim and Ada" }], next: {}, end: false, epoch: 1 };
+    const rejected: ReplayCase = { ...full, id: "rejected", then: [{ follow: true, expect: { error: "UpstreamChanged" } }], exchanges: [first, { ...second, reply: { status: 200, json: page } }] };
+    const { calls, filled } = await coreCalls(rejected);
+    expect({ outcomes: calls.map(({ outcome }) => (outcome._tag === "error" ? outcome.error : "result")), filled }).toEqual({ outcomes: ["result", "UpstreamChanged"], filled: 1 });
+  });
+
+  test("list_messages compiles a page rule of the log entity message with stored rows, list_conversations one of the cache entity conversation without rows", () => {
+    const ruleOf = (tool: string) => {
+      const task = compiled.bindings[tool]?.task;
+      if (task?.kind !== "listPaged" || task.pages === undefined) throw new Error(`${tool} compiles no page rule.`);
+      return task.pages;
+    };
+    const [messages, conversations] = [ruleOf("list_messages"), ruleOf("list_conversations")];
+    const message = { id: "c-1-m1", text: "Hello", sentAt: "2026-01-01T00:00:00Z", author: { id: "p-1", name: "Pat" }, direction: "in" };
+    const outgoing = { id: "c-1-m2", text: "Hi", sentAt: "2026-01-01T00:01:00Z", direction: "out" };
+    expect({
+      messages: { entity: messages.entity, scope: messages.scope({ conversation: "c-1" }), rows: messages.rows({ items: [message, outgoing] }) },
+      conversations: { entity: conversations.entity, scope: conversations.scope({}), rows: conversations.rows({ items: [{ id: "c-1", title: "Pat and Ada" }] }) },
+    }).toEqual({
+      messages: {
+        entity: "message",
+        scope: 'message{"conversation":"c-1"}',
+        rows: [
+          { key: "c-1-m1", body: message, text: "Hello", attribution: { author: { id: "p-1", name: "Pat" } } },
+          { key: "c-1-m2", body: outgoing, text: "Hi", attribution: { author: { id: "a", name: null } } },
+        ],
+      },
+      conversations: { entity: "conversation", scope: "conversation", rows: [] },
+    });
   });
 });

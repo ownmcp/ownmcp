@@ -32,7 +32,8 @@ import { identityOf } from "./identity.ts";
 import { spentClasses, type ToolSummary } from "@ownmcp/format/summary";
 import { type Admission, type Admitted, type Budget, type Claim, type HistoryResult, type Journal, type Keys, NotDispatchable, type Occurrence, type RoleReservation, type Settlement, type SpentClasses } from "./journal.ts";
 import { admitTask, type Balances } from "./limits.ts";
-import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule } from "./mirror-answers.ts";
+import { type Answer, type EntityRef, fenceOf, filled, MirrorAnswers, type MirrorRule, scopeFenceOf } from "./mirror-answers.ts";
+import { MirrorPages, type Paged, type PageFill, type PageRule } from "./mirror-pages.ts";
 import { catalogErrorOf, type JournalRefusal } from "./refusals.ts";
 import { retryAfter } from "./retry-after.ts";
 import { admit, layerZones, type OutsideSchedule, type Schedule, Zones } from "./schedule.ts";
@@ -56,7 +57,7 @@ export type Allowance = { readonly invocation: number; readonly roles: { readonl
 
 export type ReadTask =
   | { readonly kind: "single"; readonly read: Role<Json, Json> }
-  | { readonly kind: "listPaged"; readonly list: Role<Json, Json> }
+  | { readonly kind: "listPaged"; readonly list: Role<Json, Paged>; readonly pages?: PageRule }
   | { readonly kind: "lookupThenRead"; readonly lookup: Role<Json, unknown>; readonly read: Role<unknown, Json> }
   | { readonly kind: "listThenDetail"; readonly list: Role<Json, ReadonlyArray<unknown>>; readonly detail: Role<unknown, Json>; readonly cap: number };
 
@@ -301,18 +302,20 @@ const chargesOf = (binding: Bound<unknown>) => {
 const spentOf = (binding: Bound<unknown>, performed: ReadonlyMap<string, number>): SpentClasses | undefined =>
   binding.summary === undefined ? undefined : spentClasses(binding.summary, new Map(binding.summary.roles.map(({ role }) => [role, performed.get(role) ?? 0])));
 
-const readTask = (task: ReadTask, input: Json): Effect.Effect<Json, ExecutorFailure | DecodeFailure, SessionExecutor> => {
+const readTask = (task: ReadTask, input: Json): Effect.Effect<Paged, ExecutorFailure | DecodeFailure, SessionExecutor> => {
   switch (task.kind) {
     case "single":
-      return single(task.read, input);
+      return Effect.map(single(task.read, input), (value) => ({ value }));
     case "listPaged":
       return listPaged(task.list, input);
     case "lookupThenRead":
-      return lookupThenRead(task.lookup, task.read, input);
+      return Effect.map(lookupThenRead(task.lookup, task.read, input), (value) => ({ value }));
     case "listThenDetail":
-      return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ items }));
+      return Effect.map(listThenDetail(task.list, task.detail, task.cap, input), (items) => ({ value: { items } }));
   }
 };
+
+const pageRuleOf = (task: ReadTask) => (task.kind === "listPaged" ? Option.fromUndefinedOr(task.pages) : Option.none<PageRule>());
 
 const carries = (allowance: Allowance, operations: ReadonlyArray<string>) =>
   allowance.invocation >= operations.length && operations.every((operation) => (allowance.roles[operation] ?? 0) >= operations.filter((named) => named === operation).length);
@@ -349,6 +352,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const context = yield* Effect.context<ExecutorLease | Digest.Digest>();
     const lease = yield* ExecutorLease;
     const answers = yield* Effect.serviceOption(MirrorAnswers);
+    const pages = yield* Effect.serviceOption(MirrorPages);
     const held = new Map<string, Deferred.Deferred<void>>();
 
     const budgetsOf = ({ limits, zone }: Snapshot) => {
@@ -508,6 +512,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         }
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
+        const paging = Option.flatMap(pages, (store) => Option.map(pageRuleOf(binding.task), (rule) => ({ store, rule })));
+        const pageEpoch = Option.isSome(paging) ? yield* Effect.orDie(journal.fenceOf(session.account, scopeFenceOf(paging.value.rule.entity))) : 0;
         const readAt = yield* Clock.currentTimeMillis;
         const admitted = yield* accepted(
           tool,
@@ -525,13 +531,20 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
-              const value = yield* fitted(ran.success);
+              const value = yield* fitted(ran.success.value);
+              const fits = Result.isSuccess(outputOf(binding)(value));
               const attribution = Option.match(cached, { onNone: () => unattributed, onSome: ({ rule }) => rule.attribution(value) });
-              if (Option.isSome(cached) && Result.isSuccess(outputOf(binding)(value)) && cached.value.rule.owns(value, cached.value.key)) {
+              if (Option.isSome(cached) && fits && cached.value.rule.owns(value, cached.value.key)) {
                 const { rule, store, key, fence } = cached.value;
                 const observed = { body: value, readAt, end, epoch, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(value), attribution };
                 const fill = Effect.flatMap(Effect.orDie(journal.storable(session.account, fence, epoch)), (storable) => (storable ? store.update(session.account, rule.entity, key, filled(observed)) : Effect.void));
                 yield* Effect.ignore(fenced(tool, "read", () => fill));
+              }
+              const { page } = ran.success;
+              if (Option.isSome(paging) && page !== undefined && fits) {
+                const { store, rule } = paging.value;
+                const fill: PageFill = { page, entity: rule.entity, scope: rule.scope(page.filter), rows: rule.rows(value), readAt, fenceEpoch: pageEpoch };
+                yield* Effect.ignore(fenced(tool, "read", () => store.paged(session.account, fill)));
               }
               return { value, observation: { source: "live", readAt, attribution } } satisfies Dispatched;
             }

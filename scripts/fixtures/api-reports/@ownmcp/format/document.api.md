@@ -218,7 +218,10 @@ export const Operation: Schema.Struct<{
         readonly covered: Schema.$Array<Schema.String>;
         readonly end: Schema.String;
     }>>;
-    readonly rows: Schema.optionalKey<Schema.$Array<Schema.String>>;
+    readonly rows: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly pointer: Schema.String;
+        readonly entity: Schema.String;
+    }>>>;
 }>;
 
 // @public (undocumented)
@@ -358,7 +361,10 @@ export const RecipeDocument: Schema.Struct<{
             readonly covered: Schema.$Array<Schema.String>;
             readonly end: Schema.String;
         }>>;
-        readonly rows: Schema.optionalKey<Schema.$Array<Schema.String>>;
+        readonly rows: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly pointer: Schema.String;
+            readonly entity: Schema.String;
+        }>>>;
     }>>;
     readonly tools: Schema.$Record<Schema.String, Schema.Struct<{
         readonly description: Schema.NonEmptyString;

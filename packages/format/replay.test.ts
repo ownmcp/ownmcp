@@ -656,7 +656,10 @@ describe("runCase with the format mechanisms", () => {
     test("withholds coverage when a later page repeats an object identity in another key order", async () => {
       const composite = compiled((document) => {
         at(document, "operations").listConversations = structuredClone(mechanisms.document.operations["listConversations"]);
-        at(document, "operations", "listConversations", "output", "schema", "items", "properties").id = { type: "object", additionalProperties: { type: "string" } };
+        const composite = { type: "object", additionalProperties: { type: "string" } };
+        at(document, "entities").project = { schema: { type: "object", properties: { id: composite }, required: ["id"] }, key: "id", class: "cache", maxAge: 0 };
+        at(document, "operations", "listConversations", "output").entity = "project";
+        at(document, "operations", "listConversations", "output", "schema", "items", "properties").id = composite;
       });
       const first = { project: "a", item: "1" };
       const reordered = { item: "1", project: "a" };
