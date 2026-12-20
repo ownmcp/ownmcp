@@ -29,11 +29,9 @@
     "e2e:skeleton": "bun apps/engine/test/skeleton.ts",
     "guardrails:verify": "bun scripts/guardrails-verify.ts",
     "generate:style-keys": "bun packages/views/generate-style-keys.ts",
-    "generate:telemetry-schema": "bun scripts/telemetry-schema.ts",
     "lint": "bun --bun eslint .",
     "release:verify": "bun release/verify.ts",
     "test": "bun test --timeout 60000",
-    "test:telemetry-schema": "bun run test telemetry",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit && effect-tsgo tsc@7.0.2 --noEmit -p packages/views/tsconfig.endpoint.json"
   },
   "devDependencies": {
