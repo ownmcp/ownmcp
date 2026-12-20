@@ -4,7 +4,7 @@ test("Assistants lists each client profile as a link to its page", async ({ page
   await page.goto("/assistants");
   await running(page);
   const row = page.getByRole("link", { name: /Claude Desktop/ });
-  await expect(row).toContainText("Never used");
+  await expect(row).toContainText("Not used yet");
   await expect(row).toContainText("This device");
   await row.click();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
@@ -17,7 +17,7 @@ test("an assistant's switch turns desktop control on through the engine", async 
   await running(page);
   const control = page.getByRole("switch", { name: "Change OwnMCP settings" });
   await expect(control).not.toBeChecked();
-  await expect(page.getByText("On this device, never used", { exact: true })).toBeVisible();
+  await expect(page.getByText("On this device, not used yet", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: "In OwnMCP, Claude Desktop can" })).toBeVisible();
   await control.click();
   await expect(control).toBeChecked();
@@ -46,7 +46,7 @@ test("a switch change the engine never answers leaves the Assistants list readab
   await control.click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBe(1);
   await page.getByRole("link", { name: "Assistants" }).click();
-  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Never used");
+  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Not used yet");
 });
 
 test("a read the engine never answers leaves the Assistants list readable", async ({ page }) => {
@@ -60,7 +60,7 @@ test("a read the engine never answers leaves the Assistants list readable", asyn
     window.ownmcpShell.holding = [];
   });
   await page.getByRole("link", { name: "Assistants" }).click();
-  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Never used");
+  await expect(page.getByRole("link", { name: /Claude Desktop/ })).toContainText("Not used yet");
 });
 
 test("an unknown assistant shows the engine's failure", async ({ page }) => {
@@ -72,7 +72,8 @@ test("an unknown assistant shows the engine's failure", async ({ page }) => {
 
 test("Activity and an integration show their placeholder text", async ({ page }) => {
   await page.goto("/activity");
-  await expect(page.getByText("No activity yet.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Nothing yet", { exact: true })).toBeVisible();
+  await expect(page.getByText("When an assistant reads or changes something in your accounts, it shows up here.", { exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: "Activity" })).toHaveAttribute("aria-current", "page");
   await page.goto("/integration/mail%20box");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("mail box");
@@ -135,4 +136,15 @@ test("a history entry with a malformed path opens Inbox in its place", async ({ 
   await page.goBack();
   await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
+});
+
+test("an Assistants row keeps its open button inside the row in the narrowest docked window", async ({ page }) => {
+  await page.setViewportSize({ width: 768, height: 720 });
+  await page.goto("/assistants");
+  await running(page);
+  await expect(page.getByRole("button", { name: "Sidebar" })).toHaveAttribute("aria-expanded", "true");
+  const row = page.getByRole("link", { name: /Claude Desktop/ });
+  await expect(row).toContainText("This device");
+  const [outer, open] = await Promise.all([row.boundingBox(), row.locator(":scope > span:nth-child(4)").boundingBox()]);
+  expect((open?.x ?? Infinity) + (open?.width ?? 0)).toBeLessThanOrEqual((outer?.x ?? 0) + (outer?.width ?? 0));
 });

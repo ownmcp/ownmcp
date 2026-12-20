@@ -7,7 +7,7 @@ const before = (seconds: number) => new Date(now.getTime() - seconds * 1000);
 
 describe("the last use of an assistant", () => {
   test.each([
-    ["no use", undefined, "Never used"],
+    ["no use", undefined, "Not used yet"],
     ["a use 20 seconds ago", before(20), "Used this minute"],
     ["a use 2 minutes ago", before(130), "Used 2 minutes ago"],
     ["a use 3 hours ago", before(3 * 3600 + 5), "Used 3 hours ago"],
