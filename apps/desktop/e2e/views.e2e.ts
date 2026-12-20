@@ -315,6 +315,20 @@ test("a refused Save reads the grant again, keeps the draft on it and saves agai
   expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([{ expectedRevision: "r8", grant: { selection: { kind: "namedAccounts" } } }]);
 });
 
+test("a Save refused for a stale revision shows what changed and no error", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = { _tag: "SettingsConflict", read: "client access" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(newAccounts(page)).toHaveText("No access");
+});
+
 test("an account row names a paused or signed-out account", async ({ page }) => {
   await page.goto("/assistant/claude-desktop");
   await page.evaluate(() => {
