@@ -167,7 +167,7 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
       const sent = call({ tool: definition.name, ...(account === undefined ? {} : { account }), input: content, controls: split.success.controls }, yield* Principal);
       return yield* definition.annotations.readOnlyHint ? sent : Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join);
     }).pipe(Effect.catch(asToolError));
-  const tool: EngineTool = { definition, run };
+  const tool: EngineTool = { definition, provider: true, run };
   return tool;
 });
 

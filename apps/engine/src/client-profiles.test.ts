@@ -386,7 +386,7 @@ describe("the platform tools of a client profile", () => {
     const outcome = (reply: Awaited<ReturnType<typeof client.called>>) => reply.error?.code ?? errorClassOf(reply) ?? "success";
     const send = async (account?: string) => outcome(await client.called("send_message", { ...(account === undefined ? {} : { account }), conversation: "c-1", text: "hi", intentId: `i-${account ?? "none"}` }));
     const sees = async () => (await client.listed()).includes("send_message");
-    return { site, source, client, grant, send, sees };
+    return { site, source, target, client, grant, send, sees, outcome };
   };
 
   test("a listed tool that no account may use publishes an account property that admits no value and refuses the call without a request", async () => {
@@ -421,6 +421,29 @@ describe("the platform tools of a client profile", () => {
     const visible = await eventually(sees, true);
     const noticed = await eventually(async () => client.changes() > quiet, true);
     expect({ hidden, visible, noticed, call: await send("b"), mutations: site.mutations() }).toEqual({ hidden: false, visible: true, noticed: true, call: "success", mutations: 1 });
+  });
+
+  test("removing the last account withdraws its tools from the running session with a notice and from a new session", async () => {
+    const { site, source, target, client, sees, outcome } = await servedWith("last-account", [enrolled("a")]);
+    client.listen();
+    const before = await eventually(sees, true);
+    const quiet = client.changes();
+    await Effect.runPromise(SubscriptionRef.set(source, []));
+    const after = await eventually(sees, false);
+    const noticed = await eventually(async () => client.changes() > quiet, true);
+    const running = outcome(await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" }));
+    const fresh = await mcpAt(target, "default");
+    closers.push(async () => fresh.close());
+    const listedFresh = (await fresh.listed()).includes("send_message");
+    const freshCall = outcome(await fresh.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-2" }));
+    expect({ before, after, noticed, running, listedFresh, freshCall, requests: site.requests() }).toEqual({ before: true, after: false, noticed: true, running: -32602, listedFresh: false, freshCall: -32602, requests: [] });
+  });
+
+  test("a paused account outside the grant gets GrantDenied on a tool that no account may use, and no request reaches the provider", async () => {
+    const { site, client, grant, send } = await servedWith("paused-outside", [enrolled("a"), enrolled("b", true)]);
+    await grant({ kind: "namedAccounts" }, [{ kind: "account", account: "a", integration: "site", level: "none", exceptions: [] }]);
+    const closed = await eventually(() => client.accountSchemaOf("send_message"), { not: {} });
+    expect({ closed, paused: await send("b"), requests: site.requests() }).toEqual({ closed: { not: {} }, paused: "GrantDenied", requests: [] });
   });
 
   test("C15: a grant change waits for a platform write that the executor holds", async () => {

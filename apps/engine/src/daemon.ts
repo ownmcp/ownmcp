@@ -182,7 +182,7 @@ type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
 const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
   Effect.gen(function* () {
-    const { catalog, dispatcher, desktopControl } = yield* toolbox;
+    const { catalog, dispatcher, desktopControl, provider } = yield* toolbox;
     const profiles = yield* Profiles;
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
@@ -193,7 +193,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
       const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
       const eligible = (name: string) => resources.some((resource) => resource.kind === "account" && Result.isSuccess(checkGrant(grant, resources, tools, { tool: name, account: resource.account })));
-      return { visible: (name: string) => granted.has(name) || !tools.some((tool) => tool.name === name), closed: (name: string) => granted.has(name) && !eligible(name) };
+      return { visible: (name: string) => granted.has(name) || !provider(name), closed: (name: string) => granted.has(name) && !eligible(name) };
     };
 
     const grantedTo = (grant: Grant, resources: Effect.Effect<ReadonlyArray<Resource>> = accounts.current) =>
