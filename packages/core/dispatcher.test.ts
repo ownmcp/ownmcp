@@ -348,7 +348,7 @@ describe("the current authority at the four points of a dispatch", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
           },
           { ...session, authorities: fencedBy(Effect.succeed(revoked)) },
         ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -1352,7 +1352,7 @@ describe("the executor lease", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
           },
           session,
         ).pipe(Effect.provideService(ExecutorLease, paused), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));

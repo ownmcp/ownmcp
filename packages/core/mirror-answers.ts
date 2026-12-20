@@ -2,7 +2,7 @@ import { Context, type Effect, Option, type Schema } from "effect";
 
 export type EntityRef = { readonly entity: string; readonly key: (input: Schema.Json) => string };
 
-export type MirrorRule = EntityRef & { readonly maxAgeMs: number };
+export type MirrorRule = EntityRef & { readonly maxAgeMs: number; readonly owns: (value: Schema.Json, key: string) => boolean };
 
 export type Answer = { readonly body: Schema.Json; readonly readAt: number; readonly epoch: number };
 

@@ -38,7 +38,7 @@ const showBinding: ReadBinding = {
   weight: 1,
   allowance: { invocation: 1, roles: { "conversation.show": 1 } },
   task: { kind: "single", read: jsonRole("conversation.show") },
-  mirror: { entity: "conversation", key: conversationOf, maxAgeMs },
+  mirror: { entity: "conversation", key: conversationOf, maxAgeMs, owns: () => true },
 };
 
 type Pause = { readonly wait: Effect.Effect<void>; readonly reached: Effect.Effect<void>; readonly open: Effect.Effect<void> };

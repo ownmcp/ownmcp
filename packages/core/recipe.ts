@@ -258,7 +258,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const maxAge = cache?.maxAge ?? entity?.maxAge ?? 0;
     const field = Object.values(request?.slots ?? {}).find((slot) => slot.from === "input" && slot.field === entity?.key);
     if (output.entity === undefined || entity === undefined || maxAge === 0 || field?.from !== "input") return undefined;
-    return { entity: output.entity, maxAgeMs: maxAge * 1000, key: (raw) => textOf(own(sure(inputFor(raw), "the input"), field.field) ?? null) };
+    return {
+      entity: output.entity,
+      maxAgeMs: maxAge * 1000,
+      key: (raw) => textOf(own(sure(inputFor(raw), "the input"), field.field) ?? null),
+      owns: (value, key) => isObject(value) && textOf(own(value, entity.key) ?? null) === key,
+    };
   };
 
   const compileTool = (name: string, tool: Tool): Result.Result<Binding, CompileFailure> => {

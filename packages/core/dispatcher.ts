@@ -514,7 +514,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
               const value = yield* fitted(ran.success);
-              if (Option.isSome(cached) && Result.isSuccess(outputOf(binding)(value))) {
+              if (Option.isSome(cached) && Result.isSuccess(outputOf(binding)(value)) && cached.value.rule.owns(value, cached.value.key)) {
                 const { rule, store, key, fence } = cached.value;
                 const fill = Effect.flatMap(Effect.orDie(journal.storable(session.account, fence, epoch)), (storable) =>
                   storable ? store.update(session.account, rule.entity, key, filled({ body: value, readAt, end, epoch, maxAgeMs: rule.maxAgeMs })) : Effect.void,

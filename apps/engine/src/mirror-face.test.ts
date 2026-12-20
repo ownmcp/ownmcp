@@ -14,7 +14,7 @@ import { layerSettings, SettingsStores } from "./settings.ts";
 import { setSchedule } from "./settings-actions.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, seedAccounts } from "../test/platform-engine.ts";
+import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, storeRows } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -43,7 +43,13 @@ const counted = (looked: () => void) =>
 const composed = Effect.gen(function* () {
   const root = installation();
   yield* Effect.promise(() => seedAccounts(root));
-  const site = fixtureSite();
+  const reads: Array<string> = [];
+  const site = fixtureSite((request) => {
+    if (request.operation !== "getConversation") return undefined;
+    const id = new URL(request.url).pathname.split("/").at(-1) ?? "";
+    reads.push(id);
+    return id === "old-4" ? json(200, { account: request.account, conversation: { id: "c-4", title: "Max and Ada", legacyId: "old-4", messages: [] } }) : undefined;
+  });
   const { lease } = scriptedLease(() => Effect.succeed(site.executor));
   let lookups = 0;
   const services = yield* Layer.build(
@@ -67,6 +73,13 @@ const composed = Effect.gen(function* () {
       const input: Schema.Json = { account: "a", id };
       return Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, profile)), (result) => (Result.isSuccess(result) ? "answered" : result.failure._tag));
     });
+  const send = (conversation: string) =>
+    Effect.suspend(() => {
+      const tool = tools.get("send_message");
+      if (tool === undefined) return Effect.die(new Error("No platform tool is named send_message."));
+      const input: Schema.Json = { account: "a", conversation, text: "hi", intentId: `i-${conversation}` };
+      return Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, profile)), (result) => (Result.isSuccess(result) ? "sent" : result.failure._tag));
+    });
   const grant = (granted: Grant) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted));
   const settings = Context.get(services, SettingsStores);
   const closed = Effect.gen(function* () {
@@ -74,7 +87,8 @@ const composed = Effect.gen(function* () {
     const never = { weekdays: ["monday"], start: "00:00", end: "00:01", zone: "Etc/UTC", interval: 52, anchor: "2000-01-03" } as const;
     return yield* Effect.provideContext(setSchedule({ account: "a", rules: [{ rule: { ...never, weekdays: [...never.weekdays] } }], on: true, expectedRevision }), Context.add(services, Principal, owner));
   });
-  return { read, grant, closed, lookups: () => lookups, requests: () => site.requests().filter((operation) => operation === "getConversation").length };
+  const stored = () => storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' ORDER BY id");
+  return { read, send, grant, closed, stored, reads: () => [...reads], lookups: () => lookups, requests: () => site.requests().filter((operation) => operation === "getConversation").length };
 });
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
@@ -98,6 +112,22 @@ describe("a recipe read with a mirror rule through the platform tool", () => {
       }),
     );
     expect(seen).toEqual({ live: "answered", stored: "answered", before: { lookups: 2, requests: 1 }, revoked: "GrantDenied", lookups: 0, requests: 0 });
+  });
+
+  test("a read by a legacy id stores nothing, so after a write to the conversation the next read by that id reaches the platform", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { read, send, grant, stored, reads } = yield* composed;
+        yield* grant(grantOf({ kind: "allAccounts", defaultLevel: "readWrite" }));
+        yield* read("old-4");
+        yield* read("c-4");
+        yield* read("c-4");
+        const sent = yield* send("c-4");
+        const legacy = yield* read("old-4");
+        return { sent, legacy, reads: reads(), stored: stored() };
+      }),
+    );
+    expect(seen).toEqual({ sent: "sent", legacy: "answered", reads: ["old-4", "c-4", "old-4"], stored: [] });
   });
 
   test("an entry the mirror holds fresh is answered outside the account's schedule, and an entry it does not hold is refused", async () => {
