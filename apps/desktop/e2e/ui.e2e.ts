@@ -1,0 +1,88 @@
+import { expect, test } from "@playwright/test";
+import { settle } from "./fixture.ts";
+
+test.beforeEach(async ({ page }) => {
+  await page.goto("/scene.html");
+  await expect(page.getByRole("checkbox", { name: "Checked" })).toBeVisible();
+  await settle(page);
+});
+
+const stroke = (page: import("@playwright/test").Page, selector: string) =>
+  page.locator(selector).evaluate((path) => {
+    const box = path.getBoundingClientRect();
+    return { offset: getComputedStyle(path).strokeDashoffset, painted: box.width > 0 || box.height > 0 };
+  });
+
+test("a checked checkbox shows its tick and a mixed one its minus", async ({ page }) => {
+  expect(await stroke(page, "#checked .t-check-tick path")).toEqual({ offset: "0px", painted: true });
+  expect(await stroke(page, "#toggle .t-check-tick path")).not.toEqual({ offset: "0px", painted: true });
+  await expect(page.locator("#mixed")).toHaveAttribute("aria-checked", "mixed");
+  expect(await stroke(page, "#mixed [data-slot=checkbox-indicator] svg:not(.t-check-tick) path")).toEqual({ offset: "0px", painted: true });
+  expect(await stroke(page, "#mixed .t-check-tick path")).not.toEqual({ offset: "0px", painted: true });
+});
+
+test("Space toggles a focused checkbox", async ({ page }) => {
+  const toggle = page.getByRole("checkbox", { name: "Toggle" });
+  await toggle.focus();
+  await page.keyboard.press("Space");
+  await expect(toggle).toHaveAttribute("aria-checked", "true");
+  await settle(page);
+  expect(await stroke(page, "#toggle .t-check-tick path")).toEqual({ offset: "0px", painted: true });
+});
+
+test("the select opens by keyboard, picks, closes on Escape and returns focus", async ({ page }) => {
+  const trigger = page.locator("#writes");
+  await expect(trigger).toHaveText("Allowed");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(trigger).toHaveText("Not allowed");
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("listbox")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toBeHidden();
+  await expect(trigger).toBeFocused();
+  await expect(trigger).toHaveText("Not allowed");
+});
+
+test("a select without a value shows its placeholder", async ({ page }) => {
+  await expect(page.locator("#differs")).toHaveText("Differs");
+  await expect(page.locator("#differs")).toHaveAttribute("data-placeholder", "");
+});
+
+test("the menu opens by keyboard, picks, closes on Escape and returns focus", async ({ page }) => {
+  const trigger = page.locator("#level");
+  await expect(trigger).toHaveText("Read only");
+  await trigger.focus();
+  await page.keyboard.press("ArrowDown");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(trigger).toHaveText("Read and write");
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(trigger).toBeFocused();
+});
+
+test("an overflowing row shows a scrollbar and the fade at its hidden edge, a short row neither", async ({ page }) => {
+  const fades = (section: string) =>
+    page.locator(`[data-test=${section}] [data-slot=scroll-area]`).evaluate((root) => ({
+      start: getComputedStyle(root, "::before").display !== "none",
+      end: getComputedStyle(root, "::after").display !== "none",
+      scrollbar: root.querySelector("[data-slot=scroll-area-scrollbar]") !== null,
+    }));
+  expect(await fades("chips")).toEqual({ start: false, end: true, scrollbar: true });
+  expect(await fades("short")).toEqual({ start: false, end: false, scrollbar: false });
+  await page.locator("[data-test=chip]").last().focus();
+  await expect.poll(() => fades("chips")).toEqual({ start: true, end: false, scrollbar: true });
+  await settle(page);
+});

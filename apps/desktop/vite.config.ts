@@ -18,6 +18,11 @@ export default defineConfig(({ mode }) => {
     clearScreen: false,
     server: { port: 1420, strictPort: true },
     preview: { port: 4173, strictPort: true },
-    build: { target: "es2022", outDir: mode === "gate" ? "dist-gate" : "dist", emptyOutDir: true },
+    build: {
+      target: "es2022",
+      outDir: mode === "gate" ? "dist-gate" : "dist",
+      emptyOutDir: true,
+      rollupOptions: mode === "gate" ? { input: { main: local("./index.html"), scene: local("./scene.html") } } : {},
+    },
   };
 });
