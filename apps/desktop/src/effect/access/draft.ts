@@ -100,7 +100,7 @@ const setOn = (draft: Draft, account: Account, action: Action, on: boolean): Dra
   if (on && entry === undefined) return draft;
   return {
     ...draft,
-    accepted: on ? draft.accepted : new Map(draft.accepted).set(keyOf(account), new Set([...acceptedOn(draft, account)].filter((name) => name !== action.name))),
+    accepted: new Map(draft.accepted).set(keyOf(account), on ? new Set([...acceptedOn(draft, account), action.name]) : new Set([...acceptedOn(draft, account)].filter((name) => name !== action.name))),
     grant: upsert(draft.grant, account, (current) => ({ ...current, exceptions: on ? without(current.exceptions, [action.name]) : union(current.exceptions, [action.name]) })),
   };
 };
@@ -222,8 +222,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
     return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
   }, prepared.grant.entries);
-  const nowKnown = (name: string) => fresh.grant.known.includes(name);
-  const taken = (entry: Entry) => (entry.kind === "account" ? [...(draft.accepted.get(`${entry.integration}/${entry.account}`) ?? [])].filter(nowKnown) : []);
+  const taken = (entry: Entry) => (entry.kind === "account" ? [...(draft.accepted.get(`${entry.integration}/${entry.account}`) ?? [])] : []);
   const grant: Grant = {
     ...prepared.grant,
     entries: entries.map((entry) => (taken(entry).length === 0 ? entry : { ...entry, exceptions: without(entry.exceptions, taken(entry)) })),
