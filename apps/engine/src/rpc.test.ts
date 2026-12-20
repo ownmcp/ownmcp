@@ -139,6 +139,21 @@ const lineWith = async (duplex: Duplex, text: string) => {
   throw new Error(`The connection ended before a line with ${text}: ${seen}`);
 };
 
+const exitLines = async (duplex: Duplex, count: number) => {
+  const decoder = new TextDecoder();
+  let seen = "";
+  for await (const chunk of duplex.readable) {
+    seen += decoder.decode(chunk, { stream: true });
+    const exits = seen
+      .split("\n")
+      .slice(0, -1)
+      .filter((line) => line.includes('"_tag":"Exit"'))
+      .map((line) => JSON.parse(line));
+    if (exits.length === count) return exits;
+  }
+  throw new Error(`The connection ended before ${count} replies: ${seen}`);
+};
+
 describe("the engine endpoint", () => {
   test("serves an MCP session and an RPC session on one endpoint at once", async () => {
     const { target, run } = await running();
@@ -172,6 +187,20 @@ describe("the engine endpoint", () => {
       writes: 0,
       settings: { autostart: false },
     });
+  });
+
+  test.each([
+    ["without a payload", undefined],
+    ["with the payload 42", 42],
+  ])("answers a request %s with InputInvalid on every action", async (_, payload) => {
+    const { target } = await running();
+    const raw = await opened(target);
+    const tags = [...actions.requests.keys()];
+    const requests = tags.map((tag, id) => `${JSON.stringify({ _tag: "Request", id: String(id), tag, payload, headers: [] })}\n`);
+    await raw.write(Buffer.concat([preface("rpc"), encoder.encode(requests.join(""))]));
+    const replies = await within(exitLines(raw, tags.length));
+    const causes = Object.fromEntries(replies.map((reply) => [tags[Number(reply.requestId)], reply.exit.cause?.map((cause: { _tag: string; error?: { _tag: string } }) => cause.error?._tag ?? cause._tag) ?? reply.exit._tag]));
+    expect(causes).toEqual(Object.fromEntries(tags.map((tag) => [tag, ["InputInvalid"]])));
   });
 
   test("counts one request for a write whose connection was cut, and a new connection reads the setting applied", async () => {
