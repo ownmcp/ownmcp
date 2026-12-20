@@ -189,6 +189,20 @@ describe("a reread during the three-click cycle", () => {
   });
 });
 
+describe("a reread that repeats a known action during the three-click cycle", () => {
+  test("restores the mix on the third click", () => {
+    const grant = grantOf({ known: [send.name, apply.name], entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name])] });
+    const group = [send, apply];
+    const second = cycle(cycle(start(grant, "r1", [alex, consulting]), accounts, group), accounts, group);
+    const fresh = grantOf({ ...grant, known: [send.name, apply.name, send.name] });
+    const third = cycle(rebase(second, { grant: fresh, revision: "r2" }, accounts).draft, accounts, group);
+    expect(group.map((action) => stateOf(third, accounts, action))).toEqual([
+      { _tag: "mixed", on: [alex] },
+      { _tag: "mixed", on: [consulting] },
+    ]);
+  });
+});
+
 describe("a reread that changes a checked account during the three-click cycle", () => {
   test("starts a fresh cycle, so the next click turns the group on", () => {
     const grant = grantOf({ entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name])] });
