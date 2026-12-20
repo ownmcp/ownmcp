@@ -5,7 +5,7 @@ import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
 import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
-import { acceptances, type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
+import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
 
@@ -43,7 +43,7 @@ export const accessReads = (profile: string) => Stream.mapEffect(rereads(engineP
 
 const sameGrant = Schema.toEquivalence(Grant);
 
-export const dirty = (draft: Draft) => !sameGrant(draft.grant, draft.saved) || acceptances(draft).length > 0;
+export const dirty = (draft: Draft) => !sameGrant(draft.grant, draft.saved) || [...draft.accepted.values()].some((names) => names.size > 0);
 
 const hasEntry = (grant: Draft["grant"], account: Account) =>
   grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);

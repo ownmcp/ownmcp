@@ -100,10 +100,6 @@ const setOn = (draft: Draft, account: Account, action: Action, on: boolean): Dra
   if (on && entry === undefined) return draft;
   return {
     ...draft,
-    accepted: new Map(draft.accepted).set(
-      keyOf(account),
-      on && (entryOf(draft.saved, account)?.exceptions ?? []).includes(action.name) ? new Set([...acceptedOn(draft, account), action.name]) : new Set([...acceptedOn(draft, account)].filter((name) => name !== action.name)),
-    ),
     grant: upsert(draft.grant, account, (current) => ({ ...current, exceptions: on ? without(current.exceptions, [action.name]) : union(current.exceptions, [action.name]) })),
   };
 };
@@ -178,17 +174,14 @@ export const levelLine = (draft: Draft, name: Name): string | null => {
   return `Levels differ: ${counts.join(", ")}.`;
 };
 
-export const acceptances = (draft: Draft) =>
-  [...draft.accepted.entries()].flatMap(([key, names]) => {
-    const unknown = [...names].filter((name) => !draft.saved.known.includes(name));
-    return unknown.length === 0 ? [] : [{ key, names: unknown }];
-  });
-
 export const payload = (draft: Draft): GrantSave => ({
   grant: draft.grant,
   expectedRevision: draft.revision,
   edit: {
-    accepted: acceptances(draft).map(({ key, names }) => ({ resource: draft.checked.find((account) => keyOf(account) === key) ?? accountFromKey(key), names })),
+    accepted: [...draft.accepted.entries()].flatMap(([key, names]) => {
+      const resource = draft.checked.find((account) => keyOf(account) === key) ?? accountFromKey(key);
+      return names.size === 0 ? [] : [{ resource, names: [...names] }];
+    }),
     removed: [],
   },
 });
@@ -225,14 +218,11 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
     return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
   }, prepared.grant.entries);
-  const savedExceptions = (entry: Entry) => draft.saved.entries.find((held) => entryKey(held) === entryKey(entry))?.exceptions ?? [];
-  const denied = (entry: Entry, name: string) => draft.saved.known.includes(name) && !savedExceptions(entry).includes(name);
-  const taken = (entry: Entry) => (entry.kind === "account" ? [...(draft.accepted.get(`${entry.integration}/${entry.account}`) ?? [])].filter((name) => !denied(entry, name)) : []);
   const grant: Grant = {
     ...prepared.grant,
-    entries: entries.map((entry) => (taken(entry).length === 0 ? entry : { ...entry, exceptions: without(entry.exceptions, taken(entry)) })),
+    entries,
     selection: selectionChanged ? draft.grant.selection : prepared.grant.selection,
-    known: union(union(prepared.grant.known, without(draft.grant.known, draft.saved.known)), [...draft.accepted.values()].flatMap((names) => [...names])),
+    known: union(prepared.grant.known, without(draft.grant.known, draft.saved.known)),
   };
   const shifted = fresh.grant.newTools === "off" ? [...without(fresh.grant.known, draft.saved.known), ...without(draft.saved.known, fresh.grant.known)] : [];
   const switched = draft.saved.newTools !== fresh.grant.newTools;
@@ -243,7 +233,8 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const samePolicy = fresh.grant.newTools === draft.saved.newTools && sameNames(fresh.grant.known, draft.saved.known) && JSON.stringify(fresh.grant.selection) === JSON.stringify(draft.saved.selection);
   const checkedChanged = draft.checked.some((held) => levelOf(draft.saved, held) !== levelOf(fresh.grant, held) || !sameEntry(entryOf(draft.saved, held), entryOf(fresh.grant, held)));
   const cycles = samePolicy && !checkedChanged ? draft.cycles : prepared.cycles;
-  return { draft: { ...prepared, grant, accepted: draft.accepted, cycles }, changed: changed.map(keyOf) };
+  const accepted = new Map([...draft.accepted].map(([key, names]) => [key, new Set([...names].filter((name) => !fresh.grant.known.includes(name)))] as const));
+  return { draft: { ...prepared, grant, accepted, cycles }, changed: changed.map(keyOf) };
 };
 
 export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, account: Account) => {
