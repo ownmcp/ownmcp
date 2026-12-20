@@ -239,6 +239,27 @@ describe("a refused Save after the owner decided on a pending action", () => {
     expect(payload(rebased.draft).edit.accepted).toEqual([]);
   });
 
+  test("leaves nothing to save once the owner turns new actions on by level", () => {
+    const level = grantOf({ ...pending, newTools: "level" });
+    const rebased = rebase(accepted, { grant: level, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant).toEqual(level);
+    expect(payload(rebased).edit.accepted).toEqual([]);
+  });
+
+  test("leaves nothing to save once the owner excepts the still unknown action on the accepted account", () => {
+    const denied = grantOf({ ...pending, entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const rebased = rebase(accepted, { grant: denied, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant).toEqual(denied);
+    expect(payload(rebased).edit.accepted).toEqual([]);
+  });
+
+  test("keeps the acceptance while the action stays unknown and open", () => {
+    const other = grantOf({ ...pending, entries: [entry(alex, "readWrite"), entry(consulting, "read"), entry(sam, "readWrite")] });
+    const rebased = rebase(accepted, { grant: other, revision: "r2" }, accounts).draft;
+    expect(stateOf(rebased, accounts, send)).toEqual({ _tag: "on" });
+    expect(payload(rebased).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
+  });
+
   test("sends no acceptance after the owner makes the action unknown again", () => {
     const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
     const once = rebase(accepted, { grant: known, revision: "r2" }, accounts).draft;

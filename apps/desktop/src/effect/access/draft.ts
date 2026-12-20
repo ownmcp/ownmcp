@@ -218,11 +218,14 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
     return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
   }, prepared.grant.entries);
+  const open = (key: string, name: string) =>
+    fresh.grant.newTools === "off" && !fresh.grant.known.includes(name) && !(entryOf(fresh.grant, accountFromKey(key))?.exceptions ?? []).includes(name);
+  const accepted = new Map([...draft.accepted].map(([key, names]) => [key, new Set([...names].filter((name) => open(key, name)))] as const));
   const grant: Grant = {
     ...prepared.grant,
     entries,
     selection: selectionChanged ? draft.grant.selection : prepared.grant.selection,
-    known: union(prepared.grant.known, without(draft.grant.known, draft.saved.known)),
+    known: union(prepared.grant.known, [...accepted.values()].flatMap((names) => [...names])),
   };
   const shifted = fresh.grant.newTools === "off" ? [...without(fresh.grant.known, draft.saved.known), ...without(draft.saved.known, fresh.grant.known)] : [];
   const switched = draft.saved.newTools !== fresh.grant.newTools;
@@ -233,7 +236,6 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const samePolicy = fresh.grant.newTools === draft.saved.newTools && sameNames(fresh.grant.known, draft.saved.known) && JSON.stringify(fresh.grant.selection) === JSON.stringify(draft.saved.selection);
   const checkedChanged = draft.checked.some((held) => levelOf(draft.saved, held) !== levelOf(fresh.grant, held) || !sameEntry(entryOf(draft.saved, held), entryOf(fresh.grant, held)));
   const cycles = samePolicy && !checkedChanged ? draft.cycles : prepared.cycles;
-  const accepted = new Map([...draft.accepted].map(([key, names]) => [key, new Set([...names].filter((name) => !fresh.grant.known.includes(name)))] as const));
   return { draft: { ...prepared, grant, accepted, cycles }, changed: changed.map(keyOf) };
 };
 
