@@ -135,8 +135,16 @@ export const snippetOf = (unicode: UnicodeService, body: string, [start, end]: R
   return { start: from, end: to, text: body.slice(from, to) };
 };
 
-const Position = Schema.Struct({ account: Schema.String, scopes: Schema.String, slot: Schema.String, data: Schema.String, after: Schema.Number, done: Schema.Boolean });
-const Cursor = Schema.Struct({ query: Schema.String, found: Schema.Boolean, uncertain: Schema.Boolean, positions: Schema.Array(Position) });
+const Position = Schema.Struct({
+  account: Schema.String,
+  scopes: Schema.String,
+  slot: Schema.String,
+  data: Schema.String,
+  after: Schema.Number,
+  done: Schema.Boolean,
+  proof: Schema.NullOr(Schema.Array(Schema.Int)),
+});
+const Cursor = Schema.Struct({ query: Schema.String, interval: Schema.NullOr(Schema.Struct({ start: Schema.Number, end: Schema.Number })), found: Schema.Boolean, uncertain: Schema.Boolean, positions: Schema.Array(Position) });
 type Position = typeof Position.Type;
 type Cursor = typeof Cursor.Type;
 const cursorJson = Schema.fromJsonString(Cursor);
@@ -153,7 +161,7 @@ type Entry = {
   readonly missing: boolean;
 };
 
-type Cut = { readonly position: Position; after: number; state: Progress["state"] };
+type Cut = { readonly position: Position; after: number; state: Progress["state"]; proof: ReadonlyArray<number> | null };
 
 type Build = {
   readonly hits: Hit[];
@@ -174,13 +182,26 @@ const positive = (path: string, value: number | undefined, fallback: number) =>
 
 const smallestHit = utf8(JSON.stringify({ account: "", kind: "", id: "", match: [0, 0], snippet: { start: 0, end: 0, text: "" }, source: "mirror", readAt: 0, attribution: { author: null } })) + 1;
 
-const reserved = (accounts: ReadonlyArray<AccountSearch>, positions: ReadonlyArray<Position>, query: string, terminal: boolean) =>
+const reserved = (accounts: ReadonlyArray<AccountSearch>, positions: ReadonlyArray<Position>, query: string, interval: Interval | null, terminal: boolean) =>
   utf8(
     JSON.stringify({
       hits: [],
       skipped: [],
       progress: accounts.map(({ account }) => ({ account, state: terminal ? "complete" : "unchecked" })),
-      cursor: terminal ? null : encodeCursor({ query, found: false, uncertain: false, positions: positions.map((position) => ({ ...position, after: Number.MAX_SAFE_INTEGER, done: false })) }),
+      cursor: terminal
+        ? null
+        : encodeCursor({
+            query,
+            interval,
+            found: false,
+            uncertain: false,
+            positions: positions.map((position, index) => ({
+              ...position,
+              after: Number.MAX_SAFE_INTEGER,
+              done: false,
+              proof: interval === null ? null : (accounts[index]?.scopes ?? []).map(() => Number.MAX_SAFE_INTEGER),
+            })),
+          }),
       exhausted: terminal,
       negative: false,
     }),
@@ -198,6 +219,8 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
     const responseBytes = yield* positive("/responseBytes", request.responseBytes, limits.responseBytes);
     const needle = unicode.nfc(request.query).text;
     const digest = digestOf(needle);
+    const interval = request.interval === undefined ? null : { start: request.interval.start, end: request.interval.end };
+    const sortedScopes = request.accounts.map(({ scopes }) => scopes.toSorted());
 
     const generations = yield* Effect.forEach(request.accounts, ({ mirror }) => mirror.active);
     const fresh: ReadonlyArray<Position> = request.accounts.map(({ account, scopes }, index) => ({
@@ -207,6 +230,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       data: generations[index]?.dataSha256 ?? "",
       after: 0,
       done: false,
+      proof: null,
     }));
     let resumed = { found: false, uncertain: false, positions: fresh };
     if (request.cursor !== undefined) {
@@ -215,9 +239,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       const cursor = decoded.value;
       const sameRequest =
         cursor.query === digest &&
+        cursor.interval?.start === interval?.start &&
+        cursor.interval?.end === interval?.end &&
         cursor.positions.length === fresh.length &&
         cursor.positions.every((position, index) => position.account === fresh[index]?.account && position.scopes === fresh[index]?.scopes);
-      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list or scope list."));
+      if (!sameRequest) return yield* Effect.fail(invalid("/cursor", "The cursor belongs to another query, account list, scope list or interval."));
       if (cursor.positions.some((position, index) => position.slot !== fresh[index]?.slot || position.data !== fresh[index]?.data)) return yield* Effect.fail(expired);
       resumed = { found: cursor.found, uncertain: cursor.uncertain, positions: cursor.positions };
     }
@@ -226,8 +252,9 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
 
     const page = yield* Effect.gen(function* () {
       const started = yield* Clock.currentTimeMillis;
-      const cursorRoom = reserved(request.accounts, positions, digest, false) - reserved(request.accounts, positions, digest, true);
+      const cursorRoom = reserved(request.accounts, positions, digest, interval, false) - reserved(request.accounts, positions, digest, interval, true);
       const removed = new Set<string>();
+      const proofs = new Map<number, { readonly proof: ReadonlyArray<number> | null }>();
       const keyOf = (index: number, candidate: Candidate) => JSON.stringify([index, candidate.entry, candidate.stamp]);
 
       const built = (disturbed: boolean) =>
@@ -239,11 +266,11 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             blockers: [],
             fatal: undefined,
             uncertain: resumed.uncertain || disturbed,
-            responseLeft: responseBytes - reserved(request.accounts, positions, digest, true),
+            responseLeft: responseBytes - reserved(request.accounts, positions, digest, interval, true),
             terminalOnly: false,
             cuts: request.accounts.map((_, index) => {
               const position = positions[index];
-              return position === undefined || generations[index] === undefined ? undefined : { position, after: position.after, state: position.done ? "complete" : "unchecked" };
+              return position === undefined || generations[index] === undefined ? undefined : { position, after: position.after, state: position.done ? "complete" : "unchecked", proof: position.proof };
             }),
           };
           let rowsLeft = rows;
@@ -265,6 +292,12 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             const generation = generations[index];
             if (cut === undefined || generation === undefined || cut.state === "complete") continue;
             if (build.fatal !== undefined || spentAt(yield* Clock.currentTimeMillis)) continue;
+            if (cut.after === 0 && interval !== null) {
+              const known = proofs.get(index);
+              const proof = known === undefined ? yield* target.mirror.proof(sortedScopes[index] ?? [], interval.start, interval.end) : known.proof;
+              proofs.set(index, { proof });
+              cut.proof = proof;
+            }
             const inspected = (candidate: Candidate, found: Pick<Entry, "hits" | "skip" | "response" | "missing">) => build.entries.push({ index, target, candidate, ...found });
             const blocked = (candidate: Candidate, fatal: boolean) => {
               const entry: Entry = { index, target, candidate, hits: [], skip: undefined, response: 0, missing: false };
@@ -414,21 +447,25 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
         const cut = build.cuts[index];
         if (cut === undefined) continue;
         progress.push({ account: target.account, state: cut.state });
-        next.push({ ...cut.position, after: cut.after, done: cut.state === "complete" });
+        next.push({ ...cut.position, after: cut.after, done: cut.state === "complete", proof: cut.proof });
       }
       const found = resumed.found || hits.length > 0;
       const exhausted = progress.every(({ state }) => state === "complete");
       if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
-      const interval = request.interval;
+      const proven = (yield* Effect.forEach(request.accounts, ({ mirror }, index) => {
+        const recorded = next[index]?.proof ?? null;
+        return recorded === null ? Effect.succeed(false) : Effect.map(mirror.versions(sortedScopes[index] ?? []), (current) => current.length === recorded.length && current.every((version, at) => version === recorded[at]));
+      })).every(Boolean);
       const covered =
-        interval !== undefined &&
+        interval !== null &&
+        proven &&
         request.accounts.every(({ scopes }) => scopes.length > 0) &&
         (yield* Effect.forEach(request.accounts, ({ mirror, scopes }) => Effect.forEach(scopes, (scope) => mirror.covers(scope, interval.start, interval.end)))).flat().every(Boolean);
       return {
         hits,
         skipped,
         progress,
-        cursor: exhausted ? null : encodeCursor({ query: digest, found, uncertain, positions: next }),
+        cursor: exhausted ? null : encodeCursor({ query: digest, interval, found, uncertain, positions: next }),
         exhausted,
         negative: exhausted && !found && !uncertain && covered,
       } satisfies SearchPage;

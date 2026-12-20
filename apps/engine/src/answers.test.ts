@@ -511,7 +511,7 @@ describe("coverage epochs", () => {
         const epochOf = (entity: string) => Effect.orDie(journal.fenceOf("a", scopeFenceOf(entity)));
         const message = yield* epochOf("message");
         const conversation = yield* epochOf("conversation");
-        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: message }), mirror.verified({ scope: "conversation", entity: "conversation", start: 0, end: 10, fenceEpoch: conversation }))));
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: message, kind: "searchable", members: [] }), mirror.verified({ scope: "conversation", entity: "conversation", start: 0, end: 10, fenceEpoch: conversation, kind: "searchable", members: [] }))));
         const claim = yield* claimed(["k"]);
         yield* Effect.orDie(writes.handoff(claim, Effect.void));
         yield* committed(journal, claim);

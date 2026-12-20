@@ -17,9 +17,9 @@ export const folded = run(
 );
 
 export const baseSet: Migrations = mirrorMigrations;
-export const nextSet: Migrations = { ...mirrorMigrations, "0006_pinned": pinned };
-export const chainSet = (inside: Effect.Effect<void> = Effect.void): Migrations => ({ ...nextSet, "0007_folded": Effect.andThen(folded, inside) });
-export const directSet: Migrations = { ...mirrorMigrations, "0007_pinned_folded": Effect.andThen(pinned, folded) };
+export const nextSet: Migrations = { ...mirrorMigrations, "0007_pinned": pinned };
+export const chainSet = (inside: Effect.Effect<void> = Effect.void): Migrations => ({ ...nextSet, "0008_folded": Effect.andThen(folded, inside) });
+export const directSet: Migrations = { ...mirrorMigrations, "0008_pinned_folded": Effect.andThen(pinned, folded) };
 
 export const history = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
