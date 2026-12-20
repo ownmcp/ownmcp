@@ -251,7 +251,7 @@ export const attemptList = action("attempt list", {
 
 export const toolCall = action("tool call", {
   description:
-    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result; fresh: true skips the stored answer and reads the site.",
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
   effect: "write",
   audience: "owner",
   mcp: "none",
