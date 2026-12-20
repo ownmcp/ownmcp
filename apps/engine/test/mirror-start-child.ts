@@ -17,14 +17,15 @@ import { SqlClient } from "effect/sql";
 import { mirrorLayout, openFence, reclaimSecret } from "../src/daemon.ts";
 import { marker, markerIn, migrationCopy, servicesAt, systemServices } from "./mirror-start.ts";
 
-const [root, step, account = "a", halt = "none", chosen] = Bun.argv.slice(2);
+const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
+const account = named ?? "a";
 const steps = ["seed", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
   process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step] [selection id]\n`);
   process.exit(2);
 }
 
-const accounts = ["a", "b"] as const;
+const accounts = step === "seed" && named !== undefined ? named.split(",") : ["a", "b"];
 const layout = mirrorLayout(root);
 
 const killed = Effect.sync(() => {

@@ -1,5 +1,5 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
-import type { Attribution } from "@ownmcp/contracts/result";
+import type { Attribution, RowAttribution } from "@ownmcp/contracts/result";
 import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
 import { pageOf } from "@ownmcp/format/evidence";
 import { canonicalJson } from "@ownmcp/format/json";
@@ -10,7 +10,7 @@ import { type Body, compileSelector, evaluate, readBody, select } from "@ownmcp/
 import type { Json } from "@ownmcp/format/source";
 import { toolSchemasOf } from "@ownmcp/format/tool-schema";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
-import { Effect, Result, Schema } from "effect";
+import { Effect, Option, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
 import type { Paged, PageRule } from "./mirror-pages.ts";
@@ -295,6 +295,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const attribution = attributionOf(entity, context.subject);
     return {
       entity: name,
+      class: entity.class,
       scope: (filter) => (evidence.scope === "account" ? name : `${name}${canonicalJson(filter)}`),
       rows: (value) => {
         const items = isObject(value) ? value["items"] : undefined;
@@ -306,6 +307,30 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       },
     };
   };
+
+  const attributed = (name: string, rowsAt: (output: Json) => Json | undefined) => {
+    const entity = own(document.entities, name);
+    if (entity === undefined) return [];
+    const attribution = attributionOf(entity, context.subject);
+    return [
+      (output: Json): ReadonlyArray<RowAttribution> => {
+        const rows = rowsAt(output);
+        return Array.isArray(rows) ? rows.flatMap((row) => Option.match(Option.fromUndefinedOr(isObject(row) ? own(row, entity.key) : undefined), { onNone: () => [], onSome: (key) => [{ key: textOf(key), attribution: attribution(row) }] })) : [];
+      },
+    ];
+  };
+
+  const rowsOf = (operation: CompiledOperation, listed: boolean) => {
+    const { output, rows = [] } = operation.declaration;
+    const sources = [
+      ...(listed && output.entity !== undefined ? attributed(output.entity, (items) => items) : []),
+      ...rows.flatMap(({ pointer, entity }) => attributed(entity, (value) => selected({ value, duplicates: new Set(), lossy: new Set() }, pointer))),
+    ];
+    return sources.length === 0 ? undefined : (output: Json) => sources.flatMap((source) => source(output));
+  };
+
+  const withRows = (rows: ((output: Json) => ReadonlyArray<RowAttribution>) | undefined, outputOf: (value: Json) => ReadonlyArray<Json>) =>
+    rows === undefined ? {} : { rows: (value: Json) => outputOf(value).flatMap(rows) };
 
   const compileTool = (name: string, tool: Tool): Result.Result<Binding, CompileFailure> => {
     const summarized = summarizeTool(recipe, name, policy);
@@ -348,7 +373,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         const operation = operationOf(task.operation);
         const read: Role<Json, Json> = { request: firstOf(operation), decode: decodeRead(operation) };
         const mirror = mirrorOf(operation, inputFor);
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "single", read }, screen: screenOf([operation]), ...(mirror === undefined ? {} : { mirror }) };
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "single", read }, screen: screenOf([operation]), ...(mirror === undefined ? {} : { mirror }), ...withRows(rowsOf(operation, false), (value) => [value]) };
         return Result.succeed(binding);
       }
       case "lookupThenRead": {
@@ -358,7 +383,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           decode: (reply, raw) => Effect.flatMap(decodeRead(lookupOperation)(reply), (value) => routed(readOperation, sure(inputFor(raw), "the input"), new Map<RoleName, Json>([["lookup", value]]))),
         };
         const read: Role<SessionRequest, Json> = { request: (prebuilt) => prebuilt, decode: decodeRead(readOperation) };
-        const binding: ReadBinding = { ...keysOf(readOperation), task: { kind: "lookupThenRead", lookup, read }, screen: screenOf([lookupOperation]) };
+        const binding: ReadBinding = { ...keysOf(readOperation), task: { kind: "lookupThenRead", lookup, read }, screen: screenOf([lookupOperation]), ...withRows(rowsOf(readOperation, false), (value) => [value]) };
         return Result.succeed(binding);
       }
       case "listThenDetail": {
@@ -371,7 +396,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
             ),
         };
         const detail: Role<SessionRequest, Json> = { request: (prebuilt) => prebuilt, decode: decodeRead(detailOperation) };
-        const binding: ReadBinding = { ...keysOf(listOperation), task: { kind: "listThenDetail", list, detail, cap: task.cap }, screen: screenOf([listOperation]) };
+        const binding: ReadBinding = {
+          ...keysOf(listOperation),
+          task: { kind: "listThenDetail", list, detail, cap: task.cap },
+          screen: screenOf([listOperation]),
+          ...withRows(rowsOf(detailOperation, false), (value) => (Array.isArray(value) ? value : [])),
+        };
         return Result.succeed(binding);
       }
       case "listPaged": {
@@ -413,7 +443,12 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
               return Effect.succeed(evidence === undefined ? { value } : { value, page: pageOf(operation.id, evidence, context, { input, body, value: items, consumed, issued: issued.success }) });
             }),
         };
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list, ...(pages === undefined ? {} : { pages }) }, screen: (raw) => Result.map(pageAt(raw, screening), () => undefined) };
+        const binding: ReadBinding = {
+          ...keysOf(operation),
+          task: { kind: "listPaged", list, ...(pages === undefined ? {} : { pages }) },
+          screen: (raw) => Result.map(pageAt(raw, screening), () => undefined),
+          ...withRows(rowsOf(operation, true), (value) => [isObject(value) ? (value["items"] ?? []) : []]),
+        };
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {

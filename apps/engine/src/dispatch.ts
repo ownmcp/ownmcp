@@ -5,6 +5,7 @@ import { AccountPaused, ExecutorLease } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
@@ -73,6 +74,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const leases = yield* AccountLease;
     const journals = yield* DispatchJournal;
     const answers = yield* MirrorAnswers;
+    const pages = yield* MirrorPages;
     const stores = yield* SettingsStores;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
@@ -89,6 +91,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
         return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced }).pipe(
           Effect.provideService(ExecutorLease, paused(enrolled.account, leases.leaseOf(enrolled.account))),
           Effect.provideService(MirrorAnswers, answers),
+          Effect.provideService(MirrorPages, pages),
           Effect.provide(layerDispatch),
           Effect.orDie,
           Scope.provide(lifetime),

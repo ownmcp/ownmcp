@@ -69,9 +69,12 @@ export type FenceCheck = (rows: ReadonlyArray<FenceRow>) => Effect.Effect<Readon
 
 export type Fenced = { readonly account: string; readonly check: FenceCheck };
 
-export type Verified = { readonly scope: string; readonly entity: string; readonly start: number; readonly end: number; readonly fenceEpoch: number };
+export type Verified = { readonly scope: string; readonly entity: string; readonly start: number; readonly end: number; readonly fenceEpoch: number } & (
+  | { readonly kind: "membership" }
+  | { readonly kind: "searchable"; readonly members: ReadonlyArray<string> }
+);
 
-type Range = Omit<Verified, "fenceEpoch"> & { readonly fenceEpoch: number | null };
+type Range = { readonly scope: string; readonly entity: string; readonly start: number; readonly end: number; readonly fenceEpoch: number | null };
 
 type Verdicted = { readonly kind: string; readonly id: string; readonly retentionClass: Retention["class"]; readonly fenceEpoch: number | null };
 
@@ -126,6 +129,24 @@ export const mirrorMigrations = {
     "ALTER TABLE entity ADD COLUMN stamp INTEGER",
   ),
   "0005_coverage_entity": run("ALTER TABLE coverage ADD COLUMN entity TEXT", "UPDATE coverage SET entity = scope"),
+  "0006_coverage_kind": run(
+    "ALTER TABLE coverage ADD COLUMN kind TEXT NOT NULL DEFAULT 'membership' CHECK (kind IN ('membership', 'searchable'))",
+    "CREATE TABLE scope_version (scope TEXT PRIMARY KEY, version INTEGER NOT NULL)",
+    `CREATE TRIGGER scope_version_insert AFTER INSERT ON entity WHEN NEW.removed_at IS NULL BEGIN
+      INSERT INTO scope_version (scope, version) VALUES (NEW.scope, 1) ON CONFLICT (scope) DO UPDATE SET version = version + 1;
+    END`,
+    `CREATE TRIGGER scope_version_update AFTER UPDATE OF scope, text, body, removed_at ON entity
+    WHEN (OLD.removed_at IS NULL OR NEW.removed_at IS NULL)
+      AND (OLD.scope IS NOT NEW.scope OR (OLD.removed_at IS NULL) <> (NEW.removed_at IS NULL) OR COALESCE(OLD.text, OLD.body) IS NOT COALESCE(NEW.text, NEW.body))
+    BEGIN
+      INSERT INTO scope_version (scope, version) SELECT OLD.scope, 1 WHERE OLD.removed_at IS NULL ON CONFLICT (scope) DO UPDATE SET version = version + 1;
+      INSERT INTO scope_version (scope, version) SELECT NEW.scope, 1 WHERE NEW.removed_at IS NULL AND (OLD.removed_at IS NOT NULL OR OLD.scope IS NOT NEW.scope) ON CONFLICT (scope) DO UPDATE SET version = version + 1;
+      DELETE FROM coverage WHERE kind = 'searchable' AND scope = OLD.scope AND OLD.removed_at IS NULL AND OLD.scope IS NOT NEW.scope;
+    END`,
+    `CREATE TRIGGER scope_version_delete AFTER DELETE ON entity WHEN OLD.removed_at IS NULL BEGIN
+      INSERT INTO scope_version (scope, version) VALUES (OLD.scope, 1) ON CONFLICT (scope) DO UPDATE SET version = version + 1;
+    END`,
+  ),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -156,6 +177,7 @@ const reconcileBatch = 500;
 export interface MirrorOptions {
   readonly fence?: Fenced;
   readonly atCommitPoint?: AtCommitPoint;
+  readonly beforeRange?: Effect.Effect<void>;
   readonly growth?: RebuildGrowth;
   readonly storage?: { readonly store: string; readonly diagnose: (cause: SqlError.SqlError) => Effect.Effect<StorageFull["limit"] | undefined> };
 }
@@ -355,12 +377,24 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const checkpoint = (scope: string) => Effect.map(sql<{ readonly head: number }>`SELECT head FROM checkpoint WHERE scope = ${scope}`, (rows) => rows[0]?.head ?? 0);
 
-    const verified = ({ scope, entity, start, end, fenceEpoch }: Verified) =>
-      written(Effect.flatMap(now, (at) => sql`INSERT INTO coverage (scope, entity, start, end, verified_at, fence_epoch) VALUES (${scope}, ${entity}, ${start}, ${end}, ${at}, ${fenceEpoch})`));
+    const verified = (range: Verified): Effect.Effect<boolean, SqlError.SqlError | StorageFull> =>
+      written(
+        Effect.gen(function* () {
+          const { scope, entity, start, end, fenceEpoch, kind } = range;
+          if (kind === "searchable") {
+            const members = [...new Set(range.members)];
+            const [held] = yield* sql<{ readonly live: number }>`SELECT count(*) AS live FROM entity WHERE kind = ${entity} AND scope = ${scope} AND removed_at IS NULL AND id IN (SELECT value FROM json_each(${JSON.stringify(members)}))`;
+            if (held?.live !== members.length) return false;
+            yield* options.beforeRange ?? Effect.void;
+          }
+          yield* sql`INSERT INTO coverage (scope, entity, kind, start, end, verified_at, fence_epoch) VALUES (${scope}, ${entity}, ${kind}, ${start}, ${end}, ${yield* now}, ${fenceEpoch})`;
+          return true;
+        }),
+      );
 
     const covers = (scope: string, start: number, end: number) =>
       Effect.gen(function* () {
-        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} ORDER BY start`;
+        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} AND kind = 'searchable' ORDER BY start`;
         const answers = yield* rangeVerdicts(ranges);
         let reached = start;
         for (const [at, range] of ranges.entries()) {
@@ -370,6 +404,14 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         }
         return reached >= end;
       });
+
+    const versions = (scopes: ReadonlyArray<string>) =>
+      Effect.map(sql<{ readonly scope: string; readonly version: number }>`SELECT scope, version FROM scope_version WHERE scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`, (rows) => {
+        const known = new Map(rows.map(({ scope, version }) => [scope, version]));
+        return scopes.map((scope) => known.get(scope) ?? 0);
+      });
+
+    const atomically = <A, E, R>(work: Effect.Effect<A, E, R>) => sql.withTransaction(work);
 
     const present = (candidates: ReadonlyArray<Candidate>): Effect.Effect<ReadonlyArray<boolean>, SqlError.SqlError> =>
       Effect.gen(function* () {
@@ -386,7 +428,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, checked, reindexed };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, atomically, checked, reindexed };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;

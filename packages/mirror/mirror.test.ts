@@ -73,7 +73,7 @@ describe("the mirror store", () => {
   test("an expired cache copy leaves reads and every search page while the log row and its hit stay after an invalidation and a migration", async () => {
     await scratch(async (directory) => {
       const file = path.join(directory, "a.db");
-      const extended = { ...mirrorMigrations, "0006_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
+      const extended = { ...mirrorMigrations, "0007_extra": Effect.flatMap(SqlClient.SqlClient, (sql) => sql`CREATE TABLE extra (x INTEGER)`) };
       const outcome = await runMirror(
         Effect.gen(function* () {
           const before = yield* Effect.scoped(
@@ -167,10 +167,10 @@ describe("the mirror store", () => {
       const seeded = ["alphatoken copy", "bravotoken copy", "charlietoken copy", "deltatoken entry"];
       expect({ beforeCommit, afterCommit }).toEqual({
         beforeCommit: { history: [1, 2], index: 0, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
-        afterCommit: { history: [1, 2, 3, 4, 5], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
+        afterCommit: { history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c1", "c2", "c3", "l1"], texts: seeded, posted: tokens.slice(0, 4) },
       });
-      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
-      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
+      expect(resumed.reopened).toEqual({ history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c2", "c3", "l1"], texts: seeded.slice(1), posted: tokens.slice(1, 4) });
+      expect(resumed.put).toEqual({ history: [1, 2, 3, 4, 5, 6], index: 1, entities: ["c3", "l1", "l2"], texts: ["charlietoken copy", "deltatoken entry", "echotoken entry"], posted: tokens.slice(2) });
       expect(resumed.plan).toContain("USING INDEX entity_expiry");
     });
   });
@@ -248,7 +248,7 @@ describe("the mirror store", () => {
           yield* mirror.occurrence("thread", "o1", "message", "other");
           counts.push(yield* cached);
           yield* TestClock.setTime(3_500);
-          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0 });
+          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: [] });
           counts.push(yield* cached);
           yield* TestClock.setTime(4_500);
           yield* mirror.invalidate("message", "other");
@@ -437,14 +437,14 @@ describe("coverage epochs", () => {
             Effect.gen(function* () {
               const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
               const epoch = Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message")));
-              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch });
+              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch, kind: "searchable", members: [] });
               const covered = [yield* mirror.covers("message", 0, 10)];
               const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "k")] })));
               yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
               covered.push(yield* mirror.covers("message", 0, 10));
               yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
               covered.push(yield* mirror.covers("message", 0, 10));
-              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch });
+              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* epoch, kind: "searchable", members: [] });
               covered.push(yield* mirror.covers("message", 0, 10));
               return { covered, epoch: yield* epoch };
             }),
@@ -452,6 +452,51 @@ describe("coverage epochs", () => {
         ),
       );
       expect(outcome).toEqual({ covered: [true, false, false, true], epoch: 2 });
+    });
+  });
+});
+
+describe("searchable coverage", () => {
+  const thread = (conversation: string) => `message${JSON.stringify({ conversation })}`;
+
+  test("a put that moves a member to another thread between the identity check and the range insert waits for the range, then withdraws it, so no searchable range stays", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const [canonical, legacy] = [thread("c-4"), thread("old-4")];
+          const checked = yield* Deferred.make<void>();
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, {
+            beforeRange: Effect.andThen(Deferred.succeed(checked, undefined), Effect.promise(() => Bun.sleep(50))),
+          });
+          for (const id of ["m1", "m2", "m3"]) yield* mirror.put(observation(id, `Message ${id}`, { scope: canonical, text: `Message ${id}`, revision: 1 }));
+          const moved = yield* Deferred.make<string>();
+          yield* Effect.forkChild(Effect.andThen(Deferred.await(checked), Effect.flatMap(Effect.orDie(mirror.put(observation("m3", "Message m3", { scope: legacy, text: "Message m3", revision: 2 }))), (written) => Deferred.succeed(moved, written))));
+          const inserted = yield* mirror.verified({ scope: canonical, entity: "message", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: ["m1", "m2", "m3"] });
+          const written = yield* Deferred.await(moved);
+          const ranges = yield* sql<{ readonly scope: string; readonly kind: string }>`SELECT scope, kind FROM coverage ORDER BY rowid`;
+          const scopes = yield* sql<{ readonly id: string; readonly scope: string }>`SELECT id, scope FROM entity ORDER BY id`;
+          return { inserted, written, ranges, m3: scopes.find(({ id }) => id === "m3")?.scope };
+        }),
+      );
+      expect(outcome).toEqual({ inserted: true, written: "stored", ranges: [], m3: 'message{"conversation":"old-4"}' });
+    });
+  });
+
+  test("a searchable range over a member that left its thread before the range is written is refused, and a membership range needs no members", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        Effect.gen(function* () {
+          const [canonical, legacy] = [thread("c-4"), thread("old-4")];
+          const { mirror, sql } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
+          for (const id of ["m1", "m2"]) yield* mirror.put(observation(id, `Message ${id}`, { scope: canonical, text: `Message ${id}` }));
+          yield* mirror.put(observation("m3", "Message m3", { scope: legacy, text: "Message m3" }));
+          const range = { scope: canonical, entity: "message", start: 0, end: 10, fenceEpoch: 0 } as const;
+          const searchable = yield* mirror.verified({ ...range, kind: "searchable", members: ["m1", "m2", "m3"] });
+          const membership = yield* mirror.verified({ ...range, kind: "membership" });
+          return { searchable, membership, ranges: yield* sql`SELECT kind FROM coverage`, covers: yield* mirror.covers(canonical, 0, 10) };
+        }),
+      );
+      expect(outcome).toEqual({ searchable: false, membership: true, ranges: [{ kind: "membership" }], covers: false });
     });
   });
 });

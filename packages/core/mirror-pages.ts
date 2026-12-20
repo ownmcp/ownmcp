@@ -6,6 +6,7 @@ export type StoredRow = { readonly key: string; readonly body: Schema.Json; read
 
 export type PageRule = {
   readonly entity: string;
+  readonly class: "cache" | "log";
   readonly scope: (filter: Schema.JsonObject) => string;
   readonly rows: (value: Schema.Json) => ReadonlyArray<StoredRow>;
 };
@@ -15,6 +16,7 @@ export type Paged = { readonly value: Schema.Json; readonly page?: Page };
 export type PageFill = {
   readonly page: Page;
   readonly entity: string;
+  readonly class: "cache" | "log";
   readonly scope: string;
   readonly rows: ReadonlyArray<StoredRow>;
   readonly readAt: number;

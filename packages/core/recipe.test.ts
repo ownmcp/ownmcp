@@ -486,7 +486,7 @@ describe("the mirror rules of the fixture site recipe", () => {
     const [read, write] = [bindings["get_conversation"], bindings["send_message"]];
     if (read === undefined || !("mirror" in read) || read.mirror === undefined || write === undefined || !("invalidates" in write)) throw new Error("the fixture recipe binds no cached read and no invalidating write");
     const rule = read.mirror;
-    const withdrawn = (conversation: Json) => (write.invalidates ?? []).map(({ entity, key }) => fenceOf(entity, key({ conversation, text: "hi" })));
+    const withdrawn = (conversation: Json) => (write.invalidates ?? []).filter(({ entity }) => entity === rule.entity).map(({ entity, key }) => fenceOf(entity, key({ conversation, text: "hi" })));
     expect([fenceOf(rule.entity, rule.key({ id: "c-1" })), fenceOf(rule.entity, rule.key({ id: "7" }))]).toEqual([...withdrawn("c-1"), ...withdrawn("7")]);
   });
 });

@@ -1,6 +1,6 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
-import type { Attribution, Observation } from "@ownmcp/contracts/result";
+import type { Attribution, Observation, RowAttribution } from "@ownmcp/contracts/result";
 import { Clock, DateTime, Deferred, Duration, Effect, Layer, Option, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { SqlError } from "effect/sql";
@@ -78,7 +78,7 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
   readonly signedOut?: boolean;
 };
 
-export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
+export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule; readonly rows?: (value: Json) => ReadonlyArray<RowAttribution> };
 
 export type WriteBinding = Bound<WriteTask> & {
   readonly invalidates?: ReadonlyArray<EntityRef>;
@@ -332,6 +332,8 @@ const accountPaused: ToolResultError = { _tag: "AccountPaused" };
 
 const unattributed: Attribution = { author: null };
 
+const observedRows = (binding: ReadBinding, value: Json) => (binding.rows === undefined ? {} : { rows: binding.rows(value) });
+
 const freshOnWrite: ToolResultError = { _tag: "InputInvalid", details: [{ origin: "core", text: "fresh reads past the mirror, so a write takes no fresh." }], paths: ["/fresh"] };
 
 const leaseLost = (failure: LeaseFailure): ToolResultError => (failure._tag === "AccountPaused" ? accountPaused : catalogErrorOf(failure));
@@ -508,7 +510,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const answer = fresh ? Option.none<Answer>() : yield* answered(binding, cached);
         if (Option.isSome(answer)) {
           const { body, readAt, attribution } = answer.value;
-          return { value: yield* fitted(body), observation: { source: "mirror", readAt, attribution } } satisfies Dispatched;
+          const value = yield* fitted(body);
+          return { value, observation: { source: "mirror", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
         }
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
@@ -543,10 +546,10 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
               const { page } = ran.success;
               if (Option.isSome(paging) && page !== undefined && fits) {
                 const { store, rule } = paging.value;
-                const fill: PageFill = { page, entity: rule.entity, scope: rule.scope(page.filter), rows: rule.rows(value), readAt, fenceEpoch: pageEpoch };
+                const fill: PageFill = { page, entity: rule.entity, class: rule.class, scope: rule.scope(page.filter), rows: rule.rows(value), readAt, fenceEpoch: pageEpoch };
                 yield* Effect.ignore(fenced(tool, "read", () => store.paged(session.account, fill)));
               }
-              return { value, observation: { source: "live", readAt, attribution } } satisfies Dispatched;
+              return { value, observation: { source: "live", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
             }
             if (ran.failure._tag === "NotDispatchable") {
               if (ran.failure.state === "claimed") yield* Effect.orDie(journal.release(claim, historyOf(ran.failure)));

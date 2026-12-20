@@ -31,6 +31,7 @@ import { SessionTransport } from "../src/session.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/supervised.ts";
 import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
+import { type AccountId, makeState, pageSizes } from "../../../fixtures/site/state.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 
@@ -183,8 +184,8 @@ export const lockStore = (root: string, account: string) => {
 
 const child = path.join(import.meta.dir, "mirror-start-child.ts");
 
-export const seedAccounts = async (root: string) => {
-  const spawned = Bun.spawn([process.execPath, child, root, "seed"], { stdout: "pipe", stderr: "pipe" });
+export const seedAccounts = async (root: string, accounts: ReadonlyArray<string> = ["a", "b"]) => {
+  const spawned = Bun.spawn([process.execPath, child, root, "seed", accounts.join(",")], { stdout: "pipe", stderr: "pipe" });
   const [stderr, code] = await Promise.all([new Response(spawned.stderr).text(), spawned.exited]);
   if (code !== 0) throw new Error(`The seed exited ${code}: ${stderr}`);
 };
@@ -301,6 +302,54 @@ export const fixtureSite = (special: Special = () => undefined) => {
   };
   const executor: Executor = { prepare: () => Effect.void, read: (request) => Effect.sync(() => answer(request)), write: (request) => Effect.sync(() => answer(request)) };
   return { executor, requests: () => sent.map(({ operation }) => operation), mutations: () => mutations };
+};
+
+const seededAccount = (account: string): AccountId | undefined => (account === "a" || account === "b" || account === "c" ? account : undefined);
+
+export const seededSite = () => {
+  const state = Effect.runSync(makeState);
+  const conversationOf = (account: AccountId, id: string) => Option.getOrUndefined(Effect.runSync(state.conversation(account, id)));
+  return fixtureSite((request) => {
+    const account = seededAccount(request.account);
+    if (account === undefined) return undefined;
+    const url = new URL(request.url);
+    const id = segmentOf(request.url);
+    switch (request.operation) {
+      case "listConversations": {
+        const found = Effect.runSync(state.conversations(account));
+        const size = Number(url.searchParams.get("limit") ?? pageSizes[account]);
+        const start = Number(url.searchParams.get("cursor") ?? 0);
+        const end = Math.min(start + size, found.length);
+        const last = end === found.length;
+        return json(200, { account: { id: account }, items: found.slice(start, end).map(({ id, title }) => ({ id, title })), next: last ? null : String(end), end: last, epoch: 1 });
+      }
+      case "listMessages": {
+        const messages = Effect.runSync(state.messages(account, id));
+        const after = url.searchParams.get("after");
+        const start = after === null ? 0 : messages.findIndex((message) => message.id === after) + 1;
+        const end = Math.min(start + pageSizes[account], messages.length);
+        const last = end === messages.length;
+        return json(200, { account, messages: messages.slice(start, end), next: last ? null : `messages?after=${encodeURIComponent(messages[end - 1]?.id ?? "")}`, end: last });
+      }
+      case "getConversation": {
+        const conversation = conversationOf(account, id);
+        return conversation === undefined ? undefined : json(200, { account, conversation: { id: conversation.id, title: conversation.title, messages: conversation.messages } });
+      }
+      case "sendMessage": {
+        const conversation = conversationOf(account, id);
+        const { text } = JSON.parse(request.body ?? "{}");
+        if (conversation === undefined || typeof text !== "string") return undefined;
+        const outcome = Effect.runSync(state.write("send", account, conversation, text, "t-1"));
+        return "receipt" in outcome ? json(201, outcome.receipt) : undefined;
+      }
+      case "readReceipt": {
+        const receipt = Option.getOrUndefined(Effect.runSync(state.receipt(account, new URL(request.url).pathname.split("/").at(-1) ?? "")));
+        return receipt === undefined ? undefined : json(200, receipt);
+      }
+      default:
+        return undefined;
+    }
+  });
 };
 
 export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {

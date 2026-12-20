@@ -4,6 +4,7 @@ import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/a
 import { scopeOf } from "@ownmcp/core/grant";
 import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/journal";
 import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
+import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
@@ -180,6 +181,8 @@ const fencesOf =
 
 const unfilled: MirrorAnswers["Service"] = { get: () => Effect.succeedNone, update: () => Effect.void };
 
+const unpaged: MirrorPages["Service"] = { paged: () => Effect.void };
+
 const reconciled = (mirror: MirrorState) =>
   mirror._tag === "Started" ? Effect.forEach(mirror.accounts.filter((account) => !mirror.refused.includes(account)), (account) => Effect.exit(mirror.handles.borrow(account, () => Effect.void)), { discard: true }) : Effect.void;
 
@@ -214,6 +217,7 @@ export const layerPlatform = (place: MirrorPlace) =>
         Context.add(DispatchJournal, dispatching),
         Context.add(WriteJournal, adapterOf(device)),
         Context.add(MirrorAnswers, made?.answers ?? unfilled),
+        Context.add(MirrorPages, made?.pages ?? unpaged),
       );
     }),
   );

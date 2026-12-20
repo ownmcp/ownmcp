@@ -46,7 +46,7 @@ const binding: ReadBinding = {
   route: "read",
   weight: 1,
   allowance: { invocation: 1, roles: { "conversation.list": 1 } },
-  task: { kind: "listPaged", list: role, pages: { entity: "conversation", scope: () => "conversation", rows: () => [] } },
+  task: { kind: "listPaged", list: role, pages: { entity: "conversation", class: "cache", scope: () => "conversation", rows: () => [] } },
 };
 
 const bumped = (journal: Journal) =>

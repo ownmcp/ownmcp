@@ -194,9 +194,9 @@ describe("final read", () => {
           const { check, calls } = counted(() => "held");
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           yield* mirror.put(row("k"));
-          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0 });
+          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: [] });
           const page = yield* search({ query: "zebra", accounts: [{ account: "a", mirror, scopes }], interval: { start: 0, end: 10 } });
-          expect({ hits: page.hits.length, negative: page.negative, calls: calls.length }).toEqual({ hits: 0, negative: false, calls: 2 });
+          expect({ hits: page.hits.length, negative: page.negative, calls: calls.length }).toEqual({ hits: 0, negative: false, calls: 3 });
         }),
       ),
     ));
@@ -393,7 +393,7 @@ describe("final read", () => {
           const { check, calls } = counted(() => (held ? "held" : "eligible"));
           const { mirror } = yield* fencedAt(`${dir}/m`, check);
           yield* mirror.put(row("k"));
-          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0 });
+          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: [] });
           const during = aroundBody(mirror, (_, read) =>
             Effect.tap(
               read,
@@ -403,7 +403,7 @@ describe("final read", () => {
             ),
           );
           const page = yield* search({ query: "zebra", accounts: [{ account: "a", scopes, mirror: during }], interval: { start: 0, end: 10 } });
-          expect({ hits: page.hits.length, exhausted: page.exhausted, negative: page.negative, calls }).toEqual({ hits: 0, exhausted: true, negative: false, calls: [["k"], ["k"], ["k"], ["granted"]] });
+          expect({ hits: page.hits.length, exhausted: page.exhausted, negative: page.negative, calls }).toEqual({ hits: 0, exhausted: true, negative: false, calls: [["granted"], ["k"], ["k"], ["k"], ["granted"]] });
         }),
       ),
     ));
@@ -903,7 +903,7 @@ describe("late changes without a journal", () => {
             let initial = true;
             let late = true;
             const { mirror } = yield* fencedAt(`${dir}/m`, (rows) => Effect.succeed(rows.map((one): Verdict => (!initial && !late && nameOf(one) === "k" ? "held" : "eligible"))));
-            yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0 });
+            yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 10, fenceEpoch: 0, kind: "searchable", members: [] });
             yield* mirror.put(row("p", prior === "found" ? "zebra" : prior === "uncertain" ? "oversize" : "other"));
             yield* mirror.put(row("k", "other"));
             yield* mirror.put(row("q", "zebra"));
@@ -1261,12 +1261,12 @@ describe("reconcile at open", () => {
 });
 
 describe("migration and indexed text", () => {
-  test("R6 a store at 0003 keeps its rows, hits and coverage under 0004 and 0005, each range with its scope as entity", () =>
+  test("R6 a store at 0003 keeps its rows, hits and coverage under 0004 to 0006, each range with its scope as entity and as membership, which proves no negative", () =>
     scratch((dir) =>
       runMirror(
         Effect.gen(function* () {
           const file = `${dir}/m`;
-          const { "0004_fence_epoch": _, "0005_coverage_entity": __, ...earlier } = mirrorMigrations;
+          const { "0004_fence_epoch": _, "0005_coverage_entity": __, "0006_coverage_kind": ___, ...earlier } = mirrorMigrations;
           yield* Effect.scoped(
             Effect.gen(function* () {
               const sql = yield* open({ path: file, key: keyOf(5), identity: "account", generation: "fresh", migrations: earlier });
@@ -1280,7 +1280,7 @@ describe("migration and indexed text", () => {
           expect(yield* mirror.settled).toBe("rebuilt");
           const rows = yield* sql`SELECT id, body, fence_epoch, text, stamp FROM entity ORDER BY id`;
           const hits = yield* Effect.forEach(["zebra", "ze"], (query) => Effect.map(search({ query, accounts: [{ account: "a", scopes, mirror }] }), ids));
-          const coverage = yield* sql`SELECT fence_epoch, entity FROM coverage`;
+          const coverage = yield* sql`SELECT fence_epoch, entity, kind FROM coverage`;
           expect({ rows, hits, covers: yield* mirror.covers("granted", 0, 10), coverage }).toEqual({
             rows: [
               { id: "C", body: "zebra", fence_epoch: null, text: null, stamp: null },
@@ -1290,8 +1290,8 @@ describe("migration and indexed text", () => {
               ["C", "L"],
               ["C", "L"],
             ],
-            covers: true,
-            coverage: [{ fence_epoch: null, entity: "granted" }],
+            covers: false,
+            coverage: [{ fence_epoch: null, entity: "granted", kind: "membership" }],
           });
         }),
       ),

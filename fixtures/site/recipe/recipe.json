@@ -166,7 +166,7 @@
       "class": "message",
       "weight": 2,
       "route": "send",
-      "invalidates": [{ "entity": "conversation", "key": "conversation" }],
+      "invalidates": [{ "entity": "conversation", "key": "conversation" }, { "entity": "message", "key": "conversation" }],
       "outcomes": [{ "status": 201, "equal": { "#/account": { "from": "binding", "value": "subject" }, "#/conversationId": { "from": "input", "field": "conversation" }, "#/token": { "from": "role", "role": "token", "field": "token" } }, "outcome": "committed" }, { "status": 202, "outcome": "unknown" }, { "status": [409, 429], "equal": { "#/applied": { "from": "const", "value": false }, "#/token": { "from": "role", "role": "token", "field": "token" } }, "outcome": "zeroEffect" }]
     },
     "liveTransport": {
@@ -211,7 +211,7 @@
       "class": "message",
       "weight": 2,
       "route": "send",
-      "invalidates": [{ "entity": "conversation", "key": "conversation" }],
+      "invalidates": [{ "entity": "conversation", "key": "conversation" }, { "entity": "message", "key": "conversation" }],
       "outcomes": [{ "status": 201, "equal": { "#/account": { "from": "binding", "value": "subject" }, "#/conversationId": { "from": "input", "field": "conversation" }, "#/token": { "from": "role", "role": "token", "field": "token" } }, "outcome": "committed" }, { "status": 202, "outcome": "unknown" }, { "status": [409, 429], "equal": { "#/applied": { "from": "const", "value": false }, "#/token": { "from": "role", "role": "token", "field": "token" } }, "outcome": "zeroEffect" }]
     },
     "readReceipt": {
