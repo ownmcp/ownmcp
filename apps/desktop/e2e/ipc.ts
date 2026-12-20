@@ -18,6 +18,7 @@ export type MockedShell = {
   holding: readonly string[];
   links: readonly Link[];
   access: Access;
+  refusing: unknown;
   readonly saves: unknown[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
@@ -72,6 +73,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     }
     case "client grant":
       if (!isSave(payload)) return undefined;
+      if (window.ownmcpShell.refusing !== null) return { refused: window.ownmcpShell.refusing };
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
       window.ownmcpShell.access = { ...access, grant: payload.grant, revision: `r${revisions}` };
@@ -100,7 +102,8 @@ const reply = (body: unknown, connection: number) => {
     const tag = String(request.tag);
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
-    const send = () => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit: { _tag: "Success", value } })}\n`).buffer));
+    const exit = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
+    const send = () => setTimeout(() => connections.get(connection)?.onmessage(new TextEncoder().encode(`${JSON.stringify({ _tag: "Exit", requestId: request.id, exit })}\n`).buffer));
     if (window.ownmcpShell.holding.includes(tag)) held.push(send);
     else send();
   }
@@ -130,6 +133,7 @@ window.ownmcpShell = {
       ],
     },
   },
+  refusing: null,
   saves: [],
   phase: (state) => {
     snapshot = state;

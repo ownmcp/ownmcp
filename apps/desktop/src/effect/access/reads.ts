@@ -41,22 +41,39 @@ const sameGrant = Schema.toEquivalence(Grant);
 
 export const dirty = (draft: Draft) => !sameGrant(draft.grant, draft.saved) || [...draft.accepted.values()].some((names) => names.size > 0);
 
+const hasEntry = (grant: Draft["grant"], account: Account) =>
+  grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);
+
+const keepSaved = (draft: Draft, accounts: ReadonlyArray<Account>): Draft =>
+  JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection)
+    ? draft
+    : {
+        ...draft,
+        grant: accounts.reduce(
+          (grant, account) =>
+            hasEntry(grant, account)
+              ? grant
+              : { ...grant, entries: [...grant.entries, { kind: "account" as const, account: account.account, integration: account.integration, level: levelOf(draft.saved, account), exceptions: [] }] },
+          draft.grant,
+        ),
+      };
+
 export const received = (draft: Draft | null, changed: ReadonlyArray<string>, snapshot: Snapshot): { readonly draft: Draft; readonly changed: ReadonlyArray<string> } => {
   const accounts = accountsOf(snapshot.accounts);
   if (draft === null || !dirty(draft)) return { draft: start(snapshot.access.grant, snapshot.access.revision, accounts), changed: [] };
-  if (draft.revision === snapshot.access.revision) return { draft, changed };
+  if (draft.revision === snapshot.access.revision) return { draft: keepSaved(draft, accounts), changed };
   const rebased = rebase(draft, snapshot.access, accounts);
   return { draft: rebased.draft, changed: [...changed, ...rebased.changed.filter((name) => !changed.includes(name))] };
 };
 
-export type Saving = { readonly _tag: "Saved"; readonly access: Access } | { readonly _tag: "Conflicted"; readonly snapshot: Snapshot } | { readonly _tag: "Refused"; readonly error: CatalogError };
+export type Saving = { readonly _tag: "Saved"; readonly access: Access } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
 
 export const save = (profile: string, body: typeof SavePayload.Type): Effect.Effect<Saving> =>
-  Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> => {
-    if (Result.isSuccess(result)) return Effect.succeed({ _tag: "Saved", access: result.success });
-    if (result.failure._tag !== "SettingsConflict") return Effect.succeed({ _tag: "Refused", error: result.failure });
-    return Effect.map(inTurnResult(snapshotOf(profile)), (reread): Saving => (Result.isSuccess(reread) ? { _tag: "Conflicted", snapshot: reread.success } : { _tag: "Refused", error: reread.failure }));
-  });
+  Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> =>
+    Result.isSuccess(result)
+      ? Effect.succeed({ _tag: "Saved", access: result.success })
+      : Effect.map(inTurnResult(snapshotOf(profile)), (reread): Saving => ({ _tag: "Refused", error: result.failure, snapshot: Result.isSuccess(reread) ? reread.success : null })),
+  );
 
 export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
 
@@ -65,5 +82,5 @@ export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered
     const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.selector && candidate.integration === held.integration);
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
     const account: Account = { kind: "account", account: held.selector, integration: held.integration };
-    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offered[held.integration]?.includes(name) === true).length }];
+    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offered[held.integration]?.includes(name) === true).length }];
   });

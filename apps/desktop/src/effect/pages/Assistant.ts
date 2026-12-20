@@ -8,11 +8,13 @@ import { engine } from "$lib/shell.ts";
 import { Access, Listed, SavePayload } from "../access/contract.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronDownIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
+import { cn } from "../ui/utils.ts";
 import { lastUse } from "./Assistants.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
@@ -28,8 +30,7 @@ const AssistantMessage = UiSchema.TaggedEnum({
   Cancelled: {},
   SaveRequested: {},
   Saved: { access: Access },
-  Conflicted: { snapshot: Snapshot },
-  SaveRefused: { error: CatalogError },
+  SaveRefused: { error: CatalogError, snapshot: Schema.NullOr(Snapshot) },
 });
 
 const AssistantEvents = UiSchema.TaggedEnum({
@@ -66,10 +67,8 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
       switch (saving._tag) {
         case "Saved":
           return AssistantMessage.Saved({ access: saving.access });
-        case "Conflicted":
-          return AssistantMessage.Conflicted({ snapshot: saving.snapshot });
         case "Refused":
-          return AssistantMessage.SaveRefused({ error: saving.error });
+          return AssistantMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot });
       }
     }),
   );
@@ -78,6 +77,8 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
 const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
+
+const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
 
@@ -123,9 +124,12 @@ export const AssistantNoDeps = Html.component({
         access === null
           ? $.evolve({ saving: false })
           : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
-      Conflicted: ({ snapshot }) =>
-        $.evolve({ saving: false, accessFailure: null, access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered } }),
-      SaveRefused: ({ error }) => $.evolve({ saving: false, accessFailure: catalog[error._tag].summary }),
+      SaveRefused: ({ error, snapshot }) =>
+        $.evolve({
+          saving: false,
+          accessFailure: error._tag === "SettingsConflict" ? null : catalog[error._tag].summary,
+          access: snapshot === null ? access : { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered },
+        }),
     });
   },
   subscriptions: ({ props }) => [
@@ -171,9 +175,15 @@ export const AssistantNoDeps = Html.component({
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
                         h.div.class("flex min-w-0 grow flex-col").children(
-                          h.p.class("truncate text-sm leading-5 font-medium").children(row.label),
-                          h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.integration),
+                          h.p.class("truncate text-sm leading-5 font-medium").children(row.integration),
+                          h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.label),
                         ),
+                        row.state === "active"
+                          ? null
+                          : Badge(h, { variant: "outline" }).children(
+                              h.span.class(cn("size-1.5 rounded-full", row.state === "signedOut" ? "bg-destructive" : "bg-muted-foreground")).attr("aria-hidden", "true"),
+                              stateWord[row.state],
+                            ),
                         h.div.class("flex w-36 shrink-0 flex-col px-2.5").children(
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),

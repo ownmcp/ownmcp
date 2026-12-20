@@ -276,3 +276,53 @@ test("a page without a draft shows the grant the engine changed once the window 
   await expect(accountRow(page, "alex-morgan")).toContainText("Read only");
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
 });
+
+test("an account that appears during a draft keeps its saved level", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "Read only");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: [...access.accounts, { selector: "casey", label: "casey", integration: "linkedin", state: "active" }] };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(accountRow(page, "casey")).toContainText("Read and write");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([
+    { expectedRevision: "r1", grant: { selection: { kind: "allAccounts", defaultLevel: "read" }, entries: [{ account: "alex-morgan-consulting", level: "read" }, { account: "alex-morgan", level: "readWrite" }, { account: "casey", level: "readWrite" }] } },
+  ]);
+});
+
+test("a refused Save reads the grant again, keeps the draft on it and saves against the new revision", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read and write");
+  await expect(newAccounts(page)).toHaveText("No access");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = null;
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([{ expectedRevision: "r8", grant: { selection: { kind: "namedAccounts" } } }]);
+});
+
+test("an account row names a paused or signed-out account", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "signedOut" as const } : { ...held, state: "paused" as const })) };
+  });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Signed out");
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Paused");
+});
