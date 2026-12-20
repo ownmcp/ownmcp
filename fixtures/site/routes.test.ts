@@ -143,7 +143,7 @@ type Declared = {
   readonly subject?: string;
   readonly paging?: { readonly next: string };
   readonly evidence?: { readonly end: string; readonly epoch?: string };
-  readonly rows?: ReadonlyArray<string>;
+  readonly rows?: ReadonlyArray<{ readonly pointer: string; readonly entity: string }>;
   readonly effect: "read" | "write";
   readonly outcomes?: ReadonlyArray<{ readonly status: number | ReadonlyArray<number>; readonly equal?: Readonly<Record<string, Operand>>; readonly outcome: string }>;
 };
@@ -229,7 +229,7 @@ describe("fixture site route contract", () => {
         status,
         subject: declared.subject === undefined ? null : at(body, declared.subject),
         projected: projection !== undefined,
-        rows: (declared.rows ?? []).every((fragment) => Array.isArray(at(projection, fragment))),
+        rows: (declared.rows ?? []).every(({ pointer }) => Array.isArray(at(projection, pointer))),
         next: declared.paging === undefined ? null : at(body, declared.paging.next) !== undefined,
         end: declared.evidence === undefined ? null : typeof at(body, declared.evidence.end) === "boolean",
         epoch: declared.evidence?.epoch === undefined ? null : at(body, declared.evidence.epoch) !== undefined,
