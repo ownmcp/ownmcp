@@ -32,4 +32,14 @@ describe("the write controls of a call", () => {
       { _tag: "InputInvalid", paths: [""] },
     ]);
   });
+
+  test("fresh true or false passes as a control apart from the content, and any other value is refused at /fresh", () => {
+    expect([{ id: "c-1", fresh: true }, { id: "c-1", fresh: false }, { id: "c-1", fresh: "true" }, { id: "c-1", fresh: 1 }, { id: "c-1", fresh: null }].map(verdict)).toEqual([
+      { content: { id: "c-1" }, controls: { fresh: true } },
+      { content: { id: "c-1" }, controls: { fresh: false } },
+      { _tag: "InputInvalid", paths: ["/fresh"] },
+      { _tag: "InputInvalid", paths: ["/fresh"] },
+      { _tag: "InputInvalid", paths: ["/fresh"] },
+    ]);
+  });
 });
