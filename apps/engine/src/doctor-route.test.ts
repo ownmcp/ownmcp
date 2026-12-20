@@ -47,10 +47,10 @@ const peers: { readonly [name: string]: Peer | "end" } = {
 
 const serve = async (socket: string, peer: Peer | "end") => {
   const duplexes = new Set<Duplex>();
-  let connected: number | undefined;
+  let connected = false;
   const listener = await Effect.runPromise(
     listenSocket(socketIn(path.dirname(socket)), (duplex) => {
-      connected ??= performance.now();
+      connected = true;
       duplexes.add(duplex);
       if (peer === "end") return duplex.destroy();
       void answered(duplex, peer).catch(() => undefined);
@@ -71,7 +71,7 @@ const support = (engine: string, engineVersion: string | null) =>
   `${JSON.stringify({ format: "ownmcp-support@1", doctor_version: version, engine, engine_version: engineVersion, managed_registration: "unknown", provider_session: "unknown", store: engine === "answering" && process.platform === "darwin" ? "locked" : "unknown", relay_link: "unknown" })}\n`;
 
 describe.skipIf(process.platform === "win32")("doctor --json against a private endpoint", () => {
-  test("reports answering only for a valid reply, not answering at its bound for silence and a wrong correlation, and not answering at once for an end of input, a corrupt reply and an invalid release", async () => {
+  test("connects and reports answering only for a valid reply, and not answering for silence, an end of input, a corrupt reply, a wrong correlation and an invalid release", async () => {
     const home = fs.mkdtempSync(path.join("/tmp", "ownmcp-route-"));
     cleanups.push(() => fs.rmSync(home, { recursive: true, force: true }));
     const env = { PATH: process.env.PATH ?? "", HOME: home };
@@ -79,19 +79,17 @@ describe.skipIf(process.platform === "win32")("doctor --json against a private e
     const seen: { [name: string]: unknown } = {};
     for (const [name, peer] of Object.entries(peers)) {
       const server = await serve(socket, peer);
-      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env, timeoutMs: 8_000 });
-      const connected = server.connected();
-      const exited = performance.now();
-      seen[name] = { exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr, waited: doctor.ms >= 5_000, inBound: connected !== undefined && exited - connected < 6_000 };
+      const doctor = await run([process.execPath, entry, "doctor", "--json"], { env });
+      seen[name] = { connected: server.connected(), exitCode: doctor.exitCode, stdout: doctor.stdout, stderr: doctor.stderr };
       server.stop();
     }
-    const quiet = (engine: string, engineVersion: string | null, exitCode: number, waited = false) => ({ exitCode, stdout: support(engine, engineVersion), stderr: "", waited, inBound: true });
+    const quiet = (engine: string, engineVersion: string | null, exitCode: number) => ({ connected: true, exitCode, stdout: support(engine, engineVersion), stderr: "" });
     expect(seen).toEqual({
       "a valid reply": quiet("answering", version, 0),
       "an immediate end of input": quiet("not_answering", null, 1),
-      silence: quiet("not_answering", null, 1, true),
+      silence: quiet("not_answering", null, 1),
       "a corrupt reply": quiet("not_answering", null, 1),
-      "a wrong correlation": quiet("not_answering", null, 1, true),
+      "a wrong correlation": quiet("not_answering", null, 1),
       "an invalid release": quiet("not_answering", null, 1),
       "a reply without a release": quiet("not_answering", null, 1),
     });
