@@ -446,6 +446,14 @@ describe("the platform tools of a client profile", () => {
     expect({ closed, paused: await send("b"), requests: site.requests() }).toEqual({ closed: { not: {} }, paused: "GrantDenied", requests: [] });
   });
 
+  test("a paused account in the grant gets GrantDenied where its level blocks the tool and AccountPaused where its level allows it, with no request to the provider", async () => {
+    const { site, client, grant, send } = await servedWith("paused-inside", [enrolled("a", true), enrolled("b", true)]);
+    const entry = (account: string, level: "none" | "readWrite") => ({ kind: "account" as const, account, integration: "site", level, exceptions: [] });
+    await grant({ kind: "namedAccounts" }, [entry("a", "none"), entry("b", "readWrite")]);
+    const listed = await eventually(async () => (await client.listed()).includes("send_message"), true);
+    expect({ listed, blocked: await send("a"), allowed: await send("b"), requests: site.requests() }).toEqual({ listed: true, blocked: "GrantDenied", allowed: "AccountPaused", requests: [] });
+  });
+
   test("C15: a grant change waits for a platform write that the executor holds", async () => {
     const root = scratch("platform-gate");
     await seedAccounts(root);
