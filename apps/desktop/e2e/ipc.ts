@@ -7,7 +7,7 @@ type Listener = { readonly onmessage: (message: unknown) => void };
 
 type Restart = { readonly episode: number; readonly settle: (accepted: boolean) => void };
 
-type Listed = { readonly account: string; readonly integration: string; readonly label?: string };
+type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" };
 
 type Access = { grant: Grant; revision: string; accounts: readonly Listed[] };
 
@@ -114,8 +114,8 @@ window.ownmcpShell = {
     },
     revision: "r1",
     accounts: [
-      { account: "alex-morgan", integration: "linkedin" },
-      { account: "alex-morgan-consulting", integration: "linkedin" },
+      { selector: "alex-morgan", label: "alex-morgan", integration: "linkedin", state: "active" },
+      { selector: "alex-morgan-consulting", label: "alex-morgan-consulting", integration: "linkedin", state: "active" },
     ],
   },
   saves: [],

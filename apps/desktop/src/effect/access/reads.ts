@@ -22,7 +22,7 @@ export const Snapshot = Schema.Struct({ access: Access, accounts: Schema.Array(L
 
 export type Snapshot = typeof Snapshot.Type;
 
-export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ account, integration }) => ({ kind: "account", account, integration }));
+export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
 
 const snapshotOf = (profile: string) => Effect.all({ access: readAccess(profile), accounts: listAccounts });
 
@@ -53,8 +53,8 @@ export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selecti
 
 export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>) =>
   listed.flatMap((held) => {
-    const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.account && candidate.integration === held.integration);
+    const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.selector && candidate.integration === held.integration);
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
-    const account: Account = { kind: "account", account: held.account, integration: held.integration };
-    return [{ key: `${held.integration}/${held.account}`, label: held.label ?? held.account, integration: held.integration, level: levelOf(draft.grant, account), off: entry?.exceptions.length ?? 0 }];
+    const account: Account = { kind: "account", account: held.selector, integration: held.integration };
+    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, level: levelOf(draft.grant, account), off: entry?.exceptions.length ?? 0 }];
   });

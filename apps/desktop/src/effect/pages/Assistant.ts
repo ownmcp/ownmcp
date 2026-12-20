@@ -174,7 +174,7 @@ export const AssistantNoDeps = Html.component({
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.label),
                           h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.integration),
                         ),
-                        h.div.class("flex w-36 shrink-0 flex-col").children(
+                        h.div.class("flex w-36 shrink-0 flex-col px-2.5").children(
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),
                         ),

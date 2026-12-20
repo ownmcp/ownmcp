@@ -16,11 +16,23 @@ export const SavePayload = Schema.Struct({
   edit: Schema.Struct({ accepted: Schema.Array(Schema.Struct({ resource: Account, names: Schema.Array(Schema.String) })), removed: Schema.Array(Account) }),
 });
 
-export const Listed = Schema.Struct({ account: Schema.String, integration: Schema.String, label: Schema.optionalKey(Schema.String) });
+export const Listed = Schema.Struct({ selector: Schema.String, label: Schema.String, integration: Schema.String, state: Schema.Literals(["active", "paused", "signedOut"]) });
 
 export type Listed = typeof Listed.Type;
 
 const Accounts = Schema.Struct({ accounts: Schema.Array(Listed) });
+
+export const Offered = Schema.Struct({
+  name: Schema.String,
+  effect: Schema.Literals(["read", "write"]),
+  origins: Schema.Array(Schema.String),
+  group: Schema.optionalKey(Schema.String),
+  entities: Schema.Array(Schema.Struct({ id: Schema.String, label: Schema.optionalKey(Schema.String) })),
+});
+
+export type Offered = typeof Offered.Type;
+
+const Actions = Schema.Struct({ integration: Schema.String, actions: Schema.Array(Offered) });
 
 const clientAccess = action("client access", {
   description: "Returns the saved grant of one client profile with its revision.",
@@ -43,16 +55,26 @@ const clientGrant = action("client grant", {
 });
 
 const accountList = action("account list", {
-  description: "Lists the accounts of this device with their integration and label.",
+  description: "Lists the accounts of this device with their selector, label, integration and state, signed-out accounts included.",
   effect: "read",
   audience: "owner",
-  mcp: "none",
+  mcp: "desktopControl",
   payload: Schema.Struct({}),
   success: Accounts,
   error: CatalogError,
 });
 
-const pending = group(clientAccess, clientGrant, accountList);
+const integrationActions = action("integration actions", {
+  description: "Lists every action of one integration with its effect, origins, group and touched entity kinds, also the actions a grant hides.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({ integration: Schema.String }),
+  success: Actions,
+  error: CatalogError,
+});
+
+const pending = group(clientAccess, clientGrant, accountList, integrationActions);
 
 const outside: CatalogError = { _tag: "OutcomeUnknown" };
 
@@ -64,3 +86,5 @@ export const readAccess = (profile: string) => call(Access, "client access", { p
 export const saveGrant = (payload: typeof SavePayload.Type) => call(Access, "client grant", payload);
 
 export const listAccounts = Effect.map(call(Accounts, "account list", {}), ({ accounts }) => accounts);
+
+export const readActions = (integration: string) => Effect.map(call(Actions, "integration actions", { integration }), ({ actions }) => actions);
