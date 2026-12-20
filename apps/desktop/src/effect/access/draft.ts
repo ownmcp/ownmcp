@@ -23,8 +23,10 @@ export type RowState =
   | { readonly _tag: "on" }
   | { readonly _tag: "off" }
   | { readonly _tag: "new" }
-  | { readonly _tag: "mixed"; readonly reason: string }
+  | { readonly _tag: "mixed"; readonly on: ReadonlyArray<Account> }
   | { readonly _tag: "locked"; readonly reason: Lock };
+
+export type Name = (account: Account) => string;
 
 export const keyOf = (account: Account) => `${account.integration}/${account.account}`;
 
@@ -70,9 +72,9 @@ const isUnknown = (draft: Draft, action: Action) => draft.grant.newTools === "of
 
 export const lockOf = (action: Action): Lock => (action.effect === "write" ? "Writes not allowed" : "Reads not allowed");
 
-export const mixedReason = (on: ReadonlyArray<Account>, checked: ReadonlyArray<Account>) => {
+export const mixedReason = (on: ReadonlyArray<Account>, checked: ReadonlyArray<Account>, name: Name) => {
   const [only] = on;
-  return on.length === 1 && only !== undefined ? `On for ${only.account} only` : `On for ${on.length} of ${checked.length} accounts`;
+  return on.length === 1 && only !== undefined ? `On for ${name(only)} only` : `On for ${on.length} of ${checked.length} accounts`;
 };
 
 export const stateOf = (draft: Draft, accounts: ReadonlyArray<Account>, action: Action): RowState => {
@@ -80,7 +82,7 @@ export const stateOf = (draft: Draft, accounts: ReadonlyArray<Account>, action: 
   if (draft.checked.some((account) => !allows(levelOf(grant, account), action.effect))) return { _tag: "locked", reason: lockOf(action) };
   const on = draft.checked.filter((account) => isOn(grant, accounts, action, account));
   if (on.length === draft.checked.length && on.length > 0) return { _tag: "on" };
-  if (on.length > 0) return { _tag: "mixed", reason: mixedReason(on, draft.checked) };
+  if (on.length > 0) return { _tag: "mixed", on };
   return isUnknown(draft, action) && !draft.grant.known.includes(action.name) ? { _tag: "new" } : { _tag: "off" };
 };
 
@@ -110,7 +112,10 @@ const masksOf = (draft: Draft, accounts: ReadonlyArray<Account>, actions: Readon
 const applyMasks = (draft: Draft, actions: ReadonlyArray<Action>, masks: (action: Action, account: Account) => boolean) =>
   actions.reduce((next, action) => draft.checked.reduce((inner, account) => setOn(inner, account, action, masks(action, account)), next), draft);
 
-export const toggle = (draft: Draft, account: Account, action: Action, on: boolean): Draft => setOn(draft, account, action, on);
+const settled = (draft: Draft): Draft =>
+  JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection) ? { ...draft, grant: { ...draft.grant, entries: draft.grant.entries.filter((entry) => !materialized(draft, entry)) } } : draft;
+
+export const toggle = (draft: Draft, account: Account, action: Action, on: boolean): Draft => settled(setOn(draft, account, action, on));
 
 export const cycle = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>): Draft => {
   if (actions.some((action) => stateOf(draft, accounts, action)._tag === "locked")) return draft;
@@ -122,15 +127,15 @@ export const cycle = (draft: Draft, accounts: ReadonlyArray<Account>, actions: R
   const cycles = new Map(draft.cycles);
   if (stored !== undefined && on === 0) {
     cycles.delete(key);
-    return { ...applyMasks(draft, actions, (action, account) => stored.get(action.name)?.has(keyOf(account)) === true), cycles };
+    return settled({ ...applyMasks(draft, actions, (action, account) => stored.get(action.name)?.has(keyOf(account)) === true), cycles });
   }
-  if (allOn) return applyMasks(draft, actions, () => false);
+  if (allOn) return settled(applyMasks(draft, actions, () => false));
   if (on > 0) cycles.set(key, masks);
   else cycles.delete(key);
-  return { ...applyMasks(draft, actions, () => true), cycles };
+  return settled({ ...applyMasks(draft, actions, () => true), cycles });
 };
 
-export const setLevel = (draft: Draft, account: Account, level: Level): Draft => ({ ...draft, grant: upsert(draft.grant, account, (entry) => ({ ...entry, level })) });
+export const setLevel = (draft: Draft, account: Account, level: Level): Draft => settled({ ...draft, grant: upsert(draft.grant, account, (entry) => ({ ...entry, level })) });
 
 export const materialize = (draft: Draft, accounts: ReadonlyArray<Account>): Draft => ({
   ...draft,
@@ -153,11 +158,11 @@ export const setNewAccounts = (draft: Draft, accounts: ReadonlyArray<Account>, l
 
 const levelWord: Record<Level, string> = { none: "No access", read: "Read only", readWrite: "Read and write" };
 
-export const levelLine = (draft: Draft): string | null => {
+export const levelLine = (draft: Draft, name: Name): string | null => {
   const levels = draft.checked.map((account) => [account, levelOf(draft.grant, account)] as const);
   const distinct = (["readWrite", "read", "none"] as const).filter((level) => levels.some(([, held]) => held === level));
   if (distinct.length < 2) return null;
-  if (levels.length === 2) return `${levels.map(([account, level]) => `${account.account} has ${levelWord[level]}`).join(", ")}.`;
+  if (levels.length === 2) return `${levels.map(([account, level]) => `${name(account)} has ${levelWord[level]}`).join(", ")}.`;
   const counts = distinct.map((level, index) => {
     const count = levels.filter(([, held]) => held === level).length;
     const noun = index === 0 ? (count === 1 ? " account" : " accounts") : "";
@@ -221,7 +226,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const reached = (account: Account) =>
     levelOf(fresh.grant, account) !== "none" && (switched || shifted.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name)));
   const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)) || reached(account));
-  return { draft: { ...prepared, grant, accepted: draft.accepted }, changed: changed.map((account) => account.account) };
+  return { draft: { ...prepared, grant, accepted: draft.accepted }, changed: changed.map(keyOf) };
 };
 
 export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, account: Account) => {
@@ -233,11 +238,11 @@ export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, action
   return (from === to ? 0 : 1) + flipped.length;
 };
 
-export const saveNote = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>): string | null => {
+export const saveNote = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, name: Name): string | null => {
   const changes = accounts.map((account) => [account, changesOn(draft, accounts, actions, account)] as const).filter(([, count]) => count > 0);
   const total = changes.reduce((sum, [, count]) => sum + count, 0);
   const [first] = changes;
   if (first === undefined) return null;
   const noun = total === 1 ? "change" : "changes";
-  return changes.length === 1 ? `${total} ${noun} on ${first[0].account}` : `${total} ${noun} on ${changes.length} accounts`;
+  return changes.length === 1 ? `${total} ${noun} on ${name(first[0])}` : `${total} ${noun} on ${changes.length} accounts`;
 };

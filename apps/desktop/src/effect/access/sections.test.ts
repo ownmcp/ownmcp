@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { levelLine, levelOf, start } from "./draft.ts";
-import { accounts, actions, alex, apply, consulting, entry, grantOf, sam, send } from "./fixture.ts";
+import { accounts, actions, alex, apply, consulting, entry, grantOf, label, sam, send } from "./fixture.ts";
 import { collectiveState, sectionLevel, sectionsOf, setSection } from "./sections.ts";
 
 describe("the Reads and Writes sections", () => {
@@ -30,9 +30,9 @@ describe("the Reads and Writes sections", () => {
     const grant = grantOf({ entries: [entry(alex, "readWrite"), entry(consulting, "read"), entry(sam, "readWrite")] });
     const two = start(grant, "r1", [alex, consulting]);
     expect(sectionLevel(two, "write")).toBe("Differs");
-    expect(levelLine(two)).toBe("alex-morgan has Read and write, alex-morgan-consulting has Read only.");
-    expect(levelLine(start(grant, "r1", accounts))).toBe("Levels differ: 2 accounts have Read and write, 1 has Read only.");
-    expect(levelLine(start(grant, "r1", [alex, sam]))).toBeNull();
+    expect(levelLine(two, label)).toBe("Alex Morgan has Read and write, Alex Consulting has Read only.");
+    expect(levelLine(start(grant, "r1", accounts), label)).toBe("Levels differ: 2 accounts have Read and write, 1 has Read only.");
+    expect(levelLine(start(grant, "r1", [alex, sam]), label)).toBeNull();
   });
 
   test("the collective checkbox shows the dash while some actions are on", () => {

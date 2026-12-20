@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { cycle, levelOf, payload, rebase, saveNote, setLevel, setNewAccounts, start, stateOf, toggle } from "./draft.ts";
-import { accounts, actions, alex, apply, consulting, entry, grantOf, inbox, people, sam, send } from "./fixture.ts";
+import { cycle, levelOf, mixedReason, payload, rebase, saveNote, setLevel, setNewAccounts, start, stateOf, toggle } from "./draft.ts";
+import { accounts, actions, alex, apply, consulting, entry, grantOf, inbox, label, people, sam, send } from "./fixture.ts";
 
 describe("a row's state over the checked accounts", () => {
   test("names the one account an action is on for, or counts them from three accounts", () => {
     const grant = grantOf({ entries: [entry(consulting, "readWrite", [send.name])] });
-    expect(stateOf(start(grant, "r1", [alex, consulting]), accounts, send)).toEqual({ _tag: "mixed", reason: "On for alex-morgan only" });
+    expect(stateOf(start(grant, "r1", [alex, consulting]), accounts, send)).toEqual({ _tag: "mixed", on: [alex] });
+    expect(mixedReason([alex], [alex, consulting], label)).toBe("On for Alex Morgan only");
     const three = grantOf({ entries: [entry(sam, "readWrite", [send.name])] });
-    expect(stateOf(start(three, "r1", accounts), accounts, send)).toEqual({ _tag: "mixed", reason: "On for 2 of 3 accounts" });
+    expect(stateOf(start(three, "r1", accounts), accounts, send)).toEqual({ _tag: "mixed", on: [alex, consulting] });
+    expect(mixedReason([alex, consulting], accounts, label)).toBe("On for 2 of 3 accounts");
   });
 
   test("locks a write that a checked account's level blocks, ahead of the mixed reason", () => {
@@ -24,6 +26,16 @@ describe("a row's state over the checked accounts", () => {
   });
 });
 
+describe("an edit that returns to the saved state", () => {
+  test("leaves no entry behind on an account the default covered", () => {
+    const grant = grantOf({ entries: [entry(consulting, "read")] });
+    const draft = start(grant, "r1", [alex]);
+    expect(toggle(toggle(draft, alex, send, false), alex, send, true).grant).toEqual(grant);
+    expect(cycle(cycle(draft, accounts, [send]), accounts, [send]).grant).toEqual(grant);
+    expect(setLevel(setLevel(draft, alex, "read"), alex, "readWrite").grant).toEqual(grant);
+  });
+});
+
 describe("the three-click cycle", () => {
   test("turns a group on, then off, then restores each action's own mask", () => {
     const grant = grantOf({ entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name])] });
@@ -34,8 +46,8 @@ describe("the three-click cycle", () => {
     expect(group.map((action) => stateOf(second, accounts, action))).toEqual([{ _tag: "off" }, { _tag: "off" }]);
     const third = cycle(second, accounts, group);
     expect(group.map((action) => stateOf(third, accounts, action))).toEqual([
-      { _tag: "mixed", reason: "On for alex-morgan only" },
-      { _tag: "mixed", reason: "On for alex-morgan-consulting only" },
+      { _tag: "mixed", on: [alex] },
+      { _tag: "mixed", on: [consulting] },
     ]);
   });
 });
@@ -83,7 +95,7 @@ describe("the Save payload", () => {
       expectedRevision: "r1",
       edit: { accepted: [], removed: [] },
     });
-    expect(saveNote(draft, accounts, actions)).toBe("1 change on alex-morgan");
+    expect(saveNote(draft, accounts, actions, label)).toBe("1 change on Alex Morgan");
   });
 
   test("No access keeps the account's entry and the selection kind", () => {
@@ -102,7 +114,7 @@ describe("a refused Save", () => {
     const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
     expect(rebased.draft.revision).toBe("r2");
     expect(rebased.draft.grant.entries).toEqual([entry(alex, "readWrite", [send.name]), entry(consulting, "read")]);
-    expect(rebased.changed).toEqual(["alex-morgan-consulting"]);
+    expect(rebased.changed).toEqual(["linkedin/alex-morgan-consulting"]);
   });
 
   test("keeps an account out that the command line removed after a level edit", () => {
@@ -111,7 +123,7 @@ describe("a refused Save", () => {
     const fresh = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(consulting, "readWrite")] });
     const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
     expect(rebased.draft.grant.entries).toEqual([entry(consulting, "readWrite")]);
-    expect(rebased.changed).toEqual(["alex-morgan"]);
+    expect(rebased.changed).toEqual(["linkedin/alex-morgan"]);
   });
 
   test("keeps the edit of an account that still has no entry of its own", () => {
@@ -132,18 +144,18 @@ describe("a refused Save", () => {
   test("names an account that loses an action dropped from known, and every account when new tools switch", () => {
     const grant = grantOf({ newTools: "off", known: [inbox.name, send.name], entries: [entry(consulting, "read", [send.name])] });
     const draft = setNewAccounts(start(grant, "r1", [alex]), accounts, "none");
-    expect(rebase(draft, { grant: { ...grant, known: [inbox.name] }, revision: "r2" }, accounts).changed).toEqual(["alex-morgan", "sam-lee"]);
-    expect(rebase(draft, { grant: { ...grant, newTools: "level" }, revision: "r2" }, accounts).changed).toEqual(["alex-morgan", "alex-morgan-consulting", "sam-lee"]);
+    expect(rebase(draft, { grant: { ...grant, known: [inbox.name] }, revision: "r2" }, accounts).changed).toEqual(["linkedin/alex-morgan", "linkedin/sam-lee"]);
+    expect(rebase(draft, { grant: { ...grant, newTools: "level" }, revision: "r2" }, accounts).changed).toEqual(["linkedin/alex-morgan", "linkedin/alex-morgan-consulting", "linkedin/sam-lee"]);
     const open = grantOf({ entries: [entry(consulting, "read", [send.name])] });
     const opened = setNewAccounts(start(open, "r1", [alex]), accounts, "none");
-    expect(rebase(opened, { grant: { ...open, newTools: "off", known: [] }, revision: "r3" }, accounts).changed).toEqual(["alex-morgan", "alex-morgan-consulting", "sam-lee"]);
+    expect(rebase(opened, { grant: { ...open, newTools: "off", known: [] }, revision: "r3" }, accounts).changed).toEqual(["linkedin/alex-morgan", "linkedin/alex-morgan-consulting", "linkedin/sam-lee"]);
   });
 
   test("names an account that gains a newly known action", () => {
     const grant = grantOf({ selection: { kind: "namedAccounts" }, newTools: "off", known: [inbox.name], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite", [send.name])] });
     const draft = setNewAccounts(start(grant, "r1", [alex]), accounts, "read");
     const fresh = { ...grant, known: [inbox.name, send.name] };
-    expect(rebase(draft, { grant: fresh, revision: "r2" }, accounts).changed).toEqual(["alex-morgan"]);
+    expect(rebase(draft, { grant: fresh, revision: "r2" }, accounts).changed).toEqual(["linkedin/alex-morgan"]);
   });
 
   test("leaves out an exception edit on an account the command line removed", () => {
@@ -153,6 +165,6 @@ describe("a refused Save", () => {
     const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
     expect(rebased.draft.grant.entries).toEqual([entry(consulting, "readWrite")]);
     expect(levelOf(rebased.draft.grant, alex)).toBe("none");
-    expect(rebased.changed).toEqual(["alex-morgan"]);
+    expect(rebased.changed).toEqual(["linkedin/alex-morgan"]);
   });
 });

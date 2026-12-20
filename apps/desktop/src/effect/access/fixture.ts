@@ -11,6 +11,10 @@ export const consulting = account("alex-morgan-consulting");
 export const sam = account("sam-lee");
 export const accounts = [alex, consulting, sam];
 
+const labels: Readonly<Record<string, string>> = { "alex-morgan": "Alex Morgan", "alex-morgan-consulting": "Alex Consulting", "sam-lee": "Sam Lee" };
+
+export const label = (held: Account) => labels[held.account] ?? held.account;
+
 const action = (name: string, effect: Action["effect"], group?: string): Action => ({ name, effect, integration, label: name, group });
 
 export const send = action("send_message", "write", "Messages");
