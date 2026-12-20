@@ -101,7 +101,7 @@ describe("integration actions", () => {
 
   test("leaves group and label absent for a recipe without them", async () => {
     const answer = await actionsOf(plain);
-    expect(byName(answer, "send_message")).toStrictEqual({ name: "send_message", effect: "write", origins: [site], entities: [{ id: "conversation" }] });
+    expect(byName(answer, "send_message")).toStrictEqual({ name: "send_message", effect: "write", origins: [site], entities: [{ id: "conversation" }, { id: "message" }] });
   });
 
   test("refuses an integration without a recipe at its field", async () => {
