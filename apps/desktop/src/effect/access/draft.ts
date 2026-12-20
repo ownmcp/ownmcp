@@ -226,9 +226,9 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     known: union(prepared.grant.known, without(draft.grant.known, draft.saved.known)),
   };
   const shifted = fresh.grant.newTools === "off" ? [...without(fresh.grant.known, draft.saved.known), ...without(draft.saved.known, fresh.grant.known)] : [];
-  const opened = draft.saved.newTools === "off" && fresh.grant.newTools === "level";
+  const switched = draft.saved.newTools !== fresh.grant.newTools;
   const reached = (account: Account) =>
-    levelOf(fresh.grant, account) !== "none" && (opened || shifted.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name)));
+    levelOf(fresh.grant, account) !== "none" && (switched || shifted.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name)));
   const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)) || reached(account));
   return { draft: { ...prepared, grant, accepted: draft.accepted }, changed: changed.map((account) => account.account) };
 };

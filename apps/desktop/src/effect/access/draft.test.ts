@@ -129,11 +129,14 @@ describe("a refused Save", () => {
     expect(levelOf(rebased.draft.grant, alex)).toBe("none");
   });
 
-  test("names an account that loses an action dropped from known, and every account when new tools open", () => {
+  test("names an account that loses an action dropped from known, and every account when new tools switch", () => {
     const grant = grantOf({ newTools: "off", known: [inbox.name, send.name], entries: [entry(consulting, "read", [send.name])] });
     const draft = setNewAccounts(start(grant, "r1", [alex]), accounts, "none");
     expect(rebase(draft, { grant: { ...grant, known: [inbox.name] }, revision: "r2" }, accounts).changed).toEqual(["alex-morgan", "sam-lee"]);
     expect(rebase(draft, { grant: { ...grant, newTools: "level" }, revision: "r2" }, accounts).changed).toEqual(["alex-morgan", "alex-morgan-consulting", "sam-lee"]);
+    const open = grantOf({ entries: [entry(consulting, "read", [send.name])] });
+    const opened = setNewAccounts(start(open, "r1", [alex]), accounts, "none");
+    expect(rebase(opened, { grant: { ...open, newTools: "off", known: [] }, revision: "r3" }, accounts).changed).toEqual(["alex-morgan", "alex-morgan-consulting", "sam-lee"]);
   });
 
   test("names an account that gains a newly known action", () => {
