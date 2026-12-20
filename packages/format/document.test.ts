@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Result, Schema } from "effect";
 import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
 
@@ -109,7 +110,10 @@ describe("validateRecipe", () => {
   });
 
   test("refuses a role output read by a role that does not follow it, and a role with the wrong effect", () => {
-    expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([{ declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" }]);
+    expect(refusalsOf(edited([["tools", "whoami", "task"], { kind: "single", operation: "readConversation" }]))).toEqual([
+      { declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" },
+      { declaration: "tools.whoami.task", field: "operation", pointer: "/tools/whoami/task/operation" },
+    ]);
     expect(pointersOf(edited([["operations", "readConversation", "request", "slots", "id", "field"], "title"]))).toEqual(["/tools/read_conversation/task/read"]);
     expect(pointersOf(edited([["tools", "read_conversation", "task"], { kind: "lookupThenRead", lookup: "readConversation", read: "findConversation" }]))).toEqual(["/tools/read_conversation/task/lookup"]);
     expect(pointersOf(edited([["tools", "send_message", "task"], { kind: "tokenThenWrite", live: "liveConversation", token: "sendMessage", write: "composeToken" }]))).toEqual([
@@ -150,6 +154,99 @@ describe("validateRecipe", () => {
     const bypass = writeTools("live").map((pointer) => `${pointer} the live read declares cache maxAge 0, so the mirror never answers it`);
     expect(reasons({ maxAge: 60 })).toEqual(bypass);
     expect(reasons(undefined)).toEqual(bypass);
+  });
+
+  test("refuses a cache on a read the mirror cannot answer: a lookup's read, a detail, and a single read whose slots take no entity key from the input", () => {
+    const reasons = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) =>
+      Result.match(validateRecipe(edited(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    const cached = (id: string) => [["operations", id, "cache"], { maxAge: 60 }] as const;
+    expect(reasons(cached("readConversation"))).toEqual(["/tools/read_conversation/task/read readConversation declares a cache, and the mirror answers only the operation of a single tool"]);
+    expect(reasons(cached("conversationDetail"))).toEqual(["/tools/list_conversation_details/task/detail conversationDetail declares a cache, and the mirror answers only the operation of a single tool"]);
+    const otherKey = [
+      [["operations", "getConversation", "input"], { type: "object", properties: { other: { type: "string" } }, required: ["other"] }],
+      [["operations", "getConversation", "request", "slots", "id"], { from: "input", field: "other" }],
+    ] as const;
+    expect(reasons(cached("getConversation"), ...otherKey)).toEqual(["/tools/get_conversation/task/operation getConversation is cached, so a request slot takes the key of its entity from the input"]);
+    expect(reasons(cached("getConversation"), [["operations", "getConversation", "request", "headers"], { "x-conversation": "{id}" }], [["operations", "getConversation", "path"], "/api/conversations/current"])).toEqual([]);
+    expect(
+      reasons(cached("getConversation"), [["operations", "getConversation", "method"], "POST"], [["operations", "getConversation", "path"], "/api/conversations/lookup"], [["operations", "getConversation", "request", "body"], { kind: "json", value: { id: "{id}" } }]),
+    ).toEqual([]);
+    expect(reasons(cached("getConversation"), [["operations", "getConversation", "path"], "/api/conversation"], [["operations", "getConversation", "request", "query"], [{ name: "id", value: "{id}" }]])).toEqual([]);
+    expect(reasons([["operations", "getConversation", "cache"], undefined], [["operations", "getConversation", "output", "entity"], undefined])).toEqual([]);
+  });
+
+  test("refuses a cache on a single read whose request takes an input field besides the entity key, because the key names no variant", () => {
+    const reasons = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) =>
+      Result.match(validateRecipe(edited(...edits)), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    const localized = [
+      [["operations", "getConversation", "input"], { type: "object", properties: { id: { type: "string" }, locale: { type: "string" } }, required: ["id", "locale"] }],
+      [["operations", "getConversation", "request", "query"], [{ name: "locale", value: "{locale}" }]],
+      [["operations", "getConversation", "request", "slots", "locale"], { from: "input", field: "locale" }],
+      [["tools", "get_conversation", "inputDependent"], ["title"]],
+    ] as const;
+    expect(reasons(...localized)).toEqual(["/tools/get_conversation/task/operation getConversation is cached, so its request takes no input field but the key id"]);
+    expect(reasons(...localized, [["operations", "getConversation", "cache"], { maxAge: 0 }])).toEqual([]);
+  });
+
+  test("refuses two cached single tools that read one entity with different requests, and names both tools", () => {
+    const document = JSON.parse(source.toString()) as Node;
+    const operations = document["operations"] as Node;
+    const english = operations["getConversation"] as Node;
+    const localized = (locale: string): Node => ({ ...english, request: { ...(english["request"] as Node), query: [{ name: "locale", value: locale }] } });
+    operations["getConversation"] = localized("en");
+    operations["getConversationDe"] = localized("de");
+    const tools = document["tools"] as Node;
+    tools["get_conversation_de"] = { description: "Reads a conversation in German.", task: { kind: "single", operation: "getConversationDe" } };
+    const reasons = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    expect(reasons(encode(JSON.stringify(document)))).toEqual([
+      "/tools/get_conversation_de/task/operation the cached tools get_conversation and get_conversation_de read the entity conversation with different requests, so one stored answer of conversation would serve both",
+    ]);
+    operations["getConversationDe"] = { ...localized("de"), cache: { maxAge: 0 } };
+    expect(reasons(encode(JSON.stringify(document)))).toEqual([]);
+  });
+
+  test("accepts two cached single tools whose requests differ only in the spelling of the origin or the order of the slots", () => {
+    const original = (JSON.parse(source.toString()) as Node)["operations"] as Node;
+    const english = original["getConversation"] as Node;
+    const twins = (first: Node, second: Node) => {
+      const document = JSON.parse(source.toString()) as Node;
+      const operations = document["operations"] as Node;
+      operations["getConversation"] = { ...english, ...first };
+      operations["getConversationTwin"] = { ...english, ...second };
+      (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
+      return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    };
+    expect(twins({ origin: "http://127.0.0.1:8787" }, { origin: "http://127.0.0.1:8787/" })).toEqual([]);
+    const slots = { id: { from: "input", field: "id" }, echo: { from: "input", field: "id" } };
+    const query = [{ name: "id", value: "{echo}" }];
+    expect(twins({ request: { query, slots } }, { request: { query, slots: { echo: slots.echo, id: slots.id } } })).toEqual([]);
+  });
+
+  test("refuses two cached single tools whose bodies send the same form fields or JSON members in another order", () => {
+    const posting = (first: Node, second: Node) => {
+      const document = JSON.parse(source.toString()) as Node;
+      const operations = document["operations"] as Node;
+      const english = operations["getConversation"] as Node;
+      const post = (body: Node): Node => ({ ...english, method: "POST", request: { ...(english["request"] as Node), body } });
+      operations["getConversation"] = post(first);
+      operations["getConversationTwin"] = post(second);
+      (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
+      return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    };
+    const refused = ["/tools/get_conversation_twin/task/operation the cached tools get_conversation and get_conversation_twin read the entity conversation with different requests, so one stored answer of conversation would serve both"];
+    expect(posting({ kind: "form", fields: { english: "en", german: "de" } }, { kind: "form", fields: { german: "de", english: "en" } })).toEqual(refused);
+    expect(posting({ kind: "json", value: { $type: "localized", Language: "en" } }, { kind: "json", value: { Language: "en", $type: "localized" } })).toEqual(refused);
+  });
+
+  test("accepts every recipe document in the repository", () => {
+    const root = join(import.meta.dir, "../..");
+    const listed = Bun.spawnSync(["git", "ls-files", "*.json"], { cwd: root }).stdout.toString().split("\n").filter((file) => file.length > 0);
+    const recipes = listed.filter((file) => {
+      const parsed: unknown = JSON.parse(readFileSync(join(root, file), "utf8"));
+      return typeof parsed === "object" && parsed !== null && "format" in parsed && parsed.format === "ownmcp.recipe";
+    });
+    expect(recipes).toContain("fixtures/site/recipe/recipe.json");
+    expect(recipes.flatMap((file) => Result.match(validateRecipe(readFileSync(join(root, file))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${file} ${pointer} ${reason}`) }))).toEqual([]);
   });
 
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {

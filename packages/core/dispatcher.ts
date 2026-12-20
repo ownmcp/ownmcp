@@ -68,6 +68,7 @@ export type WriteTask = {
 };
 
 type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | "weight"> & {
+  readonly output: Schema.Codec<unknown, JsonObject>;
   readonly allowance: Allowance;
   readonly task: Task;
   readonly summary?: ToolSummary;
@@ -78,7 +79,6 @@ type Bound<Task> = Pick<Admission, "operation" | "origin" | "class" | "route" | 
 export type ReadBinding = Bound<ReadTask> & { readonly mirror?: MirrorRule };
 
 export type WriteBinding = Bound<WriteTask> & {
-  readonly output: Schema.Codec<unknown, JsonObject>;
   readonly invalidates?: ReadonlyArray<EntityRef>;
   readonly canonical?: (input: Json) => Schema.JsonObject;
 };
@@ -322,7 +322,7 @@ const isWrite = (binding: Binding): binding is WriteBinding => binding.task.kind
 
 const withSpent = <S extends Settlement & { readonly outcome: "committed" | "rejected" }>(settlement: S, classes: SpentClasses | undefined): S => (classes === undefined ? settlement : { ...settlement, classes });
 
-const outputOf = (binding: WriteBinding) => Schema.decodeUnknownResult(Schema.toCodecJson(binding.output), { onExcessProperty: "error" });
+const outputOf = (binding: Binding) => Schema.decodeUnknownResult(Schema.toCodecJson(binding.output), { onExcessProperty: "error" });
 
 const accountPaused: ToolResultError = { _tag: "AccountPaused" };
 
@@ -468,7 +468,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         return { rule, store, key, fence: fenceOf(rule.entity, key) };
       });
 
-    const answered = (cached: Option.Option<{ readonly rule: MirrorRule; readonly store: MirrorAnswers["Service"]; readonly key: string; readonly fence: string }>) =>
+    const answered = (binding: ReadBinding, cached: Option.Option<{ readonly rule: MirrorRule; readonly store: MirrorAnswers["Service"]; readonly key: string; readonly fence: string }>) =>
       Effect.gen(function* () {
         if (Option.isNone(cached)) return Option.none<Json>();
         const { rule, store, key, fence } = cached.value;
@@ -476,7 +476,8 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (Option.isNone(held)) return Option.none<Json>();
         const now = yield* Clock.currentTimeMillis;
         const epoch = yield* Effect.orDie(journal.fenceOf(session.account, fence));
-        return now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch ? Option.some(held.value.body) : Option.none<Json>();
+        const current = now < held.value.readAt + rule.maxAgeMs && held.value.epoch === epoch;
+        return current && Result.isSuccess(outputOf(binding)(held.value.body)) ? Option.some(held.value.body) : Option.none<Json>();
       });
 
     const unfit = (binding: Binding, input: Json) => {
@@ -491,7 +492,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const refusal = unfit(binding, input);
         if (Option.isSome(refusal)) return yield* Effect.fail(refusal.value);
         const cached = binding.mirror === undefined ? Option.none() : mirrored(binding.mirror, input);
-        const answer = yield* answered(cached);
+        const answer = yield* answered(binding, cached);
         if (Option.isSome(answer)) return yield* fitted(answer.value);
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
@@ -512,11 +513,15 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
-              if (Option.isSome(cached) && (yield* Effect.orDie(journal.storable(session.account, cached.value.fence, epoch)))) {
-                const { rule, store, key } = cached.value;
-                yield* store.update(session.account, rule.entity, key, filled({ body: ran.success, readAt, end, epoch, maxAgeMs: rule.maxAgeMs }));
+              const value = yield* fitted(ran.success);
+              if (Option.isSome(cached) && Result.isSuccess(outputOf(binding)(value)) && cached.value.rule.owns(value, cached.value.key)) {
+                const { rule, store, key, fence } = cached.value;
+                const fill = Effect.flatMap(Effect.orDie(journal.storable(session.account, fence, epoch)), (storable) =>
+                  storable ? store.update(session.account, rule.entity, key, filled({ body: value, readAt, end, epoch, maxAgeMs: rule.maxAgeMs })) : Effect.void,
+                );
+                yield* Effect.ignore(fenced(tool, "read", () => fill));
               }
-              return yield* fitted(ran.success);
+              return value;
             }
             if (ran.failure._tag === "NotDispatchable") {
               if (ran.failure.state === "claimed") yield* Effect.orDie(journal.release(claim, historyOf(ran.failure)));

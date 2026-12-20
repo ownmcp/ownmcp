@@ -47,11 +47,12 @@ type Bound<T> = [T] extends [Session] ? true : false;
 export type ASessionWithAPlainStringScopeFailsTheTypeCheck = Holds<Bound<Omit<Session, "scope"> & { readonly scope: "profile-1" }> extends false ? true : false>;
 export type ASessionWithTheScopeOfAPrincipalIsAccepted = Holds<Bound<typeof session>>;
 
-const readBinding = (allowance: Allowance): ReadBinding => ({ operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
+const readBinding = (allowance: Allowance): ReadBinding => ({ output: read.output, operation: "conversation.read", origin: fixture, class: "read", route: "read", weight: 1, allowance, task: { kind: "single", read: jsonRole("conversation.read") } });
 
 const listRole = { request: requestOf("conversation.list"), decode: (reply: SessionReply) => Effect.mapError(parseList(reply.body), () => new UpstreamChanged({ operation: "conversation.list" })) };
 
 const listBinding = (allowance: Allowance): ReadBinding => ({
+  output: list.output,
   operation: "conversation.list",
   origin: fixture,
   class: "read",
@@ -347,7 +348,7 @@ describe("the current authority at the four points of a dispatch", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
           },
           { ...session, authorities: fencedBy(Effect.succeed(revoked)) },
         ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -1351,7 +1352,7 @@ describe("the executor lease", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000 } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
           },
           session,
         ).pipe(Effect.provideService(ExecutorLease, paused), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -1463,6 +1464,7 @@ const summaryOf = (tool: string, kind: ToolSummary["kind"], shapes: ReadonlyArra
 };
 
 const detailed: ReadBinding = {
+  output: list.output,
   operation: "conversation.list",
   origin: fixture,
   class: "read",

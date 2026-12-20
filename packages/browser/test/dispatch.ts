@@ -63,7 +63,8 @@ const sendBinding = (origin: string, cookieHeaders: Readonly<Record<string, Cook
   },
 });
 
-const mirroredRead = (origin: string, operation: string, url: string, extra: Partial<SessionRequest> = {}): ReadBinding => ({
+const mirroredRead = (tool: ReadTool, origin: string, operation: string, url: string, extra: Partial<SessionRequest> = {}): ReadBinding => ({
+  output: tool.output,
   operation,
   origin,
   class: "read",
@@ -71,7 +72,7 @@ const mirroredRead = (origin: string, operation: string, url: string, extra: Par
   weight: 1,
   allowance: { invocation: 1, roles: { [operation]: 1 } },
   task: { kind: "single", read: { request: () => get(operation, url, extra), decode: decoded(operation) } },
-  mirror: { entity: operation, key: () => "self", maxAgeMs: 60_000 },
+  mirror: { entity: operation, key: () => "self", maxAgeMs: 60_000, owns: () => true },
 });
 
 const fillsInto = (fills: Array<string>) =>
@@ -108,9 +109,9 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
             settingsOf(limitsOf(), always),
             {
               message_send: sendBinding(site.origin, cookieHeaders),
-              account_show: mirroredRead(site.origin, "account.show", "/api/held"),
-              account_checked: mirroredRead(site.origin, "account.checked", "/api/held", askedForA),
-              stream_show: mirroredRead(site.origin, "stream.show", "/api/stream"),
+              account_show: mirroredRead(accountShow, site.origin, "account.show", "/api/held"),
+              account_checked: mirroredRead(accountChecked, site.origin, "account.checked", "/api/held", askedForA),
+              stream_show: mirroredRead(streamShow, site.origin, "stream.show", "/api/stream"),
             },
             { ...session, authorities: fencedBy(Effect.succeed(granted)) },
           ).pipe(Effect.provideService(ExecutorLease, fixedLease(executor)), Effect.provideService(MirrorAnswers, fillsInto(fills)), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));

@@ -9,6 +9,7 @@ import { toolSchemasOf } from "@ownmcp/format/tool-schema";
 import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/format/summary";
 import { Effect, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
+import type { MirrorRule } from "./mirror-answers.ts";
 import {
   CommittedUnreadable,
   type CookieHeader,
@@ -251,6 +252,20 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     return result.success;
   };
 
+  const mirrorOf = (operation: CompiledOperation, inputFor: (raw: Json) => Result.Result<JsonObject, "InputInvalid">): MirrorRule | undefined => {
+    const { output, cache, request } = operation.declaration;
+    const entity = output.entity === undefined ? undefined : own(document.entities, output.entity);
+    const maxAge = cache?.maxAge ?? entity?.maxAge ?? 0;
+    const field = Object.values(request?.slots ?? {}).find((slot) => slot.from === "input" && slot.field === entity?.key);
+    if (output.entity === undefined || entity === undefined || maxAge === 0 || field?.from !== "input") return undefined;
+    return {
+      entity: output.entity,
+      maxAgeMs: maxAge * 1000,
+      key: (raw) => textOf(own(sure(inputFor(raw), "the input"), field.field) ?? null),
+      owns: (value, key) => isObject(value) && textOf(own(value, entity.key) ?? null) === key,
+    };
+  };
+
   const compileTool = (name: string, tool: Tool): Result.Result<Binding, CompileFailure> => {
     const summarized = summarizeTool(recipe, name, policy);
     if (Result.isFailure(summarized)) return Result.fail(summarized.failure);
@@ -260,6 +275,8 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const origins = [...new Set(operations.map(({ origin }) => origin))];
     const [origin] = origins;
     if (origin === undefined || origins.length > 1) return Result.fail({ _tag: "OriginsMixed", tool: name, origins });
+    const defined = definitionOf(name, tool);
+    if (Result.isFailure(defined)) return Result.fail(defined.failure);
     const threaded: ReadonlyMap<RoleName, ReadonlyArray<RoleName>> = new Map<RoleName, ReadonlyArray<RoleName>>([
       ["read", ["lookup"]],
       ["detail", ["list"]],
@@ -275,7 +292,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     const signedOut = operations.some(qualified) && context.subject === undefined;
     const screening = context.subject ?? "subject";
     const allowance = { invocation: summary.maxHandoffs, roles: Object.fromEntries(summary.roles.map(({ operation }) => [operation, summary.roles.filter((role) => role.operation === operation).reduce((total, role) => total + role.maxHandoffs, 0)])) };
-    const keysOf = (operation: CompiledOperation) => ({ operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
+    const keysOf = (operation: CompiledOperation) => ({ output: defined.success.output, operation: operation.id, origin, class: operation.declaration.class, route: operation.declaration.route, weight: operation.declaration.weight, allowance, summary, signedOut });
     const firstOf = (operation: CompiledOperation) => (raw: Json) => sure(Result.flatMap(inputFor(raw), (input) => requestOf(operation, input, none)), operation.id);
     const screenOf =
       (first: ReadonlyArray<CompiledOperation>) =>
@@ -289,7 +306,8 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       case "single": {
         const operation = operationOf(task.operation);
         const read: Role<Json, Json> = { request: firstOf(operation), decode: decodeRead(operation) };
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "single", read }, screen: screenOf([operation]) };
+        const mirror = mirrorOf(operation, inputFor);
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "single", read }, screen: screenOf([operation]), ...(mirror === undefined ? {} : { mirror }) };
         return Result.succeed(binding);
       }
       case "lookupThenRead": {
@@ -353,8 +371,6 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
-        const defined = definitionOf(name, tool);
-        if (Result.isFailure(defined)) return Result.fail(defined.failure);
         const [liveOperation, tokenOperation, writeOperation] = [operationOf(task.live), operationOf(task.token), operationOf(task.write)];
         const target = writeOperation.declaration.invalidates?.find(({ entity }) => entity === liveOperation.declaration.output.entity);
         const key = target === undefined ? undefined : own(document.entities, target.entity)?.key;
@@ -377,7 +393,6 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         const binding: WriteBinding = {
           ...keysOf(writeOperation),
-          output: defined.success.output,
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
           canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => (isObject(input) ? Result.succeed(input) : Result.fail("InputInvalid"))), "the input"),

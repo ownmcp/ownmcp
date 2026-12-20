@@ -3,6 +3,7 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection, select } from "./selector.ts";
@@ -583,6 +584,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
+  const cachedReads = new Map<string, { readonly tool: string; readonly template: string }>();
   for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
     const roles = rolesOf(task);
     const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
@@ -623,6 +625,29 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       }
       if (!compiled.has(id)) return;
       for (const [field, fieldSchema] of Object.entries(propertiesOf(operation.input))) inputs.set(field, [...(inputs.get(field) ?? []), { at, schema: fieldSchema, definitions: definitionsOf(operation.input) }]);
+    });
+    roles.forEach(([role, id]) => {
+      const operation = own(document.operations, id);
+      if (operation === undefined) return;
+      const at: Path = ["tools", tool, "task", role];
+      const entity = operation.output.entity === undefined ? undefined : own(entities, operation.output.entity);
+      if (task.kind !== "single") {
+        const refusedElsewhere = role === "live" || operation.effect === "write" || operation.paging !== undefined;
+        if (!refusedElsewhere && (operation.cache?.maxAge ?? 0) > 0) refuse(at, `${id} declares a cache, and the mirror answers only the operation of a single tool`);
+        return;
+      }
+      if ((operation.cache?.maxAge ?? entity?.maxAge ?? 0) === 0) return;
+      const fields = Object.values(operation.request?.slots ?? {}).flatMap((slot) => (slot.from === "input" ? [slot.field] : []));
+      const name = operation.output.entity;
+      if (entity === undefined || name === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
+      if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
+      const { request } = operation;
+      const headers = Object.fromEntries(Object.entries(request?.headers ?? {}).map(([header, value]) => [header.toLowerCase(), value]));
+      const body = request?.body === undefined ? null : JSON.stringify(request.body.kind === "form" ? ["form", Object.entries(request.body.fields)] : ["json", request.body.value]);
+      const template = canonicalJson({ origin: normalizeOrigin(operation.origin) ?? operation.origin, method: operation.method, path: operation.path, query: request?.query ?? [], headers, body, slots: request?.slots ?? {} });
+      const earlier = cachedReads.get(name);
+      if (earlier === undefined) cachedReads.set(name, { tool, template });
+      else if (earlier.template !== template) refuse(at, `the cached tools ${earlier.tool} and ${tool} read the entity ${name} with different requests, so one stored answer of ${name} would serve both`);
     });
     for (const [field, [first, ...later]] of inputs) {
       if (first === undefined || later.length === 0) continue;
