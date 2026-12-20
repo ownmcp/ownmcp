@@ -1,6 +1,10 @@
 import ts from "typescript";
 import { twMerge } from "tailwind-merge";
 import { buttonVariants } from "../src/effect/ui/button.ts";
+import { checkboxClass, checkboxIndicatorClass } from "../src/effect/ui/checkbox.ts";
+import { dropdownMenuContentClass, dropdownMenuItemClass } from "../src/effect/ui/dropdown-menu.ts";
+import { scrollAreaClass, scrollAreaScrollbarClass, scrollAreaThumbClass, scrollAreaViewportClass } from "../src/effect/ui/scroll-area.ts";
+import { selectContentClass, selectIconClass, selectItemClass, selectItemIndicatorClass, selectTriggerClass, selectViewportClass } from "../src/effect/ui/select.ts";
 
 const pin = "2c50268a381f25cce7355bc6b837c513271faf46";
 
@@ -41,7 +45,7 @@ const recipeOf = (svelte: string): Recipe => {
   };
 };
 
-const classes = (value: string) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !effectOnly.has(token)));
+const classes = (value: string, skip: ReadonlySet<string> = new Set()) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !skip.has(token)));
 
 const differences = (ours: Set<string>, theirs: Set<string>) => [...[...ours].filter((token) => !theirs.has(token)).map((token) => `+${token}`), ...[...theirs].filter((token) => !ours.has(token)).map((token) => `-${token}`)];
 
@@ -63,14 +67,56 @@ for (const axis of axes) {
   }
   for (const [value, theirs] of Object.entries(values)) {
     const ours = buttonVariants({ [axis]: value } as Parameters<typeof buttonVariants>[0]);
-    const delta = differences(classes(ours), classes(`${starter.base} ${defaults(axis)} ${theirs}`));
+    const delta = differences(classes(ours, effectOnly), classes(`${starter.base} ${defaults(axis)} ${theirs}`, effectOnly));
     console.log(`${delta.length === 0 ? "same" : "DIFF"}  button ${axis}=${value}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
     if (delta.length > 0) failures.push(`button ${axis}=${value}`);
   }
 }
 
+const kitNames: ReadonlyArray<readonly [string, string]> = [
+  ["--bits-select-anchor-width", "--anchor-width"],
+  ["--bits-dropdown-menu-anchor-width", "--anchor-width"],
+];
+
+const bitsOnly = new Set(["h-(--bits-select-anchor-height)"]);
+
+const slotClass = (svelte: string, file: string, marker: string) => {
+  const start = svelte.indexOf(marker);
+  if (start === -1) throw new Error(`The starter ${file} has no ${marker}.`);
+  const match = /class=(?:"([^"]*)"|\{cn\(\s*(?:'([^']*)'|"([^"]*)"))/.exec(svelte.slice(start));
+  const found = match?.[1] ?? match?.[2] ?? match?.[3];
+  if (found === undefined) throw new Error(`The starter ${file} has no class after ${marker}.`);
+  return kitNames.reduce((value, [bits, kit]) => value.replaceAll(bits, kit), found);
+};
+
+const slots: ReadonlyArray<readonly [name: string, file: string, marker: string, ours: string]> = [
+  ["checkbox", "checkbox/checkbox.svelte", 'data-slot="checkbox"', checkboxClass],
+  ["checkbox-indicator", "checkbox/checkbox.svelte", 'data-slot="checkbox-indicator"', checkboxIndicatorClass],
+  ["scroll-area", "scroll-area/scroll-area.svelte", 'data-slot="scroll-area"', scrollAreaClass],
+  ["scroll-area-viewport", "scroll-area/scroll-area.svelte", 'data-slot="scroll-area-viewport"', scrollAreaViewportClass],
+  ["scroll-area-scrollbar", "scroll-area/scroll-area-scrollbar.svelte", 'data-slot="scroll-area-scrollbar"', scrollAreaScrollbarClass],
+  ["scroll-area-thumb", "scroll-area/scroll-area-scrollbar.svelte", 'data-slot="scroll-area-thumb"', scrollAreaThumbClass],
+  ["select-trigger", "select/select-trigger.svelte", 'data-slot="select-trigger"', selectTriggerClass],
+  ["select-trigger icon", "select/select-trigger.svelte", "<ChevronDownIcon", selectIconClass],
+  ["select-content", "select/select-content.svelte", 'data-slot="select-content"', selectContentClass],
+  ["select-content viewport", "select/select-content.svelte", "<SelectPrimitive.Viewport", selectViewportClass],
+  ["select-item", "select/select-item.svelte", 'data-slot="select-item"', selectItemClass],
+  ["select-item indicator", "select/select-item.svelte", "<span", selectItemIndicatorClass],
+  ["dropdown-menu-content", "dropdown-menu/dropdown-menu-content.svelte", 'data-slot="dropdown-menu-content"', dropdownMenuContentClass],
+  ["dropdown-menu-item", "dropdown-menu/dropdown-menu-item.svelte", 'data-slot="dropdown-menu-item"', dropdownMenuItemClass],
+];
+
+const sources = new Map(await Promise.all([...new Set(slots.map(([, file]) => file))].map(async (file) => [file, await starterSource(file)] as const)));
+
+for (const [name, file, marker, ours] of slots) {
+  const theirs = new Set([...classes(slotClass(sources.get(file) ?? "", file, marker))].filter((token) => !bitsOnly.has(token)));
+  const delta = differences(classes(ours), theirs);
+  console.log(`${delta.length === 0 ? "same" : "DIFF"}  ${name}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
+  if (delta.length > 0) failures.push(name);
+}
+
 if (failures.length > 0) {
-  console.error(`${failures.length} button pairs differ from the starter at ${pin.slice(0, 10)}.`);
+  console.error(`${failures.length} recipes differ from the starter at ${pin.slice(0, 10)}.`);
   process.exit(1);
 }
-console.log(`Every button variant, size, shape, alignment and affordance matches the starter at ${pin.slice(0, 10)}.`);
+console.log(`Every button recipe and the checkbox, scroll area, select and dropdown menu slots match the starter at ${pin.slice(0, 10)}.`);
