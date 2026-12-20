@@ -24,7 +24,7 @@ const visibleTo = <A extends Enrolled>(enrolled: ReadonlyArray<A>) =>
 export const listAccounts = Effect.gen(function* () {
   const installed = yield* Installed;
   const enrolled = (yield* installed.enrolled).toSorted(bySelector);
-  const nameOf = (integration: string) => Option.match(installed.recipeOf(integration), { onNone: () => integration, onSome: (recipe) => recipe.document.name });
+  const nameOf = (integration: string) => Option.match(installed.integrationOf(integration), { onNone: () => integration, onSome: ({ recipe }) => recipe.document.name });
   const labelled = enrolled.map((held, index) => ({ ...held, label: `${nameOf(held.integration)} ${index - enrolled.findIndex(({ integration }) => integration === held.integration) + 1}` }));
   const accounts = (yield* visibleTo(labelled)).map(({ account, label, integration, paused }) => ({ selector: account, label, integration, state: paused ? ("paused" as const) : ("active" as const) }));
   return { accounts } satisfies AccountList;
@@ -46,9 +46,10 @@ const actionOf = ({ tool, effect, origins, group, entities }: ToolSummary): Inte
 
 export const showIntegrationActions = ({ integration }: IntegrationActionsRequest) =>
   Effect.gen(function* () {
-    const recipe = (yield* Installed).recipeOf(integration);
-    if (Option.isNone(recipe)) return yield* Effect.fail(unknownIntegration(integration));
-    const summaries = summarize(recipe.value);
+    const installed = (yield* Installed).integrationOf(integration);
+    if (Option.isNone(installed)) return yield* Effect.fail(unknownIntegration(integration));
+    const { recipe, logo } = installed.value;
+    const summaries = summarize(recipe);
     if (Result.isFailure(summaries)) return yield* Effect.die(new Error(`The recipe of ${integration} does not summarize: ${summaries.failure._tag}.`));
-    return { integration, actions: summaries.success.map(actionOf).toSorted(Order.mapInput(byText, ({ name }: IntegrationAction) => name)) } satisfies IntegrationActions;
+    return { integration, label: recipe.document.name, logo, actions: summaries.success.map(actionOf).toSorted(Order.mapInput(byText, ({ name }: IntegrationAction) => name)) } satisfies IntegrationActions;
   });

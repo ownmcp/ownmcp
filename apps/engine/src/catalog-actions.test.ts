@@ -48,8 +48,13 @@ const store = (grants: ReadonlyArray<Grant>) => {
   return file;
 };
 
+const logo = fs.readFileSync(new URL("../../../fixtures/site/recipe/icon.svg", import.meta.url), "utf8");
+
 const installed = (enrolled: ReadonlyArray<Enrolled>, recipes: Readonly<Record<string, CompiledRecipe>>) =>
-  Layer.succeed(Installed)({ enrolled: Effect.succeed(enrolled), recipeOf: (integration) => Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined) });
+  Layer.succeed(Installed)({
+    enrolled: Effect.succeed(enrolled),
+    integrationOf: (integration) => Option.map(Option.fromUndefinedOr(Object.hasOwn(recipes, integration) ? recipes[integration] : undefined), (recipe) => ({ recipe, logo })),
+  });
 
 const connected = Effect.gen(function* () {
   const onRequest = yield* wholeWrite(actions);
@@ -77,6 +82,7 @@ const byName = (answer: IntegrationActions, name: string) => answer.actions.find
 describe("integration actions", () => {
   test("reports effect, origins, group and entity kinds per action, lists actions the grant hides, and carries no method or route", async () => {
     const answer = await actionsOf(classified);
+    expect({ integration: answer.integration, label: answer.label, logo: answer.logo }).toStrictEqual({ integration: "site", label: "Fixture site", logo });
     expect(byName(answer, "send_message")).toStrictEqual({
       name: "send_message",
       effect: "write",

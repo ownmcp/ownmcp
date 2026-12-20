@@ -76,6 +76,6 @@ export const IntegrationAction = Schema.Struct({
 
 export type IntegrationAction = typeof IntegrationAction.Type;
 
-export const IntegrationActions = Schema.Struct({ integration: Schema.String, actions: Schema.Array(IntegrationAction) });
+export const IntegrationActions = Schema.Struct({ integration: Schema.String, label: Schema.String, logo: Schema.String, actions: Schema.Array(IntegrationAction) });
 
 export type IntegrationActions = typeof IntegrationActions.Type;

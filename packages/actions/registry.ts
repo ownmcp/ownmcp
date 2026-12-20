@@ -251,7 +251,8 @@ export const accountList = action("account list", {
 });
 
 export const integrationActions = action("integration actions", {
-  description: "Lists every action of one installed integration by name, each with its effect across all roles, its origins, its group and the entity kinds it touches, whatever a client's grant allows.",
+  description:
+    "Returns the name and the one-colour SVG logo of one installed integration, and lists every action of it by name, each with its effect across all roles, its origins, its group and the entity kinds it touches, whatever a client's grant allows.",
   effect: "read",
   audience: "owner",
   mcp: "none",

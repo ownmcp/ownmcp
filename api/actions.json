@@ -1156,6 +1156,12 @@
           "integration": {
             "type": "string"
           },
+          "label": {
+            "type": "string"
+          },
+          "logo": {
+            "type": "string"
+          },
           "actions": {
             "type": "array",
             "items": {
@@ -1211,6 +1217,8 @@
         },
         "required": [
           "integration",
+          "label",
+          "logo",
           "actions"
         ],
         "additionalProperties": false
