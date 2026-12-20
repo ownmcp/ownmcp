@@ -229,7 +229,10 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const reached = (account: Account) =>
     levelOf(fresh.grant, account) !== "none" && (switched || shifted.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name)));
   const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)) || reached(account));
-  const cycles = changed.some((account) => draft.checked.some((held) => keyOf(held) === keyOf(account))) ? prepared.cycles : draft.cycles;
+  const sameNames = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) => [...left].sort().join("\n") === [...right].sort().join("\n");
+  const samePolicy = fresh.grant.newTools === draft.saved.newTools && sameNames(fresh.grant.known, draft.saved.known) && JSON.stringify(fresh.grant.selection) === JSON.stringify(draft.saved.selection);
+  const checkedChanged = draft.checked.some((held) => levelOf(draft.saved, held) !== levelOf(fresh.grant, held) || !sameEntry(entryOf(draft.saved, held), entryOf(fresh.grant, held)));
+  const cycles = samePolicy && !checkedChanged ? draft.cycles : prepared.cycles;
   return { draft: { ...prepared, grant, accepted: draft.accepted, cycles }, changed: changed.map(keyOf) };
 };
 

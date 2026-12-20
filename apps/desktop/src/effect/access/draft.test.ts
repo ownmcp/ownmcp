@@ -188,3 +188,26 @@ describe("a reread during the three-click cycle", () => {
     ]);
   });
 });
+
+describe("a reread that changes a checked account during the three-click cycle", () => {
+  test("starts a fresh cycle, so the next click turns the group on", () => {
+    const grant = grantOf({ entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name])] });
+    const group = [send, apply];
+    const second = cycle(cycle(start(grant, "r1", [alex, consulting]), accounts, group), accounts, group);
+    const fresh = grantOf({ entries: [entry(alex, "readWrite", [apply.name, send.name]), entry(consulting, "readWrite", [send.name])] });
+    const third = cycle(rebase(second, { grant: fresh, revision: "r2" }, accounts).draft, accounts, group);
+    expect(group.map((action) => stateOf(third, accounts, action))).toEqual([{ _tag: "on" }, { _tag: "on" }]);
+  });
+});
+
+describe("a reread that changes known actions during the three-click cycle", () => {
+  test("starts a fresh cycle, so the next click turns the action on for every checked account", () => {
+    const grant = grantOf({ newTools: "off", known: [inbox.name, people.name], selection: { kind: "namedAccounts" }, entries: [entry(alex, "none"), entry(consulting, "none", [inbox.name])] });
+    const raised = setLevel(setLevel(start(grant, "r1", [alex, consulting]), alex, "read"), consulting, "read");
+    const first = cycle(raised, accounts, [inbox]);
+    expect(stateOf(first, accounts, inbox)).toEqual({ _tag: "on" });
+    const fresh = grantOf({ ...grant, known: [people.name] });
+    const next = cycle(rebase(first, { grant: fresh, revision: "r2" }, accounts).draft, accounts, [inbox]);
+    expect(stateOf(next, accounts, inbox)).toEqual({ _tag: "on" });
+  });
+});
