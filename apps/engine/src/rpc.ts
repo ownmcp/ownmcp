@@ -51,7 +51,9 @@ const strict = { onExcessProperty: "error" } as const;
 
 const isCatalogError = Schema.is(CatalogError);
 
-const onWire = (rpc: Declared) => Rpc.make(rpc._tag, { payload: Schema.Json, success: rpc.successSchema, error: rpc.errorSchema }).annotateMerge(rpc.annotations);
+const decodeObject = Schema.decodeUnknownEffect(Schema.JsonObject);
+
+const onWire = (rpc: Declared) => Rpc.make(rpc._tag, { payload: Schema.Any, success: rpc.successSchema, error: rpc.errorSchema }).annotateMerge(rpc.annotations);
 
 type Accessed<Rpcs extends Declared> = Effect.Success<ReturnType<RpcGroup.RpcGroup<Rpcs>["accessHandler"]>>;
 
@@ -62,7 +64,7 @@ const decodingHandlers = <Rpcs extends Declared>(group: RpcGroup.RpcGroup<Rpcs>)
         const decode = Schema.decodeUnknownEffect(Schema.toCodecJson(rpc.payloadSchema), strict);
         const refused = invalidInputFor(revisionReadOf(rpc));
         const decoded = (payload: unknown, options: Parameters<typeof handle>[1]) =>
-          Effect.flatMap(Effect.mapError(decode(payload), refused), (input) => {
+          Effect.flatMap(Effect.mapError(Effect.andThen(decodeObject(payload), decode), refused), (input) => {
             const result = handle(input as Rpc.Payload<Rpcs>, options);
             return Stream.isStream(result) ? Effect.die(new Error(`The action ${rpc._tag} streams, and the engine serves no stream.`)) : Effect.catch(result, (error) => (isCatalogError(error) ? Effect.fail(error) : Effect.die(error)));
           });
