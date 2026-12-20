@@ -632,7 +632,7 @@ describe("the device journal keeps its own failure classes", () => {
     await built(platformAt(root), (context) =>
       Effect.gen(function* () {
         const { handles } = started(Context.get(context, Mirror));
-        yield* handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put(cacheRow("c", "cached zebra", 0)), mirror.verified("message", 0, 10, 0)));
+        yield* handles.borrow("a", ({ mirror }) => Effect.andThen(mirror.put(cacheRow("c", "cached zebra", 0)), mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: 0 })));
       }),
     );
     rmSync(keyFile(root, journalRef));

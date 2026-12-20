@@ -297,7 +297,7 @@ describe("stored search", () => {
       const all = await runMirror(
         Effect.gen(function* () {
           const mirror = yield* withBodies(directory, ["needle extra"]);
-          yield* mirror.verified("granted", 0, 100, 0);
+          yield* mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 100, fenceEpoch: 0 });
           return yield* pages({ query: "needle", rows: 1, bytes: 6, interval: { start: 0, end: 100 }, accounts: [account(mirror)] });
         }),
       );
@@ -314,7 +314,7 @@ describe("stored search", () => {
         Effect.gen(function* () {
           const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh");
           yield* mirror.put(observation("m1", "needle", { scope: "g1" }));
-          yield* mirror.verified("g1", 0, 100, 0);
+          yield* mirror.verified({ scope: "g1", entity: "g1", start: 0, end: 100, fenceEpoch: 0 });
           const moved = beforeFirstBody(mirror, Effect.orDie(mirror.put(observation("m1", "needle private", { scope: "g2", revision: 2 }))));
           return yield* search({ query: "needle", interval: { start: 0, end: 100 }, accounts: [account(moved, ["g1"])] });
         }),
@@ -363,10 +363,10 @@ describe("stored search", () => {
             { account: "b", scopes: ["granted"], mirror: second.mirror },
           ];
           const request = { query: "absent", accounts, interval: { start: 0, end: 100 } };
-          yield* first.mirror.verified("granted", 0, 60, 0);
-          yield* first.mirror.verified("granted", 50, 100, 0);
+          yield* first.mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 60, fenceEpoch: 0 });
+          yield* first.mirror.verified({ scope: "granted", entity: "granted", start: 50, end: 100, fenceEpoch: 0 });
           const partly = yield* search(request);
-          yield* second.mirror.verified("granted", 0, 100, 0);
+          yield* second.mirror.verified({ scope: "granted", entity: "granted", start: 0, end: 100, fenceEpoch: 0 });
           const unchecked = yield* search({ ...request, query: "\u{1F468}\u200D\u{1F469}", rows: 1 });
           return { partly: partly.negative, unchecked: { negative: unchecked.negative, hits: unchecked.hits.length, progress: unchecked.progress.map(({ state }) => state) }, covered: (yield* search(request)).negative };
         }),
@@ -386,7 +386,7 @@ describe("coverage epochs", () => {
             Effect.gen(function* () {
               const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
               yield* mirror.put(observation("m1", "quiet note", { scope: "message" }));
-              yield* mirror.verified("message", 0, 10, yield* Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message"))));
+              yield* mirror.verified({ scope: "message", entity: "message", start: 0, end: 10, fenceEpoch: yield* Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message"))) });
               const negative = Effect.map(search({ query: "absent", interval: { start: 0, end: 10 }, accounts: [account(mirror, ["message"])] }), (page) => page.negative);
               const before = yield* negative;
               const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "k")] })));
@@ -398,6 +398,31 @@ describe("coverage epochs", () => {
         ),
       );
       expect(outcome).toEqual({ before: true, after: false });
+    });
+  });
+
+  test("C4 a filtered range of an entity holds until a write raises that entity's fence", async () => {
+    await scratch(async (directory) => {
+      const thread = 'message{"conversation":"c-1"}';
+      const outcome = await runMirror(
+        withJournal(
+          path.join(directory, "journal.db"),
+          (journal) =>
+            Effect.gen(function* () {
+              const { mirror } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
+              yield* mirror.put(observation("m1", "quiet note", { scope: thread }));
+              yield* mirror.verified({ scope: thread, entity: "message", start: 0, end: 10, fenceEpoch: yield* Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message"))) });
+              const covered = Effect.all({ covers: mirror.covers(thread, 0, 10), negative: Effect.map(search({ query: "absent", interval: { start: 0, end: 10 }, accounts: [account(mirror, [thread])] }), (page) => page.negative) });
+              const before = yield* covered;
+              const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "m9")] })));
+              yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
+              yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
+              return { before, after: yield* covered };
+            }),
+          { generation: "fresh" },
+        ),
+      );
+      expect(outcome).toEqual({ before: { covers: true, negative: true }, after: { covers: false, negative: false } });
     });
   });
 });

@@ -10,7 +10,7 @@ if (file === undefined || (step !== "seed" && step !== "kill-inside" && step !==
   process.exit(2);
 }
 
-const { "0003_entity_expiry": expiry, "0004_fence_epoch": epoch, ...before } = mirrorMigrations;
+const { "0003_entity_expiry": expiry, "0004_fence_epoch": epoch, "0005_coverage_entity": entity, ...before } = mirrorMigrations;
 
 const kill = (label: string) =>
   Effect.sync(() => {
@@ -33,7 +33,7 @@ await runMirror(
       yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: { ...before, "0003_entity_expiry": Effect.andThen(expiry, kill("inside")) } });
       return;
     }
-    yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: { ...before, "0003_entity_expiry": expiry, "0004_fence_epoch": Effect.void } });
+    yield* open({ path: file, key: keyOf(5), identity: "account", generation: "retained", migrations: { ...before, "0003_entity_expiry": expiry, "0004_fence_epoch": Effect.void, "0005_coverage_entity": entity } });
     yield* kill("after");
   }),
 );

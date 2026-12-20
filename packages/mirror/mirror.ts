@@ -61,7 +61,7 @@ type CandidateRow = Omit<Candidate, "attribution"> & { readonly attribution: str
 
 export type Verdict = "eligible" | "stale" | "held";
 
-export type Fenceable = ({ readonly kind: string; readonly id: string } | { readonly scope: string }) & { readonly fenceEpoch: number };
+export type Fenceable = ({ readonly kind: string; readonly id: string } | { readonly scope: string; readonly entity: string }) & { readonly fenceEpoch: number };
 
 export type FenceRow = Fenceable & { readonly account: string };
 
@@ -69,7 +69,9 @@ export type FenceCheck = (rows: ReadonlyArray<FenceRow>) => Effect.Effect<Readon
 
 export type Fenced = { readonly account: string; readonly check: FenceCheck };
 
-type Range = { readonly scope: string; readonly start: number; readonly end: number; readonly fenceEpoch: number | null };
+export type Verified = { readonly scope: string; readonly entity: string; readonly start: number; readonly end: number; readonly fenceEpoch: number };
+
+type Range = Omit<Verified, "fenceEpoch"> & { readonly fenceEpoch: number | null };
 
 type Verdicted = { readonly kind: string; readonly id: string; readonly retentionClass: Retention["class"]; readonly fenceEpoch: number | null };
 
@@ -123,6 +125,7 @@ export const mirrorMigrations = {
     "ALTER TABLE entity ADD COLUMN text TEXT",
     "ALTER TABLE entity ADD COLUMN stamp INTEGER",
   ),
+  "0005_coverage_entity": run("ALTER TABLE coverage ADD COLUMN entity TEXT", "UPDATE coverage SET entity = scope"),
 } satisfies Migrations;
 
 export const expiredEntries = "SELECT entry FROM entity WHERE class = 'cache' AND removed_at IS NULL AND read_at + max_age_ms <= ?";
@@ -205,7 +208,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const verdicts = (rows: ReadonlyArray<Verdicted>) =>
       judged(rows.map((row): Fenceable | Verdict => (row.retentionClass === "log" ? "eligible" : row.fenceEpoch === null ? "stale" : { kind: row.kind, id: row.id, fenceEpoch: row.fenceEpoch })));
 
-    const rangeVerdicts = (ranges: ReadonlyArray<Range>) => judged(ranges.map(({ scope, fenceEpoch }): Fenceable | Verdict => (fenceEpoch === null ? "stale" : { scope, fenceEpoch })));
+    const rangeVerdicts = (ranges: ReadonlyArray<Range>) => judged(ranges.map(({ scope, entity, fenceEpoch }): Fenceable | Verdict => (fenceEpoch === null ? "stale" : { scope, entity, fenceEpoch })));
 
     const staleOf = <R>(rows: ReadonlyArray<R>, judge: (batch: ReadonlyArray<R>) => Effect.Effect<ReadonlyArray<Verdict>>) =>
       Effect.gen(function* () {
@@ -221,7 +224,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
     const reconciled = Effect.gen(function* () {
       if (options.fence === undefined) return;
       const rows = yield* sql<Verdicted & { readonly entry: number }>`SELECT entry, kind, id, class AS retentionClass, fence_epoch AS fenceEpoch FROM entity WHERE class = 'cache' AND removed_at IS NULL ORDER BY entry`;
-      const ranges = yield* sql<Range & { readonly range: number }>`SELECT rowid AS range, scope, start, end, fence_epoch AS fenceEpoch FROM coverage ORDER BY rowid`;
+      const ranges = yield* sql<Range & { readonly range: number }>`SELECT rowid AS range, scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage ORDER BY rowid`;
       const removed = yield* staleOf(rows, verdicts);
       const uncovered = yield* staleOf(ranges, rangeVerdicts);
       if (removed.length === 0 && uncovered.length === 0) return;
@@ -352,12 +355,12 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const checkpoint = (scope: string) => Effect.map(sql<{ readonly head: number }>`SELECT head FROM checkpoint WHERE scope = ${scope}`, (rows) => rows[0]?.head ?? 0);
 
-    const verified = (scope: string, start: number, end: number, fenceEpoch: number) =>
-      written(Effect.flatMap(now, (at) => sql`INSERT INTO coverage (scope, start, end, verified_at, fence_epoch) VALUES (${scope}, ${start}, ${end}, ${at}, ${fenceEpoch})`));
+    const verified = ({ scope, entity, start, end, fenceEpoch }: Verified) =>
+      written(Effect.flatMap(now, (at) => sql`INSERT INTO coverage (scope, entity, start, end, verified_at, fence_epoch) VALUES (${scope}, ${entity}, ${start}, ${end}, ${at}, ${fenceEpoch})`));
 
     const covers = (scope: string, start: number, end: number) =>
       Effect.gen(function* () {
-        const ranges = yield* sql<Range>`SELECT scope, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} ORDER BY start`;
+        const ranges = yield* sql<Range>`SELECT scope, entity, start, end, fence_epoch AS fenceEpoch FROM coverage WHERE scope = ${scope} ORDER BY start`;
         const answers = yield* rangeVerdicts(ranges);
         let reached = start;
         for (const [at, range] of ranges.entries()) {

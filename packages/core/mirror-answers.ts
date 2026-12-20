@@ -29,7 +29,7 @@ export const fenceOf = (entity: string, key: string) => `${entity}:${key}`;
 
 export const scopeFenceOf = (entity: string) => entity;
 
-export const rowFenceOf = (row: { readonly kind: string; readonly id: string } | { readonly scope: string }) => ("scope" in row ? scopeFenceOf(row.scope) : fenceOf(row.kind, row.id));
+export const rowFenceOf = (row: { readonly kind: string; readonly id: string } | { readonly entity: string }) => ("entity" in row ? scopeFenceOf(row.entity) : fenceOf(row.kind, row.id));
 
 export const keyedOf = (fence: string) => {
   const colon = fence.indexOf(":");
