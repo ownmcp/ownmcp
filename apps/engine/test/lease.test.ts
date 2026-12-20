@@ -46,12 +46,12 @@ describe("the Chrome lease of an installation without accounts", () => {
 describe("the Chrome lease while a Chrome process of a recorded profile exits", () => {
   const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: "1", zombie: false, args: undefined };
 
-  const recovery = async (unreadableReads: number, steps: ReadonlyArray<Duration.Duration>) => {
+  const recovery = async (unreadableReads: number, steps: ReadonlyArray<Duration.Duration>, stalled = false) => {
     const data = scratch("lease-exiting");
     const layout = accountLayout(data, "a");
     await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_646, created: "never", profile: layout.profile }));
     let listings = 0;
-    const table = Effect.sync((): ReadonlyArray<Row> => (listings++ < unreadableReads ? [exiting] : []));
+    const table = stalled ? Effect.never : Effect.sync((): ReadonlyArray<Row> => (listings++ < unreadableReads ? [exiting] : []));
     return Effect.scoped(
       Effect.gen(function* () {
         const fiber = yield* Effect.forkChild(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer))));
@@ -72,6 +72,14 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
 
   test("E10: keeps the record of a row that stays unreadable and finishes recovery once 1 s ends, and not before", async () => {
     const { seen } = await recovery(Number.POSITIVE_INFINITY, [Duration.millis(850), Duration.millis(200)]);
+    expect(seen).toEqual([
+      { built: false, record: true },
+      { built: true, record: true },
+    ]);
+  });
+
+  test("E11: keeps the record when the first listing stalls and finishes recovery once 1 s ends, and not before", async () => {
+    const { seen } = await recovery(0, [Duration.millis(950), Duration.millis(100)], true);
     expect(seen).toEqual([
       { built: false, record: true },
       { built: true, record: true },

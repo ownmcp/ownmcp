@@ -180,4 +180,25 @@ describe("the profile checks while a Chrome process exits", () => {
       }).toEqual({ start: ["waiting", "ProfileHeld unverifiable"], reset: ["waiting", { _tag: "Pending", profile: legacyLayout(data).profile }] });
     });
   });
+
+  test("U5: a recorded holder that outlives its end after a long unreadable row fails the check as lingering once 25 s end from the call, and not before", async () => {
+    await withData(async (_, layout) => {
+      const holder: Row = { pid: 4243, name: undefined, owner: undefined, parent: 1, group: 4243, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+      await run(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
+      let reads = 0;
+      const table = Effect.sync((): ReadonlyArray<Row> => (reads++ < 200 ? [exiting, holder] : [holder]));
+      const check = clearLeftovers(layout, "linux", table, Duration.seconds(25), Effect.succeed([holder]));
+      expect(await observed(check, [Duration.millis(24_950), Duration.millis(100)])).toEqual(["waiting", "ProfileHeld lingering"]);
+    });
+  });
+
+  test("U6: a first listing that stalls ends the check before a generation start and the reset once 25 s end, and not before", async () => {
+    await withData(async (data, layout) => {
+      const steps = [Duration.millis(24_950), Duration.millis(100)];
+      expect({
+        start: await observed(clearLeftovers(layout, "linux", Effect.never), steps),
+        reset: await observed(resetProfiles([layout], "linux", Effect.never), steps),
+      }).toEqual({ start: ["waiting", "SetupFailed"], reset: ["waiting", "SetupFailed"] });
+    });
+  });
 });
