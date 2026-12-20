@@ -563,6 +563,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const schema = operation.output.schema;
       const row = isObject(schema) && schema["type"] === "array" ? resolved(schema["items"], definitionsOf(schema)) : undefined;
       if (operation.paging === undefined) refuse(at("evidence"), "read evidence belongs to a paged list");
+      if (operation.output.entity === undefined) refuse(at("output"), "a list with read evidence names the entity of its rows");
       if (!isObject(row)) refuse(at("evidence"), "a list with read evidence returns an array of rows");
       else {
         if (!Object.hasOwn(propertiesOf(row), evidence.identity) || !requiredOf(row).includes(evidence.identity)) refuse(at("evidence", "identity"), `the identity ${evidence.identity} is a required field of each row`);

@@ -87,6 +87,8 @@ describe("toolSchemasOf", () => {
   test("refuses a single tool whose operation returns an array, at the tool's task", () => {
     const listing = compiled((document) => {
       at(document, "tools", "whoami", "task").operation = "listConversations";
+      delete at(document, "operations", "listConversations", "output").entity;
+      delete at(document, "operations", "listConversations").evidence;
     });
     expect({ before: refusalsOf(recipe, "whoami"), after: refusalsOf(listing, "whoami") }).toEqual({
       before: [],

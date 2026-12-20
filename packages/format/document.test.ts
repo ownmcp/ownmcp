@@ -520,6 +520,15 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "listConversations", "cache"], { maxAge: 60 }])).toEqual(["/operations/listConversations/cache"]);
   });
 
+  test("refuse read evidence on a list that names no entity of its rows, at the output", () => {
+    const unnamed = (id: string) => refusalsOf(edited([["operations", id, "output", "entity"], undefined]));
+    expect({ fixture: refusalsOf(source), conversations: unnamed("listConversations"), messages: unnamed("listMessages") }).toEqual({
+      fixture: [],
+      conversations: [{ declaration: "operations.listConversations", field: "output", pointer: "/operations/listConversations/output" }],
+      messages: [{ declaration: "operations.listMessages", field: "output", pointer: "/operations/listMessages/output" }],
+    });
+  });
+
   test("take only declared paging values from a next link, each name once, apart from the fixed query arguments", () => {
     expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["unread"]])).toEqual(["/operations/listMessages/paging/values/0"]);
     expect(withMechanisms([["operations", "listMessages", "paging", "values"], ["after", "after"]])).toEqual(["/operations/listMessages/paging/values/1"]);
