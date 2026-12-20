@@ -112,8 +112,11 @@ const masksOf = (draft: Draft, accounts: ReadonlyArray<Account>, actions: Readon
 const applyMasks = (draft: Draft, actions: ReadonlyArray<Action>, masks: (action: Action, account: Account) => boolean) =>
   actions.reduce((next, action) => draft.checked.reduce((inner, account) => setOn(inner, account, action, masks(action, account)), next), draft);
 
-const settled = (draft: Draft): Draft =>
-  JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection) ? { ...draft, grant: { ...draft.grant, entries: draft.grant.entries.filter((entry) => !materialized(draft, entry)) } } : draft;
+const settled = (draft: Draft): Draft => {
+  const entries = draft.grant.entries.map((entry) => draft.saved.entries.find((held) => entryKey(held) === entryKey(entry) && sameEntry(held, entry)) ?? entry);
+  const kept = JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection) ? entries.filter((entry) => !materialized(draft, entry)) : entries;
+  return { ...draft, grant: { ...draft.grant, entries: kept } };
+};
 
 export const toggle = (draft: Draft, account: Account, action: Action, on: boolean): Draft => settled(setOn(draft, account, action, on));
 
@@ -226,7 +229,8 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const reached = (account: Account) =>
     levelOf(fresh.grant, account) !== "none" && (switched || shifted.some((name) => !(entryOf(fresh.grant, account)?.exceptions ?? []).includes(name)));
   const changed = accounts.filter((account) => levelOf(draft.saved, account) !== levelOf(fresh.grant, account) || !sameEntry(entryOf(draft.saved, account), entryOf(fresh.grant, account)) || reached(account));
-  return { draft: { ...prepared, grant, accepted: draft.accepted }, changed: changed.map(keyOf) };
+  const cycles = changed.some((account) => draft.checked.some((held) => keyOf(held) === keyOf(account))) ? prepared.cycles : draft.cycles;
+  return { draft: { ...prepared, grant, accepted: draft.accepted, cycles }, changed: changed.map(keyOf) };
 };
 
 export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, account: Account) => {

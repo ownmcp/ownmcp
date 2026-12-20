@@ -34,6 +34,12 @@ describe("an edit that returns to the saved state", () => {
     expect(cycle(cycle(draft, accounts, [send]), accounts, [send]).grant).toEqual(grant);
     expect(setLevel(setLevel(draft, alex, "read"), alex, "readWrite").grant).toEqual(grant);
   });
+
+  test("keeps the saved order of an account's exceptions", () => {
+    const grant = grantOf({ entries: [entry(alex, "readWrite", [send.name, inbox.name])] });
+    const draft = start(grant, "r1", [alex]);
+    expect(toggle(toggle(draft, alex, send, true), alex, send, false).grant).toEqual(grant);
+  });
 });
 
 describe("the three-click cycle", () => {
@@ -166,5 +172,19 @@ describe("a refused Save", () => {
     expect(rebased.draft.grant.entries).toEqual([entry(consulting, "readWrite")]);
     expect(levelOf(rebased.draft.grant, alex)).toBe("none");
     expect(rebased.changed).toEqual(["linkedin/alex-morgan"]);
+  });
+});
+
+describe("a reread during the three-click cycle", () => {
+  test("restores the mix after another account changed outside the page", () => {
+    const grant = grantOf({ entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name])] });
+    const group = [send, apply];
+    const second = cycle(cycle(start(grant, "r1", [alex, consulting]), accounts, group), accounts, group);
+    const fresh = grantOf({ entries: [entry(alex, "readWrite", [apply.name]), entry(consulting, "readWrite", [send.name]), entry(sam, "read")] });
+    const third = cycle(rebase(second, { grant: fresh, revision: "r2" }, accounts).draft, accounts, group);
+    expect(group.map((action) => stateOf(third, accounts, action))).toEqual([
+      { _tag: "mixed", on: [alex] },
+      { _tag: "mixed", on: [consulting] },
+    ]);
   });
 });
