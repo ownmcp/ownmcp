@@ -187,6 +187,34 @@ describe("validateRecipe", () => {
     expect(reasons(...localized, [["operations", "getConversation", "cache"], { maxAge: 0 }])).toEqual([]);
   });
 
+  test("refuses two cached single tools that read one entity with different requests, and names both tools", () => {
+    const document = JSON.parse(source.toString()) as Node;
+    const operations = document["operations"] as Node;
+    const english = operations["getConversation"] as Node;
+    const localized = (locale: string): Node => ({ ...english, request: { ...(english["request"] as Node), query: [{ name: "locale", value: locale }] } });
+    operations["getConversation"] = localized("en");
+    operations["getConversationDe"] = localized("de");
+    const tools = document["tools"] as Node;
+    tools["get_conversation_de"] = { description: "Reads a conversation in German.", task: { kind: "single", operation: "getConversationDe" } };
+    const reasons = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    expect(reasons(encode(JSON.stringify(document)))).toEqual([
+      "/tools/get_conversation_de/task/operation the cached tools get_conversation and get_conversation_de read the entity conversation with different requests, so one stored answer of conversation would serve both",
+    ]);
+    operations["getConversationDe"] = { ...localized("de"), cache: { maxAge: 0 } };
+    expect(reasons(encode(JSON.stringify(document)))).toEqual([]);
+  });
+
+  test("accepts every recipe document in the repository", () => {
+    const root = new URL("../../", import.meta.url).pathname;
+    const listed = Bun.spawnSync(["git", "ls-files", "*.json"], { cwd: root }).stdout.toString().split("\n").filter((file) => file.length > 0);
+    const recipes = listed.filter((file) => {
+      const parsed: unknown = JSON.parse(readFileSync(new URL(file, new URL("../../", import.meta.url)), "utf8"));
+      return typeof parsed === "object" && parsed !== null && "format" in parsed && parsed.format === "ownmcp.recipe";
+    });
+    expect(recipes).toContain("fixtures/site/recipe/recipe.json");
+    expect(recipes.flatMap((file) => Result.match(validateRecipe(readFileSync(new URL(file, new URL("../../", import.meta.url)))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${file} ${pointer} ${reason}`) }))).toEqual([]);
+  });
+
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {
     expect(pointersOf(edited([["entities", "conversation", "schema", "properties", "id"], { type: "string", description: "Stable conversation ID" }]))).toEqual([]);
     const shared = (schema: unknown, required: ReadonlyArray<string>) => ({ type: "object", properties: { with: schema, mode: { type: "string" } }, required });

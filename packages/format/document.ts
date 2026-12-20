@@ -583,6 +583,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   if (probe === undefined) refuse(["auth", "probe"], `operations declares no ${document.auth.probe}`);
   else if (probe.effect !== "read") refuse(["auth", "probe"], "the probe is a read");
 
+  const cachedReads = new Map<string, { readonly tool: string; readonly template: string }>();
   for (const [tool, { task, inputDependent = [], aliases = {} }] of Object.entries(document.tools)) {
     const roles = rolesOf(task);
     const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
@@ -636,8 +637,14 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       }
       if ((operation.cache?.maxAge ?? entity?.maxAge ?? 0) === 0) return;
       const fields = Object.values(operation.request?.slots ?? {}).flatMap((slot) => (slot.from === "input" ? [slot.field] : []));
-      if (entity === undefined || !fields.includes(entity.key)) refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
-      else if (fields.some((field) => field !== entity.key)) refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
+      const name = operation.output.entity;
+      if (entity === undefined || name === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
+      if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
+      const { request } = operation;
+      const template = JSON.stringify([operation.origin, operation.method, operation.path, request?.query ?? [], request?.headers ?? {}, request?.body ?? null, request?.slots ?? {}]);
+      const earlier = cachedReads.get(name);
+      if (earlier === undefined) cachedReads.set(name, { tool, template });
+      else if (earlier.template !== template) refuse(at, `the cached tools ${earlier.tool} and ${tool} read the entity ${name} with different requests, so one stored answer of ${name} would serve both`);
     });
     for (const [field, [first, ...later]] of inputs) {
       if (first === undefined || later.length === 0) continue;
