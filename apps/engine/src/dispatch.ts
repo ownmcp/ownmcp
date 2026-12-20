@@ -50,11 +50,11 @@ const boundFor = (enrolled: Enrolled, recipe: CompiledRecipe, device: string) =>
     return bindings;
   });
 
+const unbound = (recipe: CompiledRecipe, device: string) => compileRecipe(recipe, { account: "", device, generation: 0, subject: undefined });
+
 const compiledOf = (source: AccountSource["Service"], recipes: Recipes["Service"]) =>
   Effect.map(source.current, (enrolled) =>
-    integrationsOf(enrolled).flatMap((integration) =>
-      Option.toArray(Option.map(recipes.of(integration), (recipe) => ({ integration, tools: compileRecipe(recipe, { account: "", device: source.device, generation: 0, subject: undefined }) }))),
-    ),
+    integrationsOf(enrolled).flatMap((integration) => Option.toArray(Option.map(recipes.of(integration), (recipe) => ({ integration, tools: unbound(recipe, source.device) })))),
   );
 
 const definitionsIn = (held: ReadonlyArray<{ readonly tools: Result.Result<CompiledTools, unknown> }>) => held.flatMap(({ tools }) => (Result.isSuccess(tools) ? tools.success.definitions : []));
@@ -113,7 +113,7 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
       Effect.gen(function* () {
         const enrolled = (yield* source.current).find((held) => held.account === account);
         const recipe = enrolled === undefined ? Option.none() : recipes.of(enrolled.integration);
-        if (enrolled === undefined || Option.isNone(recipe) || !Object.hasOwn(recipe.value.document.tools, tool)) return yield* Effect.fail(grantDenied);
+        if (enrolled === undefined || Option.isNone(recipe) || !Object.hasOwn(recipe.value.document.tools, tool) || Result.isFailure(unbound(recipe.value, source.device))) return yield* Effect.fail(grantDenied);
         return { enrolled, recipe: recipe.value };
       });
 
