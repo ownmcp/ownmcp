@@ -100,29 +100,43 @@ const accountsAt = (resources: ReadonlyArray<Resource>) => resources.filter((res
 
 const entryAt = (resource: Resource & { readonly kind: "account" }, level: Level, exceptions: ReadonlyArray<string>): Entry => ({ kind: "account", account: resource.account, integration: resource.integration, level, exceptions });
 
-const filled = (saved: Grant, { grant, edit }: GrantSave, resources: ReadonlyArray<Resource>): ReadonlyArray<Entry> => {
-  if (grant.selection.kind === saved.selection.kind && defaultOf(grant) === defaultOf(saved)) return grant.entries;
+const unionOf = (...names: ReadonlyArray<ReadonlyArray<string>>) => [...new Set(names.flat())];
+
+const selected = ({ grant, edit }: GrantSave): Grant => ({
+  ...grant,
+  selection: grant.selection.kind === "allAccounts" && edit.removed.length > 0 ? { kind: "namedAccounts" } : grant.selection,
+  entries: grant.entries.filter((entry) => !edit.removed.some((removed) => sameResource(removed, entry))),
+});
+
+const filled = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>): ReadonlyArray<Entry> => {
+  if (edit.removed.length === 0 && grant.selection.kind === saved.selection.kind && defaultOf(grant) === defaultOf(saved)) return grant.entries;
   const unheld = accountsAt(resources).filter((account) => !grant.entries.some((entry) => sameResource(entry, account)) && !edit.removed.some((removed) => sameResource(removed, account)));
   return [...grant.entries, ...unheld.map((account) => saved.entries.find((entry) => sameResource(entry, account)) ?? entryAt(account, levelUnder(saved, account), []))];
 };
 
-const declined = ({ grant, edit }: GrantSave, saved: Grant) => {
+const declined = (saved: Grant, grant: Grant, { edit }: GrantSave, resources: ReadonlyArray<Resource>) => {
   const added = saved.newTools === "off" ? grant.known.filter((name) => !saved.known.includes(name)) : [];
-  return (resource: Resource | Entry) => added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name)));
+  return (resource: Resource | Entry) =>
+    resources.some((present) => sameResource(present, resource))
+      ? added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name)))
+      : [];
 };
 
 export const committed = (saved: Grant, save: GrantSave, { resources, tools }: Inventory): Grant => {
-  const { grant } = save;
-  const entries = filled(saved, save, resources);
-  if (saved.newTools === "level" && grant.newTools === "off") return { ...grant, known: [...new Set(tools.map((tool) => tool.name))], entries };
-  const exceptionsOf = declined(save, saved);
+  const grant = selected(save);
+  const entries = filled(saved, grant, save, resources);
+  if (saved.newTools === "level" && grant.newTools === "off") {
+    const kept = entries.map((entry) => ({ ...entry, exceptions: unionOf(saved.entries.find((held) => sameResource(held, entry))?.exceptions ?? [], entry.exceptions) }));
+    return { ...grant, known: unionOf(tools.map((tool) => tool.name)), entries: kept };
+  }
+  const exceptionsOf = declined(saved, grant, save, resources);
   const defaultLevel = defaultOf(grant);
   const defaulted = defaultLevel === undefined ? [] : accountsAt(resources).filter((account) => !entries.some((entry) => sameResource(entry, account)));
   const joined = defaulted.flatMap((account) => {
     const exceptions = exceptionsOf(account);
     return exceptions.length === 0 || defaultLevel === undefined ? [] : [entryAt(account, defaultLevel, exceptions)];
   });
-  return { ...grant, entries: [...entries.map((entry) => ({ ...entry, exceptions: [...new Set([...entry.exceptions, ...exceptionsOf(entry)])] })), ...joined] };
+  return { ...grant, entries: [...entries.map((entry) => ({ ...entry, exceptions: unionOf(entry.exceptions, exceptionsOf(entry)) })), ...joined] };
 };
 
 const encodeGrant = Schema.encodeSync(Schema.toCodecJson(Grant));

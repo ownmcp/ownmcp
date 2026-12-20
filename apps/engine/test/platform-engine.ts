@@ -253,9 +253,12 @@ export const fixtureRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.
 
 export const integration = "site";
 
-export const grantOver = async (target: Endpoint, grant: Grant, removed: ReadonlyArray<string> = []) => {
+export const grantOver = async (target: Endpoint, grant: Grant, present: ReadonlyArray<string> = []) => {
   const { revision } = Schema.decodeUnknownSync(GrantAccess)(await callAction(target, "client access", { principal: grant.principal }));
-  return callAction(target, "client grant", { grant, expectedRevision: revision, edit: { accepted: [], removed: removed.map((account) => ({ kind: "account", account, integration })) } });
+  const unheld = present.filter((account) => !grant.entries.some((entry) => entry.kind === "account" && entry.account === account && entry.integration === integration)).map((account) => ({ kind: "account" as const, account, integration }));
+  const { selection } = grant;
+  const exact: Grant = selection.kind === "allAccounts" ? { ...grant, entries: [...grant.entries, ...unheld.map((account) => ({ ...account, level: selection.defaultLevel, exceptions: [] }))] } : grant;
+  return callAction(target, "client grant", { grant: exact, expectedRevision: revision, edit: { accepted: [], removed: selection.kind === "allAccounts" ? [] : unheld } });
 };
 
 export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })) });

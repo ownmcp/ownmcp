@@ -595,4 +595,69 @@ describe("the platform tools of a client profile", () => {
     const refused = refusalOf(await commandLine(target, ["client", "grant", "--input", inputFile("no-revision-input", { grant, edit: noEdit }), "--json"]));
     expect(refused).toMatchObject({ _tag: "InputInvalid", paths: ["/expectedRevision"], read: "client access" });
   });
+
+  const removing = async (label: string, defaults: { readonly before: Level; readonly after: Level }) => {
+    const { source, target, send } = await servedWith(label, [enrolled("a"), enrolled("b")]);
+    const fresh = await accessAt(target);
+    const levelled = await saveAt(target, { grant: { ...fresh.grant, selection: { kind: "allAccounts", defaultLevel: defaults.before }, entries: [entryOf("a", defaults.before), entryOf("b", defaults.before)] }, expectedRevision: fresh.revision, edit: noEdit });
+    const request = { grant: { ...levelled.grant, selection: { kind: "allAccounts", defaultLevel: defaults.after }, entries: [] }, expectedRevision: levelled.revision, edit: { accepted: [], removed: [resource("a")] } };
+    const cli = refusalOf(await commandLine(target, ["client", "grant", "--input", inputFile(`${label}-input`, request), "--json"]));
+    await joined(source, "a", "b", "d");
+    const { grant } = await accessAt(target);
+    return { cli, selection: grant.selection, entries: grant.entries, a: await send("a"), d: await send("d") };
+  };
+
+  test("K2: removing an account from all accounts on the command line saves named accounts, keeps the other account's level and leaves a later account out", async () => {
+    expect(await removing("removal-same-default", { before: "readWrite", after: "readWrite" })).toEqual({ cli: "saved", selection: { kind: "namedAccounts" }, entries: [entryOf("b", "readWrite")], a: "GrantDenied", d: "GrantDenied" });
+  });
+
+  test("K2: removing an account while the default rises from Read only to Read and write gives it no write and keeps the other account at Read only", async () => {
+    expect(await removing("removal-rising-default", { before: "read", after: "readWrite" })).toEqual({ cli: "saved", selection: { kind: "namedAccounts" }, entries: [entryOf("b", "read")], a: "GrantDenied", d: "GrantDenied" });
+  });
+
+  test("K2: switching new tools to off keeps a saved exception that the payload leaves out", async () => {
+    const { target, send } = await servedWith("off-keeps-exception", [enrolled("a"), enrolled("b")]);
+    const fresh = await accessAt(target);
+    const excepted = await saveAt(target, { grant: { ...fresh.grant, entries: [entryOf("a", "readWrite", ["send_message"])] }, expectedRevision: fresh.revision, edit: noEdit });
+    const { grant } = await saveAt(target, { grant: { ...excepted.grant, newTools: "off", entries: [entryOf("a", "readWrite")] }, expectedRevision: excepted.revision, edit: noEdit });
+    expect({ entries: grant.entries, a: await send("a"), b: await send("b") }).toEqual({ entries: [entryOf("a", "readWrite", ["send_message"])], a: "GrantDenied", b: "success" });
+  });
+
+  test("K2: a first acceptance leaves the entry of an account absent at the Save as saved, and that account sends after it returns", async () => {
+    const { source, target, send } = await servedWith("absent-at-acceptance", [enrolled("a"), enrolled("b")]);
+    const base = { principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, entries: [entryOf("b", "readWrite")] } as const;
+    await grantOver(target, { ...base, newTools: "off", known: [] });
+    const switched = await accessAt(target);
+    const draft = await saveAt(target, { grant: { ...base, newTools: "off", known: switched.grant.known.filter((name) => name !== "send_message") }, expectedRevision: switched.revision, edit: noEdit });
+    await joined(source, "a");
+    const { grant } = await saveAt(target, { grant: { ...draft.grant, known: [...draft.grant.known, "send_message"] }, expectedRevision: draft.revision, edit: { accepted: [{ resource: resource("a"), names: ["send_message"] }], removed: [] } });
+    await joined(source, "a", "b");
+    expect({ b: grant.entries.find((entry) => entry.kind === "account" && entry.account === "b"), sent: { a: await send("a"), b: await send("b") } }).toEqual({ b: entryOf("b", "readWrite"), sent: { a: "success", b: "success" } });
+  });
+
+  test("K2: a Save over the RPC socket without expectedRevision gets a typed InputInvalid at that field and leaves the grant as saved", async () => {
+    const { target } = await servedWith("wire-revision", [enrolled("a")]);
+    const { grant, revision } = await accessAt(target);
+    const duplex = await Effect.runPromise(connect(target));
+    if (duplex === "absent") throw new Error("The daemon does not listen.");
+    closers.push(async () => duplex.destroy());
+    const frame = { _tag: "Request", id: "1", tag: "client grant", payload: { grant, edit: noEdit }, headers: [] };
+    await duplex.write(new Uint8Array([...preface("rpc"), ...new TextEncoder().encode(`${JSON.stringify(frame)}\n`)]));
+    const reader = duplex.readable.getReader();
+    const decoder = new TextDecoder();
+    let held = "";
+    const exit = async (): Promise<unknown> => {
+      for (;;) {
+        const line = held.split("\n").find((text) => text.includes('"requestId":"1"'));
+        if (line !== undefined) return JSON.parse(line).exit;
+        const { value, done } = await reader.read();
+        if (done) throw new Error("The engine closed the RPC socket without an answer.");
+        held += decoder.decode(value, { stream: true });
+      }
+    };
+    expect({ exit: await within(exit(), 5_000), revision: (await accessAt(target)).revision }).toMatchObject({
+      exit: { _tag: "Failure", cause: [{ _tag: "Fail", error: { _tag: "InputInvalid", paths: ["/expectedRevision"], read: "client access" } }] },
+      revision,
+    });
+  });
 });
