@@ -213,7 +213,7 @@ export const AssistantNoDeps = Html.component({
                         key: "new-accounts-level",
                         props: { open: model.menuOpen, items: levels, disabled: model.saving },
                         trigger: (element) =>
-                          Button(h, { variant: "ghost", element, class: "w-36 shrink-0 justify-between" })
+                          Button(h, { variant: "ghost", element, class: "w-47 shrink-0 justify-between pr-2" })
                             .attr("aria-describedby", "new-accounts")
                             .children(levelWord[newAccountsLevel(access.draft.grant)], Icon(h, ChevronDownIcon, { class: "text-muted-foreground" })),
                         onOpenChange: (open) => AssistantMessage.ChangedMenu({ open }),

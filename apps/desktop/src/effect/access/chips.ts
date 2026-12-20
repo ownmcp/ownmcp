@@ -53,7 +53,7 @@ export const AccountChips = <Msg>(
       h.span.attr("aria-hidden", "true").class("bg-border h-6 w-px shrink-0"),
       ScrollArea(
         h,
-        { key: "chips-scroll", orientation: "horizontal", fade: true, label: "Accounts", class: "min-w-0 flex-1", contentClass: "flex w-max gap-2 p-0.5" },
+        { key: "chips-scroll", orientation: "horizontal", fade: true, label: "Accounts", class: "min-w-0 flex-1", contentClass: "flex w-max gap-2 px-0.5 pt-0.5 pb-3" },
         ...accounts.map((account) => Chip(h, { key: `chip-${account.key}`, label: account.label, checked: checked.includes(account.key), onToggle: (on) => options.onToggle(account.key, on), onFocus: options.onFocus(`chip-${account.key}`) })),
       ),
     ),
