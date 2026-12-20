@@ -225,3 +225,15 @@ describe("a reread that changes known actions during the three-click cycle", () 
     expect(stateOf(next, accounts, inbox)).toEqual({ _tag: "on" });
   });
 });
+
+describe("a refused Save after the owner made a pending action known", () => {
+  test("keeps the action on for the account that accepted it and saves it as a level edit", () => {
+    const grant = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const draft = toggle(start(grant, "r1", [alex]), alex, send, true);
+    const fresh = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts).draft;
+    expect(stateOf(rebased, accounts, send)).toEqual({ _tag: "on" });
+    expect(payload(rebased).grant.entries).toEqual([entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])]);
+    expect(payload(rebased).edit.accepted).toEqual([]);
+  });
+});
