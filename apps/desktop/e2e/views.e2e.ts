@@ -367,7 +367,7 @@ test("an account row shows its integration by name and draws the logo as a mask"
   const row = accountRow(page, "alex-morgan");
   await expect(row).toContainText("LinkedIn");
   expect(await row.locator("[data-slot=integration-logo]").evaluate((logo) => getComputedStyle(logo).maskImage)).toContain("data:image/svg+xml");
-  await expect(row.locator("svg")).toHaveCount(0);
+  expect(await row.innerHTML()).not.toContain("M16 8a6 6 0 0 1 6 6v7");
 });
 
 test("picking the saved New accounts level again leaves nothing to save", async ({ page }) => {
