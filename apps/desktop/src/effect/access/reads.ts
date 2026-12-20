@@ -24,6 +24,8 @@ export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: Schema.Ar
 
 export type Snapshot = typeof Snapshot.Type;
 
+export const labelOf = (listed: ReadonlyArray<Listed>) => (key: string) => listed.find((held) => `${held.integration}/${held.selector}` === key)?.label ?? key.slice(key.indexOf("/") + 1);
+
 export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
 
 const offeredOn = (accounts: ReadonlyArray<Listed>) =>

@@ -7,7 +7,7 @@ import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
 import { Listed } from "../access/contract.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
-import { accessReads, accountRows, accountsOf, DraftModel, dirty, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountRows, accountsOf, DraftModel, dirty, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
@@ -174,7 +174,7 @@ export const AssistantNoDeps = Html.component({
               ? null
               : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
                   h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${nameOf(profile)} can use`),
-                  access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
+                  access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelOf(access.accounts)))),
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
