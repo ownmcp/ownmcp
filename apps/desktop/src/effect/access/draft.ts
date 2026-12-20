@@ -1,4 +1,4 @@
-import type { Entry, Grant, Level } from "@ownmcp/contracts/grant";
+import type { Entry, Grant, GrantSave, Level } from "@ownmcp/contracts/grant";
 import { checkGrant, type CurrentTool, grants, type Resource } from "@ownmcp/core/grant";
 import { Result } from "effect";
 
@@ -25,15 +25,6 @@ export type RowState =
   | { readonly _tag: "new" }
   | { readonly _tag: "mixed"; readonly reason: string }
   | { readonly _tag: "locked"; readonly reason: Lock };
-
-export type Payload = {
-  readonly grant: Grant;
-  readonly expectedRevision: string;
-  readonly edit: {
-    readonly accepted: ReadonlyArray<{ readonly resource: Account; readonly names: ReadonlyArray<string> }>;
-    readonly removed: ReadonlyArray<Account>;
-  };
-};
 
 export const keyOf = (account: Account) => `${account.integration}/${account.account}`;
 
@@ -175,7 +166,7 @@ export const levelLine = (draft: Draft): string | null => {
   return `Levels differ: ${counts.join(", ")}.`;
 };
 
-export const payload = (draft: Draft): Payload => ({
+export const payload = (draft: Draft): GrantSave => ({
   grant: draft.grant,
   expectedRevision: draft.revision,
   edit: {
