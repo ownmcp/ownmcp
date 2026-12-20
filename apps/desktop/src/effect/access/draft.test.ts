@@ -236,4 +236,27 @@ describe("a refused Save after the owner made a pending action known", () => {
     expect(payload(rebased).grant.entries).toEqual([entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])]);
     expect(payload(rebased).edit.accepted).toEqual([]);
   });
+
+  test("keeps the acceptance when a second refusal makes the action unknown again", () => {
+    const grant = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const draft = toggle(start(grant, "r1", [alex]), alex, send, true);
+    const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const once = rebase(draft, { grant: known, revision: "r2" }, accounts).draft;
+    const unknown = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const twice = rebase(once, { grant: unknown, revision: "r3" }, accounts).draft;
+    expect(stateOf(twice, accounts, send)).toEqual({ _tag: "on" });
+    expect(payload(twice).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
+  });
+
+  test("drops the acceptance when the user turns the now known action off again", () => {
+    const grant = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const draft = toggle(start(grant, "r1", [alex]), alex, send, true);
+    const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const off = toggle(rebase(draft, { grant: known, revision: "r2" }, accounts).draft, alex, send, false);
+    expect(off.grant).toEqual(known);
+    const unknown = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const again = rebase(off, { grant: unknown, revision: "r3" }, accounts).draft;
+    expect(stateOf(again, accounts, send)).toEqual({ _tag: "new" });
+    expect(payload(again).edit.accepted).toEqual([]);
+  });
 });

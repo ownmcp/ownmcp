@@ -100,6 +100,7 @@ const setOn = (draft: Draft, account: Account, action: Action, on: boolean): Dra
   if (on && entry === undefined) return draft;
   return {
     ...draft,
+    accepted: on ? draft.accepted : new Map(draft.accepted).set(keyOf(account), new Set([...acceptedOn(draft, account)].filter((name) => name !== action.name))),
     grant: upsert(draft.grant, account, (current) => ({ ...current, exceptions: on ? without(current.exceptions, [action.name]) : union(current.exceptions, [action.name]) })),
   };
 };
@@ -174,14 +175,17 @@ export const levelLine = (draft: Draft, name: Name): string | null => {
   return `Levels differ: ${counts.join(", ")}.`;
 };
 
+export const acceptances = (draft: Draft) =>
+  [...draft.accepted.entries()].flatMap(([key, names]) => {
+    const unknown = [...names].filter((name) => !draft.saved.known.includes(name));
+    return unknown.length === 0 ? [] : [{ key, names: unknown }];
+  });
+
 export const payload = (draft: Draft): GrantSave => ({
   grant: draft.grant,
   expectedRevision: draft.revision,
   edit: {
-    accepted: [...draft.accepted.entries()].flatMap(([key, names]) => {
-      const resource = draft.checked.find((account) => keyOf(account) === key) ?? accountFromKey(key);
-      return names.size === 0 ? [] : [{ resource, names: [...names] }];
-    }),
+    accepted: acceptances(draft).map(({ key, names }) => ({ resource: draft.checked.find((account) => keyOf(account) === key) ?? accountFromKey(key), names })),
     removed: [],
   },
 });
@@ -224,7 +228,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
     ...prepared.grant,
     entries: entries.map((entry) => (taken(entry).length === 0 ? entry : { ...entry, exceptions: without(entry.exceptions, taken(entry)) })),
     selection: selectionChanged ? draft.grant.selection : prepared.grant.selection,
-    known: union(prepared.grant.known, without(draft.grant.known, draft.saved.known)),
+    known: union(union(prepared.grant.known, without(draft.grant.known, draft.saved.known)), [...draft.accepted.values()].flatMap((names) => [...names])),
   };
   const shifted = fresh.grant.newTools === "off" ? [...without(fresh.grant.known, draft.saved.known), ...without(draft.saved.known, fresh.grant.known)] : [];
   const switched = draft.saved.newTools !== fresh.grant.newTools;
@@ -235,8 +239,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const samePolicy = fresh.grant.newTools === draft.saved.newTools && sameNames(fresh.grant.known, draft.saved.known) && JSON.stringify(fresh.grant.selection) === JSON.stringify(draft.saved.selection);
   const checkedChanged = draft.checked.some((held) => levelOf(draft.saved, held) !== levelOf(fresh.grant, held) || !sameEntry(entryOf(draft.saved, held), entryOf(fresh.grant, held)));
   const cycles = samePolicy && !checkedChanged ? draft.cycles : prepared.cycles;
-  const accepted = new Map([...draft.accepted].map(([key, names]) => [key, new Set([...names].filter((name) => !nowKnown(name)))] as const));
-  return { draft: { ...prepared, grant, accepted, cycles }, changed: changed.map(keyOf) };
+  return { draft: { ...prepared, grant, accepted: draft.accepted, cycles }, changed: changed.map(keyOf) };
 };
 
 export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, account: Account) => {
