@@ -282,8 +282,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
         const row = held.get(place);
         return row !== undefined && row.claim === null && row.last_use + slotSpan > now ? [row.last_use + slotSpan] : [];
       });
-      const busyUntil = busy.length > 0 ? Math.min(...busy) : null;
-      return { free, busyUntil, resetAt: busyUntil ?? now + slotSpan };
+      return { free, resetAt: busy.length > 0 ? Math.min(...busy) : now + slotSpan };
     });
 
   const debit = (account: string, kind: "class" | "day", name: string, starts: number, units: number) =>
@@ -626,7 +625,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const slots = yield* freePlaces(account, names.route, routeLimit.limit, now);
       return {
         class: { limit: budget.classLimit, effective: classLimit.limit, shared: classLimit.shared, spent: yield* spentIn(account, "class", names.class, budget.classWindow(now).start) },
-        route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length, resetAt: slots.busyUntil },
+        route: { limit: budget.routeLimit, effective: routeLimit.limit, shared: routeLimit.shared, spent: routeLimit.limit - slots.free.length, resetAt: slots.free.length < routeLimit.limit ? slots.resetAt : null },
         day: { limit: budget.dayLimit, effective: dayLimit.limit, shared: dayLimit.shared, spent: yield* spentIn(account, "day", "", budget.dayWindow(now).start) },
       };
     });

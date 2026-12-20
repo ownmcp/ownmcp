@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
-import { Clock, DateTime, Effect, Option, Ref, Result } from "effect";
+import { Clock, DateTime, Deferred, Effect, Option, Ref, Result } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
 import { journalFile, settingsFile } from "../src/platform.ts";
+import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
 import { makeSettings } from "../src/settings.ts";
 import { servicesAt } from "./mirror-start.ts";
@@ -34,9 +35,9 @@ const installed = async () => {
   return root;
 };
 
-const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}) => {
+const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}, executor: Executor = site.executor) => {
   const target = testEndpoint(made());
-  const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+  const { lease } = scriptedLease(() => Effect.succeed(executor));
   const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease), clock);
   await daemon.announced;
   let stopped = false;
@@ -251,6 +252,52 @@ describe("the window limit show reads", () => {
       remaining: 0,
       resetAt: isoOf(resetOf(next)),
       next: ["RateLimited", isoOf(resetOf(next))],
+    });
+  });
+});
+
+const frozen = (iso: string): Clock.Clock => {
+  const real = Clock.Clock.defaultValue();
+  const millis = () => Date.parse(iso);
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => real.sleep(duration),
+  };
+};
+
+describe("the route reset limit show names during a call", () => {
+  test("while a read holds the only slot of route api, limit show names the reset that refuses the next read", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const hold = { armed: false, reached: Deferred.makeUnsafe<void>(), release: Deferred.makeUnsafe<void>() };
+    const executor: Executor = {
+      ...site.executor,
+      read: (request) =>
+        Effect.suspend(() => {
+          if (!hold.armed) return site.executor.read(request);
+          hold.armed = false;
+          return Effect.andThen(Deferred.succeed(hold.reached, undefined), Effect.andThen(Deferred.await(hold.release), site.executor.read(request)));
+        }),
+    };
+    const engine = await engineAt(root, site, frozen("2027-03-10T10:00:00.000Z"), {}, executor);
+    await limitTo(engine, root, { account: "a", key: "route", name: "api" }, 1);
+    hold.armed = true;
+    const first = whoami(engine.target);
+    await Effect.runPromise(Deferred.await(hold.reached));
+    const rows = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    const next = await whoami(engine.target);
+    await Effect.runPromise(Deferred.succeed(hold.release, undefined));
+    const done = await first;
+    const api = Array.isArray(rows) ? rows.find((row) => fieldOf(row, "key") === "route" && fieldOf(row, "name") === "api") : rows;
+    expect({ inFlight: { spent: fieldOf(api, "spent"), remaining: fieldOf(api, "remaining"), resetAt: fieldOf(api, "resetAt") }, refused: [refusal(next), isoOf(resetOf(next))], first: refusal(done) }).toEqual({
+      inFlight: { spent: 1, remaining: 0, resetAt: "2027-03-10T10:01:00.000Z" },
+      refused: ["RateLimited", "2027-03-10T10:01:00.000Z"],
+      first: "passed",
     });
   });
 });
