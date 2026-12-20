@@ -15,6 +15,7 @@
     "./limit-store": "./limit-store.ts",
     "./limits": "./limits.ts",
     "./mirror-answers": "./mirror-answers.ts",
+    "./mirror-pages": "./mirror-pages.ts",
     "./recipe": "./recipe.ts",
     "./retry-after": "./retry-after.ts",
     "./schedule": "./schedule.ts",

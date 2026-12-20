@@ -1,6 +1,8 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Attribution } from "@ownmcp/contracts/result";
 import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
+import { pageOf } from "@ownmcp/format/evidence";
+import { canonicalJson } from "@ownmcp/format/json";
 import type { AuthorSchema } from "@ownmcp/format/profile";
 import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
@@ -11,6 +13,7 @@ import { type SummaryFailure, summarizeTool, type ToolSummary } from "@ownmcp/fo
 import { Effect, Result, Schema } from "effect";
 import { type Binding, cooldownUntil, type Limits, type ReadBinding, type WriteBinding } from "./dispatcher.ts";
 import type { MirrorRule } from "./mirror-answers.ts";
+import type { Paged, PageRule } from "./mirror-pages.ts";
 import {
   CommittedUnreadable,
   type CookieHeader,
@@ -283,6 +286,27 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
     };
   };
 
+  const pagesOf = (operation: CompiledOperation): PageRule | undefined => {
+    const { evidence, output } = operation.declaration;
+    const entity = output.entity === undefined ? undefined : own(document.entities, output.entity);
+    if (evidence === undefined || output.entity === undefined || entity === undefined) return undefined;
+    const name = output.entity;
+    const text = declaredText(entity);
+    const attribution = attributionOf(entity, context.subject);
+    return {
+      entity: name,
+      scope: (filter) => (evidence.scope === "account" ? name : `${name}${canonicalJson(filter)}`),
+      rows: (value) => {
+        const items = isObject(value) ? value["items"] : undefined;
+        if (entity.class !== "log" || !Array.isArray(items)) return [];
+        return items.flatMap((row) => {
+          const key = isObject(row) ? own(row, entity.key) : undefined;
+          return key === undefined ? [] : [{ key: textOf(key), body: row, text: text(row), attribution: attribution(row) }];
+        });
+      },
+    };
+  };
+
   const compileTool = (name: string, tool: Tool): Result.Result<Binding, CompileFailure> => {
     const summarized = summarizeTool(recipe, name, policy);
     if (Result.isFailure(summarized)) return Result.fail(summarized.failure);
@@ -360,31 +384,36 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           return Result.flatMap(Result.mapError(inputFor(rest), refusalOf), (input) =>
             Result.map(
               Result.mapError(pageCodec.read(operation.id, continuation, paging, context, input), (error): ToolResultError => (error === "InputInvalid" ? refusalOf(error) : { _tag: error })),
-              (position) => ({ input, paging, position }),
+              (position) => ({ input, paging, position, consumed: continuation }),
             ),
           );
         };
-        const pageOf = (raw: Json, subject = context.subject) =>
-          Result.flatMap(positionOf(raw), ({ input, paging: declared, position }) =>
+        const pageAt = (raw: Json, subject = context.subject) =>
+          Result.flatMap(positionOf(raw), ({ input, paging: declared, position, consumed }) =>
             Result.map(Result.mapError(requestOf(operation, input, none, position?.cursor, subject), refusalOf), (built) => ({
               input,
+              consumed,
               paging: declared,
               request: position?.values === undefined ? built : { ...built, url: pageCodec.append(built, position).href },
             })),
           );
-        const list: Role<Json, Json> = {
-          request: (raw) => sure(pageOf(raw), "the current page").request,
+        const { evidence } = operation.declaration;
+        const pages = pagesOf(operation);
+        const list: Role<Json, Paged> = {
+          request: (raw) => sure(pageAt(raw), "the current page").request,
           decode: (reply, raw) =>
-            Effect.flatMap(decodeRead(operation)(reply), (items): Effect.Effect<Json, UpstreamChanged | OriginDenied> => {
-              const { input, paging: declared, request } = sure(pageOf(raw), "the current page");
-              const next = pageCodec.select(readBody(reply.body), declared.next);
+            Effect.flatMap(decodeRead(operation)(reply), (items): Effect.Effect<Paged, UpstreamChanged | OriginDenied> => {
+              const { input, consumed, paging: declared, request } = sure(pageAt(raw), "the current page");
+              const body = readBody(reply.body);
+              const next = pageCodec.select(body, declared.next);
               if (Result.isFailure(next)) return Effect.fail(unchanged(operation));
               const issued = pageCodec.issue(operation.id, declared, context, input, { request, next: next.success });
               if (Result.isFailure(issued)) return Effect.fail(issued.failure === "OriginDenied" ? new OriginDenied({ operation: operation.id }) : unchanged(operation));
-              return Effect.succeed(issued.success === undefined ? { items } : { items, continuation: issued.success });
+              const value = issued.success === undefined ? { items } : { items, continuation: issued.success };
+              return Effect.succeed(evidence === undefined ? { value } : { value, page: pageOf(operation.id, evidence, context, { input, body, value: items, consumed, issued: issued.success }) });
             }),
         };
-        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list }, screen: (raw) => Result.map(pageOf(raw, screening), () => undefined) };
+        const binding: ReadBinding = { ...keysOf(operation), task: { kind: "listPaged", list, ...(pages === undefined ? {} : { pages }) }, screen: (raw) => Result.map(pageAt(raw, screening), () => undefined) };
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
