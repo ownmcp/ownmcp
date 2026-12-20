@@ -6695,12 +6695,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:da23fbc5a7a88d2e4bc87e13c3e6776df5dce14f97b327a5fd0cad0da9dbd065",
-    "candidate": "sha256:1d12c8c03088c9daf221e8d074924f82d6f802263ea74f79fb40ad6cebce6adf",
-    "names": [
-      "client grant"
-    ]
   }
 }

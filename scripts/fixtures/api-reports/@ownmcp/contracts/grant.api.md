@@ -7,6 +7,25 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AccountList: Schema.Struct<{
+    readonly accounts: Schema.$Array<Schema.Struct<{
+        readonly selector: Schema.String;
+        readonly label: Schema.String;
+        readonly integration: Schema.String;
+        readonly state: Schema.Literals<readonly ["active", "paused", "signedOut"]>;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type AccountList = typeof AccountList.Type;
+
+// @public (undocumented)
+export const AccountState: Schema.Literals<readonly ["active", "paused", "signedOut"]>;
+
+// @public (undocumented)
+export type AccountState = typeof AccountState.Type;
+
+// @public (undocumented)
 export const Entry: Schema.Union<readonly [Schema.Struct<{
     readonly integration: Schema.String;
     readonly level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
@@ -180,6 +199,49 @@ export const GrantSave: Schema.Struct<{
 
 // @public (undocumented)
 export type GrantSave = typeof GrantSave.Type;
+
+// @public (undocumented)
+export const IntegrationAction: Schema.Struct<{
+    readonly name: Schema.String;
+    readonly effect: Schema.Literals<readonly ["read", "write"]>;
+    readonly origins: Schema.$Array<Schema.String>;
+    readonly group: Schema.optionalKey<Schema.String>;
+    readonly entities: Schema.$Array<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly label: Schema.optionalKey<Schema.String>;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type IntegrationAction = typeof IntegrationAction.Type;
+
+// @public (undocumented)
+export const IntegrationActions: Schema.Struct<{
+    readonly integration: Schema.String;
+    readonly label: Schema.String;
+    readonly logo: Schema.String;
+    readonly actions: Schema.$Array<Schema.Struct<{
+        readonly name: Schema.String;
+        readonly effect: Schema.Literals<readonly ["read", "write"]>;
+        readonly origins: Schema.$Array<Schema.String>;
+        readonly group: Schema.optionalKey<Schema.String>;
+        readonly entities: Schema.$Array<Schema.Struct<{
+            readonly id: Schema.String;
+            readonly label: Schema.optionalKey<Schema.String>;
+        }>>;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type IntegrationActions = typeof IntegrationActions.Type;
+
+// @public (undocumented)
+export const IntegrationActionsRequest: Schema.Struct<{
+    readonly integration: Schema.String;
+}>;
+
+// @public (undocumented)
+export type IntegrationActionsRequest = typeof IntegrationActionsRequest.Type;
 
 // @public (undocumented)
 export const Level: Schema.Literals<readonly ["none", "read", "readWrite"]>;
