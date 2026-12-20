@@ -17,7 +17,12 @@ const stroke = (page: import("@playwright/test").Page, selector: string) =>
       return Number(style.opacity) > 0 && style.visibility !== "hidden" && style.display !== "none";
     });
     const style = getComputedStyle(path);
-    const stroked = style.stroke !== "none" && Number.parseFloat(style.strokeWidth) > 0 && Number(style.strokeOpacity) > 0;
+    const pixel = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+    if (pixel === null) return { offset: style.strokeDashoffset, painted: false };
+    pixel.fillStyle = style.stroke;
+    pixel.fillRect(0, 0, 1, 1);
+    const opaque = (pixel.getImageData(0, 0, 1, 1).data[3] ?? 0) > 0;
+    const stroked = style.stroke !== "none" && opaque && Number.parseFloat(style.strokeWidth) > 0 && Number(style.strokeOpacity) > 0;
     return { offset: style.strokeDashoffset, painted: shown && stroked && (box.width > 0 || box.height > 0) };
   });
 
