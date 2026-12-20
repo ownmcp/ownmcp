@@ -104,9 +104,9 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
 
   const stored = (account: string, fill: PageFill) =>
     Effect.gen(function* () {
-      if (!(yield* storable(account, fill.entity, fill.fenceEpoch))) return false;
       let whole = true;
       for (const row of fill.rows) {
+        if (!(yield* storable(account, fill.entity, fill.fenceEpoch))) return false;
         const written = yield* Effect.orElseSucceed(
           handles.borrow(account, ({ mirror }) =>
             mirror.put({

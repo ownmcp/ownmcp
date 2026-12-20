@@ -11,7 +11,7 @@ import { type Front, serveConnection } from "@ownmcp/front/server";
 import { continuationOf } from "@ownmcp/format/replay";
 import { search, type SearchRequest } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
+import { Clock, Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
@@ -25,7 +25,8 @@ import { setSchedule } from "./settings-actions.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { type EngineTool, makeToolbox } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seededSite, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
+import { compileRecipe } from "@ownmcp/core/recipe";
+import { enrolled, enrolmentOf, fixtureRecipe, fixtureSite, json, platformAt, scriptedLease, seededSite, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
 import { Mirror } from "./daemon.ts";
 import { DeviceJournal } from "./platform.ts";
 
@@ -491,6 +492,71 @@ describe("list coverage and log rows through the platform tool", () => {
         ],
         toolCall: [["mirror", [peer, self, none]]],
       },
+    });
+  });
+});
+
+const ahead = (clock: Clock.Clock, skew: number): Clock.Clock => ({
+  sleep: (duration) => clock.sleep(duration),
+  currentTimeMillisUnsafe: () => clock.currentTimeMillisUnsafe() + skew,
+  currentTimeMillis: Effect.map(clock.currentTimeMillis, (time) => time + skew),
+  currentTimeNanosUnsafe: () => clock.currentTimeNanosUnsafe(),
+  currentTimeNanos: clock.currentTimeNanos,
+  monotonicTimeNanosUnsafe: () => clock.monotonicTimeNanosUnsafe(),
+  monotonicTimeNanos: clock.monotonicTimeNanos,
+});
+
+describe("a sent message and the thread coverage", () => {
+  test("after a send to c-1, a search of c-1 up to the sent time gets no negative while the engine clock runs 60 s ahead, and the next pass finds the message", async () => {
+    const seen = await run(
+      Clock.clockWith((clock) =>
+        Effect.provideService(
+          Effect.gen(function* () {
+            const { called, grant, searched, scopeEpoch } = yield* composedWith({ seeded: true });
+            yield* grant(allAccounts);
+            const scope = `message${JSON.stringify({ conversation: "c-1" })}`;
+            const pass = Effect.gen(function* () {
+              const first = yield* called({ tool: "list_messages", account: "a", input: { conversation: "c-1" } });
+              yield* called({ tool: "list_messages", account: "a", input: { conversation: "c-1", continuation: continuationIn(first.result) ?? "" } });
+              return first.observation?.readAt ?? -1;
+            });
+            const until = (end: number) => searched("a", { query: "Zebra canary", scopes: [scope], interval: { start: 0, end } });
+            const end = yield* pass;
+            const before = { negative: (yield* until(end)).negative, fence: yield* scopeEpoch("a", "message") };
+            yield* called({ tool: "send_message", account: "a", input: { conversation: "c-1", text: "Zebra canary" }, intentId: "i-canary" });
+            const live = yield* called({ tool: "get_conversation", account: "a", input: { id: "c-1" }, fresh: true });
+            const messages = isRecord(live.result) ? live.result["messages"] : undefined;
+            const sent = Array.isArray(messages) ? messages.find((message) => isRecord(message) && message["text"] === "Zebra canary") : undefined;
+            const sentAt = isRecord(sent) && typeof sent["sentAt"] === "string" ? Date.parse(sent["sentAt"]) : Number.NaN;
+            const after = yield* until(sentAt + 1);
+            yield* pass;
+            const next = yield* until(sentAt + 1);
+            return {
+              sentInRange: sentAt < end,
+              before,
+              raised: (yield* scopeEpoch("a", "message")) > before.fence,
+              after: { hits: after.hits.length, negative: after.negative },
+              next: next.hits.map(({ id }) => id),
+            };
+          }),
+          Clock.Clock,
+          ahead(clock, 60_000),
+        ),
+      ),
+    );
+    expect(seen).toEqual({ sentInRange: true, before: { negative: true, fence: 0 }, raised: true, after: { hits: 0, negative: false }, next: ["c-1-m4"] });
+  });
+
+  test("every fixture write that appends a message invalidates the message entity", () => {
+    const { bindings } = Result.getOrThrow(compileRecipe(fixtureRecipe, { account: "a", device: "", generation: 0, subject: "a" }));
+    const invalidated = (tool: string) => {
+      const binding = bindings[tool];
+      return binding !== undefined && "invalidates" in binding ? (binding.invalidates ?? []).map(({ entity }) => entity) : [];
+    };
+    expect(Object.fromEntries(["send_message", "post_message", "send_transport"].map((tool) => [tool, invalidated(tool)]))).toEqual({
+      send_message: ["conversation", "message"],
+      post_message: ["conversation", "message"],
+      send_transport: ["conversation", "message"],
     });
   });
 });

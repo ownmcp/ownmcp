@@ -575,6 +575,50 @@ describe("searchable coverage across resumed pages", () => {
     });
   });
 
+  test("a resumed search reads coverage and versions from one mirror state, so a write that restores a stale account's range after its versions gives no negative", async () => {
+    await scratch(async (directory) => {
+      const outcome = await runMirror(
+        withJournal(
+          path.join(directory, "journal.db"),
+          (journal) =>
+            Effect.gen(function* () {
+              const scope = thread("c-1");
+              const { mirror: a } = yield* mirrorAt(path.join(directory, "a.db"), "fresh", mirrorMigrations, { fence: { account: "account-a", check: ledger(journal) } });
+              const b = yield* opened(directory, "b");
+              const epoch = Effect.orDie(journal.fenceOf("account-a", scopeFenceOf("message")));
+              const verify = (members: ReadonlyArray<string>, fenceEpoch: number) => Effect.orDie(a.verified({ scope, entity: "message", ...interval, fenceEpoch, kind: "searchable", members }));
+              yield* stored(a, scope, "a1", "quiet");
+              yield* verify(["a1"], yield* epoch);
+              yield* pass(b, scope, [
+                ["b1", "quiet"],
+                ["b2", "quiet"],
+                ["b3", "quiet"],
+              ]);
+              const request: SearchRequest = { query: "ne", interval, accounts: [account(a, [scope]), { account: "b", scopes: [scope], mirror: b }] };
+              const first = yield* search({ ...request, rows: 2 });
+              const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ invalidates: [fenceOf("message", "a1")] })));
+              yield* Effect.orDie(journal.handoff(claim.id, Effect.void));
+              yield* Effect.orDie(journal.settle(claim.id, { outcome: "committed" }, "succeeded"));
+              const later: Mirror = {
+                ...a,
+                versions: (scopes) =>
+                  Effect.tap(a.versions(scopes), () =>
+                    Effect.gen(function* () {
+                      yield* stored(a, scope, "a1", "ne");
+                      yield* verify(["a1"], yield* epoch);
+                    }),
+                  ),
+              };
+              const resumed = yield* search({ ...request, cursor: first.cursor ?? "", rows: 200, accounts: [account(later, [scope]), { account: "b", scopes: [scope], mirror: b }] });
+              return { first: first.progress.map(({ state }) => state), resumed: { hits: resumed.hits.length, negative: resumed.negative }, fresh: (yield* search(request)).hits.map(({ id }) => id) };
+            }),
+          { generation: "fresh" },
+        ),
+      );
+      expect(outcome).toEqual({ first: ["complete", "partial"], resumed: { hits: 0, negative: false }, fresh: ["a1"] });
+    });
+  });
+
   test("a cursor continued with another interval gets InputInvalid", async () => {
     await scratch(async (directory) => {
       const outcome = await runMirror(

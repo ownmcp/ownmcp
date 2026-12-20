@@ -411,14 +411,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return scopes.map((scope) => known.get(scope) ?? 0);
       });
 
-    const proof = (scopes: ReadonlyArray<string>, start: number, end: number): Effect.Effect<ReadonlyArray<number> | null, SqlError.SqlError> =>
-      sql.withTransaction(
-        Effect.gen(function* () {
-          if (scopes.length === 0) return null;
-          for (const scope of scopes) if (!(yield* covers(scope, start, end))) return null;
-          return yield* versions(scopes);
-        }),
-      );
+    const snapshot = <A, E, R>(read: Effect.Effect<A, E, R>) => sql.withTransaction(read);
 
     const present = (candidates: ReadonlyArray<Candidate>): Effect.Effect<ReadonlyArray<boolean>, SqlError.SqlError> =>
       Effect.gen(function* () {
@@ -435,7 +428,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, proof, checked, reindexed };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, snapshot, checked, reindexed };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;

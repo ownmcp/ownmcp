@@ -175,6 +175,15 @@ type Build = {
   terminalOnly: boolean;
 };
 
+const proofOf = (mirror: Mirror, scopes: ReadonlyArray<string>, { start, end }: Interval) =>
+  mirror.snapshot(
+    Effect.gen(function* () {
+      const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end));
+      const versions = yield* mirror.versions(scopes);
+      return scopes.length > 0 && covered.every(Boolean) ? versions : null;
+    }),
+  );
+
 const digestOf = (text: string) => createHash("sha256").update(text).digest("base64url");
 
 const positive = (path: string, value: number | undefined, fallback: number) =>
@@ -294,7 +303,7 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
             if (build.fatal !== undefined || spentAt(yield* Clock.currentTimeMillis)) continue;
             if (cut.after === 0 && interval !== null) {
               const known = proofs.get(index);
-              const proof = known === undefined ? yield* target.mirror.proof(sortedScopes[index] ?? [], interval.start, interval.end) : known.proof;
+              const proof = known === undefined ? yield* proofOf(target.mirror, sortedScopes[index] ?? [], interval) : known.proof;
               proofs.set(index, { proof });
               cut.proof = proof;
             }
@@ -452,15 +461,13 @@ export const search = (request: SearchRequest): Effect.Effect<SearchPage, Search
       const found = resumed.found || hits.length > 0;
       const exhausted = progress.every(({ state }) => state === "complete");
       if (terminalOnly && !exhausted) return yield* Effect.fail(tooLarge);
-      const proven = (yield* Effect.forEach(request.accounts, ({ mirror }, index) => {
-        const recorded = next[index]?.proof ?? null;
-        return recorded === null ? Effect.succeed(false) : Effect.map(mirror.versions(sortedScopes[index] ?? []), (current) => current.length === recorded.length && current.every((version, at) => version === recorded[at]));
-      })).every(Boolean);
       const covered =
         interval !== null &&
-        proven &&
-        request.accounts.every(({ scopes }) => scopes.length > 0) &&
-        (yield* Effect.forEach(request.accounts, ({ mirror, scopes }) => Effect.forEach(scopes, (scope) => mirror.covers(scope, interval.start, interval.end)))).flat().every(Boolean);
+        (yield* Effect.forEach(request.accounts, ({ mirror }, index) => {
+          const recorded = next[index]?.proof ?? null;
+          if (recorded === null) return Effect.succeed(false);
+          return Effect.map(proofOf(mirror, sortedScopes[index] ?? [], interval), (current) => current !== null && current.length === recorded.length && current.every((version, at) => version === recorded[at]));
+        })).every(Boolean);
       return {
         hits,
         skipped,

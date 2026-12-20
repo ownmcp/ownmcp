@@ -691,6 +691,40 @@ describe("list coverage and log rows", () => {
     expect(seen).toEqual({ raised: true, rows: [], coverage: [] });
   });
 
+  test("a write committed after the first row of a page stores that row alone and no range", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ device, handles, journal, writes, claimed }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")));
+        let puts = 0;
+        const written: Pick<typeof handles, "borrow"> = {
+          borrow: (account, use) =>
+            handles.borrow(account, (held) =>
+              use({
+                ...held,
+                mirror: {
+                  ...held.mirror,
+                  put: (row) =>
+                    Effect.tap(held.mirror.put(row), () =>
+                      Effect.gen(function* () {
+                        puts += 1;
+                        if (puts !== 1) return;
+                        const claim = yield* claimed(["c-1-m2"]);
+                        yield* Effect.orDie(writes.handoff(claim, Effect.void));
+                        yield* committed(journal, claim);
+                      }),
+                    ),
+                },
+              }),
+            ),
+        };
+        yield* makeAnswers({ handles: written, journal: device }).pages.paged("a", messageFill("c-1", Date.now(), epoch));
+        return { rows: storeRows(root, "a", `SELECT id, fence_epoch FROM entity WHERE scope = '${thread("c-1")}' ORDER BY id`), coverage: coverageOf(root) };
+      }),
+    );
+    expect(seen).toEqual({ rows: [["c-1-m1", 0]], coverage: [] });
+  });
+
   test("B7 a stored message page is found by its declared text and not by its id, under a searchable range", async () => {
     const root = await installation();
     const seen = await opened(root, ({ pages, journal, handles }) =>
