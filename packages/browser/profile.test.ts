@@ -222,7 +222,7 @@ describe("a record without the creation time", () => {
     expect({ holds: await cleared(true), elsewhere: await cleared(false) }).toEqual({ holds: 2, elsewhere: "ProfileHeld foreign" });
   });
 
-  test("R6: on Windows claims no child of the recorded process that is older than that process or whose age is unknown", async () => {
+  test("R6: on Windows claims no child of the recorded process that is older than that process, as old as it, or whose age is unknown", async () => {
     const outcomeOf = (leaderCreated: string | undefined) =>
       withData(async (_, layout) => {
         await run(writeRecord(layout, { pid: 4000, profile: layout.profile }));
@@ -235,6 +235,6 @@ describe("a record without the creation time", () => {
         if (Exit.isSuccess(exit)) return exit.value;
         return Option.match(Exit.findErrorOption(exit), { onNone: () => "defect", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
       });
-    expect({ older: await outcomeOf("200"), unknown: await outcomeOf(undefined) }).toEqual({ older: "ProfileHeld foreign", unknown: "ProfileHeld foreign" });
+    expect({ older: await outcomeOf("200"), same: await outcomeOf("100"), unknown: await outcomeOf(undefined) }).toEqual({ older: "ProfileHeld foreign", same: "ProfileHeld foreign", unknown: "ProfileHeld foreign" });
   });
 });

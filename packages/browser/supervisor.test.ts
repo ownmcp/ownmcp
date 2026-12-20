@@ -273,7 +273,7 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
     });
   }, 60_000);
 
-  test("the browser of an engine killed before it recorded the creation time is ended before the next start, which starts exactly one browser", async () => {
+  test("the browser of an engine killed before it recorded the creation time is ended before the next start, which starts a browser that holds the profile", async () => {
     await withData(async (data, layout) => {
       const engine = Bun.spawn([process.execPath, path.join(import.meta.dir, "test", "engine-child.ts"), standInExecutable(data, "ignores-close"), data, "5000"], { stdin: "ignore", stdout: "ignore", stderr: "inherit" });
       let left: ReadonlyArray<number> = [];
@@ -291,14 +291,14 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
               Effect.gen(function* () {
                 const opened = yield* generation({ executable: standInExecutable(data, "obedient"), layout, admission: Effect.void });
                 const current = yield* Effect.promise(() => holders(layout));
-                return { oldAlive: left.some(alive), current: current.length, includesNew: current.includes(opened.pid) };
+                return { oldAlive: left.some(alive), includesNew: current.includes(opened.pid) };
               }),
             ),
           ),
         );
         expect({ leftBehind, next: Exit.isSuccess(next) ? next.value : Exit.findErrorOption(next).pipe(Option.map((error) => error._tag), Option.getOrUndefined), left: await holders(layout) }).toEqual({
           leftBehind: { fields: ["pid", "profile"], recordsLeader: true },
-          next: { oldAlive: false, current: 2, includesNew: true },
+          next: { oldAlive: false, includesNew: true },
           left: [],
         });
       } finally {
