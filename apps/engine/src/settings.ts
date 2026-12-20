@@ -28,7 +28,7 @@ export interface SettingsDevice {
   readonly use: <A, E, R>(work: (sql: SqlClient.SqlClient) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
 }
 
-export type BalancesOf = (account: string, budget: Budget, names: Names) => Effect.Effect<Balances, StoreLocked | SqlError.SqlError | ShareExpired>;
+export type BalancesOf = (account: string, budget: Budget, names: Names, at: number) => Effect.Effect<Balances, StoreLocked | SqlError.SqlError | ShareExpired>;
 
 export interface Settings {
   readonly use: <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | StoreLocked, R>;
@@ -104,6 +104,7 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
     const use = <A, E, R>(account: string, work: (stores: Stores) => Effect.Effect<A, E, R>) => Effect.flatMap(known(account), (limits) => device.use((sql) => work(storesIn(sql, limits))));
     const rowsOf = (account: string) =>
       Effect.gen(function* () {
+        const now = yield* Clock.currentTimeMillis;
         const recipe = yield* known(account);
         const shown = yield* device.use((sql) => {
           const stores = storesIn(sql, recipe);
@@ -114,14 +115,13 @@ export const makeSettings = (device: SettingsDevice, limitsOf: (account: string)
         const [firstRoute = ""] = Object.keys(recipe.routes);
         const budgetOf = (names: Names) =>
           zonedBudget(reader, zone, { classLimit: limitOf("class", names.class), classPeriod: recipe.classes[names.class]?.window ?? "utcDay", routeLimit: limitOf("route", names.route), dayLimit: limitOf("day", null) });
-        const now = yield* Clock.currentTimeMillis;
         const balanceOf = (target: LimitTarget) =>
           Effect.gen(function* () {
             const names: Names = { class: target.key === "class" && target.name !== null ? target.name : firstClass, route: target.key === "route" && target.name !== null ? target.name : firstRoute };
             const budget = budgetOf(names);
-            const balances = yield* balancesOf(account, budget, names);
+            const balances = yield* balancesOf(account, budget, names, now);
             if (target.key === "class") return { balance: balances.class, resetAt: Option.some(budget.classWindow(now).end) };
-            if (target.key === "route") return { balance: balances.route, resetAt: Option.none<number>() };
+            if (target.key === "route") return { balance: balances.route, resetAt: Option.fromNullishOr(balances.route.resetAt) };
             return { balance: balances.day, resetAt: Option.some(budget.dayWindow(now).end) };
           });
         const rowOf = ({ target, configured, maximum }: (typeof shown)[number], balance: Balance, resetAt: Option.Option<number>): LimitRow => ({
@@ -170,6 +170,6 @@ export const layerSettings = Layer.effect(SettingsStores)(
           (recipe) => recipe.document.limits,
         ),
       );
-    return yield* makeSettings(file, limitsOf, hostZone(), (account, budget, names) => journals.use((journal) => journal.balances(account, budget, names)));
+    return yield* makeSettings(file, limitsOf, hostZone(), (account, budget, names, at) => journals.use((journal) => journal.balances(account, budget, names, at)));
   }),
 );

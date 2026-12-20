@@ -4,10 +4,13 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
-import { Clock, DateTime, Effect, Ref, Result } from "effect";
+import { Clock, DateTime, Effect, Option, Ref, Result } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
-import { settingsFile } from "../src/platform.ts";
-import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { journalFile, settingsFile } from "../src/platform.ts";
+import { makeJournal } from "@ownmcp/core/journal";
+import { makeSettings } from "../src/settings.ts";
+import { servicesAt } from "./mirror-start.ts";
+import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -187,6 +190,67 @@ describe("the limits limit show names", () => {
         ["day", null, 2000, 2, "install"],
       ],
       same: before,
+    });
+  });
+});
+
+const stepping = (first: string, then: string): Clock.Clock => {
+  const real = Clock.Clock.defaultValue();
+  let reads = 0;
+  const millis = () => {
+    reads += 1;
+    return Date.parse(reads === 1 ? first : then);
+  };
+  return {
+    currentTimeMillisUnsafe: millis,
+    currentTimeMillis: Effect.sync(millis),
+    currentTimeNanosUnsafe: () => BigInt(millis()) * 1_000_000n,
+    currentTimeNanos: Effect.sync(() => BigInt(millis()) * 1_000_000n),
+    monotonicTimeNanosUnsafe: () => real.monotonicTimeNanosUnsafe(),
+    monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
+    sleep: (duration) => real.sleep(duration),
+  };
+};
+
+describe("the window limit show reads", () => {
+  test("a limit show that starts one millisecond before midnight takes the spent count and the reset of the read class from the same day", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T23:59:59.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await whoami(engine.target);
+    await engine.stop();
+    const rows = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const journal = makeJournal(yield* fixtureStores.journal(journalFile(root), "retained"));
+          const sql = yield* fixtureStores.settings(settingsFile(root), "retained");
+          const settings = yield* makeSettings({ use: (work) => work(sql) }, () => Effect.succeed(Option.some(fixtureRecipe.document.limits)), "Etc/UTC", (account, budget, names, at) => journal.balances(account, budget, names, at));
+          return yield* Effect.provideService(settings.limits("a"), Clock.Clock, stepping("2027-03-10T23:59:59.999Z", "2027-03-11T00:00:00.000Z"));
+        }),
+      ).pipe(Effect.provide(servicesAt(root)), Effect.orDie),
+    );
+    const read = rows.find((row) => row.key === "class" && row.name === "read");
+    expect({ spent: read?.spent, resetAt: isoOf(read?.resetAt) }).toEqual({ spent: 1, resetAt: "2027-03-11T00:00:00.000Z" });
+  });
+
+  test("an exhausted route names the reset the next call is refused until", async () => {
+    const root = await installed();
+    const site = fixtureSite();
+    const time = shifted();
+    time.at("2027-03-10T10:00:00.000Z");
+    const engine = await engineAt(root, site, time.clock);
+    await limitTo(engine, root, { account: "a", key: "route", name: "api" }, 1);
+    await whoami(engine.target);
+    const rows = rowsOf(await actionOver(engine.target, "limit show", { account: "a" }));
+    const next = await whoami(engine.target);
+    const api = Array.isArray(rows) ? rows.find((row) => fieldOf(row, "key") === "route" && fieldOf(row, "name") === "api") : rows;
+    expect({ spent: fieldOf(api, "spent"), remaining: fieldOf(api, "remaining"), resetAt: fieldOf(api, "resetAt"), next: [refusal(next), isoOf(resetOf(next))] }).toEqual({
+      spent: 1,
+      remaining: 0,
+      resetAt: isoOf(resetOf(next)),
+      next: ["RateLimited", isoOf(resetOf(next))],
     });
   });
 });
