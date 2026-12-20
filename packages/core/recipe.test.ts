@@ -440,7 +440,7 @@ describe("the mirror rules of the fixture site recipe", () => {
     expect(observed).toEqual({ first: value, second: value, sent: [JSON.stringify({ id: "c-1" })], stored: [`${session.account}/conversation/c-1`] });
   });
 
-  test("a cached message read attributes a row to its reported author and name, an outgoing row without sender to the binding subject, and a row of unknown direction to no one", () => {
+  test("a cached message read attributes a row to its reported author and name, an outgoing row without sender to the binding subject, and a row of unknown direction to its reported author or else to no one", () => {
     const cachedReceipt = validated(withOperation("readReceipt", (operation) => ({ ...operation, cache: { maxAge: 60 } })));
     const { bindings } = Result.getOrThrow(compileRecipe(cachedReceipt, context));
     const binding = bindings["read_receipt"];
@@ -451,12 +451,14 @@ describe("the mirror rules of the fixture site recipe", () => {
       { id: "m2", text: "Message 2", direction: "out" },
       { id: "m3", text: "Message 3", author: { id: "p-1", name: null }, direction: "in" },
       { id: "m4", text: "Message 4", direction: null },
+      { id: "m5", text: "Message 5", author: { id: "p-2", name: "Ada" }, direction: null },
     ];
     expect(rows.map((row) => ({ attribution: rule.attribution(row), text: rule.text(row) }))).toEqual([
       { attribution: { author: { id: "p-1", name: "Pat" } }, text: "Message 1" },
       { attribution: { author: { id: "a", name: null } }, text: "Message 2" },
       { attribution: { author: { id: "p-1", name: null } }, text: "Message 3" },
       { attribution: { author: null }, text: "Message 4" },
+      { attribution: { author: { id: "p-2", name: "Ada" } }, text: "Message 5" },
     ]);
   });
 
