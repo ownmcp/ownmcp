@@ -411,7 +411,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         return scopes.map((scope) => known.get(scope) ?? 0);
       });
 
-    const snapshot = <A, E, R>(read: Effect.Effect<A, E, R>) => sql.withTransaction(read);
+    const atomically = <A, E, R>(work: Effect.Effect<A, E, R>) => sql.withTransaction(work);
 
     const present = (candidates: ReadonlyArray<Candidate>): Effect.Effect<ReadonlyArray<boolean>, SqlError.SqlError> =>
       Effect.gen(function* () {
@@ -428,7 +428,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
         });
       });
 
-    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, snapshot, checked, reindexed };
+    return { fence: options.fence, active, settled, put, remove, invalidate, get, candidates, body, present, occurrence, checkpoint, verified, covers, versions, atomically, checked, reindexed };
   });
 
 export type Mirror = Effect.Success<ReturnType<typeof makeMirror>>;

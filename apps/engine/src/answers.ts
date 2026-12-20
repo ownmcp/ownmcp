@@ -3,6 +3,7 @@ import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers, scopeFenceOf }
 import type { MirrorPages, PageFill } from "@ownmcp/core/mirror-pages";
 import { advance, type Sequence } from "@ownmcp/format/evidence";
 import type { Handles } from "@ownmcp/mirror/lifetime";
+import type { Mirror } from "@ownmcp/mirror/mirror";
 import { Effect, Exit, Option, Schema, Scope, Semaphore } from "effect";
 import { SqlError } from "effect/sql";
 import type { DeviceJournal } from "./platform.ts";
@@ -94,6 +95,11 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
 
   const storable = (account: string, entity: string, epoch: number) => Effect.orElseSucceed(device.use((journal) => journal.storable(account, scopeFenceOf(entity), epoch)), () => false);
 
+  const whileCurrent = <A, E>(account: string, entity: string, epoch: number, write: (mirror: Mirror) => Effect.Effect<A, E>) =>
+    handles.borrow(account, ({ mirror }) =>
+      mirror.atomically(Effect.flatMap(storable(account, entity, epoch), (current): Effect.Effect<A | "fenced", E> => (current ? write(mirror) : Effect.succeed("fenced")))),
+    );
+
   const passesOf = (account: string) => {
     const known = passes.get(account);
     if (known !== undefined) return known;
@@ -106,9 +112,8 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
     Effect.gen(function* () {
       let whole = true;
       for (const row of fill.rows) {
-        if (!(yield* storable(account, fill.entity, fill.fenceEpoch))) return false;
         const written = yield* Effect.orElseSucceed(
-          handles.borrow(account, ({ mirror }) =>
+          whileCurrent(account, fill.entity, fill.fenceEpoch, (mirror) =>
             mirror.put({
               kind: fill.entity,
               id: row.key,
@@ -124,6 +129,7 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
           ),
           () => "failed" as const,
         );
+        if (written === "fenced") return false;
         whole = whole && (written === "stored" || written === "unchanged");
       }
       return whole;
@@ -156,9 +162,9 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
           },
           fill.page,
         );
-        if (closed === undefined || !pass.steady || !(yield* storable(account, fill.entity, pass.fenceEpoch))) return;
+        if (closed === undefined || !pass.steady) return;
         const range = { scope: fill.scope, entity: fill.entity, start: 0, end: pass.startedAt, fenceEpoch: pass.fenceEpoch };
-        yield* Effect.ignore(handles.borrow(account, ({ mirror }) => mirror.verified(fill.class === "log" && pass.stored ? { ...range, kind: "searchable", members: pass.members } : { ...range, kind: "membership" })));
+        yield* Effect.ignore(whileCurrent(account, fill.entity, pass.fenceEpoch, (mirror) => mirror.verified(fill.class === "log" && pass.stored ? { ...range, kind: "searchable", members: pass.members } : { ...range, kind: "membership" })));
       }),
   };
 

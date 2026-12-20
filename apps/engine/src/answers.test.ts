@@ -725,6 +725,58 @@ describe("list coverage and log rows", () => {
     expect(seen).toEqual({ rows: [["c-1-m1", 0]], coverage: [] });
   });
 
+  for (const kind of ["put", "membership", "searchable"] as const) {
+    test(`a fill that waits for the mirror while a write raises its scope fence adds nothing at its ${kind}`, async () => {
+      const root = await installation();
+      const seen = await opened(root, ({ device, handles, journal, writes }) =>
+        Effect.gen(function* () {
+          const entity = kind === "membership" ? "conversation" : "message";
+          const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf(entity)));
+          const readAt = Date.now();
+          const fill = kind === "membership" ? conversationFill({ identities: ["c-1"], end: true }, readAt, epoch) : messageFill("c-1", readAt, epoch);
+          const held = kind === "searchable" ? fill.rows.length + 1 : 1;
+          const reached = yield* Deferred.make<void>();
+          const go = yield* Deferred.make<void>();
+          let borrows = 0;
+          const waiting: Pick<typeof handles, "borrow"> = {
+            borrow: (account, use) => Effect.suspend(() => (++borrows === held ? Effect.andThen(Deferred.succeed(reached, undefined), Effect.andThen(Deferred.await(go), handles.borrow(account, use))) : handles.borrow(account, use))),
+          };
+          const page = yield* Effect.forkChild(makeAnswers({ handles: waiting, journal: device }).pages.paged("a", fill));
+          yield* Deferred.await(reached);
+          const { claim } = yield* Effect.orDie(journal.admit(budgetOf(), writeOf({ account: "a", identity: crypto.randomUUID(), invalidates: ["conversation:c-1", "message:c-1"] })));
+          yield* Effect.orDie(writes.handoff(claim.id, Effect.void));
+          yield* committed(journal, claim.id);
+          const state = () => ({ rows: storeRows(root, "a", "SELECT id, fence_epoch FROM entity ORDER BY id"), ranges: storeRows(root, "a", "SELECT kind, fence_epoch FROM coverage") });
+          const before = state();
+          yield* Deferred.succeed(go, undefined);
+          yield* Fiber.join(page);
+          return { raised: (yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf(entity)))) > epoch, before, after: state() };
+        }),
+      );
+      expect(seen).toEqual({ raised: true, before: seen.before, after: seen.before });
+    });
+  }
+
+  test("a write inside its admission transaction and a page fill holding the mirror of the same account both end within 5 s", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ device, handles, journal, writes }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")));
+        const inJournal = yield* Deferred.make<void>();
+        const inMirror = yield* Deferred.make<void>();
+        const pages = makeAnswers({ handles, journal: { use: (work) => Effect.andThen(Deferred.succeed(inMirror, undefined), Effect.andThen(Deferred.await(inJournal), device.use(work))) } }).pages;
+        const write = yield* Effect.forkChild(
+          Effect.orDie(writes.admit(budgetOf(), writeOf({ account: "a", identity: crypto.randomUUID(), invalidates: ["message:c-1-m9"] }), () => Effect.andThen(Deferred.succeed(inJournal, undefined), Deferred.await(inMirror)))),
+        );
+        yield* Deferred.await(inJournal);
+        const fill = yield* Effect.forkChild(pages.paged("a", messageFill("c-1", Date.now(), epoch)));
+        const ended = yield* Effect.result(Effect.timeout(Effect.all([Fiber.join(write), Fiber.join(fill)]), "5 seconds"));
+        return { ended: Result.isSuccess(ended), rows: storeRows(root, "a", `SELECT id FROM entity WHERE scope = '${thread("c-1")}' ORDER BY id`) };
+      }),
+    );
+    expect(seen).toEqual({ ended: true, rows: [["c-1-m1"], ["c-1-m2"], ["c-1-m3"]] });
+  });
+
   test("B7 a stored message page is found by its declared text and not by its id, under a searchable range", async () => {
     const root = await installation();
     const seen = await opened(root, ({ pages, journal, handles }) =>

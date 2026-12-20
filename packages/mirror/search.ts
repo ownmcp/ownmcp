@@ -176,7 +176,7 @@ type Build = {
 };
 
 const proofOf = (mirror: Mirror, scopes: ReadonlyArray<string>, { start, end }: Interval) =>
-  mirror.snapshot(
+  mirror.atomically(
     Effect.gen(function* () {
       const covered = yield* Effect.forEach(scopes, (scope) => mirror.covers(scope, start, end));
       const versions = yield* mirror.versions(scopes);
