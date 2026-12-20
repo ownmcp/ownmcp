@@ -326,3 +326,11 @@ test("an account row names a paused or signed-out account", async ({ page }) => 
   await expect(accountRow(page, "alex-morgan")).toContainText("Signed out");
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Paused");
 });
+
+test("an account row shows its integration by name and draws the logo as a mask", async ({ page }) => {
+  await openAssistant(page);
+  const row = accountRow(page, "alex-morgan");
+  await expect(row).toContainText("LinkedIn");
+  expect(await row.locator("[data-slot=integration-logo]").evaluate((logo) => getComputedStyle(logo).maskImage)).toContain("data:image/svg+xml");
+  await expect(row.locator("svg")).toHaveCount(0);
+});

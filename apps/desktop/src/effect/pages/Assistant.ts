@@ -12,7 +12,7 @@ import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
-import { BotIcon, ChevronDownIcon } from "../ui/icons.ts";
+import { BotIcon, ChevronDownIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
 import { lastUse } from "./Assistants.ts";
@@ -77,6 +77,10 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
 const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
+
+const logoClass = "bg-foreground size-5 [mask-image:var(--logo)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]";
+
+const logoImage = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 
 const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
@@ -174,6 +178,9 @@ export const AssistantNoDeps = Html.component({
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                        h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(
+                          row.logo === null ? null : h.span.attrs({ "data-slot": "integration-logo", "aria-hidden": "true" }).class(logoClass).style({ "--logo": logoImage(row.logo) }),
+                        ),
                         h.div.class("flex min-w-0 grow flex-col").children(
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.integration),
                           h.p.class("text-muted-foreground truncate text-sm leading-5").children(row.label),
@@ -191,6 +198,7 @@ export const AssistantNoDeps = Html.component({
                       ),
                     ),
                     h.li.key("new-accounts").class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                      h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(Icon(h, PlusIcon, { class: "text-muted-foreground size-5" })),
                       h.div.class("flex min-w-0 grow flex-col").children(
                         h.p.attr("id", "new-accounts").class("truncate text-sm leading-5 font-medium").children("New accounts"),
                         h.p.class("text-muted-foreground truncate text-sm leading-5").children("Accounts you add later"),

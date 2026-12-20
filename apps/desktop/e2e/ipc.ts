@@ -11,7 +11,9 @@ type Listed = { readonly selector: string; readonly label: string; readonly inte
 
 type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
 
-type Access = { grant: Grant; revision: string; accounts: readonly Listed[]; actions: Readonly<Record<string, readonly Offered[]>> };
+type Offering = { readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
+
+type Access = { grant: Grant; revision: string; accounts: readonly Listed[]; integrations: Readonly<Record<string, Offering>> };
 
 export type MockedShell = {
   answering: boolean;
@@ -69,7 +71,8 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { accounts: access.accounts };
     case "integration actions": {
       const integration: unknown = channelOf(payload, "integration");
-      return typeof integration === "string" ? { integration, actions: access.actions[integration] ?? [] } : undefined;
+      const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
+      return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
     }
     case "client grant":
       if (!isSave(payload)) return undefined;
@@ -126,11 +129,15 @@ window.ownmcpShell = {
       { selector: "alex-morgan", label: "alex-morgan", integration: "linkedin", state: "active" },
       { selector: "alex-morgan-consulting", label: "alex-morgan-consulting", integration: "linkedin", state: "active" },
     ],
-    actions: {
-      linkedin: [
-        { name: "read_inbox", effect: "read", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "conversation", label: "Conversations" }] },
-        { name: "send_message", effect: "write", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "message", label: "Messages" }] },
-      ],
+    integrations: {
+      linkedin: {
+        label: "LinkedIn",
+        logo: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"/><rect width="4" height="12" x="2" y="9"/><circle cx="4" cy="4" r="2"/></svg>',
+        actions: [
+          { name: "read_inbox", effect: "read", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "conversation", label: "Conversations" }] },
+          { name: "send_message", effect: "write", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "message", label: "Messages" }] },
+        ],
+      },
     },
   },
   refusing: null,

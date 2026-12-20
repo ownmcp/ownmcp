@@ -32,7 +32,9 @@ export const Offered = Schema.Struct({
 
 export type Offered = typeof Offered.Type;
 
-const Actions = Schema.Struct({ integration: Schema.String, actions: Schema.Array(Offered) });
+export const Offering = Schema.Struct({ integration: Schema.String, label: Schema.String, logo: Schema.String, actions: Schema.Array(Offered) });
+
+export type Offering = typeof Offering.Type;
 
 const clientAccess = action("client access", {
   description: "Returns the saved grant of one client profile with its revision.",
@@ -70,7 +72,7 @@ const integrationActions = action("integration actions", {
   audience: "owner",
   mcp: "none",
   payload: Schema.Struct({ integration: Schema.String }),
-  success: Actions,
+  success: Offering,
   error: CatalogError,
 });
 
@@ -87,4 +89,4 @@ export const saveGrant = (payload: typeof SavePayload.Type) => call(Access, "cli
 
 export const listAccounts = Effect.map(call(Accounts, "account list", {}), ({ accounts }) => accounts);
 
-export const readActions = (integration: string) => Effect.map(call(Actions, "integration actions", { integration }), ({ actions }) => actions);
+export const readOffering = (integration: string) => call(Offering, "integration actions", { integration });

@@ -4,7 +4,7 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
-import { Access, Listed, listAccounts, readAccess, readActions, type SavePayload, saveGrant } from "./contract.ts";
+import { Access, Listed, listAccounts, readAccess, readOffering, type SavePayload, saveGrant } from "./contract.ts";
 import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
@@ -18,7 +18,7 @@ export const DraftModel = Schema.Struct({
   cycles: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Names)),
 });
 
-const Offered = Schema.Record(Schema.String, Schema.Array(Schema.String));
+const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, names: Schema.Array(Schema.String) }));
 
 export const Snapshot = Schema.Struct({ access: Access, accounts: Schema.Array(Listed), offered: Offered });
 
@@ -28,7 +28,7 @@ export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account
 
 const offeredOn = (accounts: ReadonlyArray<Listed>) =>
   Effect.map(
-    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readActions(integration), (actions) => [integration, actions.map((action) => action.name)] as const)),
+    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, names: actions.map((action) => action.name) }] as const)),
     (pairs) => Object.fromEntries(pairs),
   );
 
@@ -82,5 +82,6 @@ export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered
     const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.selector && candidate.integration === held.integration);
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
     const account: Account = { kind: "account", account: held.selector, integration: held.integration };
-    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offered[held.integration]?.includes(name) === true).length }];
+    const offering = offered[held.integration];
+    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.names.includes(name) === true).length }];
   });
