@@ -555,9 +555,15 @@ describe("the stored observation of a recipe read", () => {
     expect({ ...seen, stored: storeRows(root, "a", "SELECT scope FROM entity WHERE kind = 'conversation'") }).toEqual({ scope: "conversation", hits: { Ada: ["conversation/c-4"] }, stored: [["conversation"]] });
   });
 
-  test("B1 a search matches the declared title alone: the legacy id and a name in the body find nothing beyond the title", async () => {
+  test("B1 a query of two characters matches the declared title alone, so the legacy id in the body finds nothing", async () => {
     const root = await installation();
-    const seen = await storedConversation(root, ["old-4", "ol", "Ada", "Max"]);
-    expect(seen.hits).toEqual({ "old-4": [], ol: [], Ada: ["conversation/c-4"], Max: ["conversation/c-4"] });
+    const seen = await storedConversation(root, ["ol", "Ad"]);
+    expect(seen.hits).toEqual({ ol: [], Ad: ["conversation/c-4"] });
+  });
+
+  test("B1 a query of three or more characters matches the declared title alone, so a name or legacy id in the body adds no hit", async () => {
+    const root = await installation();
+    const seen = await storedConversation(root, ["old-4", "Ada", "Max"]);
+    expect(seen.hits).toEqual({ "old-4": [], Ada: ["conversation/c-4"], Max: ["conversation/c-4"] });
   });
 });
