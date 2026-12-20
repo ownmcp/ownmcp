@@ -215,15 +215,14 @@ describe("a reread that changes a checked account during the three-click cycle",
 });
 
 describe("a reread that changes known actions during the three-click cycle", () => {
-  test("keeps the action on for every checked account, and the next click turns it off as a new action", () => {
+  test("starts a fresh cycle, so the next click turns the action on for every checked account", () => {
     const grant = grantOf({ newTools: "off", known: [inbox.name, people.name], selection: { kind: "namedAccounts" }, entries: [entry(alex, "none"), entry(consulting, "none", [inbox.name])] });
     const raised = setLevel(setLevel(start(grant, "r1", [alex, consulting]), alex, "read"), consulting, "read");
     const first = cycle(raised, accounts, [inbox]);
     expect(stateOf(first, accounts, inbox)).toEqual({ _tag: "on" });
     const fresh = grantOf({ ...grant, known: [people.name] });
-    const rebased = rebase(first, { grant: fresh, revision: "r2" }, accounts).draft;
-    expect(stateOf(rebased, accounts, inbox)).toEqual({ _tag: "on" });
-    expect(stateOf(cycle(rebased, accounts, [inbox]), accounts, inbox)).toEqual({ _tag: "new" });
+    const next = cycle(rebase(first, { grant: fresh, revision: "r2" }, accounts).draft, accounts, [inbox]);
+    expect(stateOf(next, accounts, inbox)).toEqual({ _tag: "on" });
   });
 });
 
@@ -270,6 +269,25 @@ describe("a refused Save after the owner made a pending action known", () => {
     expect(stateOf(rebased, accounts, send)).toEqual({ _tag: "on" });
     expect(payload(rebased).grant.entries).toEqual([entry(alex, "readWrite"), entry(consulting, "readWrite")]);
     expect(payload(rebased).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
+  });
+
+  test("keeps an exception the owner added on a known action after the account accepted it", () => {
+    const grant = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const draft = toggle(start(grant, "r1", [alex]), alex, send, true);
+    const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite", [send.name]), entry(sam, "readWrite", [send.name])] });
+    const once = rebase(draft, { grant: known, revision: "r2" }, accounts).draft;
+    const denied = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite", [send.name]), entry(sam, "readWrite", [send.name])] });
+    const twice = rebase(once, { grant: denied, revision: "r3" }, accounts).draft;
+    expect(payload(twice).grant.entries).toEqual(denied.entries);
+  });
+
+  test("records no acceptance when a cycle restores an action the saved grant already allowed", () => {
+    const grant = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const cycled = cycle(cycle(cycle(start(grant, "r1", [alex, sam]), accounts, [send]), accounts, [send]), accounts, [send]);
+    const denied = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite", [send.name]), entry(sam, "readWrite", [send.name])] });
+    const rebased = rebase(cycled, { grant: denied, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant.entries).toEqual(denied.entries);
+    expect(payload(rebased).edit.accepted).toEqual([]);
   });
 
   test("drops the acceptance when the user turns the now known action off again", () => {
