@@ -60,6 +60,8 @@ const answers: Readonly<Record<string, unknown>> = {
 
 const isSave = (payload: unknown): payload is { readonly grant: Grant; readonly expectedRevision: string } => typeof payload === "object" && payload !== null && "grant" in payload && "expectedRevision" in payload;
 
+const conflictRead = "schedule show";
+
 let revisions = 1;
 
 const answerOf = (tag: string, payload: unknown): unknown => {
@@ -77,6 +79,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
     case "client grant":
       if (!isSave(payload)) return undefined;
       if (window.ownmcpShell.refusing !== null) return { refused: window.ownmcpShell.refusing };
+      if (payload.expectedRevision !== access.revision) return { refused: { _tag: "SettingsConflict", read: conflictRead } };
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
       window.ownmcpShell.access = { ...access, grant: payload.grant, revision: `r${revisions}` };
@@ -134,8 +137,8 @@ window.ownmcpShell = {
         label: "LinkedIn",
         logo: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 8a6 6 0 0 1 6 6v7h-4v-7a2 2 0 0 0-2-2 2 2 0 0 0-2 2v7h-4v-7a6 6 0 0 1 6-6z"/><rect width="4" height="12" x="2" y="9"/><circle cx="4" cy="4" r="2"/></svg>',
         actions: [
-          { name: "read_inbox", effect: "read", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "conversation", label: "Conversations" }] },
-          { name: "send_message", effect: "write", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "message", label: "Messages" }] },
+          { name: "read_inbox", effect: "read", origins: ["https://www.linkedin.com"], group: "Messages", entities: [{ id: "conversation", label: "Conversations" }] },
+          { name: "send_message", effect: "write", origins: ["https://www.linkedin.com"], group: "Messages", entities: [{ id: "message", label: "Messages" }] },
         ],
       },
     },

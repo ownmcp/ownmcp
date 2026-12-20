@@ -11,9 +11,10 @@ import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
 import { Icon } from "../ui/icon.ts";
-import { BotIcon, ChevronDownIcon, PlusIcon } from "../ui/icons.ts";
+import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
+import { AppRoute } from "../routes.ts";
 import { lastUse } from "./Assistants.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
@@ -36,7 +37,7 @@ const AssistantEvents = UiSchema.TaggedEnum({
   Named: { label: Schema.NullOr(Schema.String) },
 });
 
-const profileOf = (id: string) =>
+export const profileOf = (id: string) =>
   Effect.scoped(
     Effect.flatMap(engine, (client) =>
       Effect.flatMap(client["client list"]({}), ({ profiles }) => {
@@ -73,7 +74,7 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
   );
 }
 
-const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
+export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
 
@@ -84,6 +85,9 @@ const logoImage = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent
 const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
+
+const integrationHref = (id: string, row: { readonly slug: string; readonly selector: string }) =>
+  `${AppRoute.AssistantIntegration.href({ params: { id, integration: row.slug } })}?account=${encodeURIComponent(row.selector)}`;
 
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
@@ -176,7 +180,8 @@ export const AssistantNoDeps = Html.component({
                   access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelOf(access.accounts)))),
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
-                      h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
+                      h.li.key(row.key).attr("data-account", row.key).children(
+                        h.a.class("flex min-h-14 items-center gap-3 px-4 py-2").attr("href", integrationHref(h.props.id, row)).children(
                         h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(
                           row.logo === null ? null : h.span.attrs({ "data-slot": "integration-logo", "aria-hidden": "true" }).class(logoClass).style({ "--logo": logoImage(row.logo) }),
                         ),
@@ -193,6 +198,8 @@ export const AssistantNoDeps = Html.component({
                         h.div.class("flex w-36 shrink-0 flex-col px-2.5").children(
                           h.p.class("text-sm leading-5").children(levelWord[row.level]),
                           row.off === 0 ? null : h.p.class("text-muted-foreground text-xs leading-4").children(actionsOff(row.off)),
+                        ),
+                        h.span.class("flex size-8 shrink-0 items-center justify-center rounded-lg").children(Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4" })),
                         ),
                       ),
                     ),

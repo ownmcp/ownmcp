@@ -11,6 +11,7 @@ import { HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Activity } from "./pages/Activity.ts";
 import { AppSurface, Launcher } from "./pages/Apps.ts";
 import { Assistant } from "./pages/Assistant.ts";
+import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
 import { Assistants } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
@@ -73,6 +74,8 @@ class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
   static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
 }
 
+const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration";
+
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
 
 const rendered = () => page()?.["location"] ?? "";
@@ -98,7 +101,7 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
           const route = found.redirected ? AppRoute.Inbox() : found.route;
           const query = path.indexOf("?");
           const location = AppRoute.print(route) + (route._tag === "Tool" && query >= 0 ? path.slice(query) : "");
-          commits.go(location, route._tag === "Assistant" ? undefined : titleOf(route, location, null));
+          commits.go(location, named(route) ? undefined : titleOf(route, location, null));
           Queue.offerUnsafe(queue, AppMessage.FollowedLink({ location, replace }));
         }),
       committed: commits.committed,
@@ -136,6 +139,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Activity: () => "Activity",
     Assistants: () => "Assistants",
     Assistant: () => assistant ?? "Assistant",
+    AssistantIntegration: ({ params }) => assistant ?? params.integration,
     Integration: ({ params }) => params.id,
     Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
     Settings: () => "Settings",
@@ -144,7 +148,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     NotFound: () => "Inbox",
   });
 
-const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : route._tag === "Assistant" ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag);
+const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag);
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -175,7 +179,7 @@ export const App = Html.component({
       route: $.props.route,
       location: $.props.location,
       assistant: null,
-      naming: $.props.route._tag === "Assistant",
+      naming: named($.props.route),
       arrivals: 0,
       sidebar: $.props.sidebar,
       apps: $.props.apps,
@@ -191,7 +195,7 @@ export const App = Html.component({
     return AppMessage.match(message, {
       ChangedRoute: ({ route, location }) => {
         const next = { ...$.model, route, location };
-        return $.evolve({ route, location, assistant: null, naming: route._tag === "Assistant", arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
+        return $.evolve({ route, location, assistant: null, naming: named(route), arrivals: $.model.arrivals + 1, visit: $.model.visit + 1 }).run(strays(route, location) ? home : persist(next));
       },
       ChangedSidebar: ({ open }) => {
         const next =
@@ -321,6 +325,12 @@ export const App = Html.component({
                   Activity: () => Activity(h),
                   Assistants: () => Assistants(h, { key: "/assistants" }),
                   Assistant: ({ params }) => Assistant(h, { key: location, props: { id: params.id }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  AssistantIntegration: ({ params }) =>
+                    AssistantIntegration(h, {
+                      key: location,
+                      props: { id: params.id, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
+                    }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
                     const inputs = inputsOf(location);

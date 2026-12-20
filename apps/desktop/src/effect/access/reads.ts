@@ -1,5 +1,5 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList, Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
+import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
@@ -18,9 +18,9 @@ export const DraftModel = Schema.Struct({
   cycles: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Names)),
 });
 
-const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, names: Schema.Array(Schema.String) }));
+const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, actions: Schema.Array(IntegrationAction) }));
 
-type Listed = AccountList["accounts"][number];
+export type Listed = AccountList["accounts"][number];
 
 export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountList.fields.accounts, offered: Offered });
 
@@ -32,7 +32,7 @@ export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account
 
 const offeredOn = (accounts: ReadonlyArray<Listed>) =>
   Effect.map(
-    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, names: actions.map((action) => action.name) }] as const)),
+    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, actions }] as const)),
     (pairs) => Object.fromEntries(pairs),
   );
 
@@ -87,5 +87,5 @@ export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
     const account: Account = { kind: "account", account: held.selector, integration: held.integration };
     const offering = offered[held.integration];
-    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.names.includes(name) === true).length }];
+    return [{ key: `${held.integration}/${held.selector}`, selector: held.selector, slug: held.integration, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.actions.some((action) => action.name === name) === true).length }];
   });
