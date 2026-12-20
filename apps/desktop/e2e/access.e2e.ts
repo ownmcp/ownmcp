@@ -36,6 +36,8 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
   await running(page);
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Claude Desktop / LinkedIn");
+  await expect(page.getByRole("heading", { level: 1 })).toBeFocused();
 };
 
 const chip = (page: Page, name: string) => page.locator("[data-slot=account-chip]").getByText(name, { exact: true }).locator("xpath=..");
