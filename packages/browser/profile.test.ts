@@ -187,7 +187,7 @@ describe("the profile checks while a Chrome process exits", () => {
       await run(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
       let reads = 0;
       const table = Effect.sync((): ReadonlyArray<Row> => (reads++ < 200 ? [exiting, holder] : [holder]));
-      const check = clearLeftovers(layout, "linux", table, Duration.seconds(25), Effect.succeed([holder]));
+      const check = clearLeftovers(layout, "linux", table, Duration.seconds(25), Duration.seconds(25), Effect.succeed([holder]));
       expect(await observed(check, [Duration.millis(24_950), Duration.millis(100)])).toEqual(["waiting", "ProfileHeld lingering"]);
     });
   });

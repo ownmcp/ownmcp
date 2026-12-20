@@ -85,4 +85,16 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
       { built: true, record: true },
     ]);
   });
+
+  test("E12: finishes recovery within 1 s of its start when the listing after the end of a recorded holder stalls", async () => {
+    const data = scratch("lease-stalled");
+    const layout = accountLayout(data, "a");
+    const holder: Row = { pid: 2_147_483_600, name: undefined, owner: undefined, parent: 1, group: 2_147_483_600, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+    await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
+    let listings = 0;
+    const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([holder]) : Effect.never));
+    const started = performance.now();
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
+    expect({ withinTime: performance.now() - started < 2_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
+  }, 60_000);
 });

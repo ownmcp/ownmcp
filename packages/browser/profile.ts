@@ -90,22 +90,23 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
             for (const row of rows) if (row.created !== undefined) terminateCreated(row.pid, row.created);
           }),
       )
-    : Effect.sync(() => {
-        const kill = (target: number, identity: string | undefined) => {
-          if (identity === undefined || identityOf(system, Math.abs(target)) !== identity) return;
-          try {
-            process.kill(target, "SIGKILL");
-          } catch {}
-        };
-        kill(-recorded.pid, recorded.created);
-        for (const row of rows) kill(row.pid, row.created);
+    : Effect.gen(function* () {
+        const kill = (target: number, identity: string | undefined) =>
+          Effect.gen(function* () {
+            if (identity === undefined || (yield* identityOf(system, Math.abs(target))) !== identity) return;
+            try {
+              process.kill(target, "SIGKILL");
+            } catch {}
+          });
+        yield* kill(-recorded.pid, recorded.created);
+        for (const row of rows) yield* kill(row.pid, row.created);
       });
 
 const holdingNow = (system: NodeJS.Platform, layout: Layout, table: ProcessTable = processTable(system)) => Effect.map(table, (rows) => holdersOf(system, rows, layout.profile));
 
 export type ProcessTable = Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
 
-const listedBy = <A>(listing: Effect.Effect<A, SetupFailed>, deadline: number) =>
+const listedBy = <A, E>(listing: Effect.Effect<A, E>, deadline: number) =>
   Effect.flatMap(Clock.currentTimeMillis, (now) => (now >= deadline ? Effect.succeedNone : Effect.timeoutOption(listing, Duration.millis(deadline - now))));
 
 const unlisted = new SetupFailed({ setup: "the process table", detail: "no listing before the deadline" });
@@ -143,12 +144,13 @@ export const clearLeftovers = (
   layout: Layout,
   system: NodeJS.Platform = process.platform,
   table: ProcessTable = processTable(system),
-  settle: Duration.Duration = settleWithin,
+  within: Duration.Duration = settleWithin,
+  settle: Duration.Duration = within,
   fresh: ProcessTable = processTable(system),
 ) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
-    const deadline = started + Duration.toMillis(settleWithin);
+    const deadline = started + Duration.toMillis(within);
     const recorded = Option.getOrUndefined(yield* readRecord(layout));
     const rows = yield* settledBy(system, [layout], table, Math.min(started + Duration.toMillis(settle), deadline), deadline);
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
@@ -156,7 +158,7 @@ export const clearLeftovers = (
     const ours = holders.filter(recordedBy(system, recorded, rows));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
     if (recorded !== undefined && ours.length > 0) {
-      yield* endProcesses(system, recorded, ours);
+      yield* listedBy(endProcesses(system, recorded, ours), deadline);
       const lingering = new ProfileHeld({ profile: layout.profile, reason: "lingering" });
       for (;;) {
         const left = yield* listedBy(holdingNow(system, layout, fresh), deadline);
