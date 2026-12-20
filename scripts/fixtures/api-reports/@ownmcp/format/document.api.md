@@ -24,10 +24,12 @@ export interface Authorship {
     readonly direction: "outgoing" | "incoming" | null;
     // (undocumented)
     readonly isSelf: boolean | null;
+    // (undocumented)
+    readonly name: string | null;
 }
 
 // @public (undocumented)
-export const authorshipOf: (entity: Entity, row: Json, subject: string) => Authorship;
+export const authorshipOf: (entity: Entity, row: Json, subject: string | undefined) => Authorship;
 
 // @public (undocumented)
 export type CheckpointMarker = typeof CheckpointMarker_2.Type;
@@ -397,6 +399,8 @@ export const RecipeDocument: Schema.Struct<{
             readonly incoming: Schema.NonEmptyString;
         }>>;
         readonly author: Schema.optionalKey<Schema.String>;
+        readonly authorName: Schema.optionalKey<Schema.String>;
+        readonly text: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>>>;
     readonly auth: Schema.Struct<{
         readonly kind: Schema.Literal<"browserSession">;

@@ -46,7 +46,7 @@ const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effe
     const tags: Array<Held["_tag"]> = [];
     const fill = (key: string, body: string, readAt: number, end: number, epoch: number, age = maxAgeMs) =>
       answers.update("a", "message", key, (held) => {
-        const next = filled({ body, readAt, end, epoch, maxAgeMs: age })(held);
+        const next = filled({ body, readAt, end, epoch, maxAgeMs: age, scope: "message", text: "", attribution: { author: null } })(held);
         tags.push(next._tag);
         return next;
       });
@@ -126,7 +126,7 @@ describe("answers", () => {
     );
     expect(seen).toEqual({
       stored: [{ body: JSON.stringify("X"), fence_epoch: 0, revision: base, text: "", conflict: 0 }],
-      got: { body: "X", readAt: base, epoch: 0 },
+      got: { body: "X", readAt: base, epoch: 0, attribution: { author: null } },
       zero: 0,
       postings: true,
     });

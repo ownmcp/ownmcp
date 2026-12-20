@@ -18,3 +18,13 @@ export const Kind = Schema.Literals(["callInput", "externalText", "providerState
 export type Kind = typeof Kind.Type;
 
 export const Attributed = <S extends Schema.Top>(value: S) => Schema.Struct({ kind: Kind, origin: Origin, value });
+
+export const Author = Schema.Struct({ id: Schema.String, name: Schema.NullOr(Schema.String) });
+
+export const Attribution = Schema.Struct({ author: Schema.NullOr(Author) });
+
+export type Attribution = typeof Attribution.Type;
+
+export const Observation = Schema.Struct({ source: Schema.Literals(["live", "mirror"]), readAt: Schema.Int, attribution: Attribution });
+
+export type Observation = typeof Observation.Type;

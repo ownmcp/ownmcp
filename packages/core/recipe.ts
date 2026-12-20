@@ -1,5 +1,6 @@
 import { pointerOf, type ToolResultError } from "@ownmcp/contracts/errors";
-import { type CompiledOperation, type CompiledRecipe, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
+import type { Attribution } from "@ownmcp/contracts/result";
+import { authorshipOf, type CompiledOperation, type CompiledRecipe, type Entity, type Operand, type Refusals, type RoleName, rolesOf, type Tool, translateInput } from "@ownmcp/format/document";
 import type { AuthorSchema } from "@ownmcp/format/profile";
 import { pageCodec } from "@ownmcp/format/replay";
 import { buildRequest } from "@ownmcp/format/request";
@@ -65,6 +66,19 @@ const selected = (body: Body | undefined, fragment: string): Json | undefined =>
   if (body === undefined || Result.isFailure(selector)) return undefined;
   return Result.getOrUndefined(select(body, selector.success));
 };
+
+const declaredText = (entity: Entity) => (row: Json) =>
+  (entity.text ?? []).flatMap((fragment) => {
+    const value = selected({ value: row, duplicates: new Set(), lossy: new Set() }, fragment);
+    return typeof value === "string" ? [value] : [];
+  }).join("\n");
+
+const attributionOf =
+  (entity: Entity, subject: string | undefined) =>
+  (row: Json): Attribution => {
+    const { author, name } = authorshipOf(entity, row, subject);
+    return { author: author === null ? null : { id: author, name } };
+  };
 
 const objectRooted = (schema: AuthorSchema): schema is AuthorSchema & { readonly codec: Schema.Codec<unknown, ToolObject> } => schema.document["type"] === "object";
 
@@ -263,6 +277,9 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
       maxAgeMs: maxAge * 1000,
       key: (raw) => textOf(own(sure(inputFor(raw), "the input"), field.field) ?? null),
       owns: (value, key) => isObject(value) && textOf(own(value, entity.key) ?? null) === key,
+      scope: output.entity,
+      text: declaredText(entity),
+      attribution: attributionOf(entity, context.subject),
     };
   };
 

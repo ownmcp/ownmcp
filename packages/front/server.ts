@@ -2,7 +2,7 @@ import { controlProperties, splitControls } from "@ownmcp/contracts/controls";
 import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp/contracts/errors";
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
-import type { Dispatcher } from "@ownmcp/core/dispatcher";
+import type { Dispatched, Dispatcher } from "@ownmcp/core/dispatcher";
 import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
@@ -64,12 +64,16 @@ const inputSchemaOf = (input: ToolDefinition["input"], journaled: boolean) => {
 
 const attemptMeta = "ownmcp/attempt";
 
-const succeeded = (output: Schema.Json, attemptId: string | undefined) =>
-  new McpSchema.CallToolResult({
+const observationMeta = "ownmcp/observation";
+
+const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatched, "value">) => {
+  const meta = { ...(attemptId === undefined ? {} : { [attemptMeta]: { attemptId } }), ...(observation === undefined ? {} : { [observationMeta]: observation }) };
+  return new McpSchema.CallToolResult({
     content: [{ type: "text", text: JSON.stringify(output) }],
     structuredContent: output,
-    ...(attemptId === undefined ? {} : { _meta: { [attemptMeta]: { attemptId } } }),
+    ...(Object.keys(meta).length === 0 ? {} : { _meta: meta }),
   });
+};
 
 const failed = (error: ToolResultError) => {
   const { content, ...result } = toToolResult(error);
@@ -123,7 +127,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
                 ),
             });
         return call.pipe(
-          Effect.flatMap(({ value, attemptId }) => Effect.map(fitted(value), (output) => succeeded(output, attemptId))),
+          Effect.flatMap(({ value, ...meta }) => Effect.map(fitted(value), (output) => succeeded(output, meta))),
           Effect.catch((error) => Effect.succeed(failed(error))),
         );
       },

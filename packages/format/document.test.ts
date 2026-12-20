@@ -393,7 +393,7 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["tools", "list_messages"], { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } }],
   [["entities", "message", "schema", "properties", "legacyId"], { type: "string" }],
   [["entities", "message", "schema", "properties", "direction"], { type: "string" }],
-  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" } } }],
+  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } }],
   [["entities", "message", "legacy"], "legacyId"],
   [["entities", "message", "direction"], { at: "#/direction", outgoing: "out", incoming: "in" }],
   [["entities", "message", "author"], "#/author/id"],
@@ -547,13 +547,13 @@ describe("the format mechanisms", () => {
     if (message === undefined) throw new Error("the recipe declares no message entity");
     const rows = [{ direction: "out" }, { direction: "in", author: { id: "ada" } }, { direction: "in" }, { author: { id: "me" } }, { author: { id: "ada" } }, {}, { direction: "sideways" }];
     expect(rows.map((row) => authorshipOf(message, row, "me"))).toEqual([
-      { direction: "outgoing", author: "me", isSelf: true },
-      { direction: "incoming", author: "ada", isSelf: false },
-      { direction: "incoming", author: null, isSelf: false },
-      { direction: null, author: "me", isSelf: true },
-      { direction: null, author: "ada", isSelf: null },
-      { direction: null, author: null, isSelf: null },
-      { direction: null, author: null, isSelf: null },
+      { direction: "outgoing", author: "me", name: null, isSelf: true },
+      { direction: "incoming", author: "ada", name: null, isSelf: false },
+      { direction: "incoming", author: null, name: null, isSelf: false },
+      { direction: null, author: "me", name: null, isSelf: true },
+      { direction: null, author: "ada", name: null, isSelf: null },
+      { direction: null, author: null, name: null, isSelf: null },
+      { direction: null, author: null, name: null, isSelf: null },
     ]);
   });
 

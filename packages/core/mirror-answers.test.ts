@@ -38,7 +38,7 @@ const showBinding: ReadBinding = {
   weight: 1,
   allowance: { invocation: 1, roles: { "conversation.show": 1 } },
   task: { kind: "single", read: jsonRole("conversation.show") },
-  mirror: { entity: "conversation", key: conversationOf, maxAgeMs, owns: () => true },
+  mirror: { entity: "conversation", key: conversationOf, maxAgeMs, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) },
 };
 
 type Pause = { readonly wait: Effect.Effect<void>; readonly reached: Effect.Effect<void>; readonly open: Effect.Effect<void> };
@@ -144,7 +144,7 @@ const staged = <A>(
               ).pipe(Effect.provideService(ExecutorLease, fixedLease(paused(origin.executor, pauses))), Effect.provideService(MirrorAnswers, mirror), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
               const call: Call = (tool, input) => Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool, input }), ({ value }) => value)), (result) => (Result.isSuccess(result) ? result.success : result.failure._tag));
               const seed = (key: string, body: Schema.Json) =>
-                Effect.flatMap(Clock.currentTimeMillis, (now) => mirror.update(session.account, "conversation", key, filled({ body, readAt: now, end: now, epoch: 0, maxAgeMs })));
+                Effect.flatMap(Clock.currentTimeMillis, (now) => mirror.update(session.account, "conversation", key, filled({ body, readAt: now, end: now, epoch: 0, maxAgeMs, scope: "conversation", text: "", attribution: { author: null } })));
               return yield* use(call, () => reads, { lookups: () => lookups, fills: () => fills, claims: Effect.map(Effect.orDie(journal.claims), (claims) => claims.length), seed });
             }),
           { generation: "fresh" },

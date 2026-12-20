@@ -25,6 +25,7 @@ export const controlProperties: {
 export type Controls = {
     readonly intentId?: string;
     readonly repeatOf?: string;
+    readonly fresh?: boolean;
 };
 
 // @public (undocumented)
@@ -34,6 +35,13 @@ export type InputRefused = Extract<ToolResultError, {
 
 // @public (undocumented)
 export const intentIdLength = 128;
+
+// @public (undocumented)
+export const readControlProperties: {
+    readonly fresh: {
+        readonly type: "boolean";
+    };
+};
 
 // @public (undocumented)
 export type Split = {

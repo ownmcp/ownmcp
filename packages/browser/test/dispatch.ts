@@ -72,7 +72,7 @@ const mirroredRead = (tool: ReadTool, origin: string, operation: string, url: st
   weight: 1,
   allowance: { invocation: 1, roles: { [operation]: 1 } },
   task: { kind: "single", read: { request: () => get(operation, url, extra), decode: decoded(operation) } },
-  mirror: { entity: operation, key: () => "self", maxAgeMs: 60_000, owns: () => true },
+  mirror: { entity: operation, key: () => "self", maxAgeMs: 60_000, owns: () => true, scope: operation, text: () => "", attribution: () => ({ author: null }) },
 });
 
 const fillsInto = (fills: Array<string>) =>

@@ -4,7 +4,7 @@ import { pointerOf, type ToolResultError } from "./errors.ts";
 
 export const intentIdLength = 128;
 
-export type Controls = { readonly intentId?: string; readonly repeatOf?: string };
+export type Controls = { readonly intentId?: string; readonly repeatOf?: string; readonly fresh?: boolean };
 
 export type Split = { readonly content: Schema.JsonObject; readonly controls: Controls };
 
@@ -14,6 +14,8 @@ export const controlProperties = {
   intentId: { type: "string", minLength: 1, maxLength: intentIdLength, pattern: "^[A-Za-z0-9_-]{1,128}$" },
   repeatOf: { type: "string", minLength: 1 },
 } as const;
+
+export const readControlProperties = { fresh: { type: "boolean" } } as const;
 
 const refused = (text: string, path: ReadonlyArray<string>): Result.Result<never, InputRefused> =>
   Result.fail({ _tag: "InputInvalid", details: [{ origin: "core", text }], paths: [pointerOf(path)] });
@@ -51,9 +53,10 @@ const isJsonObject = (value: Schema.Json): value is Schema.JsonObject => isRecor
 export const splitControls = (input: unknown): Result.Result<Split, InputRefused> =>
   Result.flatMap(jsonAt(input, []), (json) => {
     if (!isJsonObject(json)) return refused("The input is no JSON object.", []);
-    const { intentId, repeatOf, ...content } = json;
+    const { intentId, repeatOf, fresh, ...content } = json;
     if (intentId !== undefined && repeatOf !== undefined) return refused("A call takes intentId or repeatOf, not both.", []);
     if (intentId !== undefined && !isIntentId(intentId)) return refused(`intentId takes 1 to ${intentIdLength} ASCII letters, digits, - and _.`, ["intentId"]);
     if (repeatOf !== undefined && (typeof repeatOf !== "string" || repeatOf.length === 0)) return refused("repeatOf takes the claim id of an earlier write.", ["repeatOf"]);
-    return Result.succeed({ content, controls: { ...(intentId === undefined ? {} : { intentId }), ...(repeatOf === undefined ? {} : { repeatOf }) } });
+    if (fresh !== undefined && typeof fresh !== "boolean") return refused("fresh takes true or false.", ["fresh"]);
+    return Result.succeed({ content, controls: { ...(intentId === undefined ? {} : { intentId }), ...(repeatOf === undefined ? {} : { repeatOf }), ...(fresh === undefined ? {} : { fresh }) } });
   });

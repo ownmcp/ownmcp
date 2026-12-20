@@ -2,6 +2,7 @@ import { AttemptId, AttemptRequest, AttemptState, IntentId } from "@ownmcp/contr
 import { CatalogError, type SettingsRead } from "@ownmcp/contracts/errors";
 import { Grant } from "@ownmcp/contracts/grant";
 import { ProfileId } from "@ownmcp/contracts/profile";
+import { Observation } from "@ownmcp/contracts/result";
 import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleOff, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
@@ -250,13 +251,13 @@ export const attemptList = action("attempt list", {
 
 export const toolCall = action("tool call", {
   description:
-    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result.",
+    "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result; fresh: true skips the stored answer and reads the site.",
   effect: "write",
   audience: "owner",
   mcp: "none",
   envelope: true,
-  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId) }),
-  success: Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId) }),
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId), fresh: Schema.optionalKey(Schema.Boolean) }),
+  success: Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId), observation: Schema.optionalKey(Observation) }),
   error: CatalogError,
 });
 

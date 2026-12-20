@@ -1310,6 +1310,9 @@
           "intentId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "fresh": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1325,6 +1328,68 @@
           "attemptId": {
             "type": "string",
             "pattern": "^[A-Za-z0-9_-]{1,128}$"
+          },
+          "observation": {
+            "type": "object",
+            "properties": {
+              "source": {
+                "type": "string",
+                "enum": [
+                  "live",
+                  "mirror"
+                ]
+              },
+              "readAt": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "attribution": {
+                "type": "object",
+                "properties": {
+                  "author": {
+                    "anyOf": [
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "anyOf": [
+                              {
+                                "type": "string"
+                              },
+                              {
+                                "type": "null"
+                              }
+                            ]
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "name"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  }
+                },
+                "required": [
+                  "author"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "source",
+              "readAt",
+              "attribution"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

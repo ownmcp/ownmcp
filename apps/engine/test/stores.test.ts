@@ -682,7 +682,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const same = journal === (yield* journals.use(Effect.succeed));
         const claim = yield* claimed(journal, "held");
         const now = Date.now();
-        const fill = yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000 })));
+        const fill = yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
         yield* Deferred.await(filling);
         const log: Array<string> = [];
         const sending = yield* Effect.forkChild(journal.handoff(claim, Effect.sync(() => void log.push("send"))));
@@ -741,7 +741,7 @@ describe("the platform dispatch runs behind the device journal", () => {
         const answers = Context.get(context, MirrorAnswers);
         const journal = yield* Context.get(context, DispatchJournal).use(Effect.succeed);
         const now = yield* Clock.currentTimeMillis;
-        yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000 })));
+        yield* Effect.forkChild(answers.update("a", "message", "old", filled({ body: "X", readAt: now, end: now, epoch: 0, maxAgeMs: 60_000, scope: "message", text: "X", attribution: { author: null } })));
         yield* Deferred.await(filling);
         const profiles = yield* Profiles;
         yield* profiles.setGrant(grant);
