@@ -643,7 +643,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
       const { request } = operation;
       const headers = Object.fromEntries(Object.entries(request?.headers ?? {}).map(([header, value]) => [header.toLowerCase(), value]));
-      const body = request?.body?.kind === "form" ? { kind: "form", fields: Object.entries(request.body.fields) } : (request?.body ?? null);
+      const body = request?.body === undefined ? null : JSON.stringify(request.body.kind === "form" ? ["form", Object.entries(request.body.fields)] : ["json", request.body.value]);
       const template = canonicalJson({ origin: normalizeOrigin(operation.origin) ?? operation.origin, method: operation.method, path: operation.path, query: request?.query ?? [], headers, body, slots: request?.slots ?? {} });
       const earlier = cachedReads.get(name);
       if (earlier === undefined) cachedReads.set(name, { tool, template });
