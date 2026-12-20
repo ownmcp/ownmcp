@@ -5,15 +5,16 @@ import path from "node:path";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Deferred, Effect, Fiber, Layer, Ref, Result, type Schema, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result, type Schema, type Scope, SubscriptionRef } from "effect";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { layerSettings } from "./settings.ts";
+import { layerNoAccounts } from "../test/admission-seams.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -30,7 +31,7 @@ const installation = () => {
 const grantOf = (selection: Grant["selection"], levels: { readonly [account: string]: Level } = {}): Grant => ({
   principal: { entry: "stdio", profile: "default" },
   selection,
-  tools: { kind: "all" },
+  newTools: "level", known: [],
   entries: Object.entries(levels).map(([account, level]) => ({ kind: "account", account, integration: "site", level, exceptions: [] })),
 });
 
@@ -50,7 +51,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
         Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
-        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe(accounts), lease))),
+        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith(accounts), lease))),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
       ),
     );
@@ -68,7 +69,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
   const root = installation();
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
-  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))));
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))));
 };
 
 const profile = actingAs("default");
@@ -183,7 +184,7 @@ describe("the platform dispatch composition", () => {
 const served = async (accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof fixtureSite>) => {
   const root = installation();
   await seedAccounts(root);
-  const source = Ref.makeUnsafe(accounts);
+  const source = sourceWith(accounts);
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease));
@@ -203,13 +204,13 @@ describe("the platform tools over the engine's MCP front", () => {
     const site = fixtureSite();
     const engine = await served([enrolled("a")], site);
     const sent = await engine.client.called("send_message", { ...message("hi", { intentId: "i-1" }), account: "a" });
-    await Effect.runPromise(Ref.set(engine.source, [enrolled("a", true)]));
+    await Effect.runPromise(SubscriptionRef.set(engine.source, [enrolled("a", true)]));
     const listed = await engine.client.listed();
     const record = await engine.client.called("ownmcp_attempt_show", { tool: "send_message", account: "a", intentId: "i-1" });
     const before = site.requests().length;
     const paused = await engine.client.called("whoami", { account: "a" });
     const whilePaused = site.requests().length - before;
-    await Effect.runPromise(Ref.set(engine.source, [enrolled("a")]));
+    await Effect.runPromise(SubscriptionRef.set(engine.source, [enrolled("a")]));
     const resumed = await engine.client.called("whoami", { account: "a" });
     const afterResume = site.requests().length - before;
     await engine.stop();

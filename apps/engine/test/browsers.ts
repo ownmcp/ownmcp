@@ -5,14 +5,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Ref, type Scope } from "effect";
+import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, type Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, testEndpoint, withJournal } from "./platform-engine.ts";
+import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, withJournal } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -39,9 +39,9 @@ const temporary = (prefix: string) => {
   return directory;
 };
 
-const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, tools: { kind: "all" }, entries: [] };
+const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
-const sourceOf = (accounts: ReadonlyArray<string>) => Ref.makeUnsafe<ReadonlyArray<Enrolled>>(accounts.map((account) => enrolled(account)));
+const sourceOf = (accounts: ReadonlyArray<string>) => sourceWith(accounts.map((account) => enrolled(account)));
 
 const withSite = <A, E>(effect: Effect.Effect<A, E, FixtureSite | Scope.Scope>) => Effect.runPromise(Effect.scoped(effect).pipe(Effect.provide(Layer.merge(layerWith({ ports: fixedPorts }), Logger.layer([])))));
 

@@ -5,7 +5,8 @@ import { Grant } from "./grant.ts";
 const valid = {
   principal: { entry: "stdio", profile: "work" },
   selection: { kind: "allAccounts", defaultLevel: "read" },
-  tools: { kind: "allExcept", names: ["site_message_send"] },
+  newTools: "off",
+  known: ["site_messages_list"],
   entries: [{ kind: "account", account: "a1", integration: "site", level: "readWrite", exceptions: [] }],
 };
 
@@ -14,16 +15,18 @@ const decoded = (input: unknown) => Result.match(Schema.decodeUnknownResult(Gran
 const accepts = (input: unknown) => decoded(input) !== "refused";
 
 describe("the grant contract", () => {
-  test("takes a grant of a profile in the profile grammar and refuses other entries, levels, profiles and tool selections", () => {
+  test("takes a grant of a profile in the profile grammar and refuses other entries, levels, profiles, new tool rules and a grant without known names", () => {
     expect({
       valid: accepts(valid),
-      named: accepts({ ...valid, selection: { kind: "namedAccounts" }, tools: { kind: "all" } }),
+      named: accepts({ ...valid, selection: { kind: "namedAccounts" }, newTools: "level" }),
       otherEntry: accepts({ ...valid, principal: { entry: "http", profile: "work" } }),
       upperCaseProfile: accepts({ ...valid, principal: { entry: "stdio", profile: "Claude" } }),
       unknownLevel: accepts({ ...valid, selection: { kind: "allAccounts", defaultLevel: "admin" } }),
-      namesMissing: accepts({ ...valid, tools: { kind: "named" } }),
+      unknownNewTools: accepts({ ...valid, newTools: "all" }),
+      knownMissing: accepts({ ...valid, known: undefined }),
+      toolSelection: accepts({ principal: valid.principal, selection: valid.selection, tools: { kind: "all" }, entries: valid.entries }),
       entryLevelMissing: accepts({ ...valid, entries: [{ kind: "account", account: "a1", integration: "site", exceptions: [] }] }),
-    }).toEqual({ valid: true, named: true, otherEntry: false, upperCaseProfile: false, unknownLevel: false, namesMissing: false, entryLevelMissing: false });
+    }).toEqual({ valid: true, named: true, otherEntry: false, upperCaseProfile: false, unknownLevel: false, unknownNewTools: false, knownMissing: false, toolSelection: false, entryLevelMissing: false });
   });
 
   test("reads an entry stored without a kind as an account, and takes a connection entry and the desktop principal without a profile", () => {
@@ -32,7 +35,8 @@ describe("the grant contract", () => {
     const read: Grant = {
       principal: { entry: "stdio", profile: "work" },
       selection: { kind: "allAccounts", defaultLevel: "read" },
-      tools: { kind: "allExcept", names: ["site_message_send"] },
+      newTools: "off",
+      known: ["site_messages_list"],
       entries: [{ kind: "account", account: "a1", integration: "site", level: "read", exceptions: ["site_message_send"] }],
     };
     expect({

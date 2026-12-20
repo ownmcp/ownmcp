@@ -6,7 +6,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { layerFor } from "@ownmcp/mirror/credential";
 import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
-import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { AccountSource, layerAccounts, layerNoSource, Recipes } from "./accounts.ts";
@@ -98,12 +98,25 @@ const unenrolled = (data: string): Enrolment => layerChromeLease(data).pipe(Laye
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
-    for (const definition of yield* platformDefinitions) yield* held.add(yield* platformToolOf(definition));
+    const added = new Set<string>();
+    const addNew = Effect.gen(function* () {
+      for (const definition of yield* platformDefinitions) {
+        if (added.has(definition.name)) continue;
+        added.add(definition.name);
+        yield* held.add(yield* platformToolOf(definition));
+      }
+    });
+    yield* addNew;
+    yield* Effect.forkScoped(Stream.runForEach((yield* AccountSource).changes, () => addNew));
     return held;
   });
 
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
-  Layer.merge(layerActions, layerPlatformDispatcher).pipe(Layer.provideMerge(Layer.merge(layerAccounts, layerSettings).pipe(Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))))));
+  Layer.merge(layerActions, layerPlatformDispatcher).pipe(
+    Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))),
+    Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
+    Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
+  );
 
 export const fencedDaemon = (
   toolbox: ProductToolbox,
@@ -111,7 +124,7 @@ export const fencedDaemon = (
   options: { readonly target?: Endpoint; readonly wait?: Duration.Duration; readonly daemonLayer?: Layer.Layer<never>; readonly enrolment?: Enrolment } = {},
 ) =>
   daemonWith(withPlatformTools(toolbox), options.target, fencedAt(place.installation, options.wait ?? fenceWait), platformOf(place, options.enrolment ?? unenrolled(place.installation))).pipe(
-    Effect.provide(Layer.merge(options.daemonLayer ?? Layer.empty, layerProfiles(path.join(place.installation, "profiles.json")))),
+    Effect.provide(options.daemonLayer ?? Layer.empty),
   );
 
 const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<never>, commands: Commands) =>

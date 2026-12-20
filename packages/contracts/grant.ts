@@ -25,7 +25,8 @@ export type Entry = typeof Entry.Type;
 export const Grant = Schema.Struct({
   principal: Principal,
   selection: Schema.Union([Schema.Struct({ kind: Schema.Literal("allAccounts"), defaultLevel: Level }), Schema.Struct({ kind: Schema.Literal("namedAccounts") })]),
-  tools: Schema.Union([Schema.Struct({ kind: Schema.Literal("all") }), Schema.Struct({ kind: Schema.Literals(["allExcept", "named"]), names: Names })]),
+  newTools: Schema.Literals(["level", "off"]),
+  known: Names,
   entries: Schema.Array(Entry),
 });
 

@@ -23,6 +23,7 @@ type Described = {
   readonly title?: string;
   readonly description: string;
   readonly input: Schema.Codec<unknown, JsonObject>;
+  readonly advertised?: Schema.Codec<unknown, JsonObject>;
   readonly output: Schema.Codec<unknown, JsonObject>;
   readonly meta?: Meta;
   readonly revisionRead?: SettingsRead;

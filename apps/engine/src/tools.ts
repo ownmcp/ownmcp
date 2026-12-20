@@ -8,6 +8,7 @@ import type { Principal } from "./profiles.ts";
 export type EngineTool = {
   readonly definition: ToolDefinition;
   readonly desktopControl?: true;
+  readonly provider?: true;
   readonly run: (input: Schema.Json) => Effect.Effect<Dispatched, ToolResultError, Principal>;
 };
 
@@ -34,12 +35,14 @@ export type Toolbox = {
   readonly dispatcher: { readonly dispatch: (call: ToolCall) => Effect.Effect<Dispatched, ToolResultError, Principal> };
   readonly add: (tool: EngineTool) => Effect.Effect<void>;
   readonly desktopControl: (name: string) => boolean;
+  readonly provider: (name: string) => boolean;
 };
 
 export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly tools: readonly EngineTool[]; readonly resources: readonly Resource[] }) {
   const catalog = yield* makeCatalog({ tools: contents.tools.map((tool) => tool.definition), resources: contents.resources });
   const handlers = new Map(contents.tools.map((tool) => [tool.definition.name, tool.run]));
   const controlled = new Set(contents.tools.filter((tool) => tool.desktopControl).map((tool) => tool.definition.name));
+  const providers = new Set(contents.tools.filter((tool) => tool.provider).map((tool) => tool.definition.name));
   const toolbox: Toolbox = {
     catalog,
     dispatcher: {
@@ -51,10 +54,13 @@ export const makeToolbox = Effect.fnUntraced(function* (contents: { readonly too
           handlers.set(tool.definition.name, tool.run);
           if (tool.desktopControl) controlled.add(tool.definition.name);
           else controlled.delete(tool.definition.name);
+          if (tool.provider) providers.add(tool.definition.name);
+          else providers.delete(tool.definition.name);
         }),
         catalog.add(tool.definition),
       ),
     desktopControl: (name) => controlled.has(name),
+    provider: (name) => providers.has(name),
   };
   return toolbox;
 });

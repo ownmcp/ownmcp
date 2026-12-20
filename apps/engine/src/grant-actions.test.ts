@@ -9,7 +9,7 @@ import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
-import { layerNoPlatform } from "../test/admission-seams.ts";
+import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
@@ -28,7 +28,7 @@ const stated = (profile: string, receipt = "r-1"): AttemptState => ({ ...committ
 
 const shown = (profile: string, receipt = "r-1") => ({ ...committedOf(receipt), principal: { entry: "stdio", profile }, settledAt: "2026-12-10T09:00:00.000Z" });
 
-const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const store = () => {
   const file = path.join(scratch("grant-actions"), "profiles.json");
@@ -46,7 +46,7 @@ const connected = Effect.gen(function* () {
 });
 
 const served = <A, E>(file: string, principal: Caller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
-  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file)))));
+  Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file).pipe(Layer.provide(seams))))));
 
 describe("client grant", () => {
   test("writes a grant that a restart keeps, refuses an unknown profile at its field, and is no MCP tool", async () => {
@@ -57,7 +57,7 @@ describe("client grant", () => {
         unknown: Effect.map(Effect.result(client["client grant"](grantOf("ghost", "readWrite"))), (result) => Result.match(result, { onFailure: (error) => (error._tag === "InputInvalid" ? error.paths : error._tag), onSuccess: () => "saved" })),
       }),
     );
-    const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("work"))).pipe(Effect.provide(layerProfiles(file))));
+    const reloaded = await Effect.runPromise(Effect.flatMap(Profiles, (profiles) => profiles.grant(stdio("work"))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(layerNoAccounts)))));
     const tools = await Effect.runPromise(Effect.provide(actionTools, layerNoPlatform));
     const listed = tools.map((tool) => tool.definition.name).filter((name) => name === "ownmcp_client_grant");
     expect({ ...answers, reloaded, listed }).toEqual({ written: grantOf("work", "readWrite"), unknown: ["/principal/profile"], reloaded: grantOf("work", "readWrite"), listed: [] });
@@ -69,7 +69,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
@@ -79,7 +79,7 @@ describe("attempt show", () => {
           }),
       }),
     );
-    const onlyA2: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [{ kind: "account", account: "a2", integration: "site", level: "readWrite", exceptions: [] }] };
+    const onlyA2: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "a2", integration: "site", level: "readWrite", exceptions: [] }] };
     const observed = await Effect.runPromise(
       Effect.gen(function* () {
         const tools = yield* actionTools;
@@ -97,7 +97,7 @@ describe("attempt show", () => {
         yield* profiles.setGrant(onlyA2);
         const otherAccount = yield* call("a1");
         return { withoutDesktopControl, readOnly, lookupsReadOnly, granted, lookupsGranted, otherAccount, lookupsOtherAccount: lookups - lookupsGranted };
-      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+      }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
     expect(observed).toEqual({
       withoutDesktopControl: ["ownmcp_attempt_show", "ownmcp_attempt_list"],
@@ -114,7 +114,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         find: () => Effect.succeed(Option.none()),
@@ -128,7 +128,7 @@ describe("attempt show", () => {
     const reduced: Grant = {
       principal: { entry: "stdio", profile: "default" },
       selection: { kind: "namedAccounts" },
-      tools: { kind: "all" },
+      newTools: "level", known: [],
       entries: [
         { kind: "account", account: "a1", integration: "site", level: "read", exceptions: [] },
         { kind: "account", account: "a2", integration: "site", level: "readWrite", exceptions: [] },
@@ -145,7 +145,7 @@ describe("attempt show", () => {
         yield* profiles.setGrant(reduced);
         const denied = yield* show;
         return { granted, lookupsGranted, denied, lookupsDenied: lookups - lookupsGranted };
-      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+      }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
     expect(observed).toEqual({ granted: shown("default"), lookupsGranted: 1, denied: "GrantDenied", lookupsDenied: 1 });
   });
@@ -154,7 +154,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
@@ -187,7 +187,7 @@ describe("attempt show", () => {
     const file = path.join(scratch("grant-actions"), "profiles.json");
     fs.writeFileSync(file, JSON.stringify({ profiles: profiles.map((id) => ({ id, desktopControl: true })) }));
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
@@ -195,14 +195,14 @@ describe("attempt show", () => {
       }),
     );
     const read = { tool: send.name, account: "a1", intentId: "k1" };
-    await Effect.runPromise(Effect.flatMap(Profiles, (store) => Effect.forEach(profiles, (profile) => store.setGrant(grantOf(profile, "readWrite")))).pipe(Effect.provide(layerProfiles(file))));
+    await Effect.runPromise(Effect.flatMap(Profiles, (store) => Effect.forEach(profiles, (profile) => store.setGrant(grantOf(profile, "readWrite")))).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provide(layerNoAccounts)))));
     const rpc = [];
     for (const profile of profiles) rpc.push(await served(file, actingAs(profile), seams, (client) => Effect.map(Effect.result(client["attempt show"](read)), outcome)));
     const mcp = await Effect.runPromise(
       Effect.gen(function* () {
         const toolbox = yield* makeToolbox({ tools: yield* actionTools, resources: [] });
         return yield* Effect.forEach(profiles, (profile) => Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: read }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs(profile)))), outcome));
-      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+      }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
     expect({ rpc, mcp }).toEqual({ rpc: profiles.map((profile) => stated(profile, `r-${profile}`)), mcp: profiles.map((profile) => shown(profile, `r-${profile}`)) });
   });
@@ -211,7 +211,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
@@ -229,7 +229,7 @@ describe("attempt show", () => {
         yield* (yield* Profiles).setGrant(grantOf("default", "readWrite"));
         const answer = yield* Effect.map(Effect.result(Effect.map(toolbox.dispatcher.dispatch({ tool: "ownmcp_attempt_show", input: { tool: send.name, account: "a1", intentId: "k1" } }), ({ value }) => value).pipe(Effect.provideService(Principal, actingAs("default")))), outcome);
         return { answer, lookups };
-      }).pipe(Effect.provide(Layer.mergeAll(seams, layerProfiles(file)))),
+      }).pipe(Effect.provide(layerProfiles(file).pipe(Layer.provideMerge(seams)))),
     );
     expect(observed).toEqual({ answer: "GrantDenied", lookups: 1 });
   });
@@ -239,7 +239,7 @@ describe("attempt list", () => {
   test("L7: passes 20 rows as the limit when the call names none, and the named limit otherwise", async () => {
     const limits: Array<number> = [];
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
     );

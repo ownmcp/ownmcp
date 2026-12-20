@@ -990,7 +990,7 @@ describe("the dispatcher over the journal and the session executor", () => {
   });
 
   test("a resumed write after the grant was withdrawn is refused, sends nothing and leaves its claim and ledger as they were", async () => {
-    expect(await resumedUnder({ ...granted, grant: { ...granted.grant, tools: { kind: "allExcept", names: ["message_send"] } } })).toEqual({
+    expect(await resumedUnder({ ...granted, grant: { ...granted.grant, newTools: "off", known: [] } })).toEqual({
       outcome: denied,
       sent: 0,
       mutations: 0,

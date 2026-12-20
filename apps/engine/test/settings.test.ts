@@ -4,14 +4,14 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { LimitTarget } from "@ownmcp/core/limit-store";
-import { Clock, DateTime, Deferred, Effect, Option, Ref, Result } from "effect";
+import { Clock, DateTime, Deferred, Effect, Option, Result } from "effect";
 import type { Enrolled } from "../src/accounts.ts";
 import { journalFile, settingsFile } from "../src/platform.ts";
 import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
 import { makeSettings } from "../src/settings.ts";
 import { servicesAt } from "./mirror-start.ts";
-import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -38,7 +38,7 @@ const installed = async () => {
 const engineAt = async (root: string, site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, options: Parameters<typeof platformAt>[1] = {}, executor: Executor = site.executor) => {
   const target = testEndpoint(made());
   const { lease } = scriptedLease(() => Effect.succeed(executor));
-  const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease), clock);
+  const daemon = runDaemon(platformAt(root, options).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease), clock);
   await daemon.announced;
   let stopped = false;
   const stop = async () => {
@@ -156,7 +156,7 @@ describe("the settings each admission reads", () => {
   });
 });
 
-const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, tools: { kind: "all" }, entries: [] });
+const grantFor = (defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const rowsOf = (answer: Answer) => {
   const limits = Result.isSuccess(answer) ? fieldOf(answer.success, "limits") : undefined;

@@ -3,8 +3,10 @@ import path from "node:path";
 import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/registry";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { Grant, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { type Entry, Grant, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
+import { idOf, type Resource } from "@ownmcp/core/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
+import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
 
 export type Profiles = {
@@ -22,7 +24,9 @@ type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly G
 
 export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
 
-export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "namedAccounts" }, tools: { kind: "all" }, entries: [] });
+export const closedGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [] });
+
+export const freshGrant = (principal: GrantPrincipal): Grant => ({ principal, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] });
 
 const keyOf = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "desktop" : `stdio:${principal.profile}`);
 
@@ -36,15 +40,51 @@ const settled = (profiles: readonly Profile[], grants: readonly Grant[]): Held =
   ],
 });
 
-const initial = settled([{ id: defaultProfile, desktopControl: true }], []);
+const initial = settled([{ id: defaultProfile, desktopControl: true }], [freshGrant(stdio(defaultProfile))]);
 
 const closed = settled([{ id: defaultProfile, desktopControl: false }], []);
 
-const Stored = Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(Grant)) }));
+const Legacy = Schema.Struct({
+  principal: Grant.fields.principal,
+  selection: Grant.fields.selection,
+  tools: Schema.Union([Schema.Struct({ kind: Schema.Literal("all") }), Schema.Struct({ kind: Schema.Literals(["allExcept", "named"]), names: Schema.Array(Schema.String) })]),
+  entries: Grant.fields.entries,
+});
 
-const decodeStored = Schema.decodeUnknownEffect(Stored);
+type Legacy = typeof Legacy.Type;
 
-const encodeStored = Schema.encodeEffect(Stored);
+const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)) }));
+
+const decodeStored = Schema.decodeUnknownEffect(storedOf(Schema.Union([Grant, Legacy])));
+
+const encodeStored = Schema.encodeEffect(storedOf(Grant));
+
+const isLegacy = (grant: Grant | Legacy): grant is Legacy => "tools" in grant;
+
+const joining = (grant: Legacy, inventory: ReadonlyArray<Resource>): ReadonlyArray<Entry> => {
+  const { selection } = grant;
+  if (selection.kind !== "allAccounts") return [];
+  const unheld = inventory.filter((resource) => resource.kind === "account" && !grant.entries.some((entry) => entry.kind === "account" && idOf(entry) === resource.account && entry.integration === resource.integration));
+  return unheld.map((resource) => ({ kind: "account", account: idOf(resource), integration: resource.integration, level: selection.defaultLevel, exceptions: [] }));
+};
+
+export const migrated = (grant: Legacy, inventory: ReadonlyArray<Resource>): Grant => {
+  const { tools, ...kept } = grant;
+  switch (tools.kind) {
+    case "all":
+      return { ...kept, newTools: "level", known: [] };
+    case "named":
+      return { ...kept, newTools: "off", known: tools.names };
+    case "allExcept":
+      return {
+        ...kept,
+        selection: { kind: "namedAccounts" },
+        newTools: "level",
+        known: [],
+        entries: [...kept.entries, ...joining(grant, inventory)].map((entry) => ({ ...entry, exceptions: [...new Set([...entry.exceptions, ...tools.names])] })),
+      };
+  }
+};
 
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
@@ -110,12 +150,23 @@ class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boo
 
 const absent = (cause: unknown) => cause instanceof Error && "code" in cause && cause.code === "ENOENT";
 
-const loaded = (file: string) =>
+const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>) =>
   Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: absent(cause) }) }).pipe(
     Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new StoreUnread({ absent: false }))),
-    Effect.map(({ profiles, grants = [] }) => settled(profiles.some((profile) => profile.id === defaultProfile) ? profiles : [...initial.profiles, ...profiles], grants)),
+    Effect.flatMap(({ profiles, grants = [] }) => {
+      const legacy = grants.some(isLegacy);
+      return Effect.map(legacy ? inventory : Effect.succeed([]), (current) => ({
+        held: settled(
+          profiles.some((profile) => profile.id === defaultProfile) ? profiles : [...initial.profiles, ...profiles],
+          grants.map((grant) => (isLegacy(grant) ? migrated(grant, current) : grant)),
+        ),
+        migrated: legacy,
+      }));
+    }),
     Effect.catchTag("StoreUnread", (unread) =>
-      unread.absent ? Effect.succeed(initial) : Effect.as(Effect.logWarning(`The client profiles in ${file} cannot be read, so desktop control starts off for every profile.`), closed),
+      unread.absent
+        ? Effect.succeed({ held: initial, migrated: false })
+        : Effect.as(Effect.logWarning(`The client profiles in ${file} cannot be read, so desktop control starts off for every profile.`), { held: closed, migrated: false }),
     ),
   );
 
@@ -131,8 +182,10 @@ const saved = (file: string) => (state: Held) =>
 
 export const layerProfiles = (file: string) =>
   Layer.effectContext(
-    Effect.map(Effect.flatMap(loaded(file), SubscriptionRef.make), (held) => {
+    Effect.gen(function* () {
+      const { held, migrated } = yield* loaded(file, (yield* Accounts).current);
+      if (migrated) yield* Effect.catch(saved(file)(held), () => Effect.logWarning(`The migrated client grants in ${file} cannot be saved, so the next start migrates them again.`));
       const gate = makeGate();
-      return Context.make(Profiles, make(held, saved(file), gate)).pipe(Context.add(AuthorityGate, gate));
+      return Context.make(Profiles, make(yield* SubscriptionRef.make(held), saved(file), gate)).pipe(Context.add(AuthorityGate, gate));
     }),
   );

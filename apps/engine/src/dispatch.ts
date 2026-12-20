@@ -137,17 +137,20 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
 
 const objectRooted = (codec: Schema.Top, document: JsonSchema.JsonSchema): codec is Schema.Codec<unknown, JsonObject> => document["type"] === "object";
 
-const selectable = (definition: ToolDefinition) =>
+const withProperties = <T extends ToolDefinition>(definition: T, added: JsonObject) =>
   Effect.gen(function* () {
     const { dialect, schema, definitions } = Schema.toJsonSchemaDocument(definition.input, { onExcessProperty: "error" });
     const properties = schema["properties"];
-    const controls = definition.annotations.readOnlyHint ? readControlProperties : {};
-    const published = { ...schema, properties: { ...(typeof properties === "object" && properties !== null ? properties : {}), account: { type: "string" }, ...controls } };
+    const published = { ...schema, properties: { ...(typeof properties === "object" && properties !== null ? properties : {}), ...added } };
     const input = SchemaRepresentation.fromJsonSchemaDocument({ dialect, schema: published, definitions });
     if (!objectRooted(input, published)) return yield* Effect.die(new Error(`The input of the tool ${definition.name} is no object.`));
-    const tool: ToolDefinition = { ...definition, input };
+    const tool: T = { ...definition, input };
     return tool;
   });
+
+const selectable = (definition: ToolDefinition) => withProperties(definition, { account: { type: "string" }, ...(definition.annotations.readOnlyHint ? readControlProperties : {}) });
+
+export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effect.map(withProperties(definition, { account: false }), ({ input }): T => ({ ...definition, advertised: input }));
 
 export const platformDefinitions = Effect.gen(function* () {
   const definitions = yield* definitionsOf(yield* AccountSource, yield* Recipes);

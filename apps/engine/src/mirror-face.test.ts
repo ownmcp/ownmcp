@@ -9,19 +9,20 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { type Front, serveConnection } from "@ownmcp/front/server";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Effect, Fiber, Layer, Ref, Result, Schema, type Scope } from "effect";
+import { Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { layerActionsFor, platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { layerNoAccounts } from "../test/admission-seams.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 import { layerSettings, SettingsStores } from "./settings.ts";
 import { setSchedule } from "./settings-actions.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { type EngineTool, makeToolbox } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -35,7 +36,7 @@ const installation = () => {
   return directory;
 };
 
-const grantOf = (selection: Grant["selection"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, tools: { kind: "all" }, entries: [] });
+const grantOf = (selection: Grant["selection"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries: [] });
 
 const profile = actingAs("default");
 
@@ -118,7 +119,7 @@ const composed = Effect.gen(function* () {
           lookups += 1;
         }),
       ),
-      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease))),
+      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith([enrolled("a")]), lease))),
       Layer.provide(Layer.succeed(Unicode)(unicode)),
     ),
   );
@@ -172,7 +173,7 @@ const composed = Effect.gen(function* () {
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
   const root = installation();
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [{ id: "default", desktopControl: true }] }));
-  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")))));
+  return Effect.runPromise(Effect.scoped(program).pipe(Effect.provide(layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(layerNoAccounts)))));
 };
 
 describe("a recipe read with a mirror rule through the platform tool", () => {
