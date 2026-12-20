@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Executor } from "@ownmcp/core/executor";
 import { Clock, Effect, Option, Ref, Result } from "effect";
-import { actionOver, callAction, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal } from "./platform-engine.ts";
+import { actionOver, callAction, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -180,8 +180,7 @@ describe("the owner and the client profiles through the real entries", () => {
     const explicit = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "k1" });
     const selected = await actionOver(engine.target, "tool call", { tool: "send_message", input: message, intentId: "k1" });
     const record = await actionOver(engine.target, "attempt show", byIntent("k1"));
-    const stores = await engine.settings;
-    const { revision } = await Effect.runPromise(stores.limits.show({ account: "a", key: "day", name: null }));
+    const { revision } = await withSettings(engine.root, (stores) => stores.limits.show({ account: "a", key: "day", name: null }));
     const limit = await actionOver(engine.target, "limit set", { account: "a", key: "day", limit: 150, expectedRevision: revision });
     const live = await actionOver(engine.target, "tool call", { tool: "whoami", account: "a", input: {} });
     const whilePaused = site.requests().length - before;

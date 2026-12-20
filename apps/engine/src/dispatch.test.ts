@@ -9,6 +9,7 @@ import { Deferred, Effect, Fiber, Layer, Ref, Result, type Schema, type Scope } 
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
+import { layerSettings } from "./settings.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
@@ -48,7 +49,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
     const { lease, acquired } = scriptedLease(executor);
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
-        Layer.provideMerge(layerAccounts),
+        Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
         Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe(accounts), lease))),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
       ),

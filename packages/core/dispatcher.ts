@@ -89,7 +89,7 @@ export type Bindings<Tools extends ToolDefinition> = { readonly [T in Tools as T
   readonly [T in Tools as T extends WriteTool ? never : T["name"]]?: ReadBinding;
 };
 
-export type Session = { readonly account: string; readonly scope: Scope; readonly zone: TimeZone; readonly authorities: Fenced };
+export type Session = { readonly account: string; readonly scope: Scope; readonly authorities: Fenced };
 
 export const region =
   (hold: <A, E, R>(work: Effect.Effect<A, E, R>) => Effect.Effect<A, E, R>, read: Effect.Effect<Authorities, GrantDenied>): Fenced =>
@@ -114,6 +114,19 @@ export type Limits = {
   readonly accountPerDay: number;
 };
 
+export type Snapshot = { readonly limits: Limits; readonly schedule: Schedule; readonly zone: TimeZone };
+
+export class SettingsUnavailable extends Schema.TaggedError<SettingsUnavailable>()("SettingsUnavailable", {}) {}
+
+export type Settings = <A, E, R>(use: (snapshot: Snapshot) => Effect.Effect<A, E, R>) => Effect.Effect<A, E | SettingsUnavailable, R>;
+
+export const openSchedule: Schedule = { on: false, closedDates: [], rules: [] };
+
+export const settingsOf =
+  (limits: Limits, schedule: Effect.Effect<Schedule> = Effect.succeed(openSchedule), zone: TimeZone = "Etc/UTC"): Settings =>
+  (use) =>
+    Effect.flatMap(schedule, (current) => use({ limits, schedule: current, zone }));
+
 export class SessionBound extends Schema.TaggedError<SessionBound>()("SessionBound", { account: Schema.String, scope: Schema.String }) {}
 
 const sessions = new WeakMap<Journal, Set<string>>();
@@ -135,7 +148,7 @@ class Withdrawn extends Schema.TaggedError<Withdrawn>()("Withdrawn", {}) {}
 
 class Stalled extends Schema.TaggedError<Stalled>()("Stalled", {}) {}
 
-type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | Withdrawn | Stalled;
+type Failure = JournalRefusal | ExecutorFailure | UpstreamChanged | Rejected | CommittedUnreadable | TargetMismatch | NotDispatchable | OutsideSchedule | SettingsUnavailable | Withdrawn | Stalled;
 
 const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "LimitReached",
@@ -152,6 +165,7 @@ const failureTags: ReadonlySet<string> = new Set<Failure["_tag"]>([
   "TargetMismatch",
   "NotDispatchable",
   "OutsideSchedule",
+  "SettingsUnavailable",
   "OriginDenied",
   "Redirected",
   "Rejected",
@@ -173,7 +187,7 @@ const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 
 const toolErrorOf = (failure: Failure): ToolResultError => {
   if (failure._tag === "Withdrawn") return grantDenied;
-  if (failure._tag === "Stalled") return storeLocked;
+  if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
   if (failure._tag === "NotDispatchable") return { _tag: "OutcomeUnknown" };
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
@@ -182,13 +196,13 @@ const toolErrorOf = (failure: Failure): ToolResultError => {
 };
 
 const cooldownOf = (failure: Failure) => {
-  if (failure._tag === "Withdrawn" || failure._tag === "Stalled") return undefined;
+  if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return undefined;
   if (failure._tag === "Throttled") return failure.until;
   return failure._tag === "ProofFailed" && failure.failure._tag === "Throttled" ? failure.failure.until : undefined;
 };
 
 const historyOf = (failure: Failure): HistoryResult => {
-  if (failure._tag === "Withdrawn" || failure._tag === "Stalled") return "platformRefused";
+  if (failure._tag === "Withdrawn" || failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return "platformRefused";
   if (failure._tag === "ProofFailed") return historyOf(failure.failure);
   if (failure._tag === "Throttled") return "cooldown";
   if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable") return "sessionLost";
@@ -319,41 +333,38 @@ const receiptOf = (claim: Claim | undefined): Effect.Effect<Dispatched, ToolResu
 
 export const makeDispatcher = <Tools extends ToolDefinition>(
   journal: Journal,
-  limits: Limits,
-  schedule: Effect.Effect<Schedule>,
+  settings: Settings,
   bindings: NoInfer<Bindings<Tools>> & { readonly [tool: string]: Binding | undefined },
   session: Session,
 ) =>
   Effect.gen(function* () {
     const zones = yield* Zones;
-    const budgets = new Map<string, Budget>();
     const keyOf = (keys: Keys) => JSON.stringify([keys.class, keys.route]);
-    for (const [tool, binding] of Object.entries(bindings)) {
-      if (binding === undefined) continue;
-      for (const role of reservationsOf(binding)) {
-        const classLimit = limits.classes[role.class];
-        const route = limits.routes[role.route];
-        if (classLimit === undefined || route === undefined) return yield* Effect.die(new Error(`The limits declare no class ${role.class} or route ${role.route} for the tool ${tool}.`));
-        budgets.set(keyOf(role), zonedBudget(zones, session.zone, { classLimit: classLimit.limit, classPeriod: classLimit.window, routeLimit: route.perMinute, dayLimit: limits.accountPerDay }));
-      }
-    }
     yield* bind(journal, session);
     const context = yield* Effect.context<ExecutorLease | Digest.Digest>();
     const lease = yield* ExecutorLease;
     const answers = yield* Effect.serviceOption(MirrorAnswers);
     const held = new Map<string, Deferred.Deferred<void>>();
 
-    const budgetOf = (keys: Keys) => {
-      const budget = budgets.get(keyOf(keys));
-      if (budget === undefined) throw new Error(`The dispatcher holds no budget for the class ${keys.class} and the route ${keys.route}.`);
-      return budget;
+    const budgetsOf = ({ limits, zone }: Snapshot) => {
+      const made = new Map<string, Budget>();
+      return (keys: Keys) => {
+        const known = made.get(keyOf(keys));
+        if (known !== undefined) return known;
+        const classLimit = limits.classes[keys.class];
+        const route = limits.routes[keys.route];
+        if (classLimit === undefined || route === undefined) throw new Error(`The limits declare no class ${keys.class} or route ${keys.route}.`);
+        const budget = zonedBudget(zones, zone, { classLimit: classLimit.limit, classPeriod: classLimit.window, routeLimit: route.perMinute, dayLimit: limits.accountPerDay });
+        made.set(keyOf(keys), budget);
+        return budget;
+      };
     };
 
-    const opened = (binding: Binding) => (now: number) =>
+    const opened = (binding: Binding, snapshot: Snapshot, budgetOf: (keys: Keys) => Budget) => (now: number) =>
       Effect.gen(function* () {
         const [primary, ...rest] = reservationsOf(binding);
         const budget = budgetOf(primary ?? binding);
-        const current = yield* schedule;
+        const current = snapshot.schedule;
         const at = DateTime.makeUnsafe(now);
         const known = new Map<string, Balances>();
         for (const role of [primary ?? binding, ...rest]) if (!known.has(keyOf(role))) known.set(keyOf(role), yield* journal.balances(session.account, budgetOf(role), role, now));
@@ -485,7 +496,14 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
         const epoch = Option.isSome(cached) ? yield* Effect.orDie(journal.fenceOf(session.account, cached.value.fence)) : 0;
         const readAt = yield* Clock.currentTimeMillis;
-        const admitted = yield* accepted(tool, "read", journal.admit(budgetOf, admissionOf(tool, binding, "read"), opened(binding)));
+        const admitted = yield* accepted(
+          tool,
+          "read",
+          settings((snapshot) => {
+            const budgetOf = budgetsOf(snapshot);
+            return journal.admit(budgetOf, admissionOf(tool, binding, "read"), opened(binding, snapshot, budgetOf));
+          }),
+        );
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const claim = admitted.success.claim.id;
         return yield* leased(binding, claim, (gate, spent) =>
@@ -579,7 +597,14 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
     const resumed = (tool: string, binding: WriteBinding, claim: Claim, resuming: boolean, content: Schema.JsonObject) =>
       Effect.gen(function* () {
         if (resuming) {
-          const replenished = yield* accepted(tool, "write", journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding)));
+          const replenished = yield* accepted(
+            tool,
+            "write",
+            settings((snapshot) => {
+              const budgetOf = budgetsOf(snapshot);
+              return journal.resume(claim.id, budgetOf, binding.allowance.invocation, opened(binding, snapshot, budgetOf));
+            }),
+          );
           if (Result.isFailure(replenished)) return yield* Effect.fail(toolErrorOf(replenished.failure));
         }
         return yield* leased(binding, claim.id, (gate, spent) => dispatched(tool, binding, claim.id, content, gate, spent));
@@ -611,7 +636,14 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           ...(controls.intentId === undefined ? {} : { intent: controls.intentId }),
           ...(controls.repeatOf === undefined ? {} : { repeatOf: controls.repeatOf }),
         };
-        const admitted = yield* accepted(tool, "write", journal.admit(budgetOf, admission, opened(binding)));
+        const admitted = yield* accepted(
+          tool,
+          "write",
+          settings((snapshot) => {
+            const budgetOf = budgetsOf(snapshot);
+            return journal.admit(budgetOf, admission, opened(binding, snapshot, budgetOf));
+          }),
+        );
         if (Result.isFailure(admitted)) return yield* Effect.fail(toolErrorOf(admitted.failure));
         const { _tag, claim } = admitted.success;
         const running = held.get(claim.id);

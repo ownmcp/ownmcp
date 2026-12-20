@@ -20,16 +20,18 @@ import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { layerChromeLease, type SignIn } from "../src/lease.ts";
-import { journalFile, layerPlatform } from "../src/platform.ts";
+import { journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
+import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
+import { makeLimitStore } from "@ownmcp/core/limit-store";
+import { Rule, Schedule } from "@ownmcp/core/schedule";
+import { makeScheduleStore } from "@ownmcp/core/schedule-store";
 import { callerOver } from "../src/rpc.ts";
 import { SessionTransport } from "../src/session.ts";
-import { SettingsStores, type Stores as SettingStores } from "../src/settings-actions.ts";
 import { ShellControl, SupervisorChannel, supervisorChannelOver } from "../src/supervised.ts";
 import { productToolbox } from "../src/product.ts";
 import { connect, Transport } from "../src/transport.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
 import { fileCredentials, keyFile, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
-import { withStores } from "./settings-stores.ts";
 
 export const fixtureStores = storesFor("linux");
 
@@ -66,6 +68,7 @@ export const cacheRow = (id: string, body: string, fenceEpoch: number, kind = "m
 export const platformAt = (root: string, options: FixtureOptions = {}) => {
   const opens = new Map<string, number>();
   let keyCreations = 0;
+  const createdKeys: Array<string> = [];
   let keyLookups = 0;
   const files = new Map<Connection, string>();
   const statements = new Map<Statement, { readonly file: string; readonly text: string }>();
@@ -114,6 +117,7 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
     create: (ref, key) =>
       Effect.suspend(() => {
         keyCreations++;
+        createdKeys.push(`${ref.purpose}/${ref.account}`);
         return refused(ref) ? Effect.succeed(unavailable("Denied")) : base.create(ref, key);
       }),
   });
@@ -140,6 +144,7 @@ export const platformAt = (root: string, options: FixtureOptions = {}) => {
     builds: () => ({ ...builds }),
     opens: (file?: string) => (file === undefined ? [...opens.values()].reduce((total, count) => total + count, 0) : (opens.get(file) ?? 0)),
     keyCreations: () => keyCreations,
+    createdKeys: () => [...createdKeys],
     keyLookups: () => keyLookups,
   };
 };
@@ -193,13 +198,22 @@ export const withJournal = <A, E>(root: string, generation: "fresh" | "retained"
     ).pipe(Effect.provide(servicesAt(root))),
   );
 
+export const withSettings = <A, E>(root: string, use: (stores: SettingStores) => Effect.Effect<A, E>) =>
+  Effect.runPromise(
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sql = yield* fixtureStores.settings(settingsFile(root), "retained");
+        return yield* use({ schedule: makeScheduleStore(sql, { rule: Rule, closedDates: Schedule.fields.closedDates }, { pairLimit: 32 }), limits: makeLimitStore(sql, { pairLimit: 32, boundsOf: boundsIn(fixtureRecipe.document.limits) }) });
+      }),
+    ).pipe(Effect.provide(servicesAt(root))),
+  );
+
 export const testEndpoint = (directory: string): Endpoint => (process.platform === "win32" ? pipeOf(`ownmcp-test-${crypto.randomUUID()}`, currentUserSid()) : socketIn(directory));
 
 export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.Duration, enrolment?: Enrolment, clock?: Clock.Clock) => {
   const stdin = new TransformStream<Uint8Array, Uint8Array>();
   const logs: Array<string> = [];
   const announced = Promise.withResolvers<void>();
-  const settings = Promise.withResolvers<SettingStores>();
   const logger = Logger.layer([Logger.make(({ message }) => void logs.push(String(message)))]);
   const fiber = Effect.runFork(
     Effect.scoped(
@@ -210,9 +224,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
           Effect.provideService(ShellControl, shell),
           Effect.provide(Layer.mergeAll(Transport.layer, SessionTransport.native(1_000), logger)),
         );
-        yield* enrolment === undefined
-          ? served
-          : withStores(path.join(place.installation, "settings.sqlite"), (stores) => Effect.andThen(Effect.sync(() => settings.resolve(stores)), Effect.provideService(served, SettingsStores, Option.some(stores))));
+        yield* served;
       }),
     ).pipe(Effect.provide(logger), (program) => (clock === undefined ? program : Effect.provideService(program, Clock.Clock, clock))),
   );
@@ -221,7 +233,7 @@ export const runDaemon = (place: MirrorPlace, target: Endpoint, wait?: Duration.
     await stdin.writable.close();
     return exit;
   };
-  return { logs, announced: announced.promise, settings: settings.promise, exit, stop };
+  return { logs, announced: announced.promise, exit, stop };
 };
 
 export const callAction = <Name extends ActionName>(target: Endpoint, name: Name, input: Input<Name>) =>
@@ -425,7 +437,7 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
     await daemon.stop();
   };
   const claims = () => withJournal(root, "retained", (journal) => journal.claims);
-  return { root, env, target, source, acquired, settings: daemon.settings, stdio, stop, claims, cli: (args: ReadonlyArray<string>, stdin?: string) => cliChild(env, args, stdin) };
+  return { root, env, target, source, acquired, stdio, stop, claims, cli: (args: ReadonlyArray<string>, stdin?: string) => cliChild(env, args, stdin) };
 };
 
 if (import.meta.main) {

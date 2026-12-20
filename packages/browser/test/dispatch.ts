@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import path from "node:path";
 import { type ToolResultError, toToolResult } from "@ownmcp/contracts/errors";
-import { makeDispatcher, type ReadBinding, region, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { makeDispatcher, type ReadBinding, region, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { type CookieHeader, ExecutorLease, fixedLease, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
@@ -105,8 +105,7 @@ const dispatching = <A, E>(cookieHeaders: Readonly<Record<string, CookieHeader>>
         Effect.gen(function* () {
           const dispatcher = yield* makeDispatcher<Tools>(
             journal,
-            limitsOf(),
-            always,
+            settingsOf(limitsOf(), always),
             {
               message_send: sendBinding(site.origin, cookieHeaders),
               account_show: mirroredRead(site.origin, "account.show", "/api/held"),
@@ -333,7 +332,7 @@ describe("the current authority around a write in Chrome", () => {
           path.join(directory, "dispatch.sqlite"),
           (journal) =>
             Effect.gen(function* () {
-              const dispatcher = yield* makeDispatcher<typeof sendTransport>(journal, limitsOf(), always, { send_transport: transportBinding(site.transportOrigin) }, { ...session, authorities }).pipe(
+              const dispatcher = yield* makeDispatcher<typeof sendTransport>(journal, settingsOf(limitsOf(), always), { send_transport: transportBinding(site.transportOrigin) }, { ...session, authorities }).pipe(
                 Effect.provideService(ExecutorLease, fixedLease(executor)),
                 Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
               );
