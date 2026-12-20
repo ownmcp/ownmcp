@@ -5,7 +5,7 @@ import path from "node:path";
 import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
-import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, writeRecord } from "./profile.ts";
+import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
 import { longRunning, run, withData } from "./test/support.ts";
 
 const hashes = (directory: string) => {
@@ -200,5 +200,48 @@ describe("the profile checks while a Chrome process exits", () => {
         reset: await observed(resetProfiles([layout], "linux", Effect.never), steps),
       }).toEqual({ start: ["waiting", "SetupFailed"], reset: ["waiting", "SetupFailed"] });
     });
+  });
+});
+
+describe("a record without the creation time", () => {
+  const leader = 99_000;
+  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: leader, group: leader, created: String(pid - leader + 1), zombie: false, args });
+
+  const cleared = (holdsProfile: boolean) =>
+    withData(async (_, layout) => {
+      await run(writeRecord(layout, { pid: leader, profile: layout.profile }));
+      const table = Effect.succeed([
+        rowOf(leader, ["chrome", holdsProfile ? `--user-data-dir=${layout.profile}` : "--user-data-dir=/elsewhere"]),
+        rowOf(leader + 1, ["chrome", "--type=renderer", `--user-data-dir=${layout.profile}`]),
+      ]);
+      const exit = await run(Effect.exit(clearLeftovers(layout, process.platform, table)));
+      return Exit.isSuccess(exit) ? exit.value : Exit.findErrorOption(exit).pipe(Option.map((error) => `${error._tag} ${"reason" in error ? error.reason : ""}`), Option.getOrUndefined);
+    });
+
+  test("R5: claims the recorded process and its helper only while that process holds the profile", async () => {
+    expect({ holds: await cleared(true), elsewhere: await cleared(false) }).toEqual({ holds: 2, elsewhere: "ProfileHeld foreign" });
+  });
+
+  const windowsOutcome = (recordCreated: string | undefined, leaderCreated: string | undefined) =>
+    withData(async (_, layout) => {
+      await run(writeRecord(layout, { pid: 4000, ...(recordCreated === undefined ? {} : { created: recordCreated }), profile: layout.profile }));
+      const holding = ["chrome", `--user-data-dir=${layout.profile}`];
+      const table = Effect.succeed<ReadonlyArray<Row>>([
+        { pid: 4000, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
+        { pid: 6000, name: "chrome.exe", owner: undefined, parent: 4000, group: undefined, created: "100", zombie: false, args: holding },
+      ]);
+      const ended: Array<number> = [];
+      const exit = await run(Effect.exit(Effect.provideService(clearLeftovers(layout, "win32", table), WindowsEnd, (pid) => Effect.sync(() => ended.push(pid)))));
+      const outcome = Option.match(Exit.isSuccess(exit) ? Option.none() : Exit.findErrorOption(exit), { onNone: () => "listed", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
+      return { outcome, ended };
+    });
+
+  test("R6: on Windows claims no child of the recorded process that is older than that process, as old as it, or whose age is unknown", async () => {
+    const foreign = { outcome: "ProfileHeld foreign", ended: [] };
+    expect({ older: await windowsOutcome(undefined, "200"), same: await windowsOutcome(undefined, "100"), unknown: await windowsOutcome(undefined, undefined) }).toEqual({ older: foreign, same: foreign, unknown: foreign });
+  });
+
+  test("R7: on Windows a record with the creation time still ends a child as old as the recorded process, and a record without it ends nothing", async () => {
+    expect({ complete: (await windowsOutcome("100", "100")).ended, partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: [4000, 6000], partial: { outcome: "ProfileHeld foreign", ended: [] } });
   });
 });

@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Clock, Duration, Effect, Option, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Option, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
 import { holdersOf, identityOf, processTable, type Row } from "./processes.ts";
 
@@ -39,7 +39,7 @@ export const accountLayouts = (data: string) =>
     }
   });
 
-const Recorded = Schema.Struct({ pid: Schema.Number, created: Schema.String, profile: Schema.String });
+const Recorded = Schema.Struct({ pid: Schema.Number, created: Schema.optionalKey(Schema.String), profile: Schema.String });
 
 export type Recorded = typeof Recorded.Type;
 
@@ -69,27 +69,41 @@ export const removeRecord = (layout: Layout) => Effect.sync(() => rmSync(layout.
 
 const settleWithin = Duration.seconds(25);
 
-const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, rows: ReadonlyArray<Row>) => {
+const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, rows: ReadonlyArray<Row>, holders: ReadonlyArray<Row>) => {
   if (recorded === undefined) return () => false;
+  const { created } = recorded;
+  const leads = (row: Row) => (created === undefined ? holders.includes(row) : row.created === created);
   const leader = rows.find((row) => row.pid === recorded.pid);
-  const sameLeader = leader === undefined || leader.created === recorded.created;
-  const bornAfter = (row: Row) => row.created !== undefined && BigInt(row.created) >= BigInt(recorded.created);
+  const sameLeader = leader === undefined ? created !== undefined : leads(leader);
+  const bornAfter = (row: Row) => {
+    if (row.created === undefined) return false;
+    if (created !== undefined) return BigInt(row.created) >= BigInt(created);
+    return leader?.created !== undefined && BigInt(row.created) > BigInt(leader.created);
+  };
   return (row: Row) => {
-    if (row.pid === recorded.pid) return row.created === recorded.created;
+    if (row.pid === recorded.pid) return leads(row);
     if (!sameLeader) return false;
     return system === "win32" ? row.parent === recorded.pid && bornAfter(row) : row.group === recorded.pid;
   };
 };
 
+export const WindowsEnd = Context.Reference<(pid: number, created: string) => Effect.Effect<void>>("ownmcp/browser/WindowsEnd", {
+  defaultValue: () => (pid, created) =>
+    Effect.flatMap(
+      Effect.promise(() => import("./windows.ts")),
+      ({ terminateCreated }) =>
+        Effect.sync(() => {
+          terminateCreated(pid, created);
+        }),
+    ),
+});
+
 const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: ReadonlyArray<Row>) =>
   system === "win32"
-    ? Effect.flatMap(
-        Effect.promise(() => import("./windows.ts")),
-        ({ terminateCreated }) =>
-          Effect.sync(() => {
-            for (const row of rows) if (row.created !== undefined) terminateCreated(row.pid, row.created);
-          }),
-      )
+    ? Effect.gen(function* () {
+        const end = yield* WindowsEnd;
+        for (const row of rows) if (row.created !== undefined) yield* end(row.pid, row.created);
+      })
     : Effect.gen(function* () {
         const kill = (target: number, identity: string | undefined) =>
           Effect.gen(function* () {
@@ -98,7 +112,7 @@ const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: Readonl
               process.kill(target, "SIGKILL");
             } catch {}
           });
-        yield* kill(-recorded.pid, recorded.created);
+        yield* kill(-recorded.pid, recorded.created ?? rows.find((row) => row.pid === recorded.pid)?.created);
         for (const row of rows) yield* kill(row.pid, row.created);
       });
 
@@ -156,7 +170,7 @@ export const clearLeftovers = (
     const rows = yield* settledBy(system, [layout], table, Math.min(started + Duration.toMillis(settle), endBy), endBy);
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
-    const ours = holders.filter(recordedBy(system, recorded, rows));
+    const ours = holders.filter(recordedBy(system, recorded, rows, holders));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
     if (recorded !== undefined && ours.length > 0) {
       const lingering = new ProfileHeld({ profile: layout.profile, reason: "lingering" });
