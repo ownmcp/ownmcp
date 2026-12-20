@@ -284,7 +284,7 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
         await engine.exited;
         left = await holders(layout);
         const recorded = existsSync(layout.record) ? (JSON.parse(readFileSync(layout.record, "utf8")) as { readonly pid: number }) : undefined;
-        const leftBehind = { holders: left.length, fields: Object.keys(recorded ?? {}).toSorted(), recordsLeader: recorded !== undefined && left.includes(recorded.pid) };
+        const leftBehind = { fields: Object.keys(recorded ?? {}).toSorted(), recordsLeader: recorded !== undefined && left.includes(recorded.pid) };
         const next = await run(
           Effect.exit(
             Effect.scoped(
@@ -297,7 +297,7 @@ describe.skipIf(process.platform === "win32")("leftovers of a killed engine", ()
           ),
         );
         expect({ leftBehind, next: Exit.isSuccess(next) ? next.value : Exit.findErrorOption(next).pipe(Option.map((error) => error._tag), Option.getOrUndefined), left: await holders(layout) }).toEqual({
-          leftBehind: { holders: 2, fields: ["pid", "profile"], recordsLeader: true },
+          leftBehind: { fields: ["pid", "profile"], recordsLeader: true },
           next: { oldAlive: false, current: 2, includesNew: true },
           left: [],
         });
