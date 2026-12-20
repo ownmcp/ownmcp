@@ -95,6 +95,6 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([holder]) : Effect.never));
     const started = performance.now();
     await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
-    expect({ withinTime: performance.now() - started < 2_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
+    expect({ withinTime: performance.now() - started < 1_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
   }, 60_000);
 });
