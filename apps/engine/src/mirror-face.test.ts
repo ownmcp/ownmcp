@@ -82,7 +82,7 @@ const mcpCall = async (front: Front, name: string, args: Schema.JsonObject): Pro
     .filter((line) => line.startsWith("{"))
     .map((line) => JSON.parse(line));
   const meta = replies.find((reply) => reply.id === 2)?.result?._meta ?? {};
-  if (meta[errorMeta] === undefined) return { observation: decodeObservation(meta["ownmcp/observation"]) };
+  if (meta[errorMeta] === undefined) return meta["ownmcp/observation"] === undefined ? {} : { observation: decodeObservation(meta["ownmcp/observation"]) };
   const { class: error, details } = decodeError(meta[errorMeta]);
   return { error, paths: details?.paths };
 };
