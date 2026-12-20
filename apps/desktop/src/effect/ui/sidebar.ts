@@ -265,7 +265,7 @@ export const Sidebar = <Msg>(
           .sheet(
             h.div.class(
               cn(
-                "bg-sidebar text-sidebar-foreground fixed top-(--top-notices-height,0px) bottom-0 z-50 flex h-auto w-(--sidebar-width) flex-col p-0 shadow-lg transition-transform duration-200 ease-sidebar",
+                "bg-sidebar text-sidebar-foreground fixed top-(--top-notices-height,0px) bottom-0 z-50 flex h-auto w-(--sidebar-width) flex-col p-0 shadow-lg transition-transform duration-200 ease-sidebar motion-reduce:transition-none",
                 side === "left" ? "left-0 border-r" : "right-0 border-l",
                 sidebar.openMobile ? "translate-x-0" : side === "left" ? "-translate-x-full" : "translate-x-full",
                 !sidebar.openMobile && "invisible",

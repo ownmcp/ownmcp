@@ -307,6 +307,24 @@ test.describe("the motion", () => {
     expect((await closing(page))["between"]).toBe(0);
   });
 
+  test("under reduced motion the floating sidebar opens and closes without a transition", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await resize(page, narrow);
+    await page.evaluate(() => {
+      const root = document.documentElement;
+      root.dataset["sheetRuns"] = "0";
+      document.addEventListener("transitionrun", (event) => {
+        if (event.target instanceof HTMLElement && event.target.id === "sidebar") root.dataset["sheetRuns"] = String(Number(root.dataset["sheetRuns"]) + 1);
+      });
+    });
+    await toggle(page);
+    await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog", { name: "Sidebar" })).toBeHidden();
+    await settle(page);
+    await expect(page.locator("html")).toHaveAttribute("data-sheet-runs", "0");
+  });
+
   test("no shell animation runs at rest after a toggle in either motion mode", async ({ page }) => {
     await toggle(page);
     await toggle(page);
