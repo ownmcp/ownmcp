@@ -38,6 +38,6 @@ test("the scratch directories of two test files in one bun test run are gone onc
     stderr: "pipe",
   });
   const [stdout, stderr, exitCode] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited]);
-  const directories = [...(stdout + stderr).matchAll(/scratch: (\S+)/g)].map((match) => match[1] ?? "");
+  const directories = [...(stdout + stderr).matchAll(/^scratch: (.+?)\r?$/gm)].map((match) => match[1] ?? "");
   expect({ exitCode, printed: directories.length, left: directories.filter((directory) => fs.existsSync(directory)) }).toEqual({ exitCode: 0, printed: 2, left: [] });
 });
