@@ -144,22 +144,23 @@ export const clearLeftovers = (
   layout: Layout,
   system: NodeJS.Platform = process.platform,
   table: ProcessTable = processTable(system),
-  within: Duration.Duration = settleWithin,
-  settle: Duration.Duration = within,
+  ending: Duration.Duration = settleWithin,
+  settle: Duration.Duration = ending,
   fresh: ProcessTable = processTable(system),
 ) =>
   Effect.gen(function* () {
     const started = yield* Clock.currentTimeMillis;
-    const deadline = started + Duration.toMillis(within);
+    const deadline = started + Duration.toMillis(settleWithin);
+    const endBy = Math.min(started + Duration.toMillis(ending), deadline);
     const recorded = Option.getOrUndefined(yield* readRecord(layout));
-    const rows = yield* settledBy(system, [layout], table, Math.min(started + Duration.toMillis(settle), deadline), deadline);
+    const rows = yield* settledBy(system, [layout], table, Math.min(started + Duration.toMillis(settle), endBy), endBy);
     const { holders, unreadable } = holdersOf(system, rows, layout.profile);
     if (unreadable.length > 0) return yield* new ProfileHeld({ profile: layout.profile, reason: "unverifiable" });
     const ours = holders.filter(recordedBy(system, recorded, rows));
     if (ours.length < holders.length) return yield* new ProfileHeld({ profile: layout.profile, reason: "foreign" });
     if (recorded !== undefined && ours.length > 0) {
-      yield* listedBy(endProcesses(system, recorded, ours), deadline);
       const lingering = new ProfileHeld({ profile: layout.profile, reason: "lingering" });
+      if (Option.isNone(yield* listedBy(endProcesses(system, recorded, ours), endBy))) return yield* lingering;
       for (;;) {
         const left = yield* listedBy(holdingNow(system, layout, fresh), deadline);
         if (Option.isNone(left)) return yield* lingering;

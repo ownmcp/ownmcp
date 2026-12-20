@@ -86,15 +86,26 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     ]);
   });
 
-  test("E12: finishes recovery within 1 s of its start when the listing after the end of a recorded holder stalls", async () => {
+  test("E12: finishes recovery within 1 s of its start when the listings before the end of a recorded holder stall", async () => {
     const data = scratch("lease-stalled");
     const layout = accountLayout(data, "a");
-    const holder: Row = { pid: 2_147_483_600, name: undefined, owner: undefined, parent: 1, group: 2_147_483_600, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
-    await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
+    await Effect.runPromise(writeRecord(layout, { pid: 2_147_483_600, created: "1", profile: layout.profile }));
     let listings = 0;
-    const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([holder]) : Effect.never));
+    const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([exiting]) : Effect.never));
     const started = performance.now();
     await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
     expect({ withinTime: performance.now() - started < 1_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
+  }, 60_000);
+
+  test("E13: waits past 1 s for a recorded holder that ends slowly after its end, and recovers it within 25 s", async () => {
+    const data = scratch("lease-slow-end");
+    const layout = accountLayout(data, "a");
+    const holder: Row = { pid: 2_147_483_600, name: undefined, owner: undefined, parent: 1, group: 2_147_483_600, created: "1", zombie: false, args: ["chrome", `--user-data-dir=${layout.profile}`] };
+    await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
+    const started = performance.now();
+    const table = Effect.sync((): ReadonlyArray<Row> => (performance.now() - started < 2_000 ? [holder] : []));
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
+    const elapsed = performance.now() - started;
+    expect({ pastOneSecond: elapsed >= 2_000, withinDeadline: elapsed < 25_000, record: existsSync(layout.record) }).toEqual({ pastOneSecond: true, withinDeadline: true, record: false });
   }, 60_000);
 });
