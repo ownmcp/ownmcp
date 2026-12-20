@@ -106,21 +106,16 @@ const filled = (saved: Grant, { grant, edit }: GrantSave, resources: ReadonlyArr
   return [...grant.entries, ...unheld.map((account) => saved.entries.find((entry) => sameResource(entry, account)) ?? entryAt(account, levelUnder(saved, account), []))];
 };
 
-const declined = ({ grant, edit }: GrantSave, saved: Grant, tools: ReadonlyArray<CurrentTool>) => {
+const declined = ({ grant, edit }: GrantSave, saved: Grant) => {
   const added = saved.newTools === "off" ? grant.known.filter((name) => !saved.known.includes(name)) : [];
-  return (resource: Resource | Entry) =>
-    added.filter((name) => {
-      const integrations = tools.filter((tool) => tool.name === name).map((tool) => tool.integration);
-      const applies = integrations.length === 0 || integrations.includes(resource.integration);
-      return applies && !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name));
-    });
+  return (resource: Resource | Entry) => added.filter((name) => !edit.accepted.some((accepted) => sameResource(accepted.resource, resource) && accepted.names.includes(name)));
 };
 
 export const committed = (saved: Grant, save: GrantSave, { resources, tools }: Inventory): Grant => {
   const { grant } = save;
   const entries = filled(saved, save, resources);
   if (saved.newTools === "level" && grant.newTools === "off") return { ...grant, known: [...new Set(tools.map((tool) => tool.name))], entries };
-  const exceptionsOf = declined(save, saved, tools);
+  const exceptionsOf = declined(save, saved);
   const defaultLevel = defaultOf(grant);
   const defaulted = defaultLevel === undefined ? [] : accountsAt(resources).filter((account) => !entries.some((entry) => sameResource(entry, account)));
   const joined = defaulted.flatMap((account) => {
