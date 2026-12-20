@@ -6,9 +6,9 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
-import { Effect, Ref } from "effect";
+import { Effect, SubscriptionRef } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
-import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, testEndpoint } from "../test/platform-engine.ts";
+import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint } from "../test/platform-engine.ts";
 import type { Enrolled } from "./accounts.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { type System, system } from "./system.ts";
@@ -326,7 +326,7 @@ describe("the platform tools of a client profile", () => {
     const site = fixtureSite();
     const { lease } = scriptedLease(() => Effect.succeed(site.executor));
     const target = testEndpoint(scratch("platform-endpoint"));
-    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease));
     await engine.announced;
     const client = await mcpAt(target, "default");
     closers.push(async () => {
@@ -347,7 +347,7 @@ describe("the platform tools of a client profile", () => {
     const added = await eventually(async () => client.changes() > quiet, true);
     await granted({ kind: "allAccounts", defaultLevel: "read" });
     const readable = await eventually(platform, recipeTools);
-    const write = await client.called("send_message", { account: "a", conversation: "c-1", text: "hi", intentId: "i-1" });
+    const write = await client.called("send_message", { conversation: "c-1", text: "hi", intentId: "i-1" });
     const kept = client.changes();
     await granted({ kind: "allAccounts", defaultLevel: "readWrite" }, { newTools: "off", known: recipeTools.filter((name) => name !== "whoami") });
     const removed = await eventually(platform, recipeTools.filter((name) => name !== "whoami"));
@@ -366,6 +366,61 @@ describe("the platform tools of a client profile", () => {
       requests: [],
     });
   });
+  const servedWith = async (label: string, accounts: ReadonlyArray<Enrolled>) => {
+    const root = scratch(label);
+    await seedAccounts(root);
+    const site = fixtureSite();
+    const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+    const target = testEndpoint(scratch(`${label}-endpoint`));
+    const source = sourceWith(accounts);
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease));
+    await engine.announced;
+    const client = await mcpAt(target, "default");
+    closers.push(async () => {
+      client.close();
+      await engine.stop();
+    });
+    const grant = (selection: Grant["selection"], entries: Grant["entries"]) => callAction(target, "client grant", { principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
+    const outcome = (reply: Awaited<ReturnType<typeof client.called>>) => reply.error?.code ?? errorClassOf(reply) ?? "success";
+    const send = async (account?: string) => outcome(await client.called("send_message", { ...(account === undefined ? {} : { account }), conversation: "c-1", text: "hi", intentId: `i-${account ?? "none"}` }));
+    const sees = async () => (await client.listed()).includes("send_message");
+    return { site, source, client, grant, send, sees };
+  };
+
+  test("a listed tool that no account may use publishes an account property that admits no value and refuses the call without a request", async () => {
+    const { site, client, grant, send } = await servedWith("closed-account", [enrolled("a")]);
+    const entry = (level: "none" | "readWrite") => [{ kind: "account" as const, account: "a", integration: "site", level, exceptions: [] }];
+    await grant({ kind: "namedAccounts" }, entry("none"));
+    const closed = await eventually(() => client.accountSchemaOf("send_message"), { not: {} });
+    const refused = await send();
+    await grant({ kind: "namedAccounts" }, entry("readWrite"));
+    const open = await eventually(() => client.accountSchemaOf("send_message"), { type: "string" });
+    expect({ closed, refused, open, mutations: site.mutations() }).toEqual({ closed: { not: {} }, refused: "GrantDenied", open: { type: "string" }, mutations: 0 });
+  });
+
+  test("a fresh profile without accounts gets the tools of its first account in the running session and sends through it", async () => {
+    const { site, source, client, send, sees } = await servedWith("first-account", []);
+    client.listen();
+    const before = await sees();
+    const quiet = client.changes();
+    await Effect.runPromise(SubscriptionRef.set(source, [enrolled("a")]));
+    const after = await eventually(sees, true);
+    const noticed = client.changes() > quiet;
+    expect({ before, after, noticed, call: await send("a"), mutations: site.mutations() }).toEqual({ before: false, after: true, noticed: true, call: "success", mutations: 1 });
+  });
+
+  test("a grant for an account that joins later reaches the running session with a notice, and the call through it succeeds", async () => {
+    const { site, source, client, grant, send, sees } = await servedWith("joining-account", [enrolled("a")]);
+    client.listen();
+    await grant({ kind: "namedAccounts" }, [{ kind: "account", account: "b", integration: "site", level: "readWrite", exceptions: [] }]);
+    const hidden = await eventually(sees, false);
+    const quiet = client.changes();
+    await Effect.runPromise(SubscriptionRef.set(source, [enrolled("a"), enrolled("b")]));
+    const visible = await eventually(sees, true);
+    const noticed = await eventually(async () => client.changes() > quiet, true);
+    expect({ hidden, visible, noticed, call: await send("b"), mutations: site.mutations() }).toEqual({ hidden: false, visible: true, noticed: true, call: "success", mutations: 1 });
+  });
+
   test("C15: a grant change waits for a platform write that the executor holds", async () => {
     const root = scratch("platform-gate");
     await seedAccounts(root);
@@ -386,7 +441,7 @@ describe("the platform tools of a client profile", () => {
     };
     const { lease } = scriptedLease(() => Effect.succeed(executor));
     const target = testEndpoint(scratch("platform-gate-endpoint"));
-    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease));
+    const engine = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(sourceWith([enrolled("a")]), lease));
     await engine.announced;
     const client = await mcpAt(target, "default");
     closers.push(async () => {

@@ -5,8 +5,9 @@ import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actio
 import { catalog } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { defaultProfile } from "@ownmcp/contracts/profile";
-import { listed } from "@ownmcp/core/grant";
+import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { journalMigrations } from "@ownmcp/core/journal";
+import type { PublishedTool } from "@ownmcp/core/catalog";
 import { limitMigrations } from "@ownmcp/core/limit-store";
 import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
@@ -23,9 +24,10 @@ import { storeName } from "@ownmcp/mirror/storage-doctor";
 import { open, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Scope, Stream, SubscriptionRef } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
 import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
 import { RpcSurface } from "./rpc.ts";
@@ -188,23 +190,41 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
     yield* Effect.logInfo(mirrorLine(yield* Mirror));
 
-    const grantedTo = (grant: Grant) =>
-      Effect.map(Effect.all({ resources: accounts.current, tools: platform.current }), ({ resources, tools }) => {
-        const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
-        return (name: string) => granted.has(name) || !tools.some((tool) => tool.name === name);
-      });
+    const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {
+      const granted = new Set(listed(grant, resources, tools).map(({ name }) => name));
+      const eligible = (name: string) => resources.some((resource) => resource.kind === "account" && Result.isSuccess(checkGrant(grant, resources, tools, { tool: name, account: resource.account })));
+      return { visible: (name: string) => granted.has(name) || !tools.some((tool) => tool.name === name), closed: (name: string) => granted.has(name) && !eligible(name) };
+    };
+
+    const grantedTo = (grant: Grant, resources: Effect.Effect<ReadonlyArray<Resource>> = accounts.current) =>
+      Effect.map(Effect.all({ resources, tools: platform.current }), ({ resources, tools }) => decided(grant, resources, tools));
+
+    const closedVariants = new WeakMap<PublishedTool, PublishedTool>();
+
+    const closedOf = (definition: PublishedTool) => {
+      const known = closedVariants.get(definition);
+      return known === undefined ? Effect.tap(withoutAccount(definition), (closed) => Effect.sync(() => closedVariants.set(definition, closed))) : Effect.succeed(known);
+    };
 
     const visibleTo = (profile: string) =>
-      Stream.zipLatestAll(catalog.tools, profiles.changes(profile), profiles.grants(stdio(profile))).pipe(
-        Stream.mapEffect(([tools, { desktopControl: on }, grant]) =>
-          Effect.map(grantedTo(grant), (granted) => new Map([...tools].filter(([name]) => granted(name) && (on || !desktopControl(name))))),
+      Stream.zipLatestAll(catalog.tools, profiles.changes(profile), profiles.grants(stdio(profile)), accounts.changes).pipe(
+        Stream.mapEffect(([tools, { desktopControl: on }, grant, resources]) =>
+          Effect.flatMap(grantedTo(grant, Effect.succeed(resources)), (decision) =>
+            Effect.map(
+              Effect.forEach(
+                [...tools].filter(([name]) => decision.visible(name) && (on || !desktopControl(name))),
+                ([name, definition]) => Effect.map(decision.closed(name) ? closedOf(definition) : Effect.succeed(definition), (shown) => [name, shown] as const),
+              ),
+              (shown) => new Map(shown),
+            ),
+          ),
         ),
       );
 
     const allowed = (profile: string) => (name: string) =>
       desktopControl(name)
         ? Effect.map(profiles.find(profile), Option.exists((held) => held.desktopControl))
-        : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (granted) => granted(name)));
+        : Effect.flatMap(profiles.grant(stdio(profile)), (grant) => Effect.map(grantedTo(grant), (decision) => decision.visible(name)));
 
     const frontOf = (profile: string): Front => ({
       ...front,

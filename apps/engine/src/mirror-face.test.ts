@@ -9,7 +9,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
 import { type Front, serveConnection } from "@ownmcp/front/server";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Effect, Fiber, Layer, Ref, Result, Schema, type Scope } from "effect";
+import { Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
@@ -22,7 +22,7 @@ import { setSchedule } from "./settings-actions.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { type EngineTool, makeToolbox } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -119,7 +119,7 @@ const composed = Effect.gen(function* () {
           lookups += 1;
         }),
       ),
-      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease))),
+      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith([enrolled("a")]), lease))),
       Layer.provide(Layer.succeed(Unicode)(unicode)),
     ),
   );

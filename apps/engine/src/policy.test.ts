@@ -19,6 +19,7 @@ import { runAt, start, withSql } from "../../../packages/core/test/journal-store
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { scratch } from "../test/harness.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
+import { accountsOf } from "../test/admission-seams.ts";
 import { fencedFor, principalFor } from "./policy.ts";
 import { actingAs, type Caller, closedGrant, owner, Profiles, stdio } from "./profiles.ts";
 
@@ -45,7 +46,7 @@ const opened: Grant = { principal: stdio(defaultProfile), selection: { kind: "al
 
 const revoked = closedGrant(stdio(defaultProfile));
 
-const platform = (held: ReadonlyArray<Resource> = accounts) => Layer.mergeAll(Layer.succeed(Accounts)({ current: Effect.succeed(held) }), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
+const platform = (held: ReadonlyArray<Resource> = accounts) => Layer.mergeAll(accountsOf(held), Layer.succeed(PlatformTools)({ current: Effect.succeed(tools) }));
 
 const settle = Effect.forEach(Array.from({ length: 60 }), () => Effect.yieldNow, { discard: true });
 

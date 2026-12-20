@@ -9,7 +9,7 @@ import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { scratch } from "../test/harness.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
-import { layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
+import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
@@ -69,7 +69,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (_, intentId) =>
@@ -114,7 +114,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }, { kind: "account", account: "a2", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         find: () => Effect.succeed(Option.none()),
@@ -154,7 +154,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]), resolve: () => Effect.succeed(Option.none()),
         find: (authority, intentId) =>
@@ -187,7 +187,7 @@ describe("attempt show", () => {
     const file = path.join(scratch("grant-actions"), "profiles.json");
     fs.writeFileSync(file, JSON.stringify({ profiles: profiles.map((id) => ({ id, desktopControl: true })) }));
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
@@ -211,7 +211,7 @@ describe("attempt show", () => {
     const file = store();
     let lookups = 0;
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ list: () => Effect.succeed([]),
         resolve: () => Effect.succeed(Option.none()),
@@ -239,7 +239,7 @@ describe("attempt list", () => {
   test("L7: passes 20 rows as the limit when the call names none, and the named limit otherwise", async () => {
     const limits: Array<number> = [];
     const seams = Layer.mergeAll(
-      Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+      accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: (_, limit) => Effect.sync(() => (limits.push(limit), [])) }),
     );

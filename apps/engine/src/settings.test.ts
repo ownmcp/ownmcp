@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Executor } from "@ownmcp/core/executor";
 import type { ScheduleSet } from "@ownmcp/contracts/settings";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Context, Deferred, Duration, Effect, Fiber, Layer, Ref, Result, type Schema } from "effect";
+import { Context, Deferred, Duration, Effect, Fiber, Layer, Result, type Schema } from "effect";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
@@ -14,7 +14,7 @@ import { accountZone, layerSettings, SettingsStores } from "./settings.ts";
 import { scheduleOff, setLimit, setSchedule } from "./settings-actions.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, seedAccounts } from "../test/platform-engine.ts";
+import { enrolled, enrolmentOf, fixtureSite, platformAt, scriptedLease, seedAccounts, sourceWith } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -66,7 +66,7 @@ const composed = (root: string, gate: Gate, stalling: Stalling) =>
     const services = yield* Layer.build(
       layerPlatformDispatcher.pipe(
         Layer.provideMerge(Layer.merge(layerAccounts, gated(gate))),
-        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(Ref.makeUnsafe<ReadonlyArray<Enrolled>>([enrolled("a")]), lease))),
+        Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith([enrolled("a")]), lease))),
         Layer.provide(Layer.succeed(Unicode)(unicode)),
       ),
     );

@@ -15,7 +15,7 @@ import { StoreLocked } from "@ownmcp/mirror/gate";
 import { search } from "@ownmcp/mirror/search";
 import { StoreRefused } from "@ownmcp/mirror/store";
 import { Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
-import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Ref, Result, type Schema, type Scope } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, type Schema, type Scope } from "effect";
 import { TestClock } from "effect/testing";
 import { always, granted, limitsOf, session, site, writeBinding } from "../../../packages/core/test/dispatch.ts";
 import { budgetOf, writeOf } from "../../../packages/core/test/journal-store.ts";
@@ -29,7 +29,7 @@ import { layerSettings } from "../src/settings.ts";
 import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
 import { DeviceJournal, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
-import { layerNoAccounts } from "./admission-seams.ts";
+import { accountsOf, layerNoAccounts } from "./admission-seams.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
 import {
@@ -44,6 +44,7 @@ import {
   runDaemon,
   scriptedLease,
   seedAccounts,
+  sourceWith,
   storeRows,
   testEndpoint,
   withJournal,
@@ -178,7 +179,7 @@ const withFence = (root: string) =>
 const held = Effect.runSync(Effect.scoped(Effect.map(Layer.build(layerHeld), (context) => Context.get(context, Credentials))));
 
 const dispatcherOver = (context: Platform, accounts: ReadonlyArray<Enrolled>, lease: AccountLease["Service"]) =>
-  Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(Layer.merge(layerAccounts, layerSettings)), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(Ref.makeUnsafe(accounts), lease))))), (built) =>
+  Effect.map(Layer.build(layerPlatformDispatcher.pipe(Layer.provide(Layer.merge(layerAccounts, layerSettings)), Layer.provide(Layer.merge(Layer.succeedContext(context), enrolmentOf(sourceWith(accounts), lease))))), (built) =>
     Context.get(built, PlatformDispatcher),
   );
 
@@ -432,7 +433,7 @@ describe("the engine opens its stores behind the fence", () => {
       Effect.gen(function* () {
         yield* (yield* Profiles).setGrant(postOnly);
         const seams = Layer.mergeAll(
-          Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }]) }),
+          accountsOf([{ kind: "account", account: "a", integration: "site" }]),
           Layer.succeed(PlatformTools)({
             current: Effect.succeed([
               { name: "send", effect: "write", integration: "site" },

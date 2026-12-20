@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "@ownmcp/fixture-site";
-import { Effect, Ref } from "effect";
+import { Effect } from "effect";
 import type { Enrolled } from "../../../apps/engine/src/accounts.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, testEndpoint } from "../../../apps/engine/test/platform-engine.ts";
+import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint } from "../../../apps/engine/test/platform-engine.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
 
@@ -50,7 +50,7 @@ const composed = <A>(accounts: ReadonlyArray<string>, use: (engine: Engine) => P
           const directory = temporary("ownmcp-fixture-endpoint-");
           try {
             await seedAccounts(root);
-            const chrome = chromeEnrolment(root, Ref.makeUnsafe<ReadonlyArray<Enrolled>>(accounts.map((account) => enrolled(account))));
+            const chrome = chromeEnrolment(root, sourceWith(accounts.map((account) => enrolled(account))));
             const target = testEndpoint(directory);
             const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
             await daemon.announced;

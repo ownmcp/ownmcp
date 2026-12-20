@@ -9,7 +9,7 @@ import { StorageShown } from "@ownmcp/contracts/storage";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
-import { layerNoPlatform } from "../test/admission-seams.ts";
+import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
@@ -69,7 +69,7 @@ const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("defaul
   });
 
 const heldAccounts = Layer.mergeAll(
-  Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]) }),
+  accountsOf([{ kind: "account", account: "a", integration: "site" }, { kind: "account", account: "b", integration: "site" }]),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
   Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );

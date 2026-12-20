@@ -6,6 +6,7 @@ import { Deferred, Effect, Fiber, Layer, Option, Result, Stream } from "effect";
 import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/core/grant";
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
+import { accountsOf } from "../test/admission-seams.ts";
 import { closedGrant, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
@@ -22,7 +23,7 @@ const storeWith = (contents: object | string) => {
 };
 
 const opened = <A, E>(file: string, program: Effect.Effect<A, E>, inventory: ReadonlyArray<Resource> = []) =>
-  Effect.runPromise(Effect.provide(program, layerProfiles(file).pipe(Layer.provide(Layer.succeed(Accounts)({ current: Effect.succeed(inventory) })))));
+  Effect.runPromise(Effect.provide(program, layerProfiles(file).pipe(Layer.provide(accountsOf(inventory)))));
 
 const granted = (profile: string): Grant => ({
   principal: { entry: "stdio", profile },

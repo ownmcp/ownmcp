@@ -6,7 +6,7 @@ import * as BunServices from "@effect/platform-bun/BunServices";
 import { layerInstalled as carrierInstalled } from "@ownmcp/mirror/carrier";
 import { layerFor } from "@ownmcp/mirror/credential";
 import { layerInstalled as unicodeInstalled } from "@ownmcp/mirror/unicode";
-import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime } from "effect";
+import { Cause, ConfigProvider, Console, Duration, Effect, Layer, Logger, Option, Runtime, Stream } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effect/cli";
 import { AccountSource, layerAccounts, layerNoSource, Recipes } from "./accounts.ts";
@@ -98,7 +98,16 @@ const unenrolled = (data: string): Enrolment => layerChromeLease(data).pipe(Laye
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
-    for (const definition of yield* platformDefinitions) yield* held.add(yield* platformToolOf(definition));
+    const added = new Set<string>();
+    const addNew = Effect.gen(function* () {
+      for (const definition of yield* platformDefinitions) {
+        if (added.has(definition.name)) continue;
+        added.add(definition.name);
+        yield* held.add(yield* platformToolOf(definition));
+      }
+    });
+    yield* addNew;
+    yield* Effect.forkScoped(Stream.runForEach((yield* AccountSource).changes, () => addNew));
     return held;
   });
 

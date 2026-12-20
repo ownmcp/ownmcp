@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Executor } from "@ownmcp/core/executor";
-import { Clock, Effect, Option, Ref, Result } from "effect";
+import { Clock, Effect, Option, Result, SubscriptionRef } from "effect";
 import { actionOver, callAction, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
@@ -175,7 +175,7 @@ describe("the owner and the client profiles through the real entries", () => {
     const site = fixtureSite();
     const engine = await started(site);
     const first = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "k1" });
-    await Effect.runPromise(Ref.set(engine.source, [enrolled("a", true)]));
+    await Effect.runPromise(SubscriptionRef.set(engine.source, [enrolled("a", true)]));
     const before = site.requests().length;
     const explicit = await actionOver(engine.target, "tool call", { tool: "send_message", account: "a", input: message, intentId: "k1" });
     const selected = await actionOver(engine.target, "tool call", { tool: "send_message", input: message, intentId: "k1" });

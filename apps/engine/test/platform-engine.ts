@@ -12,7 +12,7 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Ref, Result, type Schema } from "effect";
+import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Result, type Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
@@ -298,17 +298,21 @@ export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorL
   return { lease, acquired: () => [...acquired] };
 };
 
-const sourceOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>) =>
+export type Source = SubscriptionRef.SubscriptionRef<ReadonlyArray<Enrolled>>;
+
+export const sourceWith = (accounts: ReadonlyArray<Enrolled>): Source => Effect.runSync(SubscriptionRef.make(accounts));
+
+const sourceOf = (accounts: Source) =>
   Layer.mergeAll(
-    Layer.succeed(AccountSource)({ device: "device-1", current: Ref.get(accounts) }),
+    Layer.succeed(AccountSource)({ device: "device-1", current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
     Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()) }),
   );
 
-export const enrolmentOf = (accounts: Ref.Ref<ReadonlyArray<Enrolled>>, lease: AccountLease["Service"]): Enrolment => Layer.merge(sourceOf(accounts), Layer.succeed(AccountLease)(lease));
+export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"]): Enrolment => Layer.merge(sourceOf(accounts), Layer.succeed(AccountLease)(lease));
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
-export const chromeEnrolment = (root: string, accounts: Ref.Ref<ReadonlyArray<Enrolled>>) => {
+export const chromeEnrolment = (root: string, accounts: Source) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
   const signIn: SignIn = (tab) =>
@@ -365,14 +369,20 @@ export const mcpAt = async (target: Endpoint, profile: string) => {
       waiting.set(next, resolve);
       void duplex.write(new TextEncoder().encode(`${JSON.stringify({ jsonrpc: "2.0", id: next, method, params: { ...params, _meta: mcpMeta } })}\n`));
     });
-  const listed = async () => {
+  const tools = async () => {
     const { result } = await request("tools/list");
-    const tools = result?.["tools"];
-    return (Array.isArray(tools) ? tools : []).flatMap((tool) => (typeof tool === "object" && tool !== null && "name" in tool && typeof tool.name === "string" ? [tool.name] : [])).sort();
+    const held = result?.["tools"];
+    return (Array.isArray(held) ? held : []).filter(isObject);
+  };
+  const listed = async () => (await tools()).flatMap((tool) => (typeof tool["name"] === "string" ? [tool["name"]] : [])).sort();
+  const accountSchemaOf = async (name: string) => {
+    const input = (await tools()).find((tool) => tool["name"] === name)?.["inputSchema"];
+    const properties = isObject(input) ? input["properties"] : undefined;
+    return isObject(properties) ? properties["account"] : undefined;
   };
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
-  return { listed, called, listen, changes: () => changes, close: () => duplex.destroy() };
+  return { listed, accountSchemaOf, called, listen, changes: () => changes, close: () => duplex.destroy() };
 };
 
 const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");
@@ -444,7 +454,7 @@ export const entryEngine = async (made: () => string, accounts: ReadonlyArray<En
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: entryProfiles.map((id) => ({ id, desktopControl: false })) }));
   const env = childEnvironment(home);
   const target = await Effect.runPromise(childTarget(home));
-  const source = Ref.makeUnsafe(accounts);
+  const source = sourceWith(accounts);
   const { lease, acquired } = scriptedLease(() => Effect.succeed(site.executor));
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease), clock);
   await daemon.announced;
@@ -466,7 +476,7 @@ if (import.meta.main) {
   const [root, target, ...accounts] = process.argv.slice(2);
   if (root === undefined || target === undefined) process.exit(2);
   const endpoint: Endpoint = JSON.parse(target);
-  const engine = runDaemon(platformAt(root).place, endpoint, undefined, accounts.length === 0 ? undefined : chromeEnrolment(root, Ref.makeUnsafe<ReadonlyArray<Enrolled>>(accounts.map((account) => enrolled(account)))).enrolment);
+  const engine = runDaemon(platformAt(root).place, endpoint, undefined, accounts.length === 0 ? undefined : chromeEnrolment(root, sourceWith(accounts.map((account) => enrolled(account)))).enrolment);
   const ended = await Promise.race([engine.announced.then(() => undefined), engine.exit]);
   console.log(JSON.stringify(engine.logs));
   if (ended !== undefined) process.exit(1);

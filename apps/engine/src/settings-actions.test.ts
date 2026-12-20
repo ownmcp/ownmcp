@@ -15,6 +15,7 @@ import { scratch } from "../test/harness.ts";
 import { classMaximum, withStores } from "../test/settings-stores.ts";
 import { actionTools, layerActions } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
+import { accountsOf } from "../test/admission-seams.ts";
 import { actingAs, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
@@ -33,7 +34,7 @@ const Reply = Schema.Struct({ id: Schema.optionalKey(Schema.Union([Schema.Number
 const grantOf = (profile: string, defaultLevel: "read" | "readWrite"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const seams = Layer.mergeAll(
-  Layer.succeed(Accounts)({ current: Effect.succeed([{ kind: "account", account: "a1", integration: "site" }]) }),
+  accountsOf([{ kind: "account", account: "a1", integration: "site" }]),
   Layer.succeed(PlatformTools)({ current: Effect.succeed([]) }),
   Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
