@@ -265,12 +265,15 @@ for (const width of [1120, 390]) {
     });
 
     test("the heading stays busy until the integration's name arrives", async ({ page }) => {
-      await page.goto("/assistant/claude-desktop/linkedin");
+      await page.goto("/assistant/claude-desktop");
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+      await running(page);
+      await expect(page.locator('[data-account="linkedin/alex-morgan"]')).toContainText("Read and write");
       await page.evaluate(() => {
         window.ownmcpShell.holding = ["integration actions"];
       });
-      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
-      await running(page);
+      await page.locator('[data-account="linkedin/alex-morgan"] a').click();
+      await expect(page.locator("[data-location]")).toHaveAttribute("data-location", /^\/assistant\/claude-desktop\/linkedin/);
       await expect.poll(() => page.evaluate(() => window.ownmcpShell.held())).toBeGreaterThan(0);
       await expect(page.getByRole("heading", { level: 1 })).toHaveAttribute("aria-busy", "true");
       await page.evaluate(() => window.ownmcpShell.release());
