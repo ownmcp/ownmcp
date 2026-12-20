@@ -7,6 +7,8 @@ import { buildRequest, type ConcreteRequest, matches, sameJson } from "./request
 import { type Body, compileSelector, evaluate, readBody, select } from "./selector.ts";
 import { checkSource, type Json } from "./source.ts";
 
+export type { PageBinding } from "./evidence.ts";
+
 type ErrorTag = typeof ErrorClass.Type;
 export type Outcome = { readonly _tag: "result"; readonly value: Json } | { readonly _tag: "error"; readonly error: ErrorTag };
 

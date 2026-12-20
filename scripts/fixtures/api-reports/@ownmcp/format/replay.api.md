@@ -83,6 +83,16 @@ export type Outcome = {
 };
 
 // @public (undocumented)
+export interface PageBinding {
+    // (undocumented)
+    readonly account: string;
+    // (undocumented)
+    readonly device: string;
+    // (undocumented)
+    readonly generation: number;
+}
+
+// @public (undocumented)
 export const pageCodec: {
     readonly select: (body: Body | undefined, fragment: string) => Result.Result<string | undefined, "UpstreamChanged">;
     readonly append: (request: Pick<ConcreteRequest, "url">, position: PagePosition | undefined) => URL;
