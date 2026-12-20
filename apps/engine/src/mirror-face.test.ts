@@ -11,7 +11,7 @@ import { type Front, serveConnection } from "@ownmcp/front/server";
 import { continuationOf } from "@ownmcp/format/replay";
 import { search, type SearchRequest } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Clock, Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
+import { Clock, Context, Deferred, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
@@ -28,7 +28,7 @@ import { unicode } from "../test/mirror-start.ts";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { enrolled, enrolmentOf, fixtureRecipe, fixtureSite, json, platformAt, scriptedLease, seededSite, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
 import { Mirror } from "./daemon.ts";
-import { DeviceJournal } from "./platform.ts";
+import { DeviceJournal, layerPlatform } from "./platform.ts";
 
 const directories: Array<string> = [];
 
@@ -113,11 +113,18 @@ const legacySite = (reads: Array<string>) =>
     return id === "old-4" ? json(200, { account: request.account, conversation: { id: "c-4", title: "Max and Ada", legacyId: "old-4", messages: [] } }) : undefined;
   });
 
-const composedWith = ({ accounts = ["a"], seeded = false }: { readonly accounts?: ReadonlyArray<string>; readonly seeded?: boolean } = {}) => Effect.gen(function* () {
+type Composition = {
+  readonly accounts?: ReadonlyArray<string>;
+  readonly seeded?: boolean;
+  readonly platform?: (root: string) => ReturnType<typeof platformAt>["platform"];
+  readonly fixture?: typeof seededSite;
+};
+
+const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => platformAt(root).platform, fixture = seededSite }: Composition = {}) => Effect.gen(function* () {
   const root = installation();
   yield* Effect.promise(() => seedAccounts(root, accounts.includes("b") ? accounts : [...accounts, "b"]));
   const reads: Array<string> = [];
-  const site = seeded ? seededSite() : legacySite(reads);
+  const site = seeded ? fixture() : legacySite(reads);
   const { lease } = scriptedLease(() => Effect.succeed(site.executor));
   let lookups = 0;
   const services = yield* Layer.build(
@@ -128,7 +135,7 @@ const composedWith = ({ accounts = ["a"], seeded = false }: { readonly accounts?
           lookups += 1;
         }),
       ),
-      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease))),
+      Layer.provideMerge(Layer.merge(platform(root), enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease))),
       Layer.provide(Layer.succeed(Unicode)(unicode)),
     ),
   );
@@ -559,4 +566,79 @@ describe("a sent message and the thread coverage", () => {
       send_transport: ["conversation", "message"],
     });
   });
+});
+
+describe("a page fill beside a send that holds its scope lock", () => {
+  for (const kind of ["put", "membership", "searchable"] as const) {
+    test(`a fill started after a send withdrew its rows adds nothing at its ${kind}, and a search for Message 1 finds no new hit after the settlement`, async () => {
+      const seen = await run(
+        Effect.gen(function* () {
+          const withdrawn = yield* Deferred.make<void>();
+          const dispatch = yield* Deferred.make<void>();
+          const checked = yield* Deferred.make<void>();
+          const release = yield* Deferred.make<void>();
+          const transported = yield* Deferred.make<void>();
+          let armed = false;
+          let active = false;
+          let invalidations = 0;
+          let checks = 0;
+          const account = kind === "membership" ? "c" : "a";
+          const entity = kind === "membership" ? "conversation" : "message";
+          const checkpoint = Effect.suspend(() => (!armed || checks++ !== 0 ? Effect.void : Effect.andThen(Deferred.succeed(checked, undefined), Deferred.await(release))));
+          const platform = (root: string) => {
+            const { place } = platformAt(root);
+            return layerPlatform({
+              ...place,
+              stores: {
+                ...place.stores,
+                mirror: (...args) => (key) =>
+                  Effect.map(place.stores.mirror(...args)(key), (held) => ({
+                    ...held,
+                    mirror: {
+                      ...held.mirror,
+                      invalidate: (kindOf, id) =>
+                        Effect.tap(held.mirror.invalidate(kindOf, id), () =>
+                          !active || kindOf !== "message" || invalidations++ !== 0 ? Effect.void : Effect.andThen(Deferred.succeed(withdrawn, undefined), Deferred.await(dispatch)),
+                        ),
+                      put: (row) => (kind === "put" ? Effect.andThen(checkpoint, held.mirror.put(row)) : held.mirror.put(row)),
+                      verified: (range) => (kind === range.kind ? Effect.andThen(checkpoint, held.mirror.verified(range)) : held.mirror.verified(range)),
+                    },
+                  })),
+              },
+            });
+          };
+          const fixture = () => {
+            const site = seededSite();
+            return { ...site, executor: { ...site.executor, write: (request: Parameters<typeof site.executor.write>[0]) => Effect.tap(site.executor.write(request), () => Deferred.succeed(transported, undefined)) } };
+          };
+          const { called, grant, root, scopeEpoch, searched } = yield* composedWith({ accounts: ["a", "c"], seeded: true, platform, fixture });
+          yield* grant(allAccounts);
+          const list = (continuation?: string) =>
+            called({ tool: kind === "membership" ? "list_conversations" : "list_messages", account, input: { ...(kind === "membership" ? {} : { conversation: "c-1" }), ...(continuation === undefined ? {} : { continuation }) } });
+          const continuation = kind === "put" ? undefined : continuationIn((yield* list()).result);
+          if (kind !== "put" && continuation === undefined) return yield* Effect.die(new Error("The fixture returned no continuation."));
+          const state = () => ({
+            rows: storeRows(root, account, "SELECT id, fence_epoch FROM entity WHERE kind = 'message' AND id NOT LIKE 'marker-%' ORDER BY id"),
+            ranges: storeRows(root, account, "SELECT kind, fence_epoch FROM coverage ORDER BY kind"),
+          });
+          const hits = Effect.map(searched(account, { query: "Message 1", scopes: [`message${JSON.stringify({ conversation: "c-1" })}`], interval: { start: 0, end: Date.now() + 60_000 } }), (found) => [...new Set(found.hits.map(({ id }) => id))]);
+          const epoch = yield* scopeEpoch(account, entity);
+          const before = { ...state(), hits: yield* hits };
+          active = true;
+          const writer = yield* Effect.forkChild(called({ tool: "send_message", account, input: { conversation: "c-1", text: "Window canary" }, intentId: `i-window-${kind}` }));
+          yield* Deferred.await(withdrawn);
+          armed = true;
+          const fill = yield* Effect.forkChild(list(continuation));
+          yield* Effect.result(Effect.timeout(Deferred.await(checked), "1 second"));
+          yield* Deferred.succeed(dispatch, undefined);
+          yield* Deferred.await(transported);
+          yield* Deferred.succeed(release, undefined);
+          yield* Fiber.join(fill);
+          const sent = yield* Fiber.join(writer);
+          return { sent: sent.result, raised: (yield* scopeEpoch(account, entity)) - epoch, before, after: { ...state(), hits: yield* hits } };
+        }),
+      );
+      expect(seen).toEqual({ sent: { id: "c-1-m4" }, raised: 2, before: seen.before, after: seen.before });
+    });
+  }
 });

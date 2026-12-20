@@ -96,8 +96,10 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
   const storable = (account: string, entity: string, epoch: number) => Effect.orElseSucceed(device.use((journal) => journal.storable(account, scopeFenceOf(entity), epoch)), () => false);
 
   const whileCurrent = <A, E>(account: string, entity: string, epoch: number, write: (mirror: Mirror) => Effect.Effect<A, E>) =>
-    handles.borrow(account, ({ mirror }) =>
-      mirror.atomically(Effect.flatMap(storable(account, entity, epoch), (current): Effect.Effect<A | "fenced", E> => (current ? write(mirror) : Effect.succeed("fenced")))),
+    permitOf(account, scopeFenceOf(entity)).withPermit(
+      handles.borrow(account, ({ mirror }) =>
+        mirror.atomically(Effect.flatMap(storable(account, entity, epoch), (current): Effect.Effect<A | "fenced", E> => (current ? write(mirror) : Effect.succeed("fenced")))),
+      ),
     );
 
   const passesOf = (account: string) => {

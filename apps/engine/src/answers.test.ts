@@ -777,6 +777,32 @@ describe("list coverage and log rows", () => {
     expect(seen).toEqual({ ended: true, rows: [["c-1-m1"], ["c-1-m2"], ["c-1-m3"]] });
   });
 
+  test("a write that holds the message scope lock and a page fill of that scope both end within 5 s, and the fill stores nothing", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ device, handles, journal, claimed }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")));
+        const locked = yield* Deferred.make<void>();
+        const go = yield* Deferred.make<void>();
+        let borrows = 0;
+        const waiting: Pick<typeof handles, "borrow"> = {
+          borrow: (account, use) => Effect.suspend(() => (++borrows === 1 ? Effect.andThen(Deferred.succeed(locked, undefined), Effect.andThen(Deferred.await(go), handles.borrow(account, use))) : handles.borrow(account, use))),
+        };
+        const { pages, journalOf } = makeAnswers({ handles: waiting, journal: device });
+        const writes = journalOf(journal);
+        const claim = yield* claimed(["c-1-m9"]);
+        const write = yield* Effect.forkChild(Effect.andThen(Effect.orDie(writes.handoff(claim, Effect.void)), committed(writes, claim)));
+        yield* Deferred.await(locked);
+        const fill = yield* Effect.forkChild(pages.paged("a", messageFill("c-1", Date.now(), epoch)));
+        yield* suspended;
+        yield* Deferred.succeed(go, undefined);
+        const ended = yield* Effect.result(Effect.timeout(Effect.all([Fiber.join(write), Fiber.join(fill)]), "5 seconds"));
+        return { ended: Result.isSuccess(ended), rows: storeRows(root, "a", `SELECT id FROM entity WHERE scope = '${thread("c-1")}'`), coverage: coverageOf(root) };
+      }),
+    );
+    expect(seen).toEqual({ ended: true, rows: [], coverage: [] });
+  });
+
   test("B7 a stored message page is found by its declared text and not by its id, under a searchable range", async () => {
     const root = await installation();
     const seen = await opened(root, ({ pages, journal, handles }) =>
