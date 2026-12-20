@@ -155,11 +155,11 @@ describe("the Chrome executor against the fixture site", () => {
         const { executor } = yield* signedInAt("/", undefined, probedAt("/session"));
         return {
           redirected: yield* outcome(executor.read(get("probe", "/probe/checkpoint"))),
-          quoted: yield* outcome(executor.read(get("quoted", "/api/quoted"))),
+          quoted: yield* Effect.map(proven(executor.read(get("quoted", "/api/quoted"))), (result) => ("body" in result ? { status: result.status, text: result.body.text } : result)),
         };
       }),
     );
-    expect(observed).toEqual({ redirected: { failure: "Redirected" }, quoted: { status: 200 } });
+    expect(observed).toEqual({ redirected: { failure: "Redirected" }, quoted: { status: 200, text: "Open /checkpoint/challenge/token-7 to continue" } });
   }, 60_000);
 
   test("a body over the ceiling fails, and the site sees the reader cancelled", async () => {
