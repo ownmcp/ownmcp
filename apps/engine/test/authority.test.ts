@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Executor } from "@ownmcp/core/executor";
 import { Clock, Effect, Option, Result, SubscriptionRef } from "effect";
-import { actionOver, callAction, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, grantOver, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -37,7 +37,7 @@ const started = async (site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock
 const levelled = (profile: string, defaultLevel: "readWrite" | "none"): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
 
 const granted = async (target: Parameters<typeof callAction>[0], profiles: ReadonlyArray<string> = entryProfiles) => {
-  for (const profile of profiles) await callAction(target, "client grant", levelled(profile, "readWrite"));
+  for (const profile of profiles) await grantOver(target, levelled(profile, "readWrite"), ["a"]);
 };
 
 const isRecord = (value: unknown): value is { readonly [key: string]: unknown } => typeof value === "object" && value !== null;
@@ -209,7 +209,7 @@ describe("the owner and the client profiles through the real entries", () => {
     const client = await engine.stdio("default");
     const pending = client.callTool({ name: "whoami", arguments: { account: "a" } });
     await reached.promise;
-    await callAction(engine.target, "client grant", levelled("default", "none"));
+    await grantOver(engine.target, levelled("default", "none"), ["a"]);
     opened.resolve();
     const answer = await pending;
     await engine.stop();

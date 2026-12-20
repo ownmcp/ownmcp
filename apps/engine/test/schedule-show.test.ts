@@ -5,7 +5,7 @@ import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import type { Clock } from "effect";
 import { DateTime, Result, Schema } from "effect";
-import { actionOver, callAction, enrolled, entryEngine, fixtureSite, shifted } from "./platform-engine.ts";
+import { actionOver, callAction, grantOver, enrolled, entryEngine, fixtureSite, shifted } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -45,7 +45,7 @@ const granted = (profile: string): Grant => ({ principal: { entry: "stdio", prof
 const started = async (clock?: Clock.Clock) => {
   const engine = await entryEngine(made, [enrolled("a")], fixtureSite(), clock);
   stops.push(engine.stop);
-  await callAction(engine.target, "client grant", granted("default"));
+  await grantOver(engine.target, granted("default"), ["a"]);
   await callAction(engine.target, "client group", { id: "default", desktopControl: true });
   const client = await engine.stdio("default");
   return { ...engine, client };

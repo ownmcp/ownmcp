@@ -11,7 +11,7 @@ import type { Executor } from "@ownmcp/core/executor";
 import { makeJournal } from "@ownmcp/core/journal";
 import { makeSettings } from "../src/settings.ts";
 import { servicesAt } from "./mirror-start.ts";
-import { actionOver, callAction, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
+import { actionOver, callAction, grantOver, enrolled, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, fixtureStores, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, shifted, sourceWith, testEndpoint, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -314,8 +314,8 @@ describe("restoring a configured limit", () => {
     const again = await engineAt(root, site);
     await limitTo(again, root, { account: "a", key: "day", name: null }, 1500);
     const restored = await actionOver(again.target, "limit set", { account: "a", key: "class", name: "read", reverses, expectedRevision: (await shown(root, readClass)).revision });
-    await callAction(again.target, "client grant", grantFor("readWrite"));
-    await callAction(again.target, "client grant", grantFor("none"));
+    await grantOver(again.target, grantFor("readWrite"), ["a"]);
+    await grantOver(again.target, grantFor("none"), ["a"]);
     const before = { limit: (await shown(root, readClass)).limit, receipts: (await withSettings(root, (stores) => stores.limits.receipts("a"))).length };
     const client = await mcpAt(again.target, "default");
     const denied = await client.called("ownmcp_limit_set", { account: "a", key: "class", name: "read", limit: 9, expectedRevision: (await shown(root, readClass)).revision });

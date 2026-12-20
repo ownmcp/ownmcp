@@ -7,6 +7,7 @@ import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/cor
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { closedGrant, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
@@ -68,9 +69,9 @@ describe("grant storage", () => {
       file,
       Effect.gen(function* () {
         const profiles = yield* Profiles;
-        yield* profiles.setGrant(desktop);
-        yield* profiles.setGrant(granted("work"));
-        return tagOf(yield* Effect.result(profiles.setGrant(granted("ghost"))));
+        yield* regranted(desktop);
+        yield* regranted(granted("work"));
+        return tagOf(yield* Effect.result(regranted(granted("ghost"))));
       }),
     );
     const reloaded = await opened(file, Effect.flatMap(Profiles, (profiles) => Effect.all({ desktop: profiles.grant({ entry: "desktop" }), work: profiles.grant(stdio("work")), default: profiles.grant(stdio("default")) })));
@@ -97,7 +98,7 @@ describe("grant storage", () => {
 
   test("a grant survives a restart beside the labels, times of use and switches of every profile", async () => {
     const file = storeWith(withoutGrants);
-    await opened(file, Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted("work"))));
+    await opened(file, regranted(granted("work")));
     const reloaded = await opened(
       file,
       Effect.gen(function* () {
@@ -132,10 +133,10 @@ describe("grant storage", () => {
       file,
       Effect.gen(function* () {
         const profiles = yield* Profiles;
-        const unknown = tagOf(yield* Effect.result(profiles.setGrant(granted("ghost"))));
+        const unknown = tagOf(yield* Effect.result(regranted(granted("ghost"))));
         fs.rmSync(file);
         fs.mkdirSync(path.join(file, "occupied"), { recursive: true });
-        const unsaved = tagOf(yield* Effect.result(profiles.setGrant(granted("work"))));
+        const unsaved = tagOf(yield* Effect.result(regranted(granted("work"))));
         return { unknown, unsaved, held: yield* profiles.grant(stdio("work")) };
       }),
     );
@@ -152,7 +153,7 @@ describe("grant storage", () => {
         const watching = yield* Effect.forkChild(profiles.grants(stdio("work")).pipe(Stream.tap(() => Deferred.succeed(started, undefined)), Stream.take(2), Stream.runCollect));
         yield* Deferred.await(started);
         yield* profiles.used("work", Option.some("work-assistant"));
-        yield* profiles.setGrant(granted("work"));
+        yield* regranted(granted("work"));
         return yield* Fiber.join(watching);
       }),
     );
@@ -186,7 +187,7 @@ describe("the starting grant of a client profile", () => {
       Effect.gen(function* () {
         const grant = yield* defaultGrant;
         const first = [decided(grant, [account("a1")], "send_message", "a1"), decided(grant, [account("a1")], "list_messages", "a1")];
-        yield* (yield* Profiles).setGrant(reduced);
+        yield* regranted(reduced);
         return { selection: grant.selection, newTools: grant.newTools, entries: grant.entries, first };
       }),
     );

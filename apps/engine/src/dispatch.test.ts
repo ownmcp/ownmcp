@@ -11,10 +11,11 @@ import { platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
 import { layerSettings } from "./settings.ts";
 import { layerNoAccounts } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, enrolled, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -62,7 +63,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
         const tool = tools.get(name);
         return tool === undefined ? Effect.die(new Error(`No platform tool is named ${name}.`)) : Effect.map(Effect.result(Effect.provideService(Effect.map(tool.run(input), ({ value }) => value), Principal, caller)), seenOf);
       });
-    const grant = (granted: Grant) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted));
+    const grant = regranted;
     return { call, grant, acquired };
   });
 
@@ -189,7 +190,7 @@ const served = async (accounts: ReadonlyArray<Enrolled>, site: ReturnType<typeof
   const target = testEndpoint(installation());
   const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease));
   await daemon.announced;
-  await callAction(target, "client grant", everyAccount);
+  await grantOver(target, everyAccount, accounts.map(({ account }) => account));
   const client = await mcpAt(target, "default");
   const stop = async () => {
     client.close();

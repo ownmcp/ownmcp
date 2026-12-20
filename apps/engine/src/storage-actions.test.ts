@@ -10,6 +10,7 @@ import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
@@ -215,7 +216,7 @@ describe("storage reclaim", () => {
       () =>
         Effect.gen(function* () {
           const profiles = yield* Profiles;
-          yield* profiles.setGrant(writesOnA);
+          yield* regranted(writesOnA);
           yield* profiles.setGroup("default", false);
           const off = yield* mcp("ownmcp_storage_reclaim", input);
           const left = copiesOf(root, "a").filter((file) => existsSync(file)).length;
@@ -241,7 +242,7 @@ describe("storage reclaim", () => {
       root,
       () =>
         Effect.gen(function* () {
-          yield* (yield* Profiles).setGrant(writesOnA);
+          yield* regranted(writesOnA);
           const both = yield* mcp("ownmcp_storage_reclaim", { selections: [ids.a, ids.b] });
           const afterBoth = { left: left(), intents: existsSync(mirrorLayout(root).ledger) ? readdirSync(mirrorLayout(root).ledger).length : 0 };
           const alone = yield* mcp("ownmcp_storage_reclaim", { selections: [ids.a] });
@@ -265,7 +266,7 @@ describe("storage reclaim", () => {
       root,
       (client) =>
         Effect.gen(function* () {
-          yield* (yield* Profiles).setGrant(grantOn({ kind: "allAccounts", defaultLevel: "readWrite" }, []));
+          yield* regranted(grantOn({ kind: "allAccounts", defaultLevel: "readWrite" }, []));
           const profile = yield* mcp("ownmcp_storage_reclaim", { selections: [unowned] });
           const byOwner = yield* client["storage reclaim"]({ selections: [unowned] });
           return { profile: Result.isFailure(profile) ? profile.failure : profile.success, owner: byOwner.skipped };

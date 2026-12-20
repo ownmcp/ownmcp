@@ -1,13 +1,13 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import { type CatalogError, invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
 import { isJournaled, type JsonObject, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
-import { type AdmissionServices, WriteJournal } from "./admission.ts";
+import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
@@ -106,10 +106,16 @@ const handlers = {
       const profiles = yield* Profiles;
       return yield* profiles.setGroup(id, desktopControl).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/id"] } : error)));
     }),
-  "client grant": (grant) =>
+  "client access": ({ principal }) =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
-      return yield* profiles.setGrant(grant).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
+      return yield* profiles.access(principal).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/principal/profile"] } : error)));
+    }),
+  "client grant": (request) =>
+    Effect.gen(function* () {
+      const profiles = yield* Profiles;
+      const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
+      return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/grant/principal/profile"] } : error)));
     }),
   "attempt show": (request) =>
     Effect.gen(function* () {
@@ -180,7 +186,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "settings set": toolOf(settingsSet, handlers["settings set"]),
   "client list": toolOf(clientList, handlers["client list"]),
   "client group": toolOf(clientGroup, handlers["client group"]),
-  "client grant": toolOf(clientGrant, handlers["client grant"]),
+  "client access": toolOf(clientAccess, handlers["client access"]),
+  "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
   "tool call": toolOf(toolCall, handlers["tool call"]),

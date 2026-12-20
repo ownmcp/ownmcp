@@ -31,3 +31,23 @@ export const Grant = Schema.Struct({
 });
 
 export type Grant = typeof Grant.Type;
+
+const AccountResource = Schema.Struct({ kind: Schema.Literal("account"), account: Schema.String, integration: Schema.String });
+
+export const Resource = Schema.Union([AccountResource, Schema.Struct({ kind: Schema.Literal("connection"), connection: Schema.String, integration: Schema.String })]);
+
+export type Resource = typeof Resource.Type;
+
+export const GrantRevision = Schema.String;
+
+export const GrantEdit = Schema.Struct({ accepted: Schema.Array(Schema.Struct({ resource: Resource, names: Names })), removed: Schema.Array(AccountResource) });
+
+export type GrantEdit = typeof GrantEdit.Type;
+
+export const GrantSave = Schema.Struct({ grant: Grant, expectedRevision: GrantRevision, edit: GrantEdit });
+
+export type GrantSave = typeof GrantSave.Type;
+
+export const GrantAccess = Schema.Struct({ grant: Grant, revision: GrantRevision });
+
+export type GrantAccess = typeof GrantAccess.Type;

@@ -12,6 +12,7 @@ import { Unicode } from "@ownmcp/mirror/unicode";
 import { Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
+import { regranted } from "../test/grants.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { layerActionsFor, platformToolOf } from "./actions.ts";
 import { layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
@@ -139,7 +140,7 @@ const composed = Effect.gen(function* () {
       const input: Schema.Json = { account: "a", conversation, text: "hi", intentId: `i-${conversation}` };
       return Effect.map(Effect.result(Effect.provideService(tool.run(input), Principal, profile)), (result) => (Result.isSuccess(result) ? "sent" : result.failure._tag));
     });
-  const grant = (granted: Grant) => Effect.flatMap(Profiles, (profiles) => profiles.setGrant(granted));
+  const grant = regranted;
   const settings = Context.get(services, SettingsStores);
   const closed = Effect.gen(function* () {
     const expectedRevision = yield* settings.use("a", (stores) => Effect.map(stores.schedule.show("a"), ({ revision }) => revision));

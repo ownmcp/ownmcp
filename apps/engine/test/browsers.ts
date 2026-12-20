@@ -12,7 +12,7 @@ import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, withJournal } from "./platform-engine.ts";
+import { callAction, chromeEnrolment, grantOver, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, withJournal } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -103,7 +103,7 @@ const engineProcess = (root: string, accounts: ReadonlyArray<string>) => {
 };
 
 const served = async (target: Endpoint) => {
-  await callAction(target, "client grant", everyAccount);
+  await grantOver(target, everyAccount);
   return mcpAt(target, "default");
 };
 
