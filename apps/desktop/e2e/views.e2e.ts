@@ -321,10 +321,12 @@ test("a Save refused for a stale revision shows what changed and no error", asyn
   await pickNewAccounts(page, "No access");
   await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
   await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan-consulting" ? { ...held, label: "LinkedIn 2" } : held)) };
     window.ownmcpShell.refusing = { _tag: "SettingsConflict", read: "client access" };
   });
   await page.getByRole("button", { name: "Save" }).click();
-  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
+  await expect(page.getByRole("status")).toHaveText("LinkedIn 2 changed outside this page.");
   await expect(page.getByRole("alert")).toHaveCount(0);
   await expect(newAccounts(page)).toHaveText("No access");
 });
