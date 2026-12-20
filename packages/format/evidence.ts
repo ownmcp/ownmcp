@@ -89,7 +89,13 @@ export const step = (anchor: Anchor, page: Page): Stepped => {
     return true;
   });
   const start: Sequence = base ?? { operation: page.operation, filter, epoch, identities: [], valid: true, account: binding.account, device: binding.device, generation: binding.generation };
-  const matching = sameJson(start.filter, filter) && sameJson(start.epoch ?? null, epoch ?? null) && start.account === binding.account && start.generation === binding.generation;
+  const matching =
+    start.operation === page.operation &&
+    sameJson(start.filter, filter) &&
+    sameJson(start.epoch ?? null, epoch ?? null) &&
+    start.account === binding.account &&
+    start.device === binding.device &&
+    start.generation === binding.generation;
   const dated = evidence.epoch === undefined || epoch !== undefined;
   const sequence: Sequence = { ...start, identities: [...start.identities, ...page.identities.flatMap((identity) => (identity === undefined ? [] : [identity]))], valid: start.valid && fresh && page.covered && matching && dated };
   if (page.end && page.issued === undefined && sequence.valid) {
