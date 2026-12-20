@@ -18,6 +18,7 @@
   "dependencies": {
     "@ownmcp/actions": "workspace:*",
     "@ownmcp/contracts": "workspace:*",
+    "@ownmcp/core": "workspace:*",
     "@tauri-apps/api": "2.13.0",
     "effect": "4.2.0"
   },
