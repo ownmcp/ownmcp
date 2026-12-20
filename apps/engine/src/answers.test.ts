@@ -555,6 +555,24 @@ describe("the stored observation of a recipe read", () => {
     expect({ ...seen, stored: storeRows(root, "a", "SELECT scope FROM entity WHERE kind = 'conversation'") }).toEqual({ scope: "conversation", hits: { Ada: ["conversation/c-4"] }, stored: [["conversation"]] });
   });
 
+  test("a row stored with empty text is found by no word of its body, and a fill with declared text makes it findable by its title", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ answers, handles }) =>
+      Effect.gen(function* () {
+        const rule = conversationRule();
+        const found = (query: string) => Effect.map(Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query, accounts: [{ account: "a", scopes: [rule.scope], mirror }] }))), ({ hits }) => hits.map(({ kind, id }) => `${kind}/${id}`));
+        const earlier = { id: "c-5", title: "Quiet", legacyId: "zq-zebra", messages: [] };
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => mirror.put({ ...cacheRow("c-5", JSON.stringify(earlier), 0, rule.entity), text: "" })));
+        const before = { zq: yield* found("zq"), zebra: yield* found("zebra") };
+        const later = { ...earlier, title: "Walrus notes" };
+        const now = Date.now();
+        yield* answers.update("a", rule.entity, rule.key({ id: "c-5" }), filled({ body: later, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(later), attribution: rule.attribution(later) }));
+        return { before, after: yield* found("Walrus") };
+      }),
+    );
+    expect(seen).toEqual({ before: { zq: [], zebra: [] }, after: ["conversation/c-5"] });
+  });
+
   test("B1 a query of two characters matches the declared title alone, so the legacy id in the body finds nothing", async () => {
     const root = await installation();
     const seen = await storedConversation(root, ["ol", "Ad"]);
