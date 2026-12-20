@@ -75,8 +75,11 @@ const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, row
   const leads = (row: Row) => (created === undefined ? holders.includes(row) : row.created === created);
   const leader = rows.find((row) => row.pid === recorded.pid);
   const sameLeader = leader === undefined ? created !== undefined : leads(leader);
-  const since = created ?? leader?.created;
-  const bornAfter = (row: Row) => since !== undefined && row.created !== undefined && BigInt(row.created) > BigInt(since);
+  const bornAfter = (row: Row) => {
+    if (row.created === undefined) return false;
+    if (created !== undefined) return BigInt(row.created) >= BigInt(created);
+    return leader?.created !== undefined && BigInt(row.created) > BigInt(leader.created);
+  };
   return (row: Row) => {
     if (row.pid === recorded.pid) return leads(row);
     if (!sameLeader) return false;

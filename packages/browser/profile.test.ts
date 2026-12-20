@@ -205,7 +205,7 @@ describe("the profile checks while a Chrome process exits", () => {
 
 describe("a record without the creation time", () => {
   const leader = 99_000;
-  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: leader, group: leader, created: "1", zombie: false, args });
+  const rowOf = (pid: number, args: ReadonlyArray<string>): Row => ({ pid, name: undefined, owner: process.getuid?.(), parent: leader, group: leader, created: String(pid - leader + 1), zombie: false, args });
 
   const cleared = (holdsProfile: boolean) =>
     withData(async (_, layout) => {
@@ -222,19 +222,27 @@ describe("a record without the creation time", () => {
     expect({ holds: await cleared(true), elsewhere: await cleared(false) }).toEqual({ holds: 2, elsewhere: "ProfileHeld foreign" });
   });
 
+  const windowsOutcome = (recordCreated: string | undefined, leaderCreated: string | undefined) =>
+    withData(async (_, layout) => {
+      await run(writeRecord(layout, { pid: 4000, ...(recordCreated === undefined ? {} : { created: recordCreated }), profile: layout.profile }));
+      const holding = ["chrome", `--user-data-dir=${layout.profile}`];
+      const table = Effect.succeed<ReadonlyArray<Row>>([
+        { pid: 4000, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
+        { pid: 6000, name: "chrome.exe", owner: undefined, parent: 4000, group: undefined, created: "100", zombie: false, args: holding },
+      ]);
+      const exit = await run(Effect.exit(clearLeftovers(layout, "win32", table)));
+      return Option.match(Exit.isSuccess(exit) ? Option.none() : Exit.findErrorOption(exit), { onNone: () => "claimed", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
+    });
+
   test("R6: on Windows claims no child of the recorded process that is older than that process, as old as it, or whose age is unknown", async () => {
-    const outcomeOf = (leaderCreated: string | undefined) =>
-      withData(async (_, layout) => {
-        await run(writeRecord(layout, { pid: 4000, profile: layout.profile }));
-        const holding = ["chrome", `--user-data-dir=${layout.profile}`];
-        const table = Effect.succeed<ReadonlyArray<Row>>([
-          { pid: 4000, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
-          { pid: 6000, name: "chrome.exe", owner: undefined, parent: 4000, group: undefined, created: "100", zombie: false, args: holding },
-        ]);
-        const exit = await run(Effect.exit(clearLeftovers(layout, "win32", table)));
-        if (Exit.isSuccess(exit)) return exit.value;
-        return Option.match(Exit.findErrorOption(exit), { onNone: () => "defect", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
-      });
-    expect({ older: await outcomeOf("200"), same: await outcomeOf("100"), unknown: await outcomeOf(undefined) }).toEqual({ older: "ProfileHeld foreign", same: "ProfileHeld foreign", unknown: "ProfileHeld foreign" });
+    expect({ older: await windowsOutcome(undefined, "200"), same: await windowsOutcome(undefined, "100"), unknown: await windowsOutcome(undefined, undefined) }).toEqual({
+      older: "ProfileHeld foreign",
+      same: "ProfileHeld foreign",
+      unknown: "ProfileHeld foreign",
+    });
+  });
+
+  test("R7: on Windows a record with the creation time still claims a child as old as the recorded process, and a record without it does not", async () => {
+    expect({ complete: await windowsOutcome("100", "100"), partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: "claimed", partial: "ProfileHeld foreign" });
   });
 });
