@@ -46,10 +46,33 @@ export const Observation: Schema.Struct<{
             readonly name: Schema.NullOr<Schema.String>;
         }>>;
     }>;
+    readonly rows: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+        readonly key: Schema.String;
+        readonly attribution: Schema.Struct<{
+            readonly author: Schema.NullOr<Schema.Struct<{
+                readonly id: Schema.String;
+                readonly name: Schema.NullOr<Schema.String>;
+            }>>;
+        }>;
+    }>>>;
 }>;
 
 // @public (undocumented)
 export type Observation = typeof Observation.Type;
+
+// @public (undocumented)
+export const RowAttribution: Schema.Struct<{
+    readonly key: Schema.String;
+    readonly attribution: Schema.Struct<{
+        readonly author: Schema.NullOr<Schema.Struct<{
+            readonly id: Schema.String;
+            readonly name: Schema.NullOr<Schema.String>;
+        }>>;
+    }>;
+}>;
+
+// @public (undocumented)
+export type RowAttribution = typeof RowAttribution.Type;
 
 // @public (undocumented)
 export const WriteResult: Schema.Union<readonly [Schema.Struct<{
