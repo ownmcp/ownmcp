@@ -334,3 +334,12 @@ test("an account row shows its integration by name and draws the logo as a mask"
   expect(await row.locator("[data-slot=integration-logo]").evaluate((logo) => getComputedStyle(logo).maskImage)).toContain("data:image/svg+xml");
   await expect(row.locator("svg")).toHaveCount(0);
 });
+
+test("picking the saved New accounts level again leaves nothing to save", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+  await pickNewAccounts(page, "Read and write");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
