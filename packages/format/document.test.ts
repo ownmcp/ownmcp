@@ -222,6 +222,19 @@ describe("validateRecipe", () => {
     expect(twins({ request: { query, slots } }, { request: { query, slots: { echo: slots.echo, id: slots.id } } })).toEqual([]);
   });
 
+  test("refuses two cached single tools whose form bodies send the same fields in another order", () => {
+    const document = JSON.parse(source.toString()) as Node;
+    const operations = document["operations"] as Node;
+    const english = operations["getConversation"] as Node;
+    const posting = (fields: Node): Node => ({ ...english, method: "POST", request: { ...(english["request"] as Node), body: { kind: "form", fields } } });
+    operations["getConversation"] = posting({ english: "en", german: "de" });
+    operations["getConversationTwin"] = posting({ german: "de", english: "en" });
+    (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
+    expect(Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) })).toEqual([
+      "/tools/get_conversation_twin/task/operation the cached tools get_conversation and get_conversation_twin read the entity conversation with different requests, so one stored answer of conversation would serve both",
+    ]);
+  });
+
   test("accepts every recipe document in the repository", () => {
     const root = join(import.meta.dir, "../..");
     const listed = Bun.spawnSync(["git", "ls-files", "*.json"], { cwd: root }).stdout.toString().split("\n").filter((file) => file.length > 0);
