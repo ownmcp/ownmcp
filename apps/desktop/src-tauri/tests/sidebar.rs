@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const SIDEBAR_WIDTH: u32 = 256;
+const SIDEBAR_WIDTH: u32 = 288;
 const REPORT: &str = "shown probe first-paint ";
 
 #[derive(Debug, Deserialize, PartialEq)]

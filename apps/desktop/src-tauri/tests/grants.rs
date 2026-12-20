@@ -8,10 +8,11 @@ use std::time::Duration;
 
 const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
-const COMMANDS: [&str; 11] = [
+const COMMANDS: [&str; 12] = [
     "links",
     "links_applied",
     "shown",
+    "device_name",
     "phases",
     "phases_close",
     "restart",
