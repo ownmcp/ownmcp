@@ -3,6 +3,7 @@ import { pointerOf } from "@ownmcp/contracts/errors";
 import { JsonPointer, Result, Schema, SchemaIssue } from "effect";
 import { BrandColor, logoFile } from "./brand.ts";
 import { canonical, importAuthorSchema, type AuthorSchema, type Refusal, type Role } from "./profile.ts";
+import { canonicalJson } from "./json.ts";
 import { caseRepeats, sameJson } from "./request.ts";
 import { hostileSlotValues, routeOf } from "./route.ts";
 import { compileSelector, type Projection, select } from "./selector.ts";
@@ -641,7 +642,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       if (entity === undefined || name === undefined || !fields.includes(entity.key)) return refuse(at, `${id} is cached, so a request slot takes the key of its entity from the input`);
       if (fields.some((field) => field !== entity.key)) return refuse(at, `${id} is cached, so its request takes no input field but the key ${entity.key}`);
       const { request } = operation;
-      const template = JSON.stringify([operation.origin, operation.method, operation.path, request?.query ?? [], request?.headers ?? {}, request?.body ?? null, request?.slots ?? {}]);
+      const headers = Object.fromEntries(Object.entries(request?.headers ?? {}).map(([header, value]) => [header.toLowerCase(), value]));
+      const template = canonicalJson({ origin: normalizeOrigin(operation.origin) ?? operation.origin, method: operation.method, path: operation.path, query: request?.query ?? [], headers, body: request?.body ?? null, slots: request?.slots ?? {} });
       const earlier = cachedReads.get(name);
       if (earlier === undefined) cachedReads.set(name, { tool, template });
       else if (earlier.template !== template) refuse(at, `the cached tools ${earlier.tool} and ${tool} read the entity ${name} with different requests, so one stored answer of ${name} would serve both`);

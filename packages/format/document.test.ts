@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { Result, Schema } from "effect";
 import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
 
@@ -204,15 +205,32 @@ describe("validateRecipe", () => {
     expect(reasons(encode(JSON.stringify(document)))).toEqual([]);
   });
 
+  test("accepts two cached single tools whose requests differ only in the spelling of the origin or the order of the slots", () => {
+    const original = (JSON.parse(source.toString()) as Node)["operations"] as Node;
+    const english = original["getConversation"] as Node;
+    const twins = (first: Node, second: Node) => {
+      const document = JSON.parse(source.toString()) as Node;
+      const operations = document["operations"] as Node;
+      operations["getConversation"] = { ...english, ...first };
+      operations["getConversationTwin"] = { ...english, ...second };
+      (document["tools"] as Node)["get_conversation_twin"] = { description: "Reads a conversation again.", task: { kind: "single", operation: "getConversationTwin" } };
+      return Result.match(validateRecipe(encode(JSON.stringify(document))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${pointer} ${reason}`) });
+    };
+    expect(twins({ origin: "http://127.0.0.1:8787" }, { origin: "http://127.0.0.1:8787/" })).toEqual([]);
+    const slots = { id: { from: "input", field: "id" }, echo: { from: "input", field: "id" } };
+    const query = [{ name: "id", value: "{echo}" }];
+    expect(twins({ request: { query, slots } }, { request: { query, slots: { echo: slots.echo, id: slots.id } } })).toEqual([]);
+  });
+
   test("accepts every recipe document in the repository", () => {
-    const root = new URL("../../", import.meta.url).pathname;
+    const root = join(import.meta.dir, "../..");
     const listed = Bun.spawnSync(["git", "ls-files", "*.json"], { cwd: root }).stdout.toString().split("\n").filter((file) => file.length > 0);
     const recipes = listed.filter((file) => {
-      const parsed: unknown = JSON.parse(readFileSync(new URL(file, new URL("../../", import.meta.url)), "utf8"));
+      const parsed: unknown = JSON.parse(readFileSync(join(root, file), "utf8"));
       return typeof parsed === "object" && parsed !== null && "format" in parsed && parsed.format === "ownmcp.recipe";
     });
     expect(recipes).toContain("fixtures/site/recipe/recipe.json");
-    expect(recipes.flatMap((file) => Result.match(validateRecipe(readFileSync(new URL(file, new URL("../../", import.meta.url)))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${file} ${pointer} ${reason}`) }))).toEqual([]);
+    expect(recipes.flatMap((file) => Result.match(validateRecipe(readFileSync(join(root, file))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${file} ${pointer} ${reason}`) }))).toEqual([]);
   });
 
   test("compares keys and shared inputs without annotations and with required and enum as sets", () => {
