@@ -84,7 +84,13 @@ const nextOf = (rule: Rule, closedDates: ReadonlyArray<string>, from: DateTime.U
   const alone: Schedule = { on: true, closedDates, rules: [rule] };
   const classes: Classes = [rule.classes?.[0] ?? "any"];
   const now = admit(reader, alone, classes, from);
-  if (Result.isSuccess(now)) return { opensAt: null, closesAt: closingOf(rule.zone, now.success) };
+  if (Result.isSuccess(now)) {
+    const closesAt = now.success.closesAt;
+    if (Option.isNone(closesAt)) return { opensAt: null, closesAt: null };
+    const after = admit(reader, alone, classes, closesAt.value);
+    const reopens = Result.isFailure(after) && after.failure._tag === "OutsideSchedule" && "opensAt" in after.failure ? localOf(rule.zone, after.failure.opensAt.until) : null;
+    return { opensAt: reopens, closesAt: closingOf(rule.zone, now.success) };
+  }
   if (now.failure._tag !== "OutsideSchedule" || !("opensAt" in now.failure)) return null;
   const opensAt = now.failure.opensAt.until;
   const then = admit(reader, alone, classes, opensAt);

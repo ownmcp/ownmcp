@@ -176,6 +176,20 @@ describe("the next opening of each rule", () => {
   });
 });
 
+describe("the next opening across the fall-back change", () => {
+  test("a Sunday rule from 02:15 to 02:45 in Berlin, open at 2027-10-31T00:30Z, closes at 00:45Z and opens again at 01:15Z in the repeated hour", async () => {
+    const engine = await started();
+    await store(engine, { on: true, closedDates: [], rules: [{ weekdays: ["sunday"], start: "02:15", end: "02:45", zone: "Europe/Berlin", interval: 1, anchor: "2027-01-04" }] });
+    const shown = succeeded(await actionOver(engine.target, "schedule show", { account: "a", from: DateTime.makeUnsafe("2027-10-31T00:30:00.000Z") }));
+    const rules = fieldOf(shown, "rules");
+    const [rule] = Array.isArray(rules) ? rules : [];
+    expect({ opensAt: localOf(fieldOf(rule, "next", "opensAt")), closesAt: localOf(fieldOf(rule, "next", "closesAt")) }).toEqual({
+      opensAt: { at: "2027-10-31T01:15:00.000Z", local: "2027-10-31T02:15", offset: "+01:00" },
+      closesAt: { at: "2027-10-31T00:45:00.000Z", local: "2027-10-31T02:45", offset: "+02:00" },
+    });
+  });
+});
+
 describe("the span schedule show reads", () => {
   test("without from and until it reads seven days from now, it refuses a span over 366 days, an until not after from and a from before 1800, and schedule set refuses an unknown zone", async () => {
     const time = shifted();
