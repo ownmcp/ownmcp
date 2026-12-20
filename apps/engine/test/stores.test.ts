@@ -9,6 +9,7 @@ import { ExecutorLease, fixedLease } from "@ownmcp/core/executor";
 import { type Authority, checkGrant, isWrite, principalOf, profileOf, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { filled, MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import type { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { Credentials, layerHeld, storeStateOf } from "@ownmcp/mirror/credential";
 import { StoreLocked } from "@ownmcp/mirror/gate";
@@ -114,7 +115,7 @@ const neighbouringNtfsIds = (file: string) => {
 
 type Fixture = ReturnType<typeof platformAt>;
 
-type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers | SettingsFile>;
+type Platform = Context.Context<Mirror | DeviceJournal | DispatchJournal | WriteJournal | MirrorAnswers | MirrorPages | SettingsFile>;
 
 const built = <A, E>(fixture: Fixture, use: (context: Platform) => Effect.Effect<A, E, Unicode | Scope.Scope>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(Layer.build(fixture.platform), use)).pipe(Effect.provideService(Unicode, unicode)));

@@ -1,11 +1,19 @@
 import { type Journal, NotDispatchable } from "@ownmcp/core/journal";
-import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { type Answer, fenceOf, type Held, keyedOf, MirrorAnswers, scopeFenceOf } from "@ownmcp/core/mirror-answers";
+import type { MirrorPages, PageFill } from "@ownmcp/core/mirror-pages";
+import { advance, type Sequence } from "@ownmcp/format/evidence";
 import type { Handles } from "@ownmcp/mirror/lifetime";
 import { Effect, Exit, Option, Schema, Scope, Semaphore } from "effect";
 import { SqlError } from "effect/sql";
 import type { DeviceJournal } from "./platform.ts";
 
 const decodeBody = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Json));
+
+export const sequenceCapacity = 256;
+
+type Pass = { readonly startedAt: number; readonly fenceEpoch: number; readonly members: ReadonlyArray<string>; readonly stored: boolean; readonly steady: boolean };
+
+type Open = { readonly sequence: Sequence; readonly pass: Pass };
 
 export interface AnswersOptions {
   readonly handles: Pick<Handles, "borrow">;
@@ -16,6 +24,7 @@ export interface AnswersOptions {
 export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: AnswersOptions) => {
   const permits = new Map<string, Semaphore.Semaphore>();
   const table = new Map<string, Held>();
+  const passes = new Map<string, Map<string, Open>>();
   const indexOf = (account: string, fence: string) => JSON.stringify([account, fence]);
 
   const permitOf = (account: string, fence: string) => {
@@ -83,6 +92,76 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
       ),
   };
 
+  const storable = (account: string, entity: string, epoch: number) => Effect.orElseSucceed(device.use((journal) => journal.storable(account, scopeFenceOf(entity), epoch)), () => false);
+
+  const passesOf = (account: string) => {
+    const known = passes.get(account);
+    if (known !== undefined) return known;
+    const made = new Map<string, Open>();
+    passes.set(account, made);
+    return made;
+  };
+
+  const stored = (account: string, fill: PageFill) =>
+    Effect.gen(function* () {
+      if (!(yield* storable(account, fill.entity, fill.fenceEpoch))) return false;
+      let whole = true;
+      for (const row of fill.rows) {
+        const written = yield* Effect.orElseSucceed(
+          handles.borrow(account, ({ mirror }) =>
+            mirror.put({
+              kind: fill.entity,
+              id: row.key,
+              scope: fill.scope,
+              retention: { class: "log" },
+              readAt: fill.readAt,
+              attribution: row.attribution,
+              body: JSON.stringify(row.body),
+              revision: fill.readAt,
+              fenceEpoch: fill.fenceEpoch,
+              text: row.text,
+            }),
+          ),
+          () => "failed" as const,
+        );
+        whole = whole && (written === "stored" || written === "unchanged");
+      }
+      return whole;
+    });
+
+  const pages: MirrorPages["Service"] = {
+    paged: (account, fill) =>
+      Effect.gen(function* () {
+        const whole = yield* stored(account, fill);
+        const open = passesOf(account);
+        const prior = fill.page.consumed === undefined ? undefined : open.get(fill.page.consumed)?.pass;
+        const members = fill.rows.map(({ key }) => key);
+        const pass: Pass =
+          prior === undefined
+            ? { startedAt: fill.readAt, fenceEpoch: fill.fenceEpoch, members, stored: whole, steady: true }
+            : { startedAt: prior.startedAt, fenceEpoch: fill.fenceEpoch, members: [...prior.members, ...members], stored: prior.stored && whole, steady: prior.steady && prior.fenceEpoch === fill.fenceEpoch };
+        const closed = advance(
+          {
+            get: (continuation) => open.get(continuation)?.sequence,
+            set: (continuation, sequence) => {
+              open.set(continuation, { sequence, pass });
+              for (const oldest of open.keys()) {
+                if (open.size <= sequenceCapacity) break;
+                open.delete(oldest);
+              }
+            },
+            delete: (continuation) => {
+              open.delete(continuation);
+            },
+          },
+          fill.page,
+        );
+        if (closed === undefined || !pass.steady || !(yield* storable(account, fill.entity, pass.fenceEpoch))) return;
+        const range = { scope: fill.scope, entity: fill.entity, start: 0, end: pass.startedAt, fenceEpoch: pass.fenceEpoch };
+        yield* Effect.ignore(handles.borrow(account, ({ mirror }) => mirror.verified(fill.class === "log" && pass.stored ? { ...range, kind: "searchable", members: pass.members } : { ...range, kind: "membership" })));
+      }),
+  };
+
   const permitted = <A, E, R>(claim: string, journal: Journal, work: (release: Effect.Effect<void>) => Effect.Effect<A, E, R>, unfenced: Effect.Effect<A, E | SqlError.SqlError, R>) =>
     Effect.gen(function* () {
       const fences = yield* journal.invalidated(claim);
@@ -131,5 +210,5 @@ export const makeAnswers = ({ handles, journal: device, atFill = Effect.void }: 
     settle: (claim, settlement, result) => permitted(claim, journal, () => journal.settle(claim, settlement, result), journal.settle(claim, settlement, result)),
   });
 
-  return { answers, journalOf };
+  return { answers, pages, journalOf };
 };

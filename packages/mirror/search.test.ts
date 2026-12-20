@@ -521,8 +521,8 @@ describe("searchable coverage across resumed pages", () => {
     });
   });
 
-  for (const order of ["CCOO", "COOC"] as const) {
-    test(`passes over c-4 and its legacy id old-4 in the page order ${order} leave c-4 with no negative for a message that moved to old-4`, async () => {
+  for (const order of [["C", "C", "O", "O"], ["C", "O", "O", "C"]] as const) {
+    test(`passes over c-4 and its legacy id old-4 in the page order ${order.join("")} leave c-4 with no negative for a message that moved to old-4`, async () => {
       await scratch(async (directory) => {
         const outcome = await runMirror(
           Effect.gen(function* () {

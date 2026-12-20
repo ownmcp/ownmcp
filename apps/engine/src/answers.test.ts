@@ -4,14 +4,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Journal } from "@ownmcp/core/journal";
 import { filled, type Held, type MirrorRule, scopeFenceOf } from "@ownmcp/core/mirror-answers";
+import type { PageFill, PageRule } from "@ownmcp/core/mirror-pages";
 import { compileRecipe } from "@ownmcp/core/recipe";
+import type { Page } from "@ownmcp/format/evidence";
+import type { Json } from "@ownmcp/format/source";
 import { search } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, type Scope } from "effect";
 import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { unicode } from "../test/mirror-start.ts";
 import { cacheRow, type CommitFailure, type FixtureOptions, fixtureRecipe, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
-import { makeAnswers } from "./answers.ts";
+import { makeAnswers, sequenceCapacity } from "./answers.ts";
+import { makeState } from "../../../fixtures/site/state.ts";
 import { Mirror, mirrorLayout } from "./daemon.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
 
@@ -41,7 +45,8 @@ const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effe
     const device = Context.get(context, DeviceJournal);
     const journal = yield* device.use(Effect.succeed);
     const { handles } = mirror;
-    const { answers, journalOf } = makeAnswers({ handles, journal: device, ...(options.atFill === undefined ? {} : { atFill: options.atFill }) });
+    const { answers, pages, journalOf } = makeAnswers({ handles, journal: device, ...(options.atFill === undefined ? {} : { atFill: options.atFill }) });
+    const restarted = () => makeAnswers({ handles, journal: device }).pages;
     const rows = (id: string) =>
       Effect.orDie(handles.borrow("a", ({ sql }) => sql<{ readonly body: string; readonly fence_epoch: number | null; readonly revision: number; readonly text: string | null; readonly conflict: number }>`SELECT body, fence_epoch, revision, text, conflict FROM entity WHERE kind = 'message' AND id = ${id} AND removed_at IS NULL`));
     const tags: Array<Held["_tag"]> = [];
@@ -53,7 +58,7 @@ const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effe
       });
     const claimed = (keys: ReadonlyArray<string>) => Effect.map(Effect.orDie(journal.admit(budgetOf(), writeOf({ account: "a", identity: crypto.randomUUID(), invalidates: keys.map((key) => `message:${key}`) }))), ({ claim }) => claim.id);
     const epochOf = (key: string) => Effect.orDie(journal.fenceOf("a", `message:${key}`));
-    return { handles, device, journal, answers, journalOf, writes: journalOf(journal), rows, fill, tags, claimed, epochOf };
+    return { handles, device, journal, answers, pages, restarted, journalOf, writes: journalOf(journal), rows, fill, tags, claimed, epochOf };
   });
 
 const committed = (journal: Pick<Journal, "settle">, claim: string) => Effect.orDie(journal.settle(claim, { outcome: "committed" }, "succeeded"));
@@ -583,5 +588,119 @@ describe("the stored observation of a recipe read", () => {
     const root = await installation();
     const seen = await storedConversation(root, ["old-4", "Ada", "Max"]);
     expect(seen.hits).toEqual({ "old-4": [], Ada: ["conversation/c-4"], Max: ["conversation/c-4"] });
+  });
+});
+
+const evidenceOf = (operation: string) => {
+  const evidence = fixtureRecipe.operations.get(operation)?.declaration.evidence;
+  if (evidence === undefined) throw new Error(`The fixture recipe declares no evidence on ${operation}.`);
+  return evidence;
+};
+
+const pageRuleOf = (tool: string): PageRule => {
+  const binding = Result.getOrThrow(compileRecipe(fixtureRecipe, { account: "a", device: "", generation: 0, subject: "a" })).bindings[tool];
+  if (binding === undefined || binding.task.kind !== "listPaged" || binding.task.pages === undefined) throw new Error(`The fixture recipe compiles no page rule for ${tool}.`);
+  return binding.task.pages;
+};
+
+type Listed = { readonly consumed?: string; readonly issued?: string; readonly identities: ReadonlyArray<string>; readonly end: boolean };
+
+const conversationFill = ({ consumed, issued, identities, end }: Listed, readAt: number, fenceEpoch: number): PageFill => {
+  const page: Page = { operation: "listConversations", evidence: evidenceOf("listConversations"), binding: { account: "a", device: "d", generation: 0 }, consumed, issued, filter: {}, epoch: 1, identities, covered: true, end };
+  return { page, entity: "conversation", class: "cache", scope: "conversation", rows: [], readAt, fenceEpoch };
+};
+
+const seededMessages = (conversation: string) => Effect.runSync(Effect.flatMap(makeState, (state) => state.messages("a", conversation)));
+
+const messageFill = (conversation: string, readAt: number, fenceEpoch: number): PageFill => {
+  const rule = pageRuleOf("list_messages");
+  const messages = seededMessages(conversation);
+  const items: Json = JSON.parse(JSON.stringify(messages));
+  const filter = { conversation };
+  const page: Page = {
+    operation: "listMessages",
+    evidence: evidenceOf("listMessages"),
+    binding: { account: "a", device: "d", generation: 0 },
+    consumed: undefined,
+    issued: undefined,
+    filter,
+    epoch: undefined,
+    identities: messages.map(({ id }) => id),
+    covered: true,
+    end: true,
+  };
+  return { page, entity: rule.entity, class: rule.class, scope: rule.scope(filter), rows: rule.rows({ items }), readAt, fenceEpoch };
+};
+
+const coverageOf = (root: string) => storeRows(root, "a", "SELECT scope, kind FROM coverage ORDER BY rowid");
+
+const thread = (conversation: string) => `message${JSON.stringify({ conversation })}`;
+
+describe("list coverage and log rows", () => {
+  const first: Listed = { issued: "next-15", identities: Array.from({ length: 15 }, (_, at) => `c-${at + 1}`), end: false };
+  const last: Listed = { consumed: "next-15", identities: ["c-16"], end: true };
+
+  test("B4 a restarted adapter answers the second page with no coverage row, and the adapter that issued the first page records one", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ pages, restarted, journal }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("conversation")));
+        const now = Date.now();
+        yield* pages.paged("a", conversationFill(first, now, epoch));
+        yield* restarted().paged("a", conversationFill(last, now + 1, epoch));
+        const afterRestart = coverageOf(root);
+        yield* pages.paged("a", conversationFill(last, now + 1, epoch));
+        return { afterRestart, issuer: coverageOf(root) };
+      }),
+    );
+    expect(seen).toEqual({ afterRestart: [], issuer: [["conversation", "membership"]] });
+  });
+
+  test(`an adapter keeps at most ${sequenceCapacity} open passes per account, so the oldest pass closes with no coverage row and the newest closes with one`, async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ pages, journal }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("conversation")));
+        const now = Date.now();
+        for (let at = 0; at <= sequenceCapacity; at++) yield* pages.paged("a", conversationFill({ ...first, issued: `next-${at}` }, now, epoch));
+        yield* pages.paged("a", conversationFill({ ...last, consumed: "next-0" }, now + 1, epoch));
+        const oldest = coverageOf(root).length;
+        yield* pages.paged("a", conversationFill({ ...last, consumed: `next-${sequenceCapacity}` }, now + 1, epoch));
+        return { oldest, newest: coverageOf(root).length };
+      }),
+    );
+    expect(seen).toEqual({ oldest: 0, newest: 1 });
+  });
+
+  test("a page whose scope fence rose during the request stores no message row and no range", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ pages, journal, writes, claimed }) =>
+      Effect.gen(function* () {
+        const before = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")));
+        const claim = yield* claimed(["c-1-m9"]);
+        yield* Effect.orDie(writes.handoff(claim, Effect.void));
+        yield* committed(journal, claim);
+        yield* pages.paged("a", messageFill("c-1", Date.now(), before));
+        return {
+          raised: (yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")))) > before,
+          rows: storeRows(root, "a", `SELECT id FROM entity WHERE scope = '${thread("c-1")}'`),
+          coverage: coverageOf(root),
+        };
+      }),
+    );
+    expect(seen).toEqual({ raised: true, rows: [], coverage: [] });
+  });
+
+  test("B7 a stored message page is found by its declared text and not by its id, under a searchable range", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ pages, journal, handles }) =>
+      Effect.gen(function* () {
+        const epoch = yield* Effect.orDie(journal.fenceOf("a", scopeFenceOf("message")));
+        yield* pages.paged("a", messageFill("c-1", Date.now(), epoch));
+        const found = (query: string) => Effect.map(Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query, accounts: [{ account: "a", scopes: [thread("c-1")], mirror }] }))), ({ hits }) => [...new Set(hits.map(({ id }) => id))]);
+        return { text: yield* found("Message 2"), id: yield* found("c-1-m2"), coverage: coverageOf(root) };
+      }),
+    );
+    expect(seen).toEqual({ text: ["c-1-m2"], id: [], coverage: [[thread("c-1"), "searchable"]] });
   });
 });

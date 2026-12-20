@@ -25,6 +25,10 @@ export const Attribution = Schema.Struct({ author: Schema.NullOr(Author) });
 
 export type Attribution = typeof Attribution.Type;
 
-export const Observation = Schema.Struct({ source: Schema.Literals(["live", "mirror"]), readAt: Schema.Int, attribution: Attribution });
+export const RowAttribution = Schema.Struct({ key: Schema.String, attribution: Attribution });
+
+export type RowAttribution = typeof RowAttribution.Type;
+
+export const Observation = Schema.Struct({ source: Schema.Literals(["live", "mirror"]), readAt: Schema.Int, attribution: Attribution, rows: Schema.optionalKey(Schema.Array(RowAttribution)) });
 
 export type Observation = typeof Observation.Type;

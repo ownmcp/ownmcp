@@ -6,8 +6,10 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import { errorMeta } from "@ownmcp/contracts/errors";
 import { Observation } from "@ownmcp/contracts/result";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
+import { MirrorAnswers, scopeFenceOf } from "@ownmcp/core/mirror-answers";
 import { type Front, serveConnection } from "@ownmcp/front/server";
+import { continuationOf } from "@ownmcp/format/replay";
+import { search, type SearchRequest } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Context, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
@@ -23,7 +25,9 @@ import { setSchedule } from "./settings-actions.ts";
 import { type Duplex, endMarker, openSession } from "./session.ts";
 import { type EngineTool, makeToolbox } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
+import { enrolled, enrolmentOf, fixtureSite, json, platformAt, scriptedLease, seededSite, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
+import { Mirror } from "./daemon.ts";
+import { DeviceJournal } from "./platform.ts";
 
 const directories: Array<string> = [];
 
@@ -100,16 +104,19 @@ const rpcClient = Effect.gen(function* () {
   return client;
 });
 
-const composed = Effect.gen(function* () {
-  const root = installation();
-  yield* Effect.promise(() => seedAccounts(root));
-  const reads: Array<string> = [];
-  const site = fixtureSite((request) => {
+const legacySite = (reads: Array<string>) =>
+  fixtureSite((request) => {
     if (request.operation !== "getConversation") return undefined;
     const id = new URL(request.url).pathname.split("/").at(-1) ?? "";
     reads.push(id);
     return id === "old-4" ? json(200, { account: request.account, conversation: { id: "c-4", title: "Max and Ada", legacyId: "old-4", messages: [] } }) : undefined;
   });
+
+const composedWith = ({ accounts = ["a"], seeded = false }: { readonly accounts?: ReadonlyArray<string>; readonly seeded?: boolean } = {}) => Effect.gen(function* () {
+  const root = installation();
+  yield* Effect.promise(() => seedAccounts(root, accounts.includes("b") ? accounts : [...accounts, "b"]));
+  const reads: Array<string> = [];
+  const site = seeded ? seededSite() : legacySite(reads);
   const { lease } = scriptedLease(() => Effect.succeed(site.executor));
   let lookups = 0;
   const services = yield* Layer.build(
@@ -120,7 +127,7 @@ const composed = Effect.gen(function* () {
           lookups += 1;
         }),
       ),
-      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith([enrolled("a")]), lease))),
+      Layer.provideMerge(Layer.merge(platformAt(root).platform, enrolmentOf(sourceWith(accounts.map((account) => enrolled(account))), lease))),
       Layer.provide(Layer.succeed(Unicode)(unicode)),
     ),
   );
@@ -156,7 +163,16 @@ const composed = Effect.gen(function* () {
     Effect.map(Effect.result(client["tool call"](payload)), (result): Reply =>
       Result.isSuccess(result) ? { observation: result.success.observation } : { error: result.failure._tag, paths: "paths" in result.failure ? result.failure.paths : undefined },
     );
+  const called = (payload: Parameters<typeof client["tool call"]>[0]) => Effect.orDie(client["tool call"](payload));
+  const mirror = Context.get(services, Mirror);
+  const searched = (account: string, request: Omit<SearchRequest, "accounts"> & { readonly scopes: ReadonlyArray<string> }) =>
+    mirror._tag === "Started" ? Effect.orDie(mirror.handles.borrow(account, (held) => Effect.provideService(search({ ...request, accounts: [{ account, scopes: request.scopes, mirror: held.mirror }] }), Unicode, unicode))) : Effect.die(new Error(`The mirror is ${mirror._tag}.`));
+  const scopeEpoch = (account: string, entity: string) => Context.get(services, DeviceJournal).use((journal) => Effect.orDie(journal.fenceOf(account, scopeFenceOf(entity))));
   return {
+    root,
+    called,
+    searched,
+    scopeEpoch,
     read,
     send,
     grant,
@@ -170,6 +186,8 @@ const composed = Effect.gen(function* () {
     mutations: site.mutations,
   };
 });
+
+const composed = composedWith();
 
 const run = <A, E>(program: Effect.Effect<A, E, Scope.Scope>) => {
   const root = installation();
@@ -246,9 +264,10 @@ describe("the observation of a recipe read on MCP and on tool call", () => {
     );
     const mcpAt = seen.mcp[0]?.observation?.readAt ?? 0;
     const callAt = seen.toolCall[0]?.observation?.readAt ?? 0;
+    const rows = (conversation: string) => [{ key: `${conversation}-m1`, attribution: { author: { id: "p-1", name: "Pat" } } }];
     expect(seen).toEqual({
-      mcp: [{ observation: { source: "live", readAt: mcpAt, attribution: unattributed } }, { observation: { source: "mirror", readAt: mcpAt, attribution: unattributed } }],
-      toolCall: [{ observation: { source: "live", readAt: callAt, attribution: unattributed } }, { observation: { source: "mirror", readAt: callAt, attribution: unattributed } }],
+      mcp: [{ observation: { source: "live", readAt: mcpAt, attribution: unattributed, rows: rows("c-1") } }, { observation: { source: "mirror", readAt: mcpAt, attribution: unattributed, rows: rows("c-1") } }],
+      toolCall: [{ observation: { source: "live", readAt: callAt, attribution: unattributed, rows: rows("c-2") } }, { observation: { source: "mirror", readAt: callAt, attribution: unattributed, rows: rows("c-2") } }],
       requests: 2,
     });
   });
@@ -279,7 +298,7 @@ describe("the observation of a recipe read on MCP and on tool call", () => {
         { error: "OutsideSchedule", paths: undefined },
         { error: "OutsideSchedule", paths: undefined },
       ],
-      stored: { source: "mirror", readAt: viaCall, attribution: unattributed },
+      stored: { source: "mirror", readAt: viaCall, attribution: unattributed, rows: [{ key: "c-1-m1", attribution: { author: { id: "p-1", name: "Pat" } } }] },
       closed: 0,
     });
   });
@@ -301,6 +320,177 @@ describe("the observation of a recipe read on MCP and on tool call", () => {
       viaCall: { error: "InputInvalid", paths: ["/fresh"] },
       requests: 0,
       mutations: 0,
+    });
+  });
+});
+
+const isRecord = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const continuationIn = (result: Schema.Json) => {
+  const continuation = isRecord(result) ? result["continuation"] : undefined;
+  return typeof continuation === "string" ? continuation : undefined;
+};
+
+const itemsIn = (result: Schema.Json) => {
+  const items = isRecord(result) ? result["items"] : undefined;
+  return Array.isArray(items) ? items.flatMap((item) => (isRecord(item) && typeof item["id"] === "string" ? [item["id"]] : [])) : [];
+};
+
+const author = (id: string, name: string | null) => ({ author: { id, name } });
+
+describe("list coverage and log rows through the platform tool", () => {
+  test("B1 two pages of list_conversations on account c store one membership range from 0 to the first page's read time at the scope fence epoch and no conversation row, and a known title gets no negative", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, grant, root, searched, scopeEpoch } = yield* composedWith({ accounts: ["a", "c"], seeded: true });
+        yield* grant(allAccounts);
+        const first = yield* called({ tool: "list_conversations", account: "c", input: {} });
+        yield* Effect.sleep("5 millis");
+        const second = yield* called({ tool: "list_conversations", account: "c", input: { continuation: continuationIn(first.result) ?? "" } });
+        const startedAt = first.observation?.readAt ?? -1;
+        const known = yield* searched("c", { query: "Pat and Cy", scopes: ["conversation"], interval: { start: 0, end: startedAt } });
+        return {
+          items: [itemsIn(first.result).length, itemsIn(second.result).length],
+          later: (second.observation?.readAt ?? 0) > startedAt,
+          coverage: storeRows(root, "c", "SELECT scope, entity, kind, start, end, fence_epoch FROM coverage"),
+          expected: [["conversation", "conversation", "membership", 0, startedAt, yield* scopeEpoch("c", "conversation")]],
+          conversations: storeRows(root, "c", "SELECT count(*) FROM entity WHERE kind = 'conversation'"),
+          known: { hits: known.hits.length, negative: known.negative },
+        };
+      }),
+    );
+    expect(seen).toEqual({ items: [15, 1], later: true, coverage: seen.expected, expected: seen.expected, conversations: [[0]], known: { hits: 0, negative: false } });
+  });
+
+  test("B2 the second page of list_conversations under a continuation the adapter never issued stores no coverage", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, grant, root } = yield* composedWith({ accounts: ["a", "c"], seeded: true });
+        yield* grant(allAccounts);
+        const foreign = continuationOf("listConversations", JSON.stringify({ account: "c", device: "device-1", generation: 0, input: {}, cursor: "15" }));
+        const page = yield* called({ tool: "list_conversations", account: "c", input: { continuation: foreign } });
+        return { items: itemsIn(page.result), coverage: storeRows(root, "c", "SELECT scope FROM coverage") };
+      }),
+    );
+    expect(seen).toEqual({ items: ["c-16"], coverage: [] });
+  });
+
+  test("B3 a send_message to c-1 between the two pages of list_conversations on account c leaves no coverage", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, grant, root } = yield* composedWith({ accounts: ["a", "c"], seeded: true });
+        yield* grant(allAccounts);
+        const first = yield* called({ tool: "list_conversations", account: "c", input: {} });
+        const sent = yield* called({ tool: "send_message", account: "c", input: { conversation: "c-1", text: "hi" }, intentId: "i-between" });
+        const second = yield* called({ tool: "list_conversations", account: "c", input: { continuation: continuationIn(first.result) ?? "" } });
+        return { sent: sent.result, items: itemsIn(second.result), coverage: storeRows(root, "c", "SELECT scope FROM coverage") };
+      }),
+    );
+    expect(seen).toEqual({ sent: { id: "c-1-m4" }, items: ["c-16"], coverage: [] });
+  });
+
+  const listed = (called: Effect.Success<ReturnType<typeof composedWith>>["called"], conversation: string) =>
+    Effect.gen(function* () {
+      const first = yield* called({ tool: "list_messages", account: "a", input: { conversation } });
+      const second = yield* called({ tool: "list_messages", account: "a", input: { conversation, continuation: continuationIn(first.result) ?? "" } });
+      return [...itemsIn(first.result), ...itemsIn(second.result)];
+    });
+
+  test("B5 both pages of list_messages on c-1 and on c-3 of account a store log rows of kind message in the thread scope with the peer, the subject for an outgoing row without author, and null", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, grant, root } = yield* composedWith({ seeded: true });
+        yield* grant(allAccounts);
+        const listedIds = [yield* listed(called, "c-1"), yield* listed(called, "c-3")];
+        return {
+          listedIds,
+          rows: storeRows(root, "a", "SELECT id, class, scope, attribution FROM entity WHERE kind = 'message' AND id <> 'marker-a' ORDER BY id").map(([id, kind, scope, attribution]) => [id, kind, scope, JSON.parse(String(attribution))]),
+          coverage: storeRows(root, "a", "SELECT scope, kind FROM coverage ORDER BY scope"),
+        };
+      }),
+    );
+    const thread = (conversation: string) => `message${JSON.stringify({ conversation })}`;
+    expect(seen).toEqual({
+      listedIds: [
+        ["c-1-m1", "c-1-m2", "c-1-m3"],
+        ["c-3-m1", "c-3-m2", "c-3-m3"],
+      ],
+      rows: [
+        ["c-1-m1", "log", thread("c-1"), author("p-1", "Pat")],
+        ["c-1-m2", "log", thread("c-1"), author("a", "Ada")],
+        ["c-1-m3", "log", thread("c-1"), author("p-1", null)],
+        ["c-3-m1", "log", thread("c-3"), author("p-3", "Kim")],
+        ["c-3-m2", "log", thread("c-3"), author("a", null)],
+        ["c-3-m3", "log", thread("c-3"), { author: null }],
+      ],
+      coverage: [
+        [thread("c-1"), "searchable"],
+        [thread("c-3"), "searchable"],
+      ],
+    });
+  });
+
+  test("B6 after a sent message and both pages of list_messages, read_receipt of the fourth id answers its projection and leaves all four message log rows with their postings", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, grant, root } = yield* composedWith({ seeded: true });
+        yield* grant(allAccounts);
+        const sent = yield* called({ tool: "send_message", account: "a", input: { conversation: "c-1", text: "Zebra hello" }, intentId: "i-zebra" });
+        const listedIds = yield* listed(called, "c-1");
+        const receipt = yield* called({ tool: "read_receipt", account: "a", input: { id: "c-1-m4" } });
+        return {
+          sent: sent.result,
+          listedIds,
+          receipt: receipt.result,
+          rows: storeRows(root, "a", "SELECT id, class FROM entity WHERE kind = 'message' AND id <> 'marker-a' ORDER BY id"),
+          posted: storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'message' AND id <> 'marker-a' AND entry IN (SELECT entry FROM search_text_a UNION SELECT entry FROM search_text_b) ORDER BY id"),
+        };
+      }),
+    );
+    expect(seen).toEqual({
+      sent: { id: "c-1-m4" },
+      listedIds: ["c-1-m1", "c-1-m2", "c-1-m3", "c-1-m4"],
+      receipt: { id: "c-1-m4", conversationId: "c-1" },
+      rows: [
+        ["c-1-m1", "log"],
+        ["c-1-m2", "log"],
+        ["c-1-m3", "log"],
+        ["c-1-m4", "log"],
+      ],
+      posted: [["c-1-m1"], ["c-1-m2"], ["c-1-m3"], ["c-1-m4"]],
+    });
+  });
+
+  test("B8 list_messages and get_conversation name each row's author in the observation on MCP and on tool call, live and from the mirror", async () => {
+    const seen = await run(
+      Effect.gen(function* () {
+        const { called, mcp, toolCall, grant } = yield* composedWith({ seeded: true });
+        yield* grant(allAccounts);
+        const first = yield* called({ tool: "list_messages", account: "a", input: { conversation: "c-3" } });
+        const continuation = continuationIn(first.result) ?? "";
+        const pages = {
+          mcp: [yield* mcp("list_messages", { account: "a", conversation: "c-3" }), yield* mcp("list_messages", { account: "a", conversation: "c-3", continuation })].map(({ observation }) => observation?.rows),
+          toolCall: [first.observation?.rows, (yield* toolCall({ tool: "list_messages", account: "a", input: { conversation: "c-3", continuation } })).observation?.rows],
+        };
+        const nested = {
+          mcp: [yield* mcp("get_conversation", { account: "a", id: "c-3" }), yield* mcp("get_conversation", { account: "a", id: "c-3" })].map(({ observation }) => [observation?.source, observation?.rows]),
+          toolCall: [yield* toolCall({ tool: "get_conversation", account: "a", input: { id: "c-3" } })].map(({ observation }) => [observation?.source, observation?.rows]),
+        };
+        return { pages, nested };
+      }),
+    );
+    const peer = { key: "c-3-m1", attribution: author("p-3", "Kim") };
+    const self = { key: "c-3-m2", attribution: author("a", null) };
+    const none = { key: "c-3-m3", attribution: { author: null } };
+    expect(seen).toEqual({
+      pages: { mcp: [[peer, self], [none]], toolCall: [[peer, self], [none]] },
+      nested: {
+        mcp: [
+          ["live", [peer, self, none]],
+          ["mirror", [peer, self, none]],
+        ],
+        toolCall: [["mirror", [peer, self, none]]],
+      },
     });
   });
 });
