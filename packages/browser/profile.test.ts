@@ -5,7 +5,7 @@ import path from "node:path";
 import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
-import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, writeRecord } from "./profile.ts";
+import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
 import { longRunning, run, withData } from "./test/support.ts";
 
 const hashes = (directory: string) => {
@@ -230,19 +230,18 @@ describe("a record without the creation time", () => {
         { pid: 4000, name: "chrome.exe", owner: undefined, parent: 1, group: undefined, created: leaderCreated, zombie: false, args: holding },
         { pid: 6000, name: "chrome.exe", owner: undefined, parent: 4000, group: undefined, created: "100", zombie: false, args: holding },
       ]);
-      const exit = await run(Effect.exit(clearLeftovers(layout, "win32", table)));
-      return Option.match(Exit.isSuccess(exit) ? Option.none() : Exit.findErrorOption(exit), { onNone: () => "claimed", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
+      const ended: Array<number> = [];
+      const exit = await run(Effect.exit(Effect.provideService(clearLeftovers(layout, "win32", table), WindowsEnd, (pid) => Effect.sync(() => ended.push(pid)))));
+      const outcome = Option.match(Exit.isSuccess(exit) ? Option.none() : Exit.findErrorOption(exit), { onNone: () => "listed", onSome: (error) => `${error._tag} ${"reason" in error ? error.reason : ""}` });
+      return { outcome, ended };
     });
 
   test("R6: on Windows claims no child of the recorded process that is older than that process, as old as it, or whose age is unknown", async () => {
-    expect({ older: await windowsOutcome(undefined, "200"), same: await windowsOutcome(undefined, "100"), unknown: await windowsOutcome(undefined, undefined) }).toEqual({
-      older: "ProfileHeld foreign",
-      same: "ProfileHeld foreign",
-      unknown: "ProfileHeld foreign",
-    });
+    const foreign = { outcome: "ProfileHeld foreign", ended: [] };
+    expect({ older: await windowsOutcome(undefined, "200"), same: await windowsOutcome(undefined, "100"), unknown: await windowsOutcome(undefined, undefined) }).toEqual({ older: foreign, same: foreign, unknown: foreign });
   });
 
-  test("R7: on Windows a record with the creation time still claims a child as old as the recorded process, and a record without it does not", async () => {
-    expect({ complete: await windowsOutcome("100", "100"), partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: "claimed", partial: "ProfileHeld foreign" });
+  test("R7: on Windows a record with the creation time still ends a child as old as the recorded process, and a record without it ends nothing", async () => {
+    expect({ complete: (await windowsOutcome("100", "100")).ended, partial: await windowsOutcome(undefined, "100") }).toEqual({ complete: [4000, 6000], partial: { outcome: "ProfileHeld foreign", ended: [] } });
   });
 });

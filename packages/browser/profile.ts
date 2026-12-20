@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import { Clock, Duration, Effect, Option, Schema } from "effect";
+import { Clock, Context, Duration, Effect, Option, Schema } from "effect";
 import { ProfileHeld, SetupFailed } from "./errors.ts";
 import { holdersOf, identityOf, processTable, type Row } from "./processes.ts";
 
@@ -87,15 +87,23 @@ const recordedBy = (system: NodeJS.Platform, recorded: Recorded | undefined, row
   };
 };
 
+export const WindowsEnd = Context.Reference<(pid: number, created: string) => Effect.Effect<void>>("ownmcp/browser/WindowsEnd", {
+  defaultValue: () => (pid, created) =>
+    Effect.flatMap(
+      Effect.promise(() => import("./windows.ts")),
+      ({ terminateCreated }) =>
+        Effect.sync(() => {
+          terminateCreated(pid, created);
+        }),
+    ),
+});
+
 const endProcesses = (system: NodeJS.Platform, recorded: Recorded, rows: ReadonlyArray<Row>) =>
   system === "win32"
-    ? Effect.flatMap(
-        Effect.promise(() => import("./windows.ts")),
-        ({ terminateCreated }) =>
-          Effect.sync(() => {
-            for (const row of rows) if (row.created !== undefined) terminateCreated(row.pid, row.created);
-          }),
-      )
+    ? Effect.gen(function* () {
+        const end = yield* WindowsEnd;
+        for (const row of rows) if (row.created !== undefined) yield* end(row.pid, row.created);
+      })
     : Effect.gen(function* () {
         const kill = (target: number, identity: string | undefined) =>
           Effect.gen(function* () {
