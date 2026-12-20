@@ -83,7 +83,7 @@ const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} 
 
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
-const AccessView = Schema.Struct({ draft: DraftModel, accounts: Schema.Array(Listed), changed: Schema.Array(Schema.String) });
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Schema.Array(Listed), offered: Snapshot.fields.offered, changed: Schema.Array(Schema.String) });
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
@@ -110,7 +110,7 @@ export const AssistantNoDeps = Html.component({
       Toggled: ({ desktopControl }) => $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.id, desktopControl })),
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
-      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts }, accessFailure: null }),
+      AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null }),
       AccessFailed: ({ error }) => $.evolve({ accessFailure: catalog[error._tag].summary }),
       ChangedMenu: ({ open }) => $.evolve({ menuOpen: open }),
       PickedNewAccounts: ({ level }) =>
@@ -124,7 +124,7 @@ export const AssistantNoDeps = Html.component({
           ? $.evolve({ saving: false })
           : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, accountsOf(access.accounts)), changed: [] } }),
       Conflicted: ({ snapshot }) =>
-        $.evolve({ saving: false, accessFailure: null, access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts } }),
+        $.evolve({ saving: false, accessFailure: null, access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered } }),
       SaveRefused: ({ error }) => $.evolve({ saving: false, accessFailure: catalog[error._tag].summary }),
     });
   },
@@ -168,7 +168,7 @@ export const AssistantNoDeps = Html.component({
                   h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${nameOf(profile)} can use`),
                   access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
-                    ...accountRows(access.draft, access.accounts).map((row) =>
+                    ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).class("flex min-h-14 items-center gap-3 px-4 py-2").children(
                         h.div.class("flex min-w-0 grow flex-col").children(
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.label),

@@ -9,7 +9,9 @@ type Restart = { readonly episode: number; readonly settle: (accepted: boolean) 
 
 type Listed = { readonly selector: string; readonly label: string; readonly integration: string; readonly state: "active" | "paused" | "signedOut" };
 
-type Access = { grant: Grant; revision: string; accounts: readonly Listed[] };
+type Offered = { readonly name: string; readonly effect: "read" | "write"; readonly origins: readonly string[]; readonly group?: string; readonly entities: readonly { readonly id: string; readonly label?: string }[] };
+
+type Access = { grant: Grant; revision: string; accounts: readonly Listed[]; actions: Readonly<Record<string, readonly Offered[]>> };
 
 export type MockedShell = {
   answering: boolean;
@@ -64,6 +66,10 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       return { grant: access.grant, revision: access.revision };
     case "account list":
       return { accounts: access.accounts };
+    case "integration actions": {
+      const integration: unknown = channelOf(payload, "integration");
+      return typeof integration === "string" ? { integration, actions: access.actions[integration] ?? [] } : undefined;
+    }
     case "client grant":
       if (!isSave(payload)) return undefined;
       window.ownmcpShell.saves.push(payload);
@@ -117,6 +123,12 @@ window.ownmcpShell = {
       { selector: "alex-morgan", label: "alex-morgan", integration: "linkedin", state: "active" },
       { selector: "alex-morgan-consulting", label: "alex-morgan-consulting", integration: "linkedin", state: "active" },
     ],
+    actions: {
+      linkedin: [
+        { name: "read_inbox", effect: "read", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "conversation", label: "Conversations" }] },
+        { name: "send_message", effect: "write", origins: ["linkedin.com"], group: "Messages", entities: [{ id: "message", label: "Messages" }] },
+      ],
+    },
   },
   saves: [],
   phase: (state) => {

@@ -4,7 +4,7 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
-import { Access, Listed, listAccounts, readAccess, type SavePayload, saveGrant } from "./contract.ts";
+import { Access, Listed, listAccounts, readAccess, readActions, type SavePayload, saveGrant } from "./contract.ts";
 import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
@@ -18,13 +18,22 @@ export const DraftModel = Schema.Struct({
   cycles: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Names)),
 });
 
-export const Snapshot = Schema.Struct({ access: Access, accounts: Schema.Array(Listed) });
+const Offered = Schema.Record(Schema.String, Schema.Array(Schema.String));
+
+export const Snapshot = Schema.Struct({ access: Access, accounts: Schema.Array(Listed), offered: Offered });
 
 export type Snapshot = typeof Snapshot.Type;
 
 export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
 
-const snapshotOf = (profile: string) => Effect.all({ access: readAccess(profile), accounts: listAccounts });
+const offeredOn = (accounts: ReadonlyArray<Listed>) =>
+  Effect.map(
+    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readActions(integration), (actions) => [integration, actions.map((action) => action.name)] as const)),
+    (pairs) => Object.fromEntries(pairs),
+  );
+
+const snapshotOf = (profile: string): Effect.Effect<Snapshot, CatalogError> =>
+  Effect.flatMap(Effect.all({ access: readAccess(profile), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
 
 export const accessReads = (profile: string) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(profile)));
 
@@ -51,10 +60,10 @@ export const save = (profile: string, body: typeof SavePayload.Type): Effect.Eff
 
 export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
 
-export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>) =>
+export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered: Snapshot["offered"]) =>
   listed.flatMap((held) => {
     const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.selector && candidate.integration === held.integration);
     if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
     const account: Account = { kind: "account", account: held.selector, integration: held.integration };
-    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, level: levelOf(draft.grant, account), off: entry?.exceptions.length ?? 0 }];
+    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: held.integration, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offered[held.integration]?.includes(name) === true).length }];
   });

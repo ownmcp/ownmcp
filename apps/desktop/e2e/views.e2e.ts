@@ -182,8 +182,15 @@ const pickNewAccounts = async (page: Page, level: string) => {
   await expect(newAccounts(page)).toHaveText(level);
 };
 
-test("an account row shows its level, and the actions off only while it has exceptions", async ({ page }) => {
-  await openAssistant(page);
+test("an account row shows its level, and the actions off only while it has exceptions of its integration", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    const entries = access.grant.entries.map((held) => ({ ...held, exceptions: [...held.exceptions, "send_whatsapp_message"] }));
+    window.ownmcpShell.access = { ...access, grant: { ...access.grant, entries } };
+  });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read only");
   await expect(accountRow(page, "alex-morgan-consulting")).toContainText("1 action off");
   await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
