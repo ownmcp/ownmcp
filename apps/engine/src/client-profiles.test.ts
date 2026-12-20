@@ -678,4 +678,24 @@ describe("the platform tools of a client profile", () => {
   test("K2: switching new tools to off without the entry of an account gives it the payload's Read only with its saved exception", async () => {
     expect(await switchedOff("off-omitted-read", "read")).toEqual({ cli: "saved", entries: [entryOf("a", "read", ["send_message"])], send: "GrantDenied", read: "success" });
   });
+
+  test("K2: switching to off together with a lower default gives the same grant as the app's two Saves, and the filled account keeps its saved level and exception", async () => {
+    const saved = (target: Endpoint) => accessAt(target).then((fresh) => saveAt(target, { grant: { ...fresh.grant, entries: [entryOf("a", "readWrite", ["whoami"])] }, expectedRevision: fresh.revision, edit: noEdit }));
+    const lowered = { kind: "allAccounts", defaultLevel: "read" } as const;
+    const outcomeOf = async (served: Awaited<ReturnType<typeof servedWith>>) => {
+      const { grant } = await accessAt(served.target);
+      return { a: grant.entries.find((entry) => entry.kind === "account" && entry.account === "a"), whoami: served.outcome(await served.client.called("whoami", { account: "a" })), grant };
+    };
+    const combined = await servedWith("off-with-default", [enrolled("a"), enrolled("b")]);
+    const once = await saved(combined.target);
+    await saveAt(combined.target, { grant: { ...once.grant, selection: lowered, newTools: "off", entries: [] }, expectedRevision: once.revision, edit: noEdit });
+    const stepwise = await servedWith("off-after-default", [enrolled("a"), enrolled("b")]);
+    const first = await saved(stepwise.target);
+    await saveAt(stepwise.target, { grant: { ...first.grant, selection: lowered, entries: [] }, expectedRevision: first.revision, edit: noEdit });
+    const read = await accessAt(stepwise.target);
+    await saveAt(stepwise.target, { grant: { ...read.grant, newTools: "off" }, expectedRevision: read.revision, edit: noEdit });
+    const [one, two] = [await outcomeOf(combined), await outcomeOf(stepwise)];
+    expect({ a: one.a, whoami: one.whoami, same: two.grant }).toEqual({ a: entryOf("a", "readWrite", ["whoami"]), whoami: "GrantDenied", same: one.grant });
+    expect({ a: two.a, whoami: two.whoami }).toEqual({ a: entryOf("a", "readWrite", ["whoami"]), whoami: "GrantDenied" });
+  });
 });
