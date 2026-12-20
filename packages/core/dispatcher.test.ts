@@ -9,12 +9,12 @@ import { Reactivity } from "effect/reactivity";
 import { TestClock } from "effect/testing";
 import { type Allowance, type Bindings, ceilings, type Dispatcher, type Limits, makeDispatcher, type ReadBinding, type Session } from "./dispatcher.ts";
 import { AccountPaused, type Executor, type ExecutorFailure, ExecutorLease, fixedLease, OriginDenied, ProofFailed, Redirected, Rejected, type SessionReply, type SessionRequest, SessionUnavailable, Throttled, UpstreamChanged } from "./executor.ts";
-import type { Authorities } from "./attempt.ts";
+import { type Journal as AttemptJournal, type Authorities, readAttempt, recordOf } from "./attempt.ts";
 import { owner, profileOf, scopeOf } from "./grant.ts";
 import { identityOf } from "./identity.ts";
 import { Carrier } from "../mirror/carrier.ts";
 import { open } from "../mirror/store.ts";
-import { type Admission, type Budgets, historySpan, type Journal, journalMigrations } from "./journal.ts";
+import { type Admission, type Budgets, historySpan, type Journal, journalMigrations, makeJournal } from "./journal.ts";
 import { always, fencedBy, fixture, granted, jsonRole, keys, limitsOf, requestOf, send, session, site, writeBinding } from "./test/dispatch.ts";
 import { MirrorAnswers } from "./mirror-answers.ts";
 import { layerZones, type Schedule } from "./schedule.ts";
@@ -332,7 +332,7 @@ describe("the current authority at the four points of a dispatch", () => {
     expect(observed).toEqual({ outcome: denied, sent: 0, claims: [] });
   });
 
-  test("D6: a denied read of a tool with a mirror rule looks up no stored answer", async () => {
+  test("D6: a denied read whose mirror holds a fresh answer looks up no stored answer", async () => {
     const observed = await fresh((journal) =>
       Effect.gen(function* () {
         const origin = makeOrigin(site());
@@ -341,7 +341,7 @@ describe("the current authority at the four points of a dispatch", () => {
           get: () =>
             Effect.sync(() => {
               lookups += 1;
-              return Option.none();
+              return Option.some({ body: { id: "stored" }, readAt: start, epoch: 0 });
             }),
           update: () => Effect.void,
         });
@@ -1553,5 +1553,134 @@ describe("the time ceiling", () => {
         }),
       );
     expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: unknownOutcome });
+  });
+});
+
+type CommitFailure = "before" | "after";
+
+const switchedJournal = <A, E>(file: string, use: (journal: Journal, arm: (failure: CommitFailure) => void) => Effect.Effect<A, E, Scope.Scope>) => {
+  const texts = new Map<Parameters<Carrier["Service"]["run"]>[0], string>();
+  let armed: CommitFailure | undefined;
+  const executed = <B>(statement: Parameters<Carrier["Service"]["run"]>[0], run: () => B): B => {
+    const failure = texts.get(statement) === "COMMIT" ? armed : undefined;
+    if (failure === undefined) return run();
+    armed = undefined;
+    if (failure === "before") throw new Error("The test carrier failed before the COMMIT ran.");
+    run();
+    throw new Error("The test carrier lost the result of the COMMIT.");
+  };
+  const switched: Carrier["Service"] = {
+    ...carrier,
+    prepare: (connection, text) => {
+      const statement = carrier.prepare(connection, text);
+      texts.set(statement, text);
+      return statement;
+    },
+    run: (statement, params) => executed(statement, () => carrier.run(statement, params)),
+    all: (statement, params) => executed(statement, () => carrier.all(statement, params)),
+    values: (statement, params) => executed(statement, () => carrier.values(statement, params)),
+  };
+  return Effect.scoped(
+    Effect.gen(function* () {
+      const sql = yield* open({ path: file, key: journalKey, identity: "dispatch", generation: "fresh", migrations: journalMigrations });
+      const journal = makeJournal(sql);
+      let failure: CommitFailure | undefined;
+      const marking: Journal = {
+        ...journal,
+        handoff: (claim, send, occurrence, tool) =>
+          Effect.andThen(
+            Effect.sync(() => {
+              armed = failure;
+              failure = undefined;
+            }),
+            journal.handoff(claim, send, occurrence, tool),
+          ),
+      };
+      return yield* use(marking, (next) => {
+        failure = next;
+      });
+    }),
+  ).pipe(Effect.provideService(Carrier, switched), Effect.provide(Reactivity.layer));
+};
+
+const attemptsIn = (journal: Journal): AttemptJournal => ({
+  find: () => Effect.succeedNone,
+  list: () => Effect.succeed([]),
+  resolve: (scope, attemptId) =>
+    Effect.flatMap(Effect.orDie(journal.attemptInScope(scope, attemptId)), (row) =>
+      Option.match(row, {
+        onNone: () => Effect.succeedNone,
+        onSome: ({ attempt, ...rest }) => Effect.map(recordOf(Option.some(attempt)), Option.map((record) => ({ ...rest, record }))),
+      }),
+    ),
+});
+
+describe("a marker commit that fails and a committed value outside the output", () => {
+  for (const [failure, state, outcome] of [
+    ["before", "released", "not_sent"],
+    ["after", "dispatched", null],
+  ] as const)
+    test(`a read claim whose marker commit fails ${failure} it ran is refused as unknown, keeps the state the journal reads back and sends nothing`, () =>
+      scratch((file) =>
+        runAt(
+          switchedJournal(file, (journal, arm) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site());
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              arm(failure);
+              const outcome = yield* call("conversation_read", {});
+              const sent = origin.sent().length;
+              const claims = yield* claimsOf(journal);
+              return { outcome, sent, claims, after: yield* call("conversation_read", {}) };
+            }),
+          ),
+        ),
+      ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, sent: 0, claims: [[state, outcome]], after: { result: { id: "c" } } })));
+
+  for (const [failure, state, outcome] of [
+    ["before", "released", "not_sent"],
+    ["after", "dispatched", null],
+  ] as const)
+    test(`a write without invalidated entities whose marker commit fails ${failure} it ran is refused as unknown, keeps the state the journal reads back and sends no mutation`, () =>
+      scratch((file) =>
+        runAt(
+          switchedJournal(file, (journal, arm) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site());
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              arm(failure);
+              const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+              return { outcome, mutations: origin.mutations(), claims: yield* claimsOf(journal) };
+            }),
+          ),
+        ),
+      ).then((observed) => expect(observed).toEqual({ outcome: unknownOutcome, mutations: 0, claims: [[state, outcome]] })));
+
+  test("a write that commits with a value outside its output is unknown to the caller, and its attempt reads committed with its receipt and no value", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const origin = makeOrigin(site((sent) => (sent.request.operation === "message.send" ? ok(JSON.stringify({ text: ["outside-output"] })) : undefined)));
+              const call = callOf(yield* dispatcherOf(journal, origin.executor));
+              const outcome = yield* call("message_send", { text: "hello", intentId: "intent-1" });
+              const [claim] = yield* Effect.orDie(journal.claims);
+              const attemptId = claim?.id ?? "";
+              const shown = yield* Effect.result(readAttempt(session.authorities, { attemptId }, attemptsIn(journal)));
+              const stored = yield* Effect.orDie(journal.attemptOf(attemptId));
+              return {
+                outcome,
+                mutations: origin.mutations(),
+                shown: Result.map(shown, (state) => (state.state === "committed" ? { state: state.state, receipt: state.receipt === attemptId, value: state.value } : state)),
+                stored: JSON.stringify(stored).includes("outside-output"),
+              };
+            }),
+          { generation: "fresh" },
+        ),
+      ),
+    );
+    expect(observed).toEqual({ outcome: unknownOutcome, mutations: 1, shown: Result.succeed({ state: "committed", receipt: true, value: null }), stored: false });
   });
 });

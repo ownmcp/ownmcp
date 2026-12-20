@@ -344,6 +344,8 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         return Result.succeed(binding);
       }
       case "tokenThenWrite": {
+        const defined = definitionOf(name, tool);
+        if (Result.isFailure(defined)) return Result.fail(defined.failure);
         const [liveOperation, tokenOperation, writeOperation] = [operationOf(task.live), operationOf(task.token), operationOf(task.write)];
         const target = writeOperation.declaration.invalidates?.find(({ entity }) => entity === liveOperation.declaration.output.entity);
         const key = target === undefined ? undefined : own(document.entities, target.entity)?.key;
@@ -366,6 +368,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
         };
         const binding: WriteBinding = {
           ...keysOf(writeOperation),
+          output: defined.success.output,
           task: { kind: "tokenThenWrite", live, token, write, target: (raw) => (target === undefined ? "" : textOf(own(sure(inputFor(raw), "the input"), target.key) ?? null)) },
           screen: (raw) => (writeOperation.declaration.condition === undefined ? Result.fail<ToolResultError>({ _tag: "UpstreamChanged" }) : screenOf([liveOperation, tokenOperation])(raw)),
           canonical: (raw) => sure(Result.flatMap(translateInput(tool, raw), (input) => (isObject(input) ? Result.succeed(input) : Result.fail("InputInvalid"))), "the input"),
