@@ -100,6 +100,7 @@ type Setter = {
   readonly name: string;
   readonly before: (revisions: Revisions) => Changed | undefined;
   readonly during: (revisions: Revisions) => Changed;
+  readonly called: string;
   readonly next: string;
 };
 
@@ -108,10 +109,10 @@ const message = (limit: number, expectedRevision: string) => setLimit({ account:
 const rules = (rule: typeof always | typeof never, expectedRevision: string): ScheduleSet => ({ account: "a", rules: [{ rule: { ...rule, weekdays: [...rule.weekdays] } }], on: true, expectedRevision });
 
 const setters: ReadonlyArray<Setter> = [
-  { name: "a lowered limit", before: () => undefined, during: ({ limit }) => message(2, limit), next: "RateLimited" },
-  { name: "a raised limit", before: ({ limit }) => message(2, limit), during: ({ limit }) => message(4, limit), next: "passed" },
-  { name: "a schedule set closed", before: () => undefined, during: ({ schedule }) => setSchedule(rules(never, schedule)), next: "OutsideSchedule" },
-  { name: "a schedule turned off", before: ({ schedule }) => setSchedule(rules(always, schedule)), during: ({ schedule }) => scheduleOff({ account: "a", expectedRevision: schedule }), next: "passed" },
+  { name: "a lowered limit", before: () => undefined, during: ({ limit }) => message(2, limit), called: "passed", next: "RateLimited" },
+  { name: "a raised limit", before: ({ limit }) => message(2, limit), during: ({ limit }) => message(4, limit), called: "passed", next: "passed" },
+  { name: "a schedule set closed", before: () => undefined, during: ({ schedule }) => setSchedule(rules(never, schedule)), called: "passed", next: "OutsideSchedule" },
+  { name: "a schedule turned off", before: ({ schedule }) => setSchedule(rules(never, schedule)), during: ({ schedule }) => scheduleOff({ account: "a", expectedRevision: schedule }), called: "OutsideSchedule", next: "passed" },
 ];
 
 describe("the admission permit of an account", () => {
@@ -140,21 +141,23 @@ describe("the admission permit of an account", () => {
               const prepared = setter.before(yield* revisions);
               if (prepared !== undefined) yield* owned(prepared);
               const current = yield* revisions;
-              gate.passing = path === "resume" ? 1 : 0;
-              const call = yield* Effect.forkChild(send("held", "k-held"));
-              yield* Deferred.await(gate.reached);
-              const change = yield* Effect.forkChild(owned(setter.during(current)));
-              yield* Effect.sleep(Duration.millis(200));
-              const whileHeld = change.pollUnsafe() === undefined ? "waiting" : "done";
-              yield* Deferred.succeed(gate.release, undefined);
-              const called = yield* Fiber.join(call);
-              const changed = yield* Fiber.join(change);
-              const next = yield* send("next", "k-next");
-              return { whileHeld, called, changed: changed.status, next };
+              return yield* Effect.gen(function* () {
+                gate.passing = path === "resume" ? 1 : 0;
+                const call = yield* Effect.forkChild(send("held", "k-held"));
+                yield* Deferred.await(gate.reached);
+                const change = yield* Effect.forkChild(owned(setter.during(current)));
+                yield* Effect.sleep(Duration.millis(200));
+                const whileHeld = change.pollUnsafe() === undefined ? "waiting" : "done";
+                yield* Deferred.succeed(gate.release, undefined);
+                const called = yield* Fiber.join(call);
+                const changed = yield* Fiber.join(change);
+                const next = yield* send("next", "k-next");
+                return { whileHeld, called, changed: changed.status, next };
+              }).pipe(Effect.timeout(Duration.seconds(5)));
             }),
-          ).pipe(Effect.timeout(Duration.seconds(5))),
+          ),
         );
-        expect(seen).toEqual({ whileHeld: "waiting", called: "passed", changed: "applied", next: setter.next });
+        expect(seen).toEqual({ whileHeld: "waiting", called: setter.called, changed: "applied", next: setter.next });
       });
 });
 
