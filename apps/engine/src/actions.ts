@@ -30,11 +30,11 @@ const describe = (name: string) => {
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
 
-const controlNames = ["account", "intentId", "repeatOf"] as const;
+const controlNames = ["account", "intentId", "repeatOf", "fresh"] as const;
 
 const nestedControl = (name: string): CatalogError => ({
   _tag: "InputInvalid",
-  details: [{ origin: "core", text: "The tool input takes no account, intentId or repeatOf; give account and intentId beside input." }],
+  details: [{ origin: "core", text: "The tool input takes no account, intentId, repeatOf or fresh; give account, intentId and fresh beside input." }],
   paths: [`/input/${name}`],
 });
 
@@ -53,7 +53,7 @@ const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
     Effect.catch(() => Effect.die(new Error(`The tool ${definition.name} returned a value outside its output schema.`))),
   );
 
-const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
+const callTool = ({ tool, account, input, intentId, fresh }: Input<"tool call">) =>
   Effect.gen(function* () {
     const nested = controlNames.find((name) => Object.hasOwn(input, name));
     if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
@@ -62,9 +62,10 @@ const callTool = ({ tool, account, input, intentId }: Input<"tool call">) =>
     if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
     if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
     yield* toolInputOf(definition.value, input);
-    const { value, attemptId } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls: intentId === undefined ? {} : { intentId } }, yield* Principal);
+    const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
+    const { value, attemptId, observation } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls }, yield* Principal);
     yield* fittedOutput(definition.value, value);
-    return { result: value, ...(attemptId === undefined ? {} : { attemptId }) };
+    return { result: value, ...(attemptId === undefined ? {} : { attemptId }), ...(observation === undefined ? {} : { observation }) };
   });
 
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };

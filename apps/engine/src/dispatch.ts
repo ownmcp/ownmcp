@@ -1,4 +1,4 @@
-import type { Controls } from "@ownmcp/contracts/controls";
+import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
 import { AccountPaused, ExecutorLease } from "@ownmcp/core/executor";
@@ -141,7 +141,8 @@ const selectable = (definition: ToolDefinition) =>
   Effect.gen(function* () {
     const { dialect, schema, definitions } = Schema.toJsonSchemaDocument(definition.input, { onExcessProperty: "error" });
     const properties = schema["properties"];
-    const published = { ...schema, properties: { ...(typeof properties === "object" && properties !== null ? properties : {}), account: { type: "string" } } };
+    const controls = definition.annotations.readOnlyHint ? readControlProperties : {};
+    const published = { ...schema, properties: { ...(typeof properties === "object" && properties !== null ? properties : {}), account: { type: "string" }, ...controls } };
     const input = SchemaRepresentation.fromJsonSchemaDocument({ dialect, schema: published, definitions });
     if (!objectRooted(input, published)) return yield* Effect.die(new Error(`The input of the tool ${definition.name} is no object.`));
     const tool: ToolDefinition = { ...definition, input };

@@ -77,7 +77,7 @@ describe("the owner and the client profiles through the real entries", () => {
     await engine.stop();
     const claims = await engine.claims();
     expect({ read: outcomeOf(read), written: outcomeOf(written), scopes: claims.map(({ scope }) => scope), mutations: site.mutations() }).toEqual({
-      read: { result: { id: "a" } },
+      read: { result: { id: "a" }, observation: { source: "live", readAt: expect.any(Number), attribution: { author: null } } },
       written: { result: { id: "c-1-m2" }, attemptId: expect.any(String) },
       scopes: [ownerScope, ownerScope],
       mutations: 1,

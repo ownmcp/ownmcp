@@ -334,7 +334,7 @@ export const makeMirror = (options: MirrorOptions = {}) =>
 
     const body = (candidate: Candidate, scopes: ReadonlyArray<string>) =>
       Effect.map(
-        sql<{ readonly body: string }>`SELECT body FROM entity WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
+        sql<{ readonly body: string }>`SELECT COALESCE(text, body) AS body FROM entity WHERE entry = ${candidate.entry} AND kind = ${candidate.kind} AND id = ${candidate.id} AND revision = ${candidate.revision} AND read_at = ${candidate.readAt} AND body_bytes = ${candidate.bytes} AND removed_at IS NULL AND scope IN (SELECT value FROM json_each(${JSON.stringify(scopes)}))`,
         (rows) => rows[0]?.body,
       );
 

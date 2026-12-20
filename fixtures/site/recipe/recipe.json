@@ -243,8 +243,8 @@
     "read_receipt": { "description": "Reads the receipt of a sent message.", "task": { "kind": "single", "operation": "readReceipt" } }
   },
   "entities": {
-    "conversation": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "legacyId": { "type": "string" } }, "required": ["id"] }, "key": "id", "class": "cache", "maxAge": 300, "legacy": "legacyId" },
-    "message": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "text": { "type": "string" }, "sentAt": { "type": "string" }, "author": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": ["string", "null"] } }, "required": ["id", "name"] }, "direction": { "type": ["string", "null"] }, "conversationId": { "type": "string" } }, "required": ["id"] }, "key": "id", "class": "log", "maxAge": 0, "direction": { "at": "#/direction", "outgoing": "out", "incoming": "in" }, "author": "#/author/id" }
+    "conversation": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "title": { "type": "string" }, "legacyId": { "type": "string" } }, "required": ["id"] }, "key": "id", "class": "cache", "maxAge": 300, "legacy": "legacyId", "text": ["#/title"] },
+    "message": { "schema": { "type": "object", "properties": { "id": { "type": "string" }, "text": { "type": "string" }, "sentAt": { "type": "string" }, "author": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": ["string", "null"] } }, "required": ["id", "name"] }, "direction": { "type": ["string", "null"] }, "conversationId": { "type": "string" } }, "required": ["id"] }, "key": "id", "class": "log", "maxAge": 0, "direction": { "at": "#/direction", "outgoing": "out", "incoming": "in" }, "author": "#/author/id", "authorName": "#/author/name", "text": ["#/text"] }
   },
   "auth": {
     "kind": "browserSession",

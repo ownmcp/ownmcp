@@ -85,6 +85,11 @@ describe("validateRecipe", () => {
     ]);
   });
 
+  test("refuses fresh as a declared input name of a read, because a call carries fresh as a control", () => {
+    const input = { type: "object", properties: { id: { type: "string" }, fresh: { type: "boolean" } }, required: ["id"] };
+    expect(refusalsOf(edited([["operations", "getConversation", "input"], input]))).toEqual([{ declaration: "operations.getConversation.input", field: "fresh", pointer: "/operations/getConversation/input/properties/fresh" }]);
+  });
+
   test("refuses references between operations, tools, entities, roles and limits that do not resolve", () => {
     expect(
       pointersOf(
@@ -393,7 +398,7 @@ const mechanisms: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]> = [
   [["tools", "list_messages"], { description: "Lists the messages of a conversation.", task: { kind: "listPaged", list: "listMessages" }, aliases: { conversationId: "conversation" } }],
   [["entities", "message", "schema", "properties", "legacyId"], { type: "string" }],
   [["entities", "message", "schema", "properties", "direction"], { type: "string" }],
-  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" } } }],
+  [["entities", "message", "schema", "properties", "author"], { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } }],
   [["entities", "message", "legacy"], "legacyId"],
   [["entities", "message", "direction"], { at: "#/direction", outgoing: "out", incoming: "in" }],
   [["entities", "message", "author"], "#/author/id"],
@@ -522,10 +527,11 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["operations", "listMessages", "paging", "next"], "next"])).toEqual(["/operations/listMessages/paging/next"]);
   });
 
-  test("translate a tool alias to an input field, and refuse an alias named like a write control or a field", () => {
+  test("translate a tool alias to an input field, and refuse an alias named like a call control or a field", () => {
     const alias = (name: string, field: string) => withMechanisms([["tools", "list_messages", "aliases"], { [name]: field }]);
     expect(alias("intentId", "conversation")).toEqual(["/tools/list_messages/aliases/intentId"]);
     expect(alias("repeatOf", "conversation")).toEqual(["/tools/list_messages/aliases/repeatOf"]);
+    expect(alias("fresh", "conversation")).toEqual(["/tools/list_messages/aliases/fresh"]);
     expect(alias("unread", "conversation")).toEqual(["/tools/list_messages/aliases/unread"]);
     expect(alias("conversationId", "thread")).toEqual(["/tools/list_messages/aliases/conversationId"]);
   });
@@ -541,19 +547,38 @@ describe("the format mechanisms", () => {
     expect(withMechanisms([["entities", "message", "author"], "#/sender/id"])).toEqual(["/entities/message/author"]);
   });
 
+  test("declare the indexed text of an entity row by string fields of its schema, and its author name by a field", () => {
+    expect(withMechanisms([["entities", "message", "text"], ["#/text", "#/sentAt"]])).toEqual([]);
+    expect(withMechanisms([["entities", "message", "text"], ["#/text", "#/missing"]])).toEqual(["/entities/message/text/1"]);
+    expect(withMechanisms([["entities", "message", "text"], ["#/author"]])).toEqual(["/entities/message/text/0"]);
+    expect(withMechanisms([["entities", "message", "authorName"], "#/author/nick"])).toEqual(["/entities/message/authorName"]);
+  });
+
+  test("keep a reported author name and give null for a missing one", () => {
+    const recipe = Result.getOrThrow(validateRecipe(edited(...mechanisms)));
+    const message = recipe.document.entities?.["message"];
+    if (message === undefined) throw new Error("the recipe declares no message entity");
+    const rows = [{ direction: "in", author: { id: "p-1", name: "Pat" } }, { direction: "in", author: { id: "p-1", name: null } }, { direction: "out" }];
+    expect(rows.map((row) => authorshipOf(message, row, "me"))).toEqual([
+      { direction: "incoming", author: "p-1", name: "Pat", isSelf: false },
+      { direction: "incoming", author: "p-1", name: null, isSelf: false },
+      { direction: "outgoing", author: "me", name: null, isSelf: true },
+    ]);
+  });
+
   test("derive the author reference and isSelf from proven direction or a verified identity match", () => {
     const recipe = Result.getOrThrow(validateRecipe(edited(...mechanisms)));
     const message = recipe.document.entities?.["message"];
     if (message === undefined) throw new Error("the recipe declares no message entity");
     const rows = [{ direction: "out" }, { direction: "in", author: { id: "ada" } }, { direction: "in" }, { author: { id: "me" } }, { author: { id: "ada" } }, {}, { direction: "sideways" }];
     expect(rows.map((row) => authorshipOf(message, row, "me"))).toEqual([
-      { direction: "outgoing", author: "me", isSelf: true },
-      { direction: "incoming", author: "ada", isSelf: false },
-      { direction: "incoming", author: null, isSelf: false },
-      { direction: null, author: "me", isSelf: true },
-      { direction: null, author: "ada", isSelf: null },
-      { direction: null, author: null, isSelf: null },
-      { direction: null, author: null, isSelf: null },
+      { direction: "outgoing", author: "me", name: null, isSelf: true },
+      { direction: "incoming", author: "ada", name: null, isSelf: false },
+      { direction: "incoming", author: null, name: null, isSelf: false },
+      { direction: null, author: "me", name: null, isSelf: true },
+      { direction: null, author: "ada", name: null, isSelf: null },
+      { direction: null, author: null, name: null, isSelf: null },
+      { direction: null, author: null, name: null, isSelf: null },
     ]);
   });
 

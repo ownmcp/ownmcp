@@ -605,7 +605,7 @@ describe("the encoded projection of a native codec", () => {
 
   test("requires a major for a changed legacy key, direction or author of an entity", () => {
     const message = (entity: Node) => (document: Node) => {
-      Object.assign(at(document, "entities", "message", "schema", "properties"), { direction: { type: "string" }, author: { type: "object", properties: { id: { type: "string" } } } });
+      Object.assign(at(document, "entities", "message", "schema", "properties"), { direction: { type: "string" }, author: { type: "object", properties: { id: { type: "string" }, name: { type: ["string", "null"] } } } });
       Object.assign(at(document, "entities", "message"), { legacy: "sentAt", direction: { at: "#/direction", outgoing: "out", incoming: "in" }, author: "#/author/id" }, entity);
     };
     const released = message({});

@@ -14,10 +14,42 @@ export const Attributed: <S extends Schema.Top>(value: S) => Schema.Struct<{
 }>;
 
 // @public (undocumented)
+export const Attribution: Schema.Struct<{
+    readonly author: Schema.NullOr<Schema.Struct<{
+        readonly id: Schema.String;
+        readonly name: Schema.NullOr<Schema.String>;
+    }>>;
+}>;
+
+// @public (undocumented)
+export type Attribution = typeof Attribution.Type;
+
+// @public (undocumented)
+export const Author: Schema.Struct<{
+    readonly id: Schema.String;
+    readonly name: Schema.NullOr<Schema.String>;
+}>;
+
+// @public (undocumented)
 export const Kind: Schema.Literals<readonly ["callInput", "externalText", "providerState", "engineStatus", "engineAdvice", "unknown"]>;
 
 // @public (undocumented)
 export type Kind = typeof Kind.Type;
+
+// @public (undocumented)
+export const Observation: Schema.Struct<{
+    readonly source: Schema.Literals<readonly ["live", "mirror"]>;
+    readonly readAt: Schema.Int;
+    readonly attribution: Schema.Struct<{
+        readonly author: Schema.NullOr<Schema.Struct<{
+            readonly id: Schema.String;
+            readonly name: Schema.NullOr<Schema.String>;
+        }>>;
+    }>;
+}>;
+
+// @public (undocumented)
+export type Observation = typeof Observation.Type;
 
 // @public (undocumented)
 export const WriteResult: Schema.Union<readonly [Schema.Struct<{

@@ -339,7 +339,7 @@ describe("the current authority at the four points of a dispatch", () => {
           get: () =>
             Effect.sync(() => {
               lookups += 1;
-              return Option.some({ body: { id: "stored" }, readAt: start, epoch: 0 });
+              return Option.some({ body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } });
             }),
           update: () => Effect.void,
         });
@@ -348,7 +348,7 @@ describe("the current authority at the four points of a dispatch", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
           { ...session, authorities: fencedBy(Effect.succeed(revoked)) },
         ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
@@ -1339,7 +1339,7 @@ describe("the executor lease", () => {
         const readAt = yield* Clock.currentTimeMillis;
         let stored = true;
         let acquired = 0;
-        const answers = MirrorAnswers.of({ get: () => Effect.sync(() => (stored ? Option.some({ body: { id: "stored" }, readAt, epoch: 0 }) : Option.none())), update: () => Effect.void });
+        const answers = MirrorAnswers.of({ get: () => Effect.sync(() => (stored ? Option.some({ body: { id: "stored" }, readAt, epoch: 0, attribution: { author: null } }) : Option.none())), update: () => Effect.void });
         const paused = {
           acquire: () =>
             Effect.suspend(() => {
@@ -1352,7 +1352,7 @@ describe("the executor lease", () => {
           settingsOf(limitsOf(), always),
           {
             message_send: writeBinding,
-            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true } },
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
           },
           session,
         ).pipe(Effect.provideService(ExecutorLease, paused), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));

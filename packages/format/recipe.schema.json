@@ -1115,6 +1115,15 @@
                 },
                 "author": {
                   "type": "string"
+                },
+                "authorName": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [

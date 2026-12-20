@@ -11,7 +11,7 @@ import { checkSource, type Json } from "./source.ts";
 
 export const formatName = "ownmcp.recipe";
 export const formatVersion = 1;
-export const reservedInputNames: ReadonlyArray<string> = ["intentId", "repeatOf"];
+export const reservedInputNames: ReadonlyArray<string> = ["intentId", "repeatOf", "fresh"];
 
 const Name = Schema.String.check(Schema.isPattern(/^[A-Za-z][A-Za-z0-9_]{0,63}$/u));
 const ToolName = Schema.String.check(Schema.isPattern(/^[a-z][a-z0-9_]{0,63}$/u));
@@ -127,6 +127,8 @@ const Entity = Schema.Struct({
   legacy: Schema.optionalKey(Schema.String),
   direction: Schema.optionalKey(Schema.Struct({ at: Schema.String, outgoing: Schema.NonEmptyString, incoming: Schema.NonEmptyString })),
   author: Schema.optionalKey(Schema.String),
+  authorName: Schema.optionalKey(Schema.String),
+  text: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type Entity = typeof Entity.Type;
 
@@ -233,10 +235,11 @@ export const translateInput = (tool: Tool, input: Json): Result.Result<Json, "In
 export interface Authorship {
   readonly direction: "outgoing" | "incoming" | null;
   readonly author: string | null;
+  readonly name: string | null;
   readonly isSelf: boolean | null;
 }
 
-export const authorshipOf = (entity: Entity, row: Json, subject: string): Authorship => {
+export const authorshipOf = (entity: Entity, row: Json, subject: string | undefined): Authorship => {
   const body = { value: row, duplicates: new Set<string>(), lossy: new Set<string>() };
   const valueAt = (fragment: string | undefined) => {
     const selector = fragment === undefined ? undefined : isFound(compileSelector(fragment));
@@ -245,9 +248,10 @@ export const authorshipOf = (entity: Entity, row: Json, subject: string): Author
   const reported = valueAt(entity.direction?.at);
   const direction = reported === undefined ? null : reported === entity.direction?.outgoing ? "outgoing" : reported === entity.direction?.incoming ? "incoming" : null;
   const id = valueAt(entity.author);
-  const author = typeof id === "string" ? id : direction === "outgoing" ? subject : null;
-  const isSelf = direction === "outgoing" || id === subject ? true : direction === "incoming" ? false : null;
-  return { direction, author, isSelf };
+  const author = typeof id === "string" ? id : direction === "outgoing" ? (subject ?? null) : null;
+  const name = typeof id === "string" ? valueAt(entity.authorName) : undefined;
+  const isSelf = direction === "outgoing" || (subject !== undefined && id === subject) ? true : direction === "incoming" ? false : null;
+  return { direction, author, name: typeof name === "string" ? name : null, isSelf };
 };
 
 export const normalizeOrigin = (origin: string): string | undefined => {
@@ -271,6 +275,10 @@ const isObject = (value: Json | undefined): value is JsonObject => typeof value 
 const propertiesOf = (schema: Json | undefined): JsonObject => (isObject(schema) && isObject(schema["properties"]) ? schema["properties"] : {});
 const requiredOf = (schema: Json | undefined): ReadonlyArray<string> =>
   isObject(schema) && Array.isArray(schema["required"]) ? schema["required"].filter((name): name is string => typeof name === "string") : [];
+const typesOf = (schema: Json): ReadonlyArray<Json> => {
+  const type = isObject(schema) ? schema["type"] : undefined;
+  return Array.isArray(type) ? type : type === undefined ? [] : [type];
+};
 const own = <V>(record: { readonly [name: string]: V }, name: string): V | undefined => (Object.hasOwn(record, name) ? record[name] : undefined);
 const definitionsOf = (schema: Json): JsonObject => (isObject(schema) && isObject(schema["$defs"]) ? schema["$defs"] : {});
 const annotationNames = new Set(["title", "description", "examples", "default"]);
@@ -393,11 +401,18 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (entity.legacy !== undefined && (entity.legacy === entity.key || !Object.hasOwn(fields, entity.legacy))) refuse(at("legacy"), `the legacy key ${entity.legacy} is a field of the entity schema apart from its key`);
     const rowField = (path: Path, fragment: string) => {
       const selector = selectorAt(path, fragment);
-      if (selector !== undefined && schemaAt(entity.schema, selector.path, definitionsOf(entity.schema)) === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
+      const field = selector === undefined ? undefined : schemaAt(entity.schema, selector.path, definitionsOf(entity.schema));
+      if (selector !== undefined && field === undefined) refuse(path, `the entity schema declares no field at ${fragment}`);
+      return field;
     };
     if (entity.direction !== undefined) rowField(at("direction", "at"), entity.direction.at);
     if (entity.direction !== undefined && entity.direction.outgoing === entity.direction.incoming) refuse(at("direction"), "the outgoing and incoming values differ");
     if (entity.author !== undefined) rowField(at("author"), entity.author);
+    if (entity.authorName !== undefined) rowField(at("authorName"), entity.authorName);
+    for (const [position, fragment] of (entity.text ?? []).entries()) {
+      const field = rowField(at("text", String(position)), fragment);
+      if (field !== undefined && !typesOf(field).includes("string")) refuse(at("text", String(position)), `the entity schema declares no string field at ${fragment}`);
+    }
     if (entity.core !== undefined) continue;
     for (const core of resemblingCoreTypes(Object.keys(fields))) {
       hints.push({ declaration: `entities.${name}`, pointer: pointerOf(at()), core, text: `The entity resembles ${coreVersion} ${core}. Map it with "core": "${core}" to share the type.` });
@@ -432,7 +447,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const input = authorSchema(at("input"), "call", operation.input);
     const output = authorSchema(at("output", "schema"), "output", operation.output.schema);
     const inputFields = propertiesOf(operation.input);
-    for (const name of reservedInputNames) if (Object.hasOwn(inputFields, name)) refuse(at("input", "properties", name), `${name} is a write control that the engine reserves`);
+    for (const name of reservedInputNames) if (Object.hasOwn(inputFields, name)) refuse(at("input", "properties", name), `${name} is a call control that the engine reserves`);
 
     const slots = operation.request?.slots ?? {};
     const paged = new Set(pagingSlots(operation.paging));
@@ -590,7 +605,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     const fields = new Set(roles.flatMap(([, id]) => Object.keys(propertiesOf(own(document.operations, id)?.input))));
     for (const [alias, field] of Object.entries(aliases)) {
       const at: Path = ["tools", tool, "aliases", alias];
-      if (reservedInputNames.includes(alias)) refuse(at, `${alias} is a write control that the engine reserves`);
+      if (reservedInputNames.includes(alias)) refuse(at, `${alias} is a call control that the engine reserves`);
       else if (fields.has(alias)) refuse(at, `the alias ${alias} is already an input field of the task`);
       if (!fields.has(field)) refuse(at, `no role of the task declares the input field ${field}`);
     }

@@ -3,13 +3,14 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Journal } from "@ownmcp/core/journal";
-import { filled, type Held, scopeFenceOf } from "@ownmcp/core/mirror-answers";
+import { filled, type Held, type MirrorRule, scopeFenceOf } from "@ownmcp/core/mirror-answers";
+import { compileRecipe } from "@ownmcp/core/recipe";
 import { search } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
-import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, type Scope } from "effect";
+import { Cause, Context, Deferred, Effect, Exit, Fiber, Layer, Option, Result, type Scope } from "effect";
 import { budgetOf, readOf, writeOf } from "../../../packages/core/test/journal-store.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { cacheRow, type CommitFailure, type FixtureOptions, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
+import { cacheRow, type CommitFailure, type FixtureOptions, fixtureRecipe, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
 import { makeAnswers } from "./answers.ts";
 import { Mirror, mirrorLayout } from "./daemon.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
@@ -46,7 +47,7 @@ const placed = (root: string, options: FixtureOptions & { readonly atFill?: Effe
     const tags: Array<Held["_tag"]> = [];
     const fill = (key: string, body: string, readAt: number, end: number, epoch: number, age = maxAgeMs) =>
       answers.update("a", "message", key, (held) => {
-        const next = filled({ body, readAt, end, epoch, maxAgeMs: age })(held);
+        const next = filled({ body, readAt, end, epoch, maxAgeMs: age, scope: "message", text: "", attribution: { author: null } })(held);
         tags.push(next._tag);
         return next;
       });
@@ -126,7 +127,7 @@ describe("answers", () => {
     );
     expect(seen).toEqual({
       stored: [{ body: JSON.stringify("X"), fence_epoch: 0, revision: base, text: "", conflict: 0 }],
-      got: { body: "X", readAt: base, epoch: 0 },
+      got: { body: "X", readAt: base, epoch: 0, attribution: { author: null } },
       zero: 0,
       postings: true,
     });
@@ -519,5 +520,68 @@ describe("coverage epochs", () => {
     );
     const after = await opened(root, () => Effect.sync(covered));
     expect({ before, after }).toEqual({ before: ["conversation", "message"], after: ["conversation"] });
+  });
+});
+
+const conversationRule = (): MirrorRule => {
+  const { bindings } = Result.getOrThrow(compileRecipe(fixtureRecipe, { account: "a", device: "", generation: 0, subject: "a" }));
+  const binding = bindings["get_conversation"];
+  if (binding === undefined || !("mirror" in binding) || binding.mirror === undefined) throw new Error("The fixture recipe compiles no mirror rule for get_conversation.");
+  return binding.mirror;
+};
+
+const conversation = {
+  id: "c-4",
+  title: "Max and Ada",
+  legacyId: "old-4",
+  messages: [{ id: "c-4-m1", text: "Hello", sentAt: "2026-01-01T10:01:00.000Z", author: { id: "p-1", name: "Max" }, direction: "in" }],
+};
+
+const storedConversation = (root: string, queries: ReadonlyArray<string>) =>
+  opened(root, ({ answers, handles }) =>
+    Effect.gen(function* () {
+      const rule = conversationRule();
+      const now = Date.now();
+      yield* answers.update("a", rule.entity, rule.key({ id: "c-4" }), filled({ body: conversation, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(conversation), attribution: rule.attribution(conversation) }));
+      const found = (query: string) => Effect.map(Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query, accounts: [{ account: "a", scopes: [rule.scope], mirror }] }))), ({ hits }) => hits.map(({ kind, id }) => `${kind}/${id}`));
+      return { scope: rule.scope, hits: Object.fromEntries(yield* Effect.forEach(queries, (query) => Effect.map(found(query), (hits) => [query, hits] as const))) };
+    }),
+  );
+
+describe("the stored observation of a recipe read", () => {
+  test("B6 the stored row carries the scope of its rule, and a search over that scope finds it", async () => {
+    const root = await installation();
+    const seen = await storedConversation(root, ["Ada"]);
+    expect({ ...seen, stored: storeRows(root, "a", "SELECT scope FROM entity WHERE kind = 'conversation'") }).toEqual({ scope: "conversation", hits: { Ada: ["conversation/c-4"] }, stored: [["conversation"]] });
+  });
+
+  test("a row stored with empty text is found by no word of its body, and a fill with declared text makes it findable by its title", async () => {
+    const root = await installation();
+    const seen = await opened(root, ({ answers, handles }) =>
+      Effect.gen(function* () {
+        const rule = conversationRule();
+        const found = (query: string) => Effect.map(Effect.orDie(handles.borrow("a", ({ mirror }) => search({ query, accounts: [{ account: "a", scopes: [rule.scope], mirror }] }))), ({ hits }) => hits.map(({ kind, id }) => `${kind}/${id}`));
+        const earlier = { id: "c-5", title: "Quiet", legacyId: "zq-zebra", messages: [] };
+        yield* Effect.orDie(handles.borrow("a", ({ mirror }) => mirror.put({ ...cacheRow("c-5", JSON.stringify(earlier), 0, rule.entity), text: "" })));
+        const before = { zq: yield* found("zq"), zebra: yield* found("zebra") };
+        const later = { ...earlier, title: "Walrus notes" };
+        const now = Date.now();
+        yield* answers.update("a", rule.entity, rule.key({ id: "c-5" }), filled({ body: later, readAt: now, end: now, epoch: 0, maxAgeMs: rule.maxAgeMs, scope: rule.scope, text: rule.text(later), attribution: rule.attribution(later) }));
+        return { before, after: yield* found("Walrus") };
+      }),
+    );
+    expect(seen).toEqual({ before: { zq: [], zebra: [] }, after: ["conversation/c-5"] });
+  });
+
+  test("B1 a query of two characters matches the declared title alone, so the legacy id in the body finds nothing", async () => {
+    const root = await installation();
+    const seen = await storedConversation(root, ["ol", "Ad"]);
+    expect(seen.hits).toEqual({ ol: [], Ad: ["conversation/c-4"] });
+  });
+
+  test("B1 a query of three or more characters matches the declared title alone, so a name or legacy id in the body adds no hit", async () => {
+    const root = await installation();
+    const seen = await storedConversation(root, ["old-4", "Ada", "Max"]);
+    expect(seen.hits).toEqual({ "old-4": [], Ada: ["conversation/c-4"], Max: ["conversation/c-4"] });
   });
 });
