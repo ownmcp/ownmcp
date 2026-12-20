@@ -110,6 +110,7 @@ export type Task = typeof Task.Type;
 
 const Tool = Schema.Struct({
   description: Schema.NonEmptyString,
+  group: Schema.optionalKey(Schema.NonEmptyString),
   task: Task,
   inputDependent: Schema.optionalKey(Schema.Array(Schema.NonEmptyString)),
   aliases: Schema.optionalKey(Schema.Record(Name, Schema.String)),
@@ -119,6 +120,7 @@ export type Tool = typeof Tool.Type;
 export const resultOperationOf = (task: Task) => (task.kind === "single" ? task.operation : task.kind === "lookupThenRead" ? task.read : undefined);
 
 const Entity = Schema.Struct({
+  label: Schema.optionalKey(Schema.NonEmptyString),
   schema: Schema.Json,
   key: Schema.String,
   class: Schema.Literals(["cache", "log"]),

@@ -620,6 +620,21 @@ describe("the encoded projection of a native codec", () => {
     ]);
   });
 
+  test("classifies an added tool group and a changed entity label alone as a patch", () => {
+    const labelled = (label: string) => (document: Node) => void (at(document, "entities", "conversation").label = label);
+    const diff = compare(labelled("Conversation"), (document) => {
+      at(document, "tools", "send_message").group = "Messages";
+      labelled("Thread")(document);
+    });
+    expect({ level: diff.level, changes: diff.changes.map(shown) }).toEqual({
+      level: "patch",
+      changes: [
+        { level: "patch", direction: "document", path: "/entities/conversation/label" },
+        { level: "patch", direction: "document", path: "/tools/send_message/group" },
+      ],
+    });
+  });
+
   test("requires a major for a removed entity that an operation returns or that declares legacy, direction or author", () => {
     const without = (name: string) => (document: Node) => {
       delete at(document, "entities")[name];

@@ -1,13 +1,14 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import { type CatalogError, invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
 import { isJournaled, type JsonObject, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
-import { type ActionName, actions, admittedWrite, attemptList, attemptShow, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
+import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
@@ -117,6 +118,8 @@ const handlers = {
       const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
       return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/grant/principal/profile"] } : error)));
     }),
+  "account list": () => listAccounts,
+  "integration actions": showIntegrationActions,
   "attempt show": (request) =>
     Effect.gen(function* () {
       const fenced = yield* fencedFor(yield* Principal);
@@ -188,6 +191,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client access": toolOf(clientAccess, handlers["client access"]),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
+  "account list": toolOf(accountList, handlers["account list"]),
+  "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
   "tool call": toolOf(toolCall, handlers["tool call"]),

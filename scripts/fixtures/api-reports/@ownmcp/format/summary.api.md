@@ -19,6 +19,14 @@ export interface Cost {
 }
 
 // @public (undocumented)
+export interface EntityKind {
+    // (undocumented)
+    readonly id: string;
+    // (undocumented)
+    readonly label?: string;
+}
+
+// @public (undocumented)
 export const Policy: Schema.Struct<{
     readonly retries: Schema.optionalKey<Schema.Struct<{
         readonly operation: Schema.optionalKey<Schema.Int>;
@@ -98,6 +106,10 @@ export interface ToolSummary {
     readonly cost: Cost;
     // (undocumented)
     readonly effect: "read" | "write";
+    // (undocumented)
+    readonly entities: ReadonlyArray<EntityKind>;
+    // (undocumented)
+    readonly group?: string;
     // (undocumented)
     readonly kind: Task["kind"];
     // (undocumented)

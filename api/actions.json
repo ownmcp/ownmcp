@@ -1083,6 +1083,147 @@
         "additionalProperties": false
       }
     },
+    "account list": {
+      "effect": "read",
+      "mcp": "desktopControl",
+      "audience": "owner",
+      "input": {
+        "not": {
+          "type": "null"
+        }
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "selector": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "integration": {
+                  "type": "string"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "active",
+                    "paused",
+                    "signedOut"
+                  ]
+                }
+              },
+              "required": [
+                "selector",
+                "label",
+                "integration",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "accounts"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "integration actions": {
+      "effect": "read",
+      "mcp": "none",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "integration"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "integration": {
+            "type": "string"
+          },
+          "label": {
+            "type": "string"
+          },
+          "logo": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "effect": {
+                  "type": "string",
+                  "enum": [
+                    "read",
+                    "write"
+                  ]
+                },
+                "origins": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "group": {
+                  "type": "string"
+                },
+                "entities": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string"
+                      },
+                      "label": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "name",
+                "effect",
+                "origins",
+                "entities"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "integration",
+          "label",
+          "logo",
+          "actions"
+        ],
+        "additionalProperties": false
+      }
+    },
     "attempt show": {
       "effect": "read",
       "mcp": "client",
@@ -6554,12 +6695,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:da23fbc5a7a88d2e4bc87e13c3e6776df5dce14f97b327a5fd0cad0da9dbd065",
-    "candidate": "sha256:1d12c8c03088c9daf221e8d074924f82d6f802263ea74f79fb40ad6cebce6adf",
-    "names": [
-      "client grant"
-    ]
   }
 }

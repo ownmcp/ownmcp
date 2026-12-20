@@ -251,6 +251,8 @@ export const callAction = <Name extends ActionName>(target: Endpoint, name: Name
 
 export const fixtureRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"))));
 
+export const fixtureLogo = readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "icon.svg"), "utf8");
+
 export const integration = "site";
 
 export const grantOver = async (target: Endpoint, grant: Grant, present: ReadonlyArray<string> = []) => {
@@ -314,7 +316,7 @@ export const sourceWith = (accounts: ReadonlyArray<Enrolled>): Source => Effect.
 const sourceOf = (accounts: Source) =>
   Layer.mergeAll(
     Layer.succeed(AccountSource)({ device: "device-1", current: SubscriptionRef.get(accounts), changes: SubscriptionRef.changes(accounts) }),
-    Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()) }),
+    Layer.succeed(Recipes)({ of: (named) => (named === integration ? Option.some(fixtureRecipe) : Option.none()), logoOf: (named) => (named === integration ? Option.some(fixtureLogo) : Option.none()) }),
   );
 
 export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"]): Enrolment => Layer.merge(sourceOf(accounts), Layer.succeed(AccountLease)(lease));

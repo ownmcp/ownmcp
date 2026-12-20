@@ -1451,6 +1451,7 @@ const summaryOf = (tool: string, kind: ToolSummary["kind"], shapes: ReadonlyArra
     tool,
     kind,
     effect: "read",
+    entities: [],
     operations: roles.map((role) => role.operation),
     origins: [fixture],
     methods: ["GET"],

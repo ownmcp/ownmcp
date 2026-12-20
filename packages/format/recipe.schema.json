@@ -914,6 +914,10 @@
                   "type": "string",
                   "minLength": 1
                 },
+                "group": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "task": {
                   "anyOf": [
                     {
@@ -1076,6 +1080,10 @@
             "^[A-Za-z][A-Za-z0-9_]{0,63}$": {
               "type": "object",
               "properties": {
+                "label": {
+                  "type": "string",
+                  "minLength": 1
+                },
                 "schema": {},
                 "key": {
                   "type": "string"
