@@ -124,7 +124,6 @@ const recorded = <A extends { readonly attempt: StoredAttempt }>(row: Option.Opt
   });
 
 const adapterOf = (device: Device): WriteJournal["Service"] => ({
-  ready: device.use(() => Effect.void),
   find: (authority, intentId) =>
     lookup(device, Option.none(), (journal) =>
       Effect.flatMap(
