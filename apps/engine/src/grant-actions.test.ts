@@ -4,7 +4,7 @@ import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { AttemptRecord, AttemptState } from "@ownmcp/contracts/attempt";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import type { Entry, Grant, Level } from "@ownmcp/contracts/grant";
+import type { Entry, Grant, GrantEdit, Level } from "@ownmcp/contracts/grant";
 import { type CurrentTool, listed, type Resource, scopeOf } from "@ownmcp/core/grant";
 import { DateTime, Effect, Layer, Option, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
@@ -75,7 +75,7 @@ describe("client grant against its revision", () => {
   const a1 = { kind: "account", account: "a1", integration: "site" } as const;
   const a2 = { kind: "account", account: "a2", integration: "site" } as const;
   const c1 = { kind: "connection", connection: "c1", integration: "site" } as const;
-  const held = (resource: typeof a1 | typeof a2 | typeof c1, level: Level, exceptions: ReadonlyArray<string> = []): Entry => ({ ...resource, level, exceptions });
+  const held = (resource: Resource, level: Level, exceptions: ReadonlyArray<string> = []): Entry => ({ ...resource, level, exceptions });
   const named = (entries: ReadonlyArray<Entry>): Grant => ({ principal: stdio("default"), selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries });
   const seamsWith = (resources: ReadonlyArray<Resource>) =>
     Layer.mergeAll(
@@ -83,12 +83,12 @@ describe("client grant against its revision", () => {
       Layer.succeed(PlatformTools)({ current: Effect.succeed([send]) }),
       Layer.succeed(WriteJournal)({ find: () => Effect.succeed(Option.none()), resolve: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
     );
-  const savedFrom = (resources: ReadonlyArray<Resource>, saved: Grant, edited: Grant) =>
+  const savedFrom = (resources: ReadonlyArray<Resource>, saved: Grant, edited: Grant, edit: GrantEdit = noEdit) =>
     served(store(), owner, seamsWith(resources), (client) =>
       Effect.gen(function* () {
         yield* regranted(saved);
         const { revision } = yield* client["client access"]({ principal: stdio("default") });
-        return (yield* client["client grant"]({ grant: edited, expectedRevision: revision, edit: noEdit })).grant;
+        return (yield* client["client grant"]({ grant: edited, expectedRevision: revision, edit })).grant;
       }),
     );
 
@@ -108,6 +108,12 @@ describe("client grant against its revision", () => {
   test("K2: No access on an entry without a removal keeps the entry and the named selection", async () => {
     const edited = named([held(a1, "none")]);
     expect(await savedFrom([a1], named([held(a1, "readWrite")]), edited)).toEqual(edited);
+  });
+
+  test("K2: a removal from named accounts keeps an account the payload leaves out without an entry", async () => {
+    const a3 = { kind: "account", account: "a3", integration: "site" } as const;
+    const edited = named([held(a1, "readWrite")]);
+    expect(await savedFrom([a1, a2, a3], named([held(a1, "readWrite"), held(a2, "readWrite"), held(a3, "readWrite")]), edited, { accepted: [], removed: [a3] })).toEqual(edited);
   });
 
   test("K2: two successive Saves, each with the revision the one before returned, both succeed", async () => {
