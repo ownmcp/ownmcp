@@ -85,7 +85,7 @@ test.describe("the macOS header", () => {
   });
 
   test("the sidebar's top bar is a blank drag region the pointer hits directly, docked and floating", async ({ page }) => {
-    expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });
+    for (const [x, y] of [[150, 20], [150, 2], [2, 20]] as const) expect(await dragsAt(page, x, y)).toEqual({ slot: "sidebar-titlebar", drags: true });
     await narrow(page);
     await toggle(page);
     expect(await dragsAt(page, 150, 20)).toEqual({ slot: "sidebar-titlebar", drags: true });

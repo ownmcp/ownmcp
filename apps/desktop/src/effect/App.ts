@@ -250,7 +250,7 @@ export const App = Html.component({
             motion: shellMotion,
             backdrop: "supports-backdrop-filter:backdrop-blur-none",
           }).children(
-            mac ? h.div.class("h-10 shrink-0").attrs({ "data-slot": "sidebar-titlebar", "data-tauri-drag-region": "" }) : null,
+            mac ? h.div.class(sidebar.isMobile ? "h-10 shrink-0" : "-mx-2 -mt-2 h-12 shrink-0").attrs({ "data-slot": "sidebar-titlebar", "data-tauri-drag-region": "" }) : null,
             SidebarHeader(h).attr("data-slot", "sidebar-place").children(
               h.div.class("flex h-12 items-center gap-2 rounded-md px-2").attrs({ "data-slot": "place" }).children(
                 h.span.class("flex size-8 shrink-0 items-center justify-center rounded-md bg-primary text-primary-foreground").children(Icon(h, LaptopIcon)),

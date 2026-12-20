@@ -126,7 +126,7 @@ test.describe("the design width", () => {
     expect(await box(shell(page).panel)).toEqual({ x: 0, y: 0, ...wide });
   });
 
-  test("below 768 px the open sidebar floats above a backdrop without blur, and the panel keeps the window", async ({ page }) => {
+  test("below 768 px the open sidebar floats above a dimming backdrop without blur, and the panel keeps the window", async ({ page }) => {
     await openFloating(page);
     const { controlled, panel, backdrop } = shell(page);
     const area = await box(controlled);
@@ -134,6 +134,8 @@ test.describe("the design width", () => {
     expect(await page.evaluate(() => document.elementFromPoint(innerWidth - 20, innerHeight / 2)?.closest('[data-slot="sidebar-backdrop"]') != null)).toBe(true);
     expect(await box(panel)).toEqual({ x: 0, y: 0, ...narrow });
     expect(await style(backdrop, "backdrop-filter")).toBe("none");
+    const scrim = (await style(backdrop, "background-color")).match(/[\d.]+/g)?.map(Number) ?? [];
+    expect(scrim[3] ?? 1).toBeGreaterThan(0);
   });
 
   test("a click aimed at the page behind the floating sidebar reaches nothing", async ({ page }) => {
