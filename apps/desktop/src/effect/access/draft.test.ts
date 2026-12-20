@@ -109,6 +109,15 @@ describe("a refused Save", () => {
     expect(rebase(draft, { grant: fresh, revision: "r2" }, accounts).draft.grant.entries).toEqual([entry(consulting, "read"), entry(alex, "read")]);
   });
 
+  test("keeps an account out that the command line removed while it also switched to named accounts", () => {
+    const grant = grantOf({ entries: [entry(consulting, "readWrite")] });
+    const draft = setNewAccounts(start(grant, "r1", [alex]), accounts, "none");
+    const fresh = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const rebased = rebase(draft, { grant: fresh, revision: "r2" }, accounts);
+    expect(rebased.draft.grant).toEqual(fresh);
+    expect(levelOf(rebased.draft.grant, alex)).toBe("none");
+  });
+
   test("leaves out an exception edit on an account the command line removed", () => {
     const grant = grantOf({ selection: { kind: "namedAccounts" }, entries: [entry(alex, "readWrite"), entry(consulting, "readWrite")] });
     const draft = toggle(start(grant, "r1", [alex]), alex, send, false);

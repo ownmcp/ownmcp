@@ -202,7 +202,8 @@ const sameEntry = (left: Entry | undefined, right: Entry | undefined) =>
 export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly revision: string }, accounts: ReadonlyArray<Account>) => {
   const base = start(fresh.grant, fresh.revision, draft.checked);
   const selectionChanged = JSON.stringify(draft.grant.selection) !== JSON.stringify(draft.saved.selection);
-  const prepared = selectionChanged ? materialize(base, accounts) : base;
+  const switching = selectionChanged && JSON.stringify(draft.grant.selection) !== JSON.stringify(fresh.grant.selection);
+  const prepared = switching ? materialize(base, accounts) : base;
   const entries = editsOf(draft).reduce<ReadonlyArray<Entry>>((current, edit) => {
     const found = current.find((entry) => entryKey(entry) === edit.key);
     if (found === undefined) return edit.saved || prepared.grant.selection.kind !== "allAccounts" ? current : [...current, edit.entry];
