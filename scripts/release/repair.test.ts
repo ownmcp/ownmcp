@@ -8,9 +8,14 @@ import { writeRepair } from "./repair.ts";
 const main = path.join(import.meta.dir, "..", "..", "apps", "engine", "src", "main.ts");
 
 const help = async (target: Target) => {
-  const child = Bun.spawn([process.execPath, "--define", `OWNMCP_BUILD=${JSON.stringify(buildMarker({ target, id: "r1" }))}`, main, "doctor", "--help"], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
-  const [stdout, exitCode] = await Promise.all([child.stdout.text(), child.exited]);
-  return { exitCode, lines: stdout.split("\n").map((line) => line.trim()) };
+  const child = Bun.spawn([process.execPath, "--define", `OWNMCP_BUILD=${JSON.stringify(buildMarker({ target, id: "r1" }))}`, main, "doctor", "--help"], {
+    env: { ...process.env, BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" },
+    stdin: "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, exitCode] = await Promise.all([child.stdout.text(), child.stderr.text(), child.exited]);
+  return { exitCode, stderr, lines: stdout.split("\n").map((line) => line.trim()) };
 };
 
 describe("repair.txt", () => {
@@ -23,10 +28,11 @@ describe("repair.txt", () => {
       const shown = await help(target);
       expect({
         exitCode: shown.exitCode,
+        stderr: shown.stderr,
         first: written[0],
         keepsData: written.at(-1)?.startsWith("The repair keeps your data in "),
         missingFromHelp: written.filter((line) => !shown.lines.includes(line)),
-      }).toEqual({ exitCode: 0, first: `OwnMCP ${version} for ${target}: first repair`, keepsData: true, missingFromHelp: [] });
+      }).toEqual({ exitCode: 0, stderr: "", first: `OwnMCP ${version} for ${target}: first repair`, keepsData: true, missingFromHelp: [] });
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
