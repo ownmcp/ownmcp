@@ -1,10 +1,10 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
+import { AccountList, Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
-import { Listed, listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
+import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
 import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
@@ -20,7 +20,9 @@ export const DraftModel = Schema.Struct({
 
 const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, names: Schema.Array(Schema.String) }));
 
-export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: Schema.Array(Listed), offered: Offered });
+type Listed = AccountList["accounts"][number];
+
+export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountList.fields.accounts, offered: Offered });
 
 export type Snapshot = typeof Snapshot.Type;
 

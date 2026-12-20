@@ -5,7 +5,6 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { Listed } from "../access/contract.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Badge } from "../ui/badge.ts";
@@ -88,7 +87,7 @@ const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} 
 
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
-const AccessView = Schema.Struct({ draft: DraftModel, accounts: Schema.Array(Listed), offered: Snapshot.fields.offered, changed: Schema.Array(Schema.String) });
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Schema.Array(Schema.String) });
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
