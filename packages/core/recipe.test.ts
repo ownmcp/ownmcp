@@ -198,19 +198,28 @@ const coreCalls = (replayCase: ReplayCase) =>
     }),
   );
 
+const coreRuns = new Map<ReplayCase, ReturnType<typeof coreCalls>>();
+const coreRunOf = (replayCase: ReplayCase) => {
+  const run = coreRuns.get(replayCase) ?? coreCalls(replayCase);
+  coreRuns.set(replayCase, run);
+  return run;
+};
+const named = cases.map((replayCase) => [`${replayCase.tool}/${replayCase.id}`, replayCase] as const);
+
 describe("the core replay of the fixture site recipe", () => {
-  test("each of the 44 recorded cases gives the format replay's verdicts through the compiled bindings, with every exchange used once", async () => {
-    const observed: Record<string, unknown> = {};
-    const expected: Record<string, unknown> = {};
-    for (const replayCase of cases) {
-      const format = await Effect.runPromise(runCase(recipe, replayCase));
-      const core = await coreCalls(replayCase);
-      const name = `${replayCase.tool}/${replayCase.id}`;
-      expected[name] = { passed: true, calls: format.calls, exchanges: replayCase.exchanges.length, strays: [] };
-      observed[name] = { passed: format.passed, calls: JSON.parse(JSON.stringify(core.calls)), exchanges: core.exchanges, strays: core.strays };
-    }
-    expect(Object.keys(observed)).toHaveLength(44);
-    expect(observed).toEqual(expected);
+  test("the fixture holds 44 recorded cases under distinct names", () => {
+    expect(new Set(named.map(([name]) => name)).size).toBe(44);
+  });
+
+  test.each(named)("the recorded case %s gives the format replay's verdicts through the compiled bindings, with every exchange used once", async (_, replayCase) => {
+    const format = await Effect.runPromise(runCase(recipe, replayCase));
+    const core = await coreRunOf(replayCase);
+    expect({ passed: format.passed, calls: JSON.parse(JSON.stringify(core.calls)), exchanges: core.exchanges, strays: core.strays }).toEqual({
+      passed: true,
+      calls: format.calls,
+      exchanges: replayCase.exchanges.length,
+      strays: [],
+    });
   });
 
   test("each recorded case gives the caller's own expectation through the compiled bindings", async () => {
@@ -259,13 +268,11 @@ describe("the core replay of the fixture site recipe", () => {
 });
 
 describe("the published codecs of the fixture site recipe's tools", () => {
-  test("each recorded case calls its tool with an input the tool's input codec takes, and each value the dispatcher returns fits the tool's output codec", async () => {
-    const observed: Record<string, boolean> = {};
-    for (const replayCase of cases) {
-      for (const { call, side, fits: fitted } of (await coreCalls(replayCase)).published) observed[`${replayCase.tool}/${replayCase.id} ${call} ${side}`] = fitted;
-    }
-    expect(Object.entries(observed).filter(([, fitted]) => !fitted)).toEqual([]);
-    expect(observed).toMatchObject({ "post_message/alias 0 input": true, "list_conversations/first-page 0 output": true, "list_conversation_details/two-details 0 output": true });
+  test.each(named)("the recorded case %s calls its tool with an input the tool's input codec takes, and each value the dispatcher returns fits the tool's output codec", async (_, replayCase) => {
+    const { published } = await coreRunOf(replayCase);
+    expect(published).toEqual(
+      [replayCase, ...(replayCase.then ?? [])].flatMap((step, call) => [{ call, side: "input" as const, fits: true }, ...("result" in step.expect ? [{ call, side: "output" as const, fits: true }] : [])]),
+    );
   });
 
   test("each of the 10 tools publishes a closed object input, a continuation on the paged tools alone, and an object result", () => {
