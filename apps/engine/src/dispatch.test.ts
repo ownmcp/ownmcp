@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant, Level } from "@ownmcp/contracts/grant";
 import { type Executor, SessionUnavailable } from "@ownmcp/core/executor";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Deferred, Effect, Fiber, Layer, Result, type Schema, type Scope, SubscriptionRef } from "effect";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
@@ -15,7 +16,7 @@ import { regranted } from "../test/grants.ts";
 import { actingAs, type Caller, layerProfiles, Principal, Profiles } from "./profiles.ts";
 import type { EngineTool } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
-import { callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureSite, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
+import { actionOver, callAction, enrolled, grantOver, enrolmentOf, errorClassOf, fixtureRecipe, fixtureSite, integration, json, mcpAt, platformAt, runDaemon, scriptedLease, seedAccounts, sourceWith, testEndpoint, withJournal } from "../test/platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -57,7 +58,7 @@ const composed = (accounts: ReadonlyArray<Enrolled>, executor: (account: string)
       ),
     );
     const tools = new Map<string, EngineTool>();
-    for (const definition of yield* Effect.provideContext(platformDefinitions, services)) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
+    for (const definition of (yield* Effect.provideContext(platformDefinitions, services)).definitions) tools.set(definition.name, yield* Effect.provideContext(platformToolOf(definition), services));
     const call = (caller: Caller, name: string, input: Schema.Json) =>
       Effect.suspend(() => {
         const tool = tools.get(name);
@@ -253,5 +254,97 @@ describe("the platform tools over the engine's MCP front", () => {
       requests: ["getConversation"],
       claims: [["getConversation", "settled", "rejected"]],
     });
+  });
+});
+
+type RecipeSource = { id: string; readonly operations: { readonly [id: string]: { origin: string; condition?: unknown } }; tools: { readonly [name: string]: unknown } };
+
+type Fault = "none" | "OriginsMixed" | "ConditionMissing";
+
+const recipeOf = (id: string, fault: Fault, toolName: (name: string) => string = (name) => `${id}_${name}`) => {
+  const source: RecipeSource = JSON.parse(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8"));
+  source.id = id;
+  const sendMessage = source.operations["sendMessage"];
+  if (sendMessage !== undefined && fault === "OriginsMixed") sendMessage.origin = "http://127.0.0.1:8788";
+  if (sendMessage !== undefined && fault === "ConditionMissing") delete sendMessage.condition;
+  source.tools = Object.fromEntries(Object.entries(source.tools).map(([name, tool]) => [toolName(name), tool]));
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(source))));
+};
+
+const mixedAccount = (account: string, paused = false): Enrolled => ({ ...enrolled(account, paused), integration: "mixed" });
+
+const mixedGrant: Grant = { ...everyAccount, entries: [{ kind: "account", account: "a", integration, level: "readWrite", exceptions: [] }, { kind: "account", account: "b", integration: "mixed", level: "readWrite", exceptions: [] }] };
+
+const servedMixed = async (mixed: CompiledRecipe) => {
+  const site = fixtureSite();
+  const root = installation();
+  await seedAccounts(root);
+  const recipes = new Map([[integration, fixtureRecipe], ["mixed", mixed]]);
+  const source = sourceWith([enrolled("a"), mixedAccount("b")]);
+  const { lease } = scriptedLease(() => Effect.succeed(site.executor));
+  const target = testEndpoint(installation());
+  const daemon = runDaemon(platformAt(root).place, target, undefined, enrolmentOf(source, lease, recipes));
+  await Promise.race([daemon.announced, daemon.exit.then((exit) => Promise.reject(new Error(`The daemon stopped at start: ${String(exit)}`)))]);
+  await grantOver(target, mixedGrant);
+  const client = await mcpAt(target, "default");
+  const replace = (next: CompiledRecipe, paused: boolean) => {
+    recipes.set("mixed", next);
+    return Effect.runPromise(SubscriptionRef.set(source, [enrolled("a"), mixedAccount("b", paused)]));
+  };
+  const listedOnce = async (name: string) => {
+    for (const deadline = Date.now() + 5_000; Date.now() < deadline; await Bun.sleep(10)) if ((await client.listed()).includes(name)) return;
+    throw new Error(`MCP does not list ${name}.`);
+  };
+  const stop = async () => {
+    client.close();
+    await daemon.stop();
+  };
+  const warnings = () => daemon.logs.filter((line) => line.includes("does not compile"));
+  return { site, target, client, replace, listedOnce, stop, warnings };
+};
+
+describe("an installed recipe that does not compile", () => {
+  test("leaves out only its integration: the daemon starts, logs the integration with the reason and serves the other integration", async () => {
+    const engine = await servedMixed(recipeOf("mixed", "OriginsMixed"));
+    const listed = await engine.client.listed();
+    const whoami = await engine.client.called("whoami", { account: "a" });
+    await engine.stop();
+    expect({ mixed: listed.filter((name) => name.startsWith("mixed_")), whoami: listed.includes("whoami"), answer: whoami.result?.["structuredContent"], logged: engine.warnings() }).toEqual({
+      mixed: [],
+      whoami: true,
+      answer: { id: "a" },
+      logged: ["The recipe of mixed does not compile: OriginsMixed. Its tools stay off."],
+    });
+  });
+
+  test("refuses an account of that integration on a shared tool name with GrantDenied and sends nothing, and the account answers after a repair", async () => {
+    const shared = (name: string) => (name === "whoami" ? name : `mixed_${name}`);
+    const engine = await servedMixed(recipeOf("mixed", "OriginsMixed", shared));
+    const mcp = await engine.client.called("whoami", { account: "b" });
+    const cli = await actionOver(engine.target, "tool call", { tool: "whoami", account: "b", input: {} });
+    const sent = engine.site.requests().length;
+    await engine.replace(recipeOf("mixed", "none", shared), false);
+    await engine.listedOnce("mixed_get_conversation");
+    const repaired = await engine.client.called("mixed_get_conversation", { account: "b", id: "c-1" });
+    await engine.stop();
+    expect({ mcp: errorClassOf(mcp), cli: Result.isFailure(cli) ? cli.failure : cli.success, sent, repaired: repaired.result?.["structuredContent"] }).toEqual({
+      mcp: "GrantDenied",
+      cli: { _tag: "GrantDenied" },
+      sent: 0,
+      repaired: expect.objectContaining({ id: "c-1" }),
+    });
+  });
+
+  test("logs a new line for each new reason after a repair and one line while the same failure runs on", async () => {
+    const engine = await servedMixed(recipeOf("mixed", "OriginsMixed"));
+    await engine.replace(recipeOf("mixed", "OriginsMixed"), true);
+    await engine.replace(recipeOf("mixed", "none"), false);
+    await engine.listedOnce("mixed_whoami");
+    await engine.replace(recipeOf("mixed", "ConditionMissing"), true);
+    await engine.replace(recipeOf("mixed", "ConditionMissing"), false);
+    await engine.replace(recipeOf("late", "none"), true);
+    await engine.listedOnce("late_whoami");
+    await engine.stop();
+    expect(engine.warnings()).toEqual(["The recipe of mixed does not compile: OriginsMixed. Its tools stay off.", "The recipe of mixed does not compile: ConditionMissing. Its tools stay off."]);
   });
 });
