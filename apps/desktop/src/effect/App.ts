@@ -4,6 +4,8 @@ import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
+import { desktop, stdio } from "./access/contract.ts";
+import { desktopCopy } from "./access/copy.ts";
 import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
 import { listCatalog, listedIn } from "./catalog.ts";
@@ -75,7 +77,7 @@ class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
   static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
 }
 
-const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration";
+const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
 
@@ -159,12 +161,15 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Integration: ({ params }) => params.id,
     Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
     Settings: () => "Settings",
+    Access: () => desktopCopy.title,
+    AccessIntegration: ({ params }) => assistant ?? params.integration,
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
     NotFound: () => "Inbox",
   });
 
-const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag);
+const sectionOf = (route: AppRoute) =>
+  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" ? "Settings" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -333,6 +338,13 @@ export const App = Html.component({
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
+                  Access: () => Assistant(h, { key: location, props: { principal: desktop } }),
+                  AccessIntegration: ({ params }) =>
+                    AssistantIntegration(h, {
+                      key: location,
+                      props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
+                    }),
                   Apps: () => Launcher(h),
                   OpenApp: ({ params }) => {
                     const app = appById(params.id);
@@ -340,11 +352,11 @@ export const App = Html.component({
                   },
                   Activity: () => Activity(h),
                   Assistants: () => Assistants(h, { key: "/assistants" }),
-                  Assistant: ({ params }) => Assistant(h, { key: location, props: { id: params.id }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id) }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { id: params.id, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),

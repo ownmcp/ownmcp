@@ -1,11 +1,11 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { catalog, CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, Level } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, Level, Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
-import { stdio } from "../access/contract.ts";
+import { desktopCopy } from "../access/copy.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Badge } from "../ui/badge.ts";
@@ -87,8 +87,8 @@ const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
 
-const integrationHref = (id: string, row: { readonly slug: string; readonly selector: string }) =>
-  `${AppRoute.AssistantIntegration.href({ params: { id, integration: row.slug } })}?account=${encodeURIComponent(row.selector)}`;
+const integrationHref = (principal: Principal, row: { readonly slug: string; readonly selector: string }) =>
+  `${principal.entry === "stdio" ? AppRoute.AssistantIntegration.href({ params: { id: principal.profile, integration: row.slug } }) : AppRoute.AccessIntegration.href({ params: { integration: row.slug } })}?account=${encodeURIComponent(row.selector)}`;
 
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
@@ -96,7 +96,7 @@ const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
-  props: Schema.Struct({ id: Schema.String }),
+  props: Schema.Struct({ principal: Principal }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     failure: Schema.NullOr(Schema.String),
@@ -116,7 +116,7 @@ export const AssistantNoDeps = Html.component({
     return AssistantMessage.match(message, {
       Read: ({ profile, at }) => $.evolve({ profile, failure: null, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
       Failed: ({ failure, at }) => $.evolve({ failure, now: at }).emit(AssistantEvents.Named({ label: $.model.profile === null ? null : nameOf($.model.profile) })),
-      Toggled: ({ desktopControl }) => $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.id, desktopControl })),
+      Toggled: ({ desktopControl }) => ($.props.principal.entry === "stdio" ? $.evolve({ pending: true }).run(GroupClient.make({ id: $.props.principal.profile, desktopControl })) : $),
       Grouped: ({ profile, failure, at }) =>
         profile === null ? $.evolve({ failure, pending: false, now: at }) : $.evolve({ profile, failure: null, pending: false, now: at }).emit(AssistantEvents.Named({ label: nameOf(profile) })),
       AccessRead: ({ snapshot }) => $.evolve({ access: { ...received(access?.draft ?? null, access?.changed ?? [], snapshot), accounts: snapshot.accounts, offered: snapshot.offered }, accessFailure: null }),
@@ -140,49 +140,60 @@ export const AssistantNoDeps = Html.component({
         }),
     });
   },
-  subscriptions: ({ props }) => [
+  subscriptions: ({ props: { principal } }) => [
+    ...(principal.entry === "stdio"
+      ? [
+          Subscription.make(
+            `profile ${principal.profile}`,
+            rereading(profileOf(principal.profile)).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ profile: read.answer, at: read.at })))),
+          ),
+        ]
+      : []),
     Subscription.make(
-      `profile ${props.id}`,
-      rereading(profileOf(props.id)).pipe(Stream.map((read) => ("failure" in read ? AssistantMessage.Failed(read) : AssistantMessage.Read({ profile: read.answer, at: read.at })))),
-    ),
-    Subscription.make(
-      `access ${props.id}`,
-      accessReads(stdio(props.id)).pipe(
+      `access ${principal.profile ?? principal.entry}`,
+      accessReads(principal).pipe(
         Stream.map((result) => (Result.isSuccess(result) ? AssistantMessage.AccessRead({ snapshot: result.success }) : AssistantMessage.AccessFailed({ error: result.failure }))),
       ),
     ),
   ],
   view: (h, model) => {
+    const { principal } = h.props;
     const profile = model.profile;
     const access = model.access;
     const editing = access !== null && dirty(access.draft);
     const failure = model.failure ?? model.accessFailure;
+    const name = principal.entry === "desktop" ? desktopCopy.name : profile === null ? null : nameOf(profile);
+    const actions = editing
+      ? h.div.class("flex shrink-0 items-center gap-2").children(
+          Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
+          Button(h, { props: { disabled: model.saving }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
+        )
+      : null;
     return h.div.class("contents").children(
-      profile === null
+      name === null
         ? null
         : h.div.class("contents").children(
-            h.div.class("flex items-center gap-3").children(
-              h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(Icon(h, BotIcon, { class: "size-5" })),
-              h.div.class("flex min-w-0 grow flex-col").children(
-                h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
-                h.p.class("text-muted-foreground truncate text-sm leading-5").children(`On this device, ${lastUse(profile, model.now).toLowerCase()}`),
-              ),
-              editing
-                ? h.div.class("flex shrink-0 items-center gap-2").children(
-                    Button(h, { variant: "outline", props: { disabled: model.saving }, onPress: AssistantMessage.Cancelled() }).children("Cancel"),
-                    Button(h, { props: { disabled: model.saving }, onPress: AssistantMessage.SaveRequested() }).children("Save"),
-                  )
-                : null,
-            ),
+            profile === null
+              ? actions === null
+                ? null
+                : h.div.class("flex justify-end").children(actions)
+              : h.div.class("flex items-center gap-3").children(
+                  h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(Icon(h, BotIcon, { class: "size-5" })),
+                  h.div.class("flex min-w-0 grow flex-col").children(
+                    h.p.class("truncate text-sm leading-5 font-medium").children(nameOf(profile)),
+                    h.p.class("text-muted-foreground truncate text-sm leading-5").children(`On this device, ${lastUse(profile, model.now).toLowerCase()}`),
+                  ),
+                  actions,
+                ),
             access === null
               ? null
               : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
-                  h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${nameOf(profile)} can use`),
+                  h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${name} can use`),
                   access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelOf(access.accounts)))),
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).children(
-                        h.a.class("flex min-h-14 items-center gap-3 px-4 py-2").attr("href", integrationHref(h.props.id, row)).children(
+                        h.a.class("flex min-h-14 items-center gap-3 px-4 py-2").attr("href", integrationHref(principal, row)).children(
                         h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(
                           row.logo === null ? null : h.span.attrs({ "data-slot": "integration-logo", "aria-hidden": "true" }).class(logoClass).style({ "--logo": logoImage(row.logo) }),
                         ),
@@ -224,21 +235,23 @@ export const AssistantNoDeps = Html.component({
                   ),
                   access.draft.grant.newTools === "off" ? h.p.class("text-muted-foreground text-sm leading-5").children("New actions start off") : null,
                 ),
-            h.section.key("control").class("flex flex-col gap-2").children(
-              h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children(`In OwnMCP, ${nameOf(profile)} can`),
-              h.div.class("bg-background overflow-hidden rounded-[10px] border").children(
-                h.div.class("flex h-14 items-center gap-3 px-4").children(
-                  h.div.class("flex min-w-0 grow flex-col").children(
-                    h.label.class("truncate text-sm leading-5 font-medium").attr("for", "desktop-control").children("Change OwnMCP settings"),
-                    h.p.class("text-muted-foreground truncate text-xs leading-4").children("Pause accounts, set limits and working times when you ask it to"),
+            profile === null
+              ? null
+              : h.section.key("control").class("flex flex-col gap-2").children(
+                  h.h2.class("text-muted-foreground text-xs leading-4 font-medium").children(`In OwnMCP, ${nameOf(profile)} can`),
+                  h.div.class("bg-background overflow-hidden rounded-[10px] border").children(
+                    h.div.class("flex h-14 items-center gap-3 px-4").children(
+                      h.div.class("flex min-w-0 grow flex-col").children(
+                        h.label.class("truncate text-sm leading-5 font-medium").attr("for", "desktop-control").children("Change OwnMCP settings"),
+                        h.p.class("text-muted-foreground truncate text-xs leading-4").children("Pause accounts, set limits and working times when you ask it to"),
+                      ),
+                      Switch(h, {
+                        props: { checked: profile.desktopControl, disabled: model.pending },
+                        onToggle: ({ checked }) => AssistantMessage.Toggled({ desktopControl: checked }),
+                      }).attr("id", "desktop-control"),
+                    ),
                   ),
-                  Switch(h, {
-                    props: { checked: profile.desktopControl, disabled: model.pending },
-                    onToggle: ({ checked }) => AssistantMessage.Toggled({ desktopControl: checked }),
-                  }).attr("id", "desktop-control"),
                 ),
-              ),
-            ),
           ),
       failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure),
     );

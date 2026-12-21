@@ -4,6 +4,8 @@ import { engine } from "$lib/shell.ts";
 
 export const stdio = (profile: string): Principal => ({ entry: "stdio", profile });
 
+export const desktop: Principal = { entry: "desktop" };
+
 export const readAccess = (principal: Principal) => Effect.scoped(Effect.flatMap(engine, (client) => client["client access"]({ principal })));
 
 export const saveGrant = (payload: GrantSave) => Effect.scoped(Effect.flatMap(engine, (client) => client["client grant"](payload)));

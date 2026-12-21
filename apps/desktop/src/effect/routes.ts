@@ -12,6 +12,8 @@ const places = {
   Integration: Route.make("/integration/:id", { params: { id: Schema.String } }),
   Tool: Route.make("/tool/:integration/:name", { params: { integration: Schema.String, name: Schema.String } }),
   Settings: Route.make("/settings"),
+  Access: Route.make("/settings/access"),
+  AccessIntegration: Route.make("/settings/access/:integration", { params: { integration: Schema.String } }),
   Apps: Route.make("/apps"),
   OpenApp: Route.make("/app/:id", { params: { id: Schema.String } }),
   NotFound: Route.make("/*"),

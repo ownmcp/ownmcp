@@ -1,4 +1,5 @@
 import type { Page } from "@playwright/test";
+import { desktopCopy } from "../src/effect/access/copy.ts";
 import { expect, running, test } from "./fixture.ts";
 
 test("Assistants lists each client profile as a link to its page", async ({ page }) => {
@@ -377,4 +378,37 @@ test("picking the saved New accounts level again leaves nothing to save", async 
   await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
   await pickNewAccounts(page, "Read and write");
   await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
+test("Settings opens the access page of the desktop, and its saves write the desktop row and leave the stdio row as it was", async ({ page }) => {
+  await page.goto("/settings");
+  await running(page);
+  const stdioRow = () => page.evaluate(() => ({ grant: window.ownmcpShell.access.grant, revision: window.ownmcpShell.access.revision }));
+  const before = await stdioRow();
+  await page.getByRole("link", { name: desktopCopy.title }).click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings/access");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(desktopCopy.title);
+  await expect(page.getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { level: 2, name: `Accounts ${desktopCopy.name} can use` })).toBeVisible();
+  await expect(newAccounts(page)).toHaveText("No access");
+  await expect(accountRow(page, "alex-morgan")).toHaveCount(0);
+  await expect(page.getByRole("switch", { name: "Change OwnMCP settings" })).toHaveCount(0);
+  await pickNewAccounts(page, "Read only");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  await accountRow(page, "alex-morgan").getByRole("link").click();
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings/access/linkedin?account=alex-morgan");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(`${desktopCopy.title} / LinkedIn`);
+  await expect(page.getByText(`${desktopCopy.lead} can look things up. Nothing changes on LinkedIn.`, { exact: true })).toBeVisible();
+  await page.getByRole("combobox", { name: "Writes" }).click();
+  await page.getByRole("option", { name: "Allowed", exact: true }).click();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  const desktopRow = await page.evaluate(() => window.ownmcpShell.access.desktop);
+  expect(desktopRow?.grant.principal).toEqual({ entry: "desktop" });
+  expect(await page.evaluate(() => window.ownmcpShell.saves)).toEqual([
+    expect.objectContaining({ grant: expect.objectContaining({ principal: { entry: "desktop" }, selection: { kind: "allAccounts", defaultLevel: "read" } }), expectedRevision: "r0" }),
+    expect.objectContaining({ grant: desktopRow?.grant }),
+  ]);
+  expect(await stdioRow()).toEqual(before);
 });

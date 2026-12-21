@@ -1,12 +1,12 @@
 import { ClientProfile } from "@ownmcp/actions/registry";
 import { catalog, CatalogError } from "@ownmcp/contracts/errors";
-import { GrantAccess, GrantSave, type IntegrationAction } from "@ownmcp/contracts/grant";
+import { GrantAccess, GrantSave, type IntegrationAction, Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
-import { stdio } from "../access/contract.ts";
+import { desktopCopy } from "../access/copy.ts";
 import { type Account, type Action, cycle, type Draft, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
 import { accessReads, accountsOf, DraftModel, dirty, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
@@ -103,7 +103,7 @@ const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} chang
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
-  props: Schema.Struct({ id: Schema.String, integration: Schema.String, account: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ principal: Principal, integration: Schema.String, account: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     failure: Schema.NullOr(Schema.String),
@@ -121,7 +121,11 @@ export const AssistantIntegrationNoDeps = Html.component({
     const access = $.model.access;
     const { integration } = $.props;
     const label = (next: AccessView | null) => next?.offered[integration]?.label ?? null;
-    const named = (profile: ClientProfile | null, next: AccessView | null) => IntegrationEvents.Named({ label: profile === null ? null : `${nameOf(profile)} / ${label(next) ?? integration}` });
+    const holder = (profile: ClientProfile | null) => ($.props.principal.entry === "desktop" ? desktopCopy.title : profile === null ? null : nameOf(profile));
+    const named = (profile: ClientProfile | null, next: AccessView | null) => {
+      const title = holder(profile);
+      return IntegrationEvents.Named({ label: title === null ? null : `${title} / ${label(next) ?? integration}` });
+    };
     const edit = (change: (draft: Draft, accounts: ReadonlyArray<Account>) => Draft) =>
       access === null ? $ : $.evolve({ access: { ...access, draft: change(access.draft, ownAccounts(access.accounts, integration)) } });
     const actionsNamed = (names: ReadonlyArray<string>): ReadonlyArray<Action> =>
@@ -136,11 +140,11 @@ export const AssistantIntegrationNoDeps = Html.component({
       AccessRead: ({ snapshot }) => {
         const next = refreshed(snapshot);
         const evolved = $.evolve({ access: next, accessFailure: null });
-        return $.model.profile !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
+        return holder($.model.profile) !== null && (access === null || label(access) !== label(next)) ? evolved.emit(named($.model.profile, next)) : evolved;
       },
       AccessFailed: ({ error }) => {
         const evolved = $.evolve({ accessFailure: catalog[error._tag].summary });
-        return $.model.profile !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
+        return holder($.model.profile) !== null && access === null ? evolved.emit(named($.model.profile, access)) : evolved;
       },
       PickedAccount: ({ key, checked }) =>
         edit((draft, accounts) => {
@@ -161,21 +165,28 @@ export const AssistantIntegrationNoDeps = Html.component({
         $.evolve({ saving: false, accessFailure: error._tag === "SettingsConflict" ? null : catalog[error._tag].summary, access: snapshot === null ? access : refreshed(snapshot) }),
     });
   },
-  subscriptions: ({ props }) => [
-    Subscription.make(`profile ${props.id}`, rereading(profileOf(props.id)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer }))))),
+  subscriptions: ({ props: { principal } }) => [
+    ...(principal.entry === "stdio"
+      ? [
+          Subscription.make(
+            `profile ${principal.profile}`,
+            rereading(profileOf(principal.profile)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer })))),
+          ),
+        ]
+      : []),
     Subscription.make(
-      `access ${props.id}`,
-      accessReads(stdio(props.id)).pipe(Stream.map((result) => (Result.isSuccess(result) ? IntegrationMessage.AccessRead({ snapshot: result.success }) : IntegrationMessage.AccessFailed({ error: result.failure })))),
+      `access ${principal.profile ?? principal.entry}`,
+      accessReads(principal).pipe(Stream.map((result) => (Result.isSuccess(result) ? IntegrationMessage.AccessRead({ snapshot: result.success }) : IntegrationMessage.AccessFailed({ error: result.failure })))),
     ),
   ],
   view: (h, model) => {
-    const { id, integration } = h.props;
+    const { principal, integration } = h.props;
     const access = model.access;
     const failure = model.failure ?? model.accessFailure;
     const offering = access?.offered[integration];
     const alert = failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
-    const assistant = model.profile === null ? id : nameOf(model.profile);
+    const assistant = principal.entry === "desktop" ? desktopCopy.lead : model.profile === null ? principal.profile : nameOf(model.profile);
     const accounts = ownAccounts(access.accounts, integration);
     const draft = access.draft;
     const actions = offering.actions.map((action) => actionOf(integration, action));
