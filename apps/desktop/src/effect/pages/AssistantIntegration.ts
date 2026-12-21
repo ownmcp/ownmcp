@@ -193,20 +193,20 @@ export const AssistantIntegrationNoDeps = Html.component({
       const box = `action-${action.name}`;
       const locked = state._tag === "locked";
       const reason = state._tag === "locked" ? state.reason : state._tag === "mixed" ? mixedReason(state.on, draft.checked, name) : null;
-      return h.li.key(action.name).attr("data-action", action.name).class("flex items-start gap-3 px-4 py-2 md:py-2.5").children(
+      return h.li.key(action.name).attr("data-action", action.name).class("flex items-start gap-3 px-4 py-2 @2xl:py-2.5").children(
         Checkbox(h, {
           key: box,
           props: { id: box, checked: state._tag === "on", indeterminate: state._tag === "mixed", disabled: locked || model.saving },
           onToggle: () => IntegrationMessage.Cycled({ names: [action.name] }),
           class: "mt-0.5",
         }),
-        h.div.class("flex min-w-0 grow flex-col md:flex-row md:items-center md:gap-4").children(
-          h.label.attr("for", box).class(cn("flex min-w-0 shrink-0 items-center gap-2 text-sm leading-5 md:w-2/5", locked && "text-muted-foreground")).children(
-            h.span.class("truncate").children(action.label),
+        h.div.class("flex min-w-0 grow flex-col @2xl:flex-row @2xl:gap-4").children(
+          h.label.attr("for", box).class(cn("flex min-w-0 flex-wrap items-center gap-x-2 text-sm leading-5 @2xl:w-2/5 @2xl:shrink-0", locked && "text-muted-foreground")).children(
+            h.span.class("min-w-0 wrap-break-word").children(action.label),
             draft.grant.newTools === "off" && !draft.saved.known.includes(action.name) ? Badge(h, {}).children("New") : null,
           ),
-          h.p.class("text-muted-foreground min-w-0 grow truncate text-sm leading-5").children(where),
-          reason === null ? null : h.p.class(cn("shrink-0 text-sm leading-5", locked ? "text-foreground/70" : "text-muted-foreground")).children(reason),
+          h.p.class("text-muted-foreground min-w-0 grow text-sm leading-5 wrap-break-word").children(where),
+          reason === null ? null : h.p.class(cn("text-sm leading-5 @2xl:shrink-0", locked ? "text-foreground/70" : "text-muted-foreground")).children(reason),
         ),
         Badge(h, { variant: "outline", class: cn("shrink-0", locked && "text-muted-foreground") }).children(action.effect === "write" ? "Writes" : "Reads"),
       );
@@ -252,7 +252,7 @@ export const AssistantIntegrationNoDeps = Html.component({
         ...shown.map((group) =>
           h.div.key(`${effect}-${group.name}`).class("border-t pt-3 pb-1 md:pb-1.5").children(
             h.h4.class("text-muted-foreground px-4 text-xs leading-4 font-medium md:pb-0.5").children(group.name),
-            h.ul.children(...group.actions.map(row)),
+            h.ul.class("@container").children(...group.actions.map(row)),
           ),
         ),
       );
@@ -291,7 +291,7 @@ export const AssistantIntegrationNoDeps = Html.component({
               "aria-label": "Search actions",
             }),
             searching
-              ? Button(h, { variant: "ghost", size: "icon-sm", class: "absolute top-1/2 right-0.5 -translate-y-1/2", onPress: IntegrationMessage.Searched({ query: "" }) }).attr("aria-label", "Clear search").children(Icon(h, XIcon))
+              ? Button(h, { variant: "ghost", size: "icon-sm", class: "absolute inset-y-0 right-0.5 my-auto", onPress: IntegrationMessage.Searched({ query: "" }) }).attr("aria-label", "Clear search").children(Icon(h, XIcon))
               : null,
           ),
         ),
