@@ -190,14 +190,24 @@ impl Shell {
         self.line(COLD_START, after, |line| line == wanted || line.starts_with(&format!("{wanted} ")));
     }
 
-    fn gate(&mut self, name: &str) -> Value {
+    fn reported(&self, after: usize, name: &str) -> Value {
         let prefix = format!("shown gate {name} ");
-        let before = self.seen().len();
-        self.send(&format!("gate {name}"));
-        let line = self.line(WITHIN, before, |line| line.starts_with(&prefix));
+        let line = self.line(WITHIN, after, |line| line.starts_with(&prefix));
         let value: Value = serde_json::from_str(&line[prefix.len()..]).unwrap_or_else(|error| panic!("the gate {name} answered {line}: {error}"));
         report_line(name, &value);
         value
+    }
+
+    fn gate(&mut self, name: &str) -> Value {
+        let before = self.seen().len();
+        self.send(&format!("gate {name}"));
+        self.reported(before, name)
+    }
+
+    fn scene(&mut self) -> Value {
+        let before = self.seen().len();
+        self.send("gate scene");
+        self.reported(before, "ready")
     }
 
     fn windows(&mut self) -> u64 {
@@ -456,6 +466,40 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     expect("revoke", &revoke, "/intentsBefore", &1.into(), &mut failures);
     expect("revoke", &revoke, "/intentsAtNextFrame", &0.into(), &mut failures);
     check("revoke", revoke["rowsBefore"].as_u64().is_some_and(|rows| rows > 0), &revoke, &mut failures);
+
+    let ready = shell.scene();
+    expect("scene", &ready, "/path", &"/scene.html".into(), &mut failures);
+    let overrides = shell.gate("overrides");
+    expect("overrides", &overrides, "/still/property", &"none".into(), &mut failures);
+    expect("overrides", &overrides, "/tinted/background", &"rgb(18, 52, 86)".into(), &mut failures);
+    expect("overrides", &overrides, "/sidebar/width", &"317px".into(), &mut failures);
+    expect("overrides", &overrides, "/sidebar/duration", &"0.5s".into(), &mut failures);
+    expect("overrides", &overrides, "/sidebar/timing", &"linear".into(), &mut failures);
+    check(
+        "overrides",
+        overrides["recipe"]["property"].is_string()
+            && overrides["recipe"]["property"] != "none"
+            && overrides["recipe"]["background"] != overrides["tinted"]["background"],
+        &overrides,
+        &mut failures,
+    );
+    let fonts = shell.gate("fonts");
+    capture("scene");
+    expect("fonts", &fonts, "/faces", &serde_json::json!(["loaded"]), &mut failures);
+    check(
+        "fonts",
+        fonts["labels"]
+            .as_array()
+            .is_some_and(|labels| labels.len() == 4 && labels.iter().all(|label| label["painted"] == "Geist")),
+        &fonts,
+        &mut failures,
+    );
+    check(
+        "fonts",
+        fonts["reference"].is_string() && fonts["missing"] == serde_json::json!([]),
+        &fonts,
+        &mut failures,
+    );
 
     drop(shell);
     let _ = std::fs::remove_dir_all(&home);

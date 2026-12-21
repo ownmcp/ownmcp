@@ -1,23 +1,10 @@
 import { Effect } from "effect";
-import { engine, shown } from "$lib/shell.ts";
+import { engine } from "$lib/shell.ts";
 import { feed } from "./inbox/feed.ts";
 import { items } from "#fixtures";
 import { setSignedOut } from "./attention.ts";
+import { frame, installHook, until, type Checks, type Report } from "./gate-hook.ts";
 import { loadSaved } from "./saved.ts";
-
-type Report = Readonly<Record<string, unknown>>;
-
-const frame = () => new Promise<number>((resolve) => requestAnimationFrame(resolve));
-
-const until = async <A>(read: () => A | undefined | false | null, within = 10_000): Promise<A | undefined> => {
-  const deadline = performance.now() + within;
-  while (performance.now() < deadline) {
-    const value = read();
-    if (value !== undefined && value !== false && value !== null) return value;
-    await frame();
-  }
-  return undefined;
-};
 
 const task = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
@@ -66,7 +53,12 @@ const subjects = new Set(items.map((item) => item.subject));
 
 const shownSubjects = () => [...document.querySelectorAll('[role="option"], [data-test="message"]')].filter((element) => [...subjects].some((subject) => element.textContent?.includes(subject)));
 
-const checks: Record<string, () => Promise<Report>> = {
+const checks: Checks = {
+  scene: async () => {
+    window.location.assign("/scene.html");
+    return { to: "/scene.html" };
+  },
+
   state: async () => ({ location: location(), title: document.title, active: describe(document.activeElement), live: live(), sidebar: sidebarState(), rows: options().length }),
 
   announce: async () => {
@@ -359,16 +351,4 @@ const checks: Record<string, () => Promise<Report>> = {
   },
 };
 
-export const installGate = () => {
-  Object.assign(window, {
-    __OWNMCP_GATE__: {
-      signedOut: setSignedOut,
-      run: async (name: string) => {
-        const check = checks[name];
-        const report = check === undefined ? { error: `no check ${name}` } : await check().catch((error: unknown) => ({ error: String(error) }));
-        await shown(`gate ${name} ${JSON.stringify(report)}`);
-        return report;
-      },
-    },
-  });
-};
+export const installGate = () => installHook(checks, { signedOut: setSignedOut });

@@ -1,5 +1,4 @@
-import { expect, test } from "@playwright/test";
-import { settle } from "./fixture.ts";
+import { expect, settle, test } from "./fixture.ts";
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/scene.html");
@@ -112,4 +111,22 @@ test("an overflowing row shows a scrollbar and the fade at its hidden edge, a sh
   await page.locator("[data-test=chip]").last().focus();
   await expect.poll(() => fades("chips")).toEqual({ start: true, end: false, scrollbar: true });
   await settle(page);
+});
+
+test("a caller's class and style replace the Button and Sidebar recipe values", async ({ page }) => {
+  const report = await page.evaluate(() => window.__OWNMCP_GATE__.run("overrides"));
+  expect(report).toMatchObject({ still: { property: "none" }, tinted: { background: "rgb(18, 52, 86)" }, sidebar: { width: "317px", duration: "0.5s", timing: "linear" } });
+  expect(report).not.toMatchObject({ recipe: { property: "none" } });
+  expect(report).not.toMatchObject({ recipe: { background: "rgb(18, 52, 86)" } });
+});
+
+test("Escape closes the dialog and returns focus to its trigger", async ({ page }) => {
+  const trigger = page.locator("#rename");
+  await trigger.focus();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("dialog", { name: "Rename account" })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "Account name" })).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toBeHidden();
+  await expect(trigger).toBeFocused();
 });
