@@ -54,6 +54,31 @@ const saves = (page: Page) => page.evaluate(() => window.ownmcpShell.saves.map((
 
 const unknownOne = actions.map((action) => action.name).filter((name) => name !== "search_messages");
 
+const journeys = "Microsoft Dynamics 365 Customer Insights Journeys";
+
+const dynamics = [
+  { name: "list_journeys", effect: "read", origins: ["https://dynamics.microsoft.com"], group: "Journeys", entities: [{ id: "journey", label: "Journeys" }] },
+  { name: "publish_journey", effect: "write", origins: ["https://dynamics.microsoft.com"], group: "Journeys", entities: [{ id: "journey", label: "Journeys" }] },
+  { name: "stop_journey", effect: "write", origins: ["https://dynamics.microsoft.com"], group: "Journeys", entities: [{ id: "journey", label: "Journeys" }] },
+] as const;
+
+const openJourneys = async (page: Page) => {
+  await page.goto("/assistant/claude-desktop/dynamics");
+  await page.evaluate(
+    ({ label, actions }) => {
+      window.ownmcpShell.access = {
+        ...window.ownmcpShell.access,
+        accounts: [{ selector: "contoso", label: "contoso", integration: "dynamics", state: "active" }],
+        integrations: { dynamics: { label, logo: "<svg/>", actions } },
+      };
+    },
+    { label: journeys, actions: dynamics },
+  );
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
+  await expect(page.getByRole("heading", { level: 2, name: journeys })).toBeVisible();
+};
+
 for (const width of [1120, 390]) {
   test.describe(`the integration page at ${width} px`, () => {
     test.use({ viewport: { width, height: 720 } });
@@ -143,6 +168,25 @@ for (const width of [1120, 390]) {
       }
       await expect(page.getByText("All 3 writes")).toHaveCount(0);
       await expect(page.getByText("All 3 reads", { exact: true })).toBeVisible();
+    });
+
+    test("a section with one action has no All box, and a section with two keeps it", async ({ page }) => {
+      await openJourneys(page);
+      await expect(section(page, "read").getByRole("checkbox")).toHaveCount(1);
+      await expect(row(page, "list_journeys").getByRole("checkbox")).toBeChecked();
+      await expect(page.getByRole("checkbox", { name: /^All 1 / })).toHaveCount(0);
+      await expect(section(page, "write").getByRole("checkbox", { name: "All 2 writes" })).toBeVisible();
+    });
+
+    test("the title shows a long integration name whole and keeps the page's width", async ({ page }) => {
+      await openJourneys(page);
+      const title = page.getByRole("heading", { level: 2, name: journeys });
+      const fit = await title.evaluate((element) => ({ scroll: element.scrollWidth, client: element.clientWidth }));
+      expect(fit.scroll).toBeLessThanOrEqual(fit.client);
+      const box = await title.boundingBox();
+      expect(box?.x ?? -1).toBeGreaterThanOrEqual(0);
+      expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual(width);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     });
 
     test("a search for a write while Writes is Not allowed finds it disabled in its section and group", async ({ page }) => {
