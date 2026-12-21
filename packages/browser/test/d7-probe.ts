@@ -216,7 +216,7 @@ type Setup = {
   readonly mode: Mode;
   readonly fault: Fault;
   readonly flags: (known: Reference | undefined) => ReadonlyArray<string>;
-  readonly create?: Readonly<Record<string, boolean>>;
+  readonly create?: Readonly<Record<string, boolean | string>>;
   readonly window?: Readonly<Record<string, number | string>>;
   readonly hidden?: boolean;
   readonly override?: boolean;
@@ -225,6 +225,7 @@ type Setup = {
 const setups: Readonly<Record<string, Setup>> = {
   R0: { mode: "plain", fault: "covered", flags: () => [] },
   HEADED: { mode: "plain", fault: "covered", flags: () => [] },
+  O10h: { mode: "pipe", fault: "covered", flags: () => [], create: { newWindow: true, background: false, windowState: "minimized", focus: false } },
   R1: { mode: "pipe", fault: "covered", flags: () => [], create: { background: true } },
   O1: { mode: "pipe", fault: "unfocused", flags: () => [], create: { background: true, hidden: true }, hidden: true },
   O2: { mode: "pipe", fault: "covered", flags: () => ["--headless=new"], create: {} },

@@ -1,0 +1,91 @@
+name: d7-probe-b
+
+on:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      rows:
+        description: Rows to run, empty for the platform default
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    name: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-24.04-arm, windows-latest, windows-11-arm, macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      ROWS: ${{ inputs.rows || '' }}
+      CFT: "159.0.8154.59"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Prepare Chrome, the headless shell and the helpers
+        shell: bash
+        run: |
+          echo "image: ${ImageOS:-} ${ImageVersion:-}, arch: $RUNNER_ARCH"
+          cft() { curl -fsSL --retry 3 -o "$RUNNER_TEMP/$1.zip" "https://storage.googleapis.com/chrome-for-testing-public/$CFT/$2/$1-$2.zip" && unzip -q -o "$RUNNER_TEMP/$1.zip" -d "$RUNNER_TEMP"; }
+          case "$RUNNER_OS-$RUNNER_ARCH" in
+            Linux-ARM64)
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+              sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth openbox x11-utils wmctrl xdotool imagemagick weston
+              cft chrome linux-arm64 && cft chrome-headless-shell linux-arm64
+              bunx playwright@1.57.0 install-deps chromium
+              echo "D7_EXECUTABLE=$RUNNER_TEMP/chrome-linux-arm64/chrome" >> "$GITHUB_ENV"
+              echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-linux-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
+              ;;
+            Linux-*)
+              sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth openbox x11-utils wmctrl xdotool imagemagick weston
+              bash .github/chrome-stable.sh || true
+              cft chrome-headless-shell linux64
+              echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-linux64/chrome-headless-shell" >> "$GITHUB_ENV"
+              ;;
+            Windows-*)
+              if [ "$RUNNER_ARCH" = ARM64 ]; then
+                chrome="$(cygpath -u "$PROGRAMFILES")/Google/Chrome/Application/chrome.exe"
+                if [ ! -f "$chrome" ]; then
+                  curl -fsSL --retry 3 -o "$RUNNER_TEMP/chrome.msi" https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise_arm64.msi
+                  powershell.exe -NoProfile -NonInteractive -Command "\$install = Start-Process msiexec.exe -ArgumentList @('/i', '\"$(cygpath -w "$RUNNER_TEMP/chrome.msi")\"', '/qn', '/norestart') -Wait -PassThru; exit \$install.ExitCode" || true
+                fi
+              else
+                bash .github/chrome-stable.sh || true
+              fi
+              cft chrome-headless-shell win64
+              echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-win64/chrome-headless-shell.exe" >> "$GITHUB_ENV"
+              /c/Windows/Microsoft.NET/Framework/v4.0.30319/csc.exe -nologo -platform:anycpu -r:System.Drawing.dll -r:System.Management.dll -out:"$(cygpath -w packages/browser/test/d7-b/d7win.exe)" "$(cygpath -w packages/browser/test/d7-b/d7win.cs)"
+              ;;
+            macOS-ARM64)
+              bash .github/chrome-stable.sh || true
+              cft chrome-headless-shell mac-arm64
+              echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-mac-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
+              ;;
+            macOS-*)
+              bash .github/chrome-stable.sh || true
+              cft chrome-headless-shell mac-x64
+              echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-mac-x64/chrome-headless-shell" >> "$GITHUB_ENV"
+              ;;
+          esac
+      - name: Run the rows
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; packages/browser/test/d7-b/d7-rows-b.sh d7-out $ROWS"
+          else
+            packages/browser/test/d7-b/d7-rows-b.sh d7-out $ROWS
+          fi
+          grep -h '^D7-MATRIX ' d7-out/rows.jsonl | cut -c1-200
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: d7-b-${{ matrix.runner }}
+          path: d7-out
+          if-no-files-found: warn
