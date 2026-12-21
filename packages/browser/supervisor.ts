@@ -39,6 +39,7 @@ export type Options<E> = {
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
   readonly table?: Effect.Effect<ReadonlyArray<Row>, SetupFailed>;
+  readonly flags?: ReadonlyArray<string>;
 };
 
 export const inFlightLimit = 1024;
@@ -158,7 +159,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       }),
       () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
     );
-    const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
+    const launched = yield* launch(options.executable, [...chromeArguments(layout), ...(options.flags ?? [])], { BREAKPAD_DUMP_LOCATION: crashDumps });
     yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile });
     if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();
