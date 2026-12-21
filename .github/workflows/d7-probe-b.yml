@@ -44,6 +44,7 @@ jobs:
               echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-linux-arm64/chrome-headless-shell" >> "$GITHUB_ENV"
               ;;
             Linux-*)
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
               sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb xauth openbox x11-utils wmctrl xdotool imagemagick weston
               bash .github/chrome-stable.sh || true
               cft chrome-headless-shell linux64
