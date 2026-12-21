@@ -6,9 +6,11 @@ import { mac } from "$lib/platform.ts";
 import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts";
 import { readings } from "$lib/setting.ts";
 import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
+import { desktopCopy } from "../access/copy.ts";
+import { AppRoute } from "../routes.ts";
 import { Button } from "../ui/button.ts";
 import { Icon } from "../ui/icon.ts";
-import { RotateCwIcon } from "../ui/icons.ts";
+import { ChevronRightIcon, RotateCwIcon } from "../ui/icons.ts";
 import { Label } from "../ui/label.ts";
 import { Switch } from "../ui/switch.ts";
 
@@ -126,6 +128,13 @@ export const SettingsNoDeps = Html.component({
               props: { checked: model.autostart ?? false, disabled: model.autostart === null || model.pending || model.current?.phase !== "running" },
               onToggle: ({ checked }) => SettingsMessage.ToggledAutostart({ wanted: checked }),
             }).attr("id", "autostart"),
+          ),
+          h.a.class("flex h-14 items-center gap-3 px-4").attr("href", AppRoute.Access.href()).children(
+            h.div.class("flex min-w-0 grow flex-col").children(
+              h.p.class("truncate text-sm leading-5 font-medium").children(desktopCopy.title),
+              h.p.class("text-muted-foreground truncate text-xs leading-4").children(desktopCopy.subtitle),
+            ),
+            Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-4 shrink-0" }),
           ),
           recovery !== undefined
             ? row(h).children(

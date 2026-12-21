@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Option } from "effect";
-import { AppRoute, inputsOf, linkPath, noInstalledTools } from "./routes.ts";
+import { AppRoute, inputsOf, linkPath, noListedTools, type ToolLink } from "./routes.ts";
 
 const parsed = (location: string) => Option.getOrUndefined(AppRoute.parse(location));
 
@@ -35,20 +35,20 @@ describe("the route map", () => {
 
 describe("an ownmcp link", () => {
   test("opens a section, an integration, and a tool of the device catalog with its query as written", () => {
-    const installed = (integration: string, name: string) => integration === "mail" && name === "send";
-    expect(linkPath("ownmcp://settings", noInstalledTools)).toBe("/settings");
-    expect(linkPath("ownmcp://integration/mail", noInstalledTools)).toBe("/integration/mail");
+    const installed = ({ integration, name }: ToolLink) => integration === "mail" && name === "send";
+    expect(linkPath("ownmcp://settings", noListedTools)).toBe("/settings");
+    expect(linkPath("ownmcp://integration/mail", noListedTools)).toBe("/integration/mail");
     expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example&body=hello", installed)).toBe("/tool/mail/send?to=a%40b.example&body=hello");
     expect(linkPath("ownmcp://tool/mail/delete?id=1", installed)).toBeUndefined();
   });
 
   test("opens the tray's places", () => {
-    expect(linkPath({ place: "default" }, noInstalledTools)).toBe("/inbox");
-    expect(linkPath({ place: "settings" }, noInstalledTools)).toBe("/settings");
+    expect(linkPath({ place: "default" }, noListedTools)).toBe("/inbox");
+    expect(linkPath({ place: "settings" }, noListedTools)).toBe("/settings");
   });
 
   test("opens no tool while the device catalog holds none", () => {
-    expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example", noInstalledTools)).toBeUndefined();
+    expect(linkPath("ownmcp://tool/mail/send?to=a%40b.example", noListedTools)).toBeUndefined();
   });
 
   test("opens nothing for a link it cannot read exactly as written or a destination that takes no query", () => {

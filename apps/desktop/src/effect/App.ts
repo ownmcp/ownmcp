@@ -3,9 +3,12 @@ import { Command, Component, Head, Router, Subscription, UiSchema } from "effect
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
-import { deviceName, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
+import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
+import { desktop, stdio } from "./access/contract.ts";
+import { desktopCopy } from "./access/copy.ts";
 import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
+import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Activity } from "./pages/Activity.ts";
@@ -16,7 +19,7 @@ import { Assistants } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Tool } from "./pages/Tool.ts";
-import { AppRoute, inputsOf, linkPath, noInstalledTools } from "./routes.ts";
+import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
 import { InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
@@ -74,9 +77,14 @@ class Navigate extends Command.Service<Navigate>()("ownmcp/Navigate", {
   static readonly layer = this.toLayer(Effect.map(Router.Router, (router) => ({ href, replace }: { readonly href: string; readonly replace: boolean }) => router.navigate(href, { replace })));
 }
 
-const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration";
+const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === "AssistantIntegration" || route._tag === "AccessIntegration";
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
+
+const pathOf = (location: string) => {
+  const at = location.indexOf("?");
+  return at < 0 ? location : location.slice(0, at);
+};
 
 const rendered = () => page()?.["location"] ?? "";
 
@@ -93,9 +101,24 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
     }),
     (next) => setTimeout(next, 10),
   );
+  let listed: ListedTools = noListedTools;
+  let turn = Promise.resolve();
+  const running = Effect.timeoutOption(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running")), "10 seconds");
+  const reread = Effect.andThen(
+    running,
+    Effect.map(Effect.orElseSucceed(listCatalog, () => []), (tools) => {
+      listed = listedIn(tools);
+    }),
+  );
+  const checked = (deliver: (delivery: Delivery) => void) => (delivery: Delivery) => {
+    turn = turn
+      .then(() => (delivery[1].some(([, entry]) => toolOf(entry) !== undefined) ? Effect.runPromise(reread) : undefined))
+      .then(() => deliver(delivery))
+      .catch(() => undefined);
+  };
   return Effect.promise(() =>
-    followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
-      path: (url) => linkPath(url, noInstalledTools),
+    followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(checked(deliver)), {
+      path: (url) => linkPath(url, listed),
       go: (path, replace) =>
         Option.map(AppRoute.resolve(path), (found) => {
           const route = found.redirected ? AppRoute.Inbox() : found.route;
@@ -143,12 +166,15 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Integration: ({ params }) => params.id,
     Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
     Settings: () => "Settings",
+    Access: () => desktopCopy.title,
+    AccessIntegration: ({ params }) => assistant ?? params.integration,
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
     NotFound: () => "Inbox",
   });
 
-const sectionOf = (route: AppRoute) => (route._tag === "Message" ? "Inbox" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag);
+const sectionOf = (route: AppRoute) =>
+  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" ? "Settings" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -202,10 +228,14 @@ export const App = Html.component({
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
         return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
-      FollowedLink: ({ location, replace }) =>
-        $.evolve({ visit: $.model.visit + 1 }).run(
-          location === $.model.location ? HtmlCommand.focus(Heading, () => AppMessage.Focused()) : Navigate.make({ href: location, replace }).pipe(Command.asNoop),
-        ),
+      FollowedLink: ({ location, replace }) => {
+        const focus = HtmlCommand.focus(Heading, () => AppMessage.Focused());
+        const visited = $.evolve({ visit: $.model.visit + 1 });
+        if (location === $.model.location) return visited.run(focus);
+        const samePage = pathOf(location) === pathOf($.model.location);
+        const navigate = Navigate.make({ href: location, replace: replace || samePage }).pipe(Command.asNoop);
+        return samePage ? visited.run(navigate, focus) : visited.run(navigate);
+      },
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
@@ -317,6 +347,13 @@ export const App = Html.component({
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
+                  Access: () => Assistant(h, { key: location, props: { principal: desktop } }),
+                  AccessIntegration: ({ params }) =>
+                    AssistantIntegration(h, {
+                      key: location,
+                      props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
+                    }),
                   Apps: () => Launcher(h),
                   OpenApp: ({ params }) => {
                     const app = appById(params.id);
@@ -324,17 +361,17 @@ export const App = Html.component({
                   },
                   Activity: () => Activity(h),
                   Assistants: () => Assistants(h, { key: "/assistants" }),
-                  Assistant: ({ params }) => Assistant(h, { key: location, props: { id: params.id }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id) }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { id: params.id, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
                     const inputs = inputsOf(location);
-                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, inputs } });
+                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, name: params.name, inputs } });
                   },
                   NotFound: () => null,
                 }),

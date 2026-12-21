@@ -1,5 +1,5 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level } from "@ownmcp/contracts/grant";
+import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
@@ -36,10 +36,10 @@ const offeredOn = (accounts: ReadonlyArray<Listed>) =>
     (pairs) => Object.fromEntries(pairs),
   );
 
-const snapshotOf = (profile: string): Effect.Effect<Snapshot, CatalogError> =>
-  Effect.flatMap(Effect.all({ access: readAccess(profile), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
+const snapshotOf = (principal: Principal): Effect.Effect<Snapshot, CatalogError> =>
+  Effect.flatMap(Effect.all({ access: readAccess(principal), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
 
-export const accessReads = (profile: string) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(profile)));
+export const accessReads = (principal: Principal) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(principal)));
 
 const sameGrant = Schema.toEquivalence(Grant);
 
@@ -72,11 +72,11 @@ export const received = (draft: Draft | null, changed: ReadonlyArray<string>, sn
 
 export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
 
-export const save = (profile: string, body: GrantSave): Effect.Effect<Saving> =>
+export const save = (body: GrantSave): Effect.Effect<Saving> =>
   Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> =>
     Result.isSuccess(result)
       ? Effect.succeed({ _tag: "Saved", access: result.success })
-      : Effect.map(inTurnResult(snapshotOf(profile)), (reread): Saving => ({ _tag: "Refused", error: result.failure, snapshot: Result.isSuccess(reread) ? reread.success : null })),
+      : Effect.map(inTurnResult(snapshotOf(body.grant.principal)), (reread): Saving => ({ _tag: "Refused", error: result.failure, snapshot: Result.isSuccess(reread) ? reread.success : null })),
   );
 
 export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");

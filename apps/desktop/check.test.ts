@@ -51,6 +51,14 @@ const faults: ReadonlyArray<readonly [string, Fault]> = [
   ["a malformed view", { file: "src/effect/pages/Planted.ts", lines: [view, "export const planted = (h: Html.H<never>) =>", "  h.div.children(h.span;"], line: 3 }],
   ["an adjacent TypeScript mismatch", { file: "src/effect/planted.ts", lines: ['import { usedAgo } from "$lib/used.ts";', "export const planted: number = usedAgo(undefined, new Date());"], line: 2 }],
   ["a missing component import", { file: "src/effect/pages/Planted.ts", lines: [view, 'export const planted = (h: Html.H<never>) => Badge(h, { variant: "outline" });'], line: 2 }],
+  [
+    "a call of the owner's tool call",
+    {
+      file: "src/effect/planted.ts",
+      lines: ['import { Effect } from "effect";', 'import { engine } from "$lib/shell.ts";', 'export const planted = Effect.flatMap(engine, (client) => client["tool call"]({ tool: "whoami", input: {} }));'],
+      line: 3,
+    },
+  ],
 ];
 
 describe("the desktop type check", () => {

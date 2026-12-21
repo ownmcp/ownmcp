@@ -1,4 +1,4 @@
-import { connect } from "@ownmcp/actions/client";
+import { type Client, connect } from "@ownmcp/actions/client";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Effect, Queue, Stream } from "effect";
@@ -48,7 +48,11 @@ const engineStreams = Effect.acquireRelease(
 
 const unopened: CatalogError = { _tag: "OutcomeUnknown" };
 
+type Engine = Omit<Client, "tool call">;
+
+const withoutOwnerRun = ({ "tool call": _ownerRun, ...client }: Client): Engine => client;
+
 export const engine = Effect.flatMap(
   Effect.mapError(engineStreams, () => unopened),
-  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => connect(socket)),
+  (streams) => Effect.flatMap(Socket.fromTransformStream(Effect.succeed(streams)), (socket) => Effect.map(connect(socket), withoutOwnerRun)),
 );

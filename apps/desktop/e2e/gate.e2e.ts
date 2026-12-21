@@ -353,11 +353,71 @@ for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect", "own
   test(`the shell link ${link} retires without a navigation`, async ({ page }) => {
     await listenForLinks(page);
     await load(page, "/settings");
+    await page.evaluate((state) => window.ownmcpShell.phase(state), running);
     await deliver(page, link, "/settings");
     expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1]);
     await expect(page.locator("h1")).toHaveText("Settings");
   });
 }
+
+test("a shell link opens a tool the desktop grant lists with its fields as the draft and calls nothing, also on replay", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await page.evaluate(() => {
+    const hidden = { level: "read" as const, integration: "linkedin", exceptions: ["send_message"] };
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "alex-morgan", ...hidden }, { kind: "account", account: "alex-morgan-consulting", ...hidden }] },
+        revision: "r1",
+      },
+    };
+  });
+  for (const link of [
+    "ownmcp://tool/linkedin/search_people?keywords=effect&extra=1",
+    "ownmcp://tool/linkedin/search_people?keywords=effect&extra=",
+    "ownmcp://tool/linkedin/send_message?text=hi",
+    "ownmcp://tool/linkedin/delete_everything",
+    "ownmcp://tool/linkedin/search_people?limit=500",
+  ]) {
+    await deliver(page, link, "/settings");
+    await expect(page.locator("h1")).toHaveText("Settings");
+  }
+  const tool = "/tool/linkedin/search_people?keywords=product+designer&keywords=x";
+  await deliver(page, `ownmcp:/${tool}`, "/settings");
+  const link = "ownmcp://tool/linkedin/search_people?keywords=product+designer&limit=5";
+  await deliver(page, link, "/tool/linkedin/search_people?keywords=product+designer&limit=5");
+  await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("product designer");
+  await expect(page.getByRole("textbox", { name: "limit" })).toHaveValue("5");
+  await deliver(page, link, "/tool/linkedin/search_people?keywords=product+designer&limit=5");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+  expect(await page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "catalog call" || tag === "tool call"))).toEqual([]);
+});
+
+test("a shell link to a listed tool that arrives while the engine starts opens once the engine runs", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate(() => {
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "alex-morgan", integration: "linkedin", level: "read", exceptions: [] }] },
+        revision: "r1",
+      },
+    };
+    window.ownmcpShell.answering = false;
+    window.ownmcpShell.phase({ phase: "starting", since: 0, episode: 2, version: "0.1.0" });
+  });
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate(() => (window as Shell).deliver?.("ownmcp://tool/linkedin/search_people?keywords=effect"));
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = true;
+    window.ownmcpShell.phase({ phase: "running", since: 0, episode: 2, version: "0.1.0" });
+  });
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/linkedin/search_people?keywords=effect");
+  await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("effect");
+});
 
 test("the tray's default place opens Inbox over the saved place, live and at launch", async ({ page }) => {
   await listenForLinks(page);
@@ -531,4 +591,157 @@ test("a reload reopens the saved location, the sidebar of each place and the unc
   await load(page, "/");
   await expect(page.locator("[data-location]")).toBeVisible();
   expect(await gate(page, "reopened")).toEqual({ location: "/inbox/m0003", sidebar: "expanded", intent: "Not confirmed: unread", app: "collapsed" });
+});
+
+const grantSend = (page: Page, accounts: readonly string[] = ["alex-morgan"]) =>
+  page.evaluate((accounts) => {
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: {
+          principal: { entry: "desktop" },
+          selection: { kind: "namedAccounts" },
+          newTools: "level",
+          known: [],
+          entries: accounts.map((account) => ({ kind: "account" as const, account, integration: "linkedin", level: "readWrite" as const, exceptions: [] })),
+        },
+        revision: "r1",
+      },
+    };
+  }, accounts);
+
+const sendLink = (query: string) => [`ownmcp://tool/linkedin/send_message?${query}`, `/tool/linkedin/send_message?${query}`] as const;
+
+const losing = (page: Page, lost: boolean) =>
+  page.evaluate((on) => {
+    window.ownmcpShell.failing = on ? { _tag: "OutcomeUnknown" } : null;
+  }, lost);
+
+const press = async (page: Page, count: number) => {
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(count);
+};
+
+const sentCalls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ account, input, intentId }) => ({ account, input, intentId })));
+
+const unknownOutcome = "No readable reply arrived, so the outcome of the call is unknown.";
+
+const intent = /^[A-Za-z0-9_-]{1,128}$/;
+
+test("a link to an open write with its fields in another order retries the write with its intent id after a visit to Settings", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await losing(page, true);
+  await press(page, 1);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await losing(page, false);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await deliver(page, ...sendLink("text=hi&conversation=c-1"));
+  await press(page, 2);
+  const [first, retried] = await sentCalls(page);
+  expect(first?.intentId).toMatch(intent);
+  expect(retried).toEqual(first);
+});
+
+test("a second link to the open tool applies its fields, retries the open write when only the order differs and starts a new one for a changed value", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await losing(page, true);
+  await press(page, 1);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await deliver(page, ...sendLink("text=hi&conversation=c-1"));
+  expect(await page.locator("form input[name]").evaluateAll((inputs) => inputs.map((input) => input.getAttribute("name")))).toEqual(["text", "conversation"]);
+  await press(page, 2);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await deliver(page, ...sendLink("conversation=c-1&text=bye"));
+  await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("bye");
+  await losing(page, false);
+  await press(page, 3);
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3]);
+  const [first, reordered, changed] = await sentCalls(page);
+  expect(first?.intentId).toMatch(intent);
+  expect(reordered).toEqual(first);
+  expect(changed).toEqual({ account: "alex-morgan", input: { conversation: "c-1", text: "bye" }, intentId: expect.stringMatching(intent) });
+  expect(changed?.intentId).not.toBe(first?.intentId);
+});
+
+const both = ["alex-morgan", "alex-morgan-consulting"];
+
+const account = (page: Page) => page.getByRole("combobox", { name: "Account" });
+
+const pick = async (page: Page, name: string) => {
+  await expect(page.getByRole("button", { name: "Run" })).toBeEnabled();
+  await account(page).click();
+  await page.getByRole("option", { name, exact: true }).click();
+  await expect(account(page)).toHaveText(name);
+};
+
+const reopen = async (page: Page, query: string) => {
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await deliver(page, ...sendLink(query));
+};
+
+test("a link back to an open write after another write of the tool succeeds opens it on its account and retries it with its intent id", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page, both);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await pick(page, "alex-morgan-consulting");
+  await losing(page, true);
+  await press(page, 1);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await losing(page, false);
+  await reopen(page, "conversation=c-1&text=bye");
+  await pick(page, "alex-morgan-consulting");
+  await press(page, 2);
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  await reopen(page, "conversation=c-1&text=hi");
+  await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("hi");
+  await expect(account(page)).toHaveText("alex-morgan-consulting");
+  await press(page, 3);
+  const [lost, other, retried] = await sentCalls(page);
+  expect(lost).toEqual({ account: "alex-morgan-consulting", input: { conversation: "c-1", text: "hi" }, intentId: expect.stringMatching(intent) });
+  expect(other?.intentId).not.toBe(lost?.intentId);
+  expect(retried).toEqual(lost);
+});
+
+test("a reopened tool takes the account of the latest open write of the form it shows, else of the latest open write of the tool", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page, both);
+  await losing(page, true);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await pick(page, "alex-morgan-consulting");
+  await press(page, 1);
+  await pick(page, "alex-morgan");
+  await press(page, 2);
+  await reopen(page, "conversation=c-1&text=hi");
+  await expect(account(page)).toHaveText("alex-morgan");
+  await pick(page, "alex-morgan-consulting");
+  await press(page, 3);
+  await reopen(page, "conversation=c-1&text=hi");
+  await expect(account(page)).toHaveText("alex-morgan-consulting");
+  await reopen(page, "conversation=c-1&text=bye");
+  await expect(account(page)).toHaveText("alex-morgan-consulting");
+  await pick(page, "alex-morgan");
+  await press(page, 4);
+  await reopen(page, "conversation=c-1&text=hi");
+  await expect(account(page)).toHaveText("alex-morgan-consulting");
+  await reopen(page, "conversation=c-1&text=bye");
+  await expect(account(page)).toHaveText("alex-morgan");
+  const [first, second, retried, other] = await sentCalls(page);
+  expect([first?.account, second?.account, retried?.account, other?.account]).toEqual(["alex-morgan-consulting", "alex-morgan", "alex-morgan-consulting", "alex-morgan"]);
+  expect(retried).toEqual(first);
+  expect(new Set([first?.intentId, second?.intentId, other?.intentId]).size).toBe(3);
 });
