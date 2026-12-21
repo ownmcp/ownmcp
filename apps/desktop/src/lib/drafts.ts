@@ -9,16 +9,17 @@ export const keepDraft = (location: string, inputs: Inputs) => {
   drafts.set(location, inputs);
 };
 
-type Submission = { readonly account: string; readonly input: Schema.JsonObject; readonly intentId: string | undefined };
+type Submission = { readonly account: string; readonly form: string; readonly input: Schema.JsonObject; readonly intentId: string | undefined };
 
 const submissions = new Map<string, Submission>();
 
-const same = (submission: Submission, account: string, input: Schema.JsonObject) => submission.account === account && JSON.stringify(submission.input) === JSON.stringify(input);
+const formOf = (fields: Inputs) => JSON.stringify(fields.filter(([, value]) => value !== ""));
 
-export const submissionFor = (location: string, account: string, input: Schema.JsonObject, intent: () => string | undefined): Submission => {
+export const submissionFor = (location: string, account: string, fields: Inputs, input: Schema.JsonObject, intent: () => string | undefined): Submission => {
+  const form = formOf(fields);
   const open = submissions.get(location);
-  if (open !== undefined && same(open, account, input)) return open;
-  const next = { account, input, intentId: intent() };
+  if (open?.intentId !== undefined && open.account === account && open.form === form) return open;
+  const next = { account, form, input, intentId: intent() };
   submissions.set(location, next);
   return next;
 };

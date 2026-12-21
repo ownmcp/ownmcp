@@ -16,6 +16,8 @@ import { inTurnResult, rereading } from "./reads.ts";
 
 const Field = Schema.Struct({ key: Schema.String, value: Schema.String });
 
+const Inputs = Schema.Array(Schema.Tuple([Schema.String, Schema.String]));
+
 type Field = typeof Field.Type;
 
 const Accounts = AccountList.fields.accounts;
@@ -38,12 +40,12 @@ class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
 }
 
 class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
-  args: { location: Schema.String, tool: Schema.String, account: Schema.String, input: Schema.JsonObject, write: Schema.Boolean },
+  args: { location: Schema.String, tool: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
   success: ToolMessage,
 }) {
-  static readonly layer = this.toLayer(({ location, tool, account, input, write }) =>
+  static readonly layer = this.toLayer(({ location, tool, account, fields, input, write }) =>
     Effect.gen(function* () {
-      const submission = yield* Effect.sync(() => submissionFor(location, account, input, () => (write ? crypto.randomUUID() : undefined)));
+      const submission = yield* Effect.sync(() => submissionFor(location, account, fields, input, () => (write ? crypto.randomUUID() : undefined)));
       const call = Effect.scoped(
         Effect.flatMap(engine, (client) =>
           client["catalog call"]({ tool, account: submission.account, input: submission.input, ...(submission.intentId === undefined ? {} : { intentId: submission.intentId }) }),
@@ -62,7 +64,7 @@ const withFieldsOf = (fields: ReadonlyArray<Field>, tool: CatalogTool | null): R
 
 export const ToolNoDeps = Html.component({
   name: "Tool",
-  props: Schema.Struct({ location: Schema.String, integration: Schema.String, name: Schema.String, inputs: Schema.Array(Schema.Tuple([Schema.String, Schema.String])) }),
+  props: Schema.Struct({ location: Schema.String, integration: Schema.String, name: Schema.String, inputs: Inputs }),
   model: Schema.Struct({
     fields: Schema.Array(Field),
     read: Schema.Boolean,
@@ -107,17 +109,11 @@ export const ToolNoDeps = Html.component({
       Submitted: () => {
         const { account, tool, running, read } = $.model;
         if (running || !read || account === null) return $;
-        return Result.match(
-          inputFor(
-            tool,
-            $.model.fields.map(({ key, value }) => [key, value] as const),
-          ),
-          {
-            onFailure: (error) => $.evolve({ result: null, failure: failureText(error) }),
-            onSuccess: (input) =>
-              $.evolve({ running: true }).run(RunTool.make({ location: $.props.location, tool: $.props.name, account, input, write: tool?.effect === "write" })),
-          },
-        );
+        const fields = $.model.fields.map(({ key, value }) => [key, value] as const);
+        return Result.match(inputFor(tool, fields), {
+          onFailure: (error) => $.evolve({ result: null, failure: failureText(error) }),
+          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ location: $.props.location, tool: $.props.name, account, fields, input, write: tool?.effect === "write" })),
+        });
       },
       Ran: ({ result, failure }) => $.evolve({ running: false, result, failure }),
     }),

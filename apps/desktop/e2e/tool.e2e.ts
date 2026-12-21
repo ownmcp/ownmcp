@@ -140,3 +140,54 @@ test("a retry after the user leaves and reopens the tool view sends the account 
   const { lost, retried } = await retry(page);
   expect(retried).toEqual({ tool: "send_message", account: "alex-morgan-consulting", intentId: lost?.intentId });
 });
+
+const sent = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, input, intentId }) => ({ tool, account, input, intentId })));
+
+const reopen = async (page: Page) => {
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await page.goBack();
+  await expect(run(page)).toBeEnabled();
+};
+
+const unlisted = "The input is invalid. No tool of this name is in catalog list.";
+
+test("a retry while the grant hides the tool and after it lists the tool again sends the first press's account, intent id and input", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
+  await grantDesktop(page, { "alex-morgan": "readWrite" });
+  await running(page);
+  await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = null;
+  });
+  await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
+  await reopen(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(unlisted);
+  await grantDesktop(page, { "alex-morgan": "readWrite" });
+  await reopen(page);
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  const [first, ...again] = await sent(page);
+  expect(first?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  expect(again).toEqual([first, first]);
+});
+
+test("a write first pressed while the grant hides the tool takes an intent id once the tool is listed again", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
+  await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
+  await running(page);
+  await expect(run(page)).toBeEnabled();
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText(unlisted);
+  await grantDesktop(page, { "alex-morgan": "readWrite" });
+  await reopen(page);
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  const [hidden, listed] = await sent(page);
+  expect(hidden?.intentId).toBeUndefined();
+  expect(listed?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+});
