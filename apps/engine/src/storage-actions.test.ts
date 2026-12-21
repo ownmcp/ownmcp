@@ -15,7 +15,7 @@ import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mir
 import { actionTools, layerActionsFor } from "./actions.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence, storageAt } from "./daemon.ts";
-import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
+import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
 
 const child = path.join(import.meta.dir, "..", "test", "mirror-start-child.ts");
 
@@ -62,7 +62,7 @@ const connected = Effect.gen(function* () {
 
 type Client = Effect.Success<typeof connected>;
 
-const mcp = (name: string, input: Schema.Json, caller: Caller = actingAs("default")) =>
+const mcp = (name: string, input: Schema.Json, caller: ActionCaller = actingAs("default")) =>
   Effect.flatMap(actionTools, (tools) => {
     const tool = tools.find((held) => held.definition.name === name);
     if (tool === undefined) return Effect.die(new Error(`No MCP tool is named ${name}.`));
@@ -79,7 +79,7 @@ const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Gran
 
 const writesOnA = grantOn({ kind: "namedAccounts" }, [{ kind: "account", account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
 
-const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices | Mirror>, caller: Caller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
+const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices | Mirror>, caller: ActionCaller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {

@@ -30,6 +30,8 @@ export const ActionMcp = Context.Reference<McpExposure>("ownmcp/actions/ActionMc
 
 export const ActionAudience = Context.Reference<Audience>("ownmcp/actions/ActionAudience", { defaultValue: () => "owner" });
 
+const ActionCli = Context.Reference<boolean>("ownmcp/actions/ActionCli", { defaultValue: () => true });
+
 export const ActionEnvelope = Context.Reference<boolean>("ownmcp/actions/ActionEnvelope", { defaultValue: () => false });
 
 export const CommandPath = Context.Reference<readonly string[]>("ownmcp/actions/CommandPath", { defaultValue: () => [] });
@@ -60,6 +62,7 @@ export type ActionOptions<Payload extends Schema.Top, Success extends Schema.Top
   readonly error: Error;
   readonly journaled?: true;
   readonly envelope?: true;
+  readonly cli?: false;
   readonly revisionRead?: SettingsRead;
 };
 
@@ -67,7 +70,7 @@ const strict = { onExcessProperty: "error" } as const;
 
 export const action = <const Name extends string, Payload extends Schema.Top, Success extends Schema.Top, Error extends Schema.Top & { readonly Type: CatalogError }>(
   name: Name & ActionNameForm<Name>,
-  { description, effect, audience, mcp, payload, success, error, journaled, envelope, revisionRead }: ActionOptions<Payload, Success, Error>,
+  { description, effect, audience, mcp, payload, success, error, journaled, envelope, cli, revisionRead }: ActionOptions<Payload, Success, Error>,
 ) =>
   Rpc.make(name, { payload, success, error })
     .annotate(OpenRpc.Description, description)
@@ -76,6 +79,7 @@ export const action = <const Name extends string, Payload extends Schema.Top, Su
     .annotate(ActionMcp, mcp)
     .annotate(ActionAudience, audience ?? "owner")
     .annotate(ActionEnvelope, envelope === true)
+    .annotate(ActionCli, cli !== false)
     .annotate(CommandPath, name.split(" "))
     .annotate(RevisionRead, revisionRead)
     .annotate(Rpc.ParseOptions, strict);
@@ -99,7 +103,9 @@ const mcpEntryOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => {
   return mcpOf(rpc) === "desktopControl" ? ["mcpDesktopControl"] : [];
 };
 
-export const entriesOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => ["ipc", "cli", ...mcpEntryOf(rpc)];
+const cliEntryOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => (Context.get(rpc.annotations, ActionCli) ? ["cli"] : []);
+
+export const entriesOf = (rpc: Rpc.Any): ReadonlyArray<Entry> => ["ipc", ...cliEntryOf(rpc), ...mcpEntryOf(rpc)];
 
 const prefixes = (path: readonly string[], other: readonly string[]) => path.length < other.length && path.every((word, index) => other[index] === word);
 
@@ -282,6 +288,10 @@ export const attemptList = action("attempt list", {
   error: CatalogError,
 });
 
+const ToolResult = Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId), observation: Schema.optionalKey(Observation) });
+
+const ToolInput = Schema.Record(Schema.String, Schema.Json);
+
 export const toolCall = action("tool call", {
   description:
     "Calls one tool of a connected site with its input, on the named account or on the one account that can run it. A write takes an intent id: a call with the same id and input after a lost reply sends nothing new. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result. fresh: true skips the stored answer and reads the site.",
@@ -289,8 +299,31 @@ export const toolCall = action("tool call", {
   audience: "owner",
   mcp: "none",
   envelope: true,
-  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: Schema.Record(Schema.String, Schema.Json), intentId: Schema.optionalKey(IntentId), fresh: Schema.optionalKey(Schema.Boolean) }),
-  success: Schema.Struct({ result: Schema.Json, attemptId: Schema.optionalKey(AttemptId), observation: Schema.optionalKey(Observation) }),
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.optionalKey(Schema.String), input: ToolInput, intentId: Schema.optionalKey(IntentId), fresh: Schema.optionalKey(Schema.Boolean) }),
+  success: ToolResult,
+  error: CatalogError,
+});
+
+export const catalogList = action("catalog list", {
+  description: "Lists the tools that the grant of the desktop shows, each with its name, integration, description, effect class and input schema. A tool the grant hides is absent.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  cli: false,
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ tools: Schema.Array(Schema.Struct({ name: Schema.String, integration: Schema.String, description: Schema.String, effect: Schema.Literals(["read", "write"]), input: JsonSchemaDocument })) }),
+  error: CatalogError,
+});
+
+export const catalogCall = action("catalog call", {
+  description:
+    "Calls one tool that catalog list shows, as the desktop, with its input on the named account. A write takes an intent id: a call with the same id, account and input after a lost reply sends nothing new. A first write returns its attempt id beside the result. A read returns its source, its read time and its author beside the result.",
+  effect: "write",
+  audience: "owner",
+  mcp: "none",
+  cli: false,
+  payload: Schema.Struct({ tool: Schema.String, account: Schema.String, input: ToolInput, intentId: Schema.optionalKey(IntentId) }),
+  success: ToolResult,
   error: CatalogError,
 });
 
@@ -371,7 +404,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, accountList, integrationActions, attemptShow, attemptList, toolCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

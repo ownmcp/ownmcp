@@ -2,10 +2,17 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { Entry, Grant, Level } from "@ownmcp/contracts/grant";
+import { readAttempt } from "@ownmcp/core/attempt";
 import type { Executor } from "@ownmcp/core/executor";
-import { Clock, Effect, Option, Result, SubscriptionRef } from "effect";
-import { actionOver, callAction, grantOver, enrolled, entryEngine, entryProfiles, fixtureSite, json, withJournal, withSettings } from "./platform-engine.ts";
+import { preface } from "@ownmcp/protocol/interface";
+import { Clock, Effect, Layer, Logger, Option, Result, SubscriptionRef } from "effect";
+import { PlatformTools, WriteJournal } from "../src/admission.ts";
+import { fencedFor } from "../src/policy.ts";
+import { desktop, layerProfiles } from "../src/profiles.ts";
+import { connect } from "../src/transport.ts";
+import { accountsOf } from "./admission-seams.ts";
+import { actionOver, callAction, grantOver, enrolled, entryEngine, entryProfiles, fixtureSite, integration, json, platformAt, withJournal, withSettings } from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -22,8 +29,8 @@ const made = () => {
   return directory;
 };
 
-const started = async (site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock) => {
-  const engine = await entryEngine(made, [enrolled("a")], site, clock);
+const started = async (site: ReturnType<typeof fixtureSite>, clock?: Clock.Clock, accounts: ReadonlyArray<string> = ["a"]) => {
+  const engine = await entryEngine(made, accounts.map((account) => enrolled(account)), site, clock);
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -412,5 +419,222 @@ describe("the first success and recovery codecs", () => {
     await engine.stop();
     const committed = { state: "committed", receipt: id, value: { id: "c-1-m9" }, continuation: { read: "get_conversation", id: "c-1" }, principal: { entry: "owner" }, settledAt: expect.any(String) };
     expect({ uncertain: uncertain.map((output) => fieldOf(output, "state")), settled }).toEqual({ uncertain: ["maybe_committed", "maybe_committed"], settled: [committed, committed] });
+  });
+});
+
+const desktopPrincipal = { entry: "desktop" } as const;
+
+const on = (account: string, level: Level, exceptions: ReadonlyArray<string> = []): Entry => ({ kind: "account", account, integration, level, exceptions });
+
+const desktopOver = (target: Parameters<typeof callAction>[0], entries: ReadonlyArray<Entry>, present: ReadonlyArray<string> = ["a"]) =>
+  grantOver(target, { principal: desktopPrincipal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries }, present);
+
+const replyOf = <A, E>(result: Result.Result<A, E>) => (Result.isSuccess(result) ? result.success : result.failure);
+
+const desktopScope = "local-user/desktop";
+
+const unknownTool = { _tag: "InputInvalid", details: [{ origin: "core", text: "No tool of this name is in catalog list." }, { origin: "caller", text: "<tool>" }], paths: ["/tool"] };
+
+const shapes = [
+  ["whoami", { input: {} }],
+  ["whoami", { input: { extra: 1 } }],
+  ["send_message", { input: message }],
+  ["send_message", { input: message, intentId: "k1" }],
+] as const;
+
+const unnamed = (reply: unknown, tool: string) => JSON.parse(JSON.stringify(reply).replaceAll(JSON.stringify(tool), JSON.stringify("<tool>")));
+
+const hiddenBeside = async (target: Parameters<typeof callAction>[0]) => {
+  const pairs = [];
+  for (const [tool, shape] of shapes) {
+    const hidden = replyOf(await actionOver(target, "catalog call", { tool, account: "a", ...shape }));
+    const uninstalled = replyOf(await actionOver(target, "catalog call", { tool: "uninstalled", account: "a", ...shape }));
+    pairs.push([unnamed(hidden, tool), unnamed(uninstalled, "uninstalled")]);
+  }
+  return pairs;
+};
+
+const exitOver = async (target: Parameters<typeof callAction>[0], payload: object) => {
+  const duplex = await Effect.runPromise(connect(target));
+  if (duplex === "absent") throw new Error("The daemon does not listen.");
+  try {
+    const request = { _tag: "Request", id: "1", tag: "catalog call", payload, headers: [] };
+    await duplex.write(Buffer.concat([preface("rpc"), new TextEncoder().encode(`${JSON.stringify(request)}\n`)]));
+    const decoder = new TextDecoder();
+    let seen = "";
+    for await (const chunk of duplex.readable) {
+      seen += decoder.decode(chunk, { stream: true });
+      const line = seen.split("\n").find((candidate) => candidate.includes('"_tag":"Exit"'));
+      if (line !== undefined) return fieldOf(JSON.parse(line), "exit");
+    }
+    throw new Error(`The connection ended before an exit: ${seen}`);
+  } finally {
+    duplex.destroy();
+  }
+};
+
+const refusalOf = (exit: unknown) => {
+  const error = fieldOf(exit, "cause", "0", "error");
+  return [fieldOf(error, "_tag"), fieldOf(error, "paths")];
+};
+
+const shownAsDesktop = (root: string, attemptId: string) => {
+  const seams = Layer.mergeAll(platformAt(root).platform, accountsOf([{ kind: "account", account: "a", integration }]), Layer.succeed(PlatformTools)({ current: Effect.succeed([{ name: "send_message", effect: "write" as const, integration }]) }));
+  const stores = Layer.mergeAll(seams, layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(seams))).pipe(Layer.provide(Logger.layer([])));
+  const read = Effect.gen(function* () {
+    return yield* readAttempt(yield* fencedFor(desktop), { attemptId }, yield* WriteJournal);
+  });
+  return Effect.runPromise(read.pipe(Effect.provide(stores)));
+};
+
+describe("the desktop through catalog list and catalog call", () => {
+  test("D1: with read on account a, catalog call reads whoami as the desktop, and its claim lies in the desktop scope", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "read")]);
+    const read = await actionOver(engine.target, "catalog call", { tool: "whoami", account: "a", input: {} });
+    await engine.stop();
+    expect({ read: outcomeOf(read), scopes: (await engine.claims()).map(({ scope }) => scope) }).toEqual({
+      read: { result: { id: "a" }, observation: { source: "live", readAt: expect.any(Number), attribution: { author: null } } },
+      scopes: [desktopScope],
+    });
+  });
+
+  test("D2: without a desktop grant and with both tools excepted, each of four calls answers as for an uninstalled tool, and at level none both answer GrantDenied, all with no claim and no handoff", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    const missing = await hiddenBeside(engine.target);
+    await desktopOver(engine.target, [on("a", "readWrite", ["whoami", "send_message"])]);
+    const excepted = await hiddenBeside(engine.target);
+    await desktopOver(engine.target, [on("a", "none")]);
+    const none = [
+      outcomeOf(await actionOver(engine.target, "catalog call", { tool: "whoami", account: "a", input: {} })),
+      outcomeOf(await actionOver(engine.target, "catalog call", { tool: "send_message", account: "a", input: message, intentId: "k1" })),
+    ];
+    await engine.stop();
+    const hidden = shapes.map(() => [unknownTool, unknownTool]);
+    expect({ missing, excepted, none, claims: (await engine.claims()).length, handoffs: engine.acquired(), requests: site.requests() }).toEqual({
+      missing: hidden,
+      excepted: hidden,
+      none: ["GrantDenied", "GrantDenied"],
+      claims: 0,
+      handoffs: [],
+      requests: [],
+    });
+  });
+
+  test("D3: with the desktop grant at none, the owner lists the profiles, reads and saves the desktop grant and reads through tool call", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "none")]);
+    const profiles = fieldOf(outcomeOf(await actionOver(engine.target, "client list", {})), "profiles");
+    const access = fieldOf(outcomeOf(await actionOver(engine.target, "client access", { principal: desktopPrincipal })), "grant", "entries", "0", "level");
+    const read = outcomeOf(await actionOver(engine.target, "tool call", { tool: "whoami", account: "a", input: {} }));
+    const saved = fieldOf(await desktopOver(engine.target, [on("a", "read")]), "grant", "entries", "0", "level");
+    await engine.stop();
+    expect({ profiles: Array.isArray(profiles) ? profiles.length : profiles, access, read: fieldOf(read, "result"), saved, scopes: (await engine.claims()).map(({ scope }) => scope) }).toEqual({
+      profiles: entryProfiles.length,
+      access: "none",
+      read: { id: "a" },
+      saved: "read",
+      scopes: [ownerScope],
+    });
+  });
+
+  test("D4: a conversation read live and then from the mirror is GrantDenied once the desktop grant drops to none, with no handoff and no site request", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "read")]);
+    const conversation = async () => outcomeOf(await actionOver(engine.target, "catalog call", { tool: "get_conversation", account: "a", input: { id: "c-1" } }));
+    const sources = [fieldOf(await conversation(), "observation", "source"), fieldOf(await conversation(), "observation", "source")];
+    const handoffs = engine.acquired().length;
+    const requests = site.requests().length;
+    await desktopOver(engine.target, [on("a", "none")]);
+    const reduced = await conversation();
+    await engine.stop();
+    expect({ sources, reduced, handoffs: engine.acquired().length - handoffs, requests: site.requests().length - requests }).toEqual({ sources: ["live", "mirror"], reduced: "GrantDenied", handoffs: 0, requests: 0 });
+  });
+
+  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal names the desktop as its writer, and the owner and a profile find no such attempt", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "readWrite")]);
+    await granted(engine.target, ["default"]);
+    const attemptId = String(fieldOf(outcomeOf(await actionOver(engine.target, "catalog call", { tool: "send_message", account: "a", input: message, intentId: "k1" })), "attemptId"));
+    const owner = outcomeOf(await actionOver(engine.target, "attempt show", { attemptId }));
+    const profile = (await (await engine.stdio("default")).callTool({ name: "ownmcp_attempt_show", arguments: { attemptId } })).structuredContent;
+    await engine.stop();
+    const scopes = (await engine.claims()).map(({ scope }) => scope);
+    const shown = await shownAsDesktop(engine.root, attemptId);
+    expect({ scopes, owner, profile, shown: [shown.state, fieldOf(shown, "principal"), fieldOf(shown, "receipt")] }).toEqual({
+      scopes: [desktopScope],
+      owner: { state: "absent" },
+      profile: { state: "absent" },
+      shown: ["committed", { entry: "desktop" }, attemptId],
+    });
+  });
+
+  test("D6: principal, profile or scope at the top of a raw catalog call is InputInvalid at its own path from the engine's decoder, with no claim", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    await desktopOver(engine.target, [on("a", "read")]);
+    const read = { tool: "whoami", account: "a", input: {} };
+    const claimed = { principal: { entry: "owner" }, profile: "default", scope: ownerScope };
+    const refusals = [];
+    for (const [field, value] of Object.entries(claimed)) refusals.push(refusalOf(await exitOver(engine.target, { ...read, [field]: value })));
+    const refusedClaims = (await engine.claims()).length;
+    const control = fieldOf(await exitOver(engine.target, read), "_tag");
+    await engine.stop();
+    expect({ refusals, refusedClaims, control, scopes: (await engine.claims()).map(({ scope }) => scope) }).toEqual({
+      refusals: Object.keys(claimed).map((field) => ["InputInvalid", [`/${field}`]]),
+      refusedClaims: 0,
+      control: "Success",
+      scopes: [desktopScope],
+    });
+  });
+
+  test("D6b: catalog call without an account is InputInvalid at /account from the engine, and a retry pinned to account a after the grant moved to b is GrantDenied, with no write to b", async () => {
+    const accountsSent: Array<string> = [];
+    const site = fixtureSite((request) => {
+      if (request.operation === "sendMessage") accountsSent.push(request.account);
+      return undefined;
+    });
+    const engine = await started(site, undefined, ["a", "b"]);
+    await desktopOver(engine.target, [on("a", "readWrite")], ["a", "b"]);
+    const pinned = { tool: "send_message", account: "a", input: message, intentId: "k1" };
+    const first = outcomeOf(await actionOver(engine.target, "catalog call", pinned));
+    await desktopOver(engine.target, [on("a", "none"), on("b", "readWrite")], ["a", "b"]);
+    const retry = outcomeOf(await actionOver(engine.target, "catalog call", pinned));
+    const { account: _, ...unpinned } = pinned;
+    const unaccounted = refusalOf(await exitOver(engine.target, unpinned));
+    await engine.stop();
+    expect({ first: fieldOf(first, "result"), retry, unaccounted, accountsSent }).toEqual({ first: { id: "c-1-m2" }, retry: "GrantDenied", unaccounted: ["InputInvalid", ["/account"]], accountsSent: ["a"] });
+  });
+
+  test("D6c: catalog list shows nothing without a desktop grant, hides an excepted tool whose call answers as unknown, and shows a tool at level none whose call is GrantDenied", async () => {
+    const site = fixtureSite();
+    const engine = await started(site);
+    const listed = async () => {
+      const tools = fieldOf(outcomeOf(await actionOver(engine.target, "catalog list", {})), "tools");
+      return Array.isArray(tools) ? tools : [];
+    };
+    const namesOf = (tools: ReadonlyArray<unknown>) => tools.map((tool) => fieldOf(tool, "name"));
+    const call = async () => replyOf(await actionOver(engine.target, "catalog call", { tool: "whoami", account: "a", input: {} }));
+    const missing = namesOf(await listed());
+    await desktopOver(engine.target, [on("a", "read", ["whoami"])]);
+    const excepted = { names: namesOf(await listed()), call: unnamed(await call(), "whoami") };
+    await desktopOver(engine.target, [on("a", "none")]);
+    const atNone = await listed();
+    const whoami = atNone.find((tool) => fieldOf(tool, "name") === "whoami");
+    const none = { names: namesOf(atNone), call: fieldOf(await call(), "_tag") };
+    await engine.stop();
+    const installed = ["whoami", "get_conversation", "read_conversation", "list_conversations", "list_messages", "list_conversation_details", "send_message", "post_message", "send_transport", "read_receipt"];
+    expect({ missing, excepted, none, whoami: [fieldOf(whoami, "integration"), fieldOf(whoami, "effect"), fieldOf(whoami, "input", "type")], claims: (await engine.claims()).length }).toEqual({
+      missing: [],
+      excepted: { names: installed.filter((name) => name !== "whoami"), call: unknownTool },
+      none: { names: installed, call: "GrantDenied" },
+      whoami: [integration, "read", "object"],
+      claims: 0,
+    });
   });
 });

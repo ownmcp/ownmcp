@@ -5,7 +5,7 @@ import { type ClientProfile as Profile, ClientProfile } from "@ownmcp/actions/re
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { type Entry, Grant, type GrantAccess, type GrantSave, type Level, type Principal as GrantPrincipal } from "@ownmcp/contracts/grant";
-import { type CurrentTool, idOf, type Resource } from "@ownmcp/core/grant";
+import { type CurrentTool, grantDenied, idOf, type Resource } from "@ownmcp/core/grant";
 import { Context, Data, DateTime, Effect, Layer, Option, Schema, Stream, SubscriptionRef } from "effect";
 import { Accounts } from "./admission.ts";
 import { AuthorityGate, makeGate } from "./gate.ts";
@@ -156,13 +156,21 @@ const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", de
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
 
-export type Caller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
+export type ActionCaller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
 
-export class Principal extends Context.Service<Principal, Caller>()("ownmcp/engine/Principal") {}
+export type Caller = ActionCaller | { readonly _tag: "Desktop" };
 
-export const owner: Caller = { _tag: "Owner" };
+export class Principal extends Context.Service<Principal, ActionCaller>()("ownmcp/engine/Principal") {}
 
-export const actingAs = (profile: string): Caller => ({ _tag: "Profile", profile });
+export const owner: ActionCaller = { _tag: "Owner" };
+
+export const desktop: Caller = { _tag: "Desktop" };
+
+export const actingAs = (profile: string): ActionCaller => ({ _tag: "Profile", profile });
+
+const isActionCaller = (caller: Caller): caller is ActionCaller => caller._tag === "Owner" || caller._tag === "Profile";
+
+export const actionCaller = Principal.use((caller: Caller) => (isActionCaller(caller) ? Effect.succeed(caller) : Effect.fail(grantDenied)));
 
 const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) => Effect.Effect<void, unknown>, gate: AuthorityGate): Profiles => {
   const find = (id: string) => Effect.map(SubscriptionRef.get(held), ({ profiles }) => Option.fromNullishOr(profiles.find((profile) => profile.id === id)));

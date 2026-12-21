@@ -13,7 +13,7 @@ import { actionTools, layerActionsFor } from "./actions.ts";
 import { accountsOf, layerNoAccounts, layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit, regranted } from "../test/grants.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
-import { actingAs, type Caller, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { makeToolbox } from "./tools.ts";
 
 const send: CurrentTool = { name: "site_message_send", effect: "write", integration: "site" };
@@ -47,7 +47,7 @@ const connected = Effect.gen(function* () {
   return client;
 });
 
-const served = <A, E>(file: string, principal: Caller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
+const served = <A, E>(file: string, principal: ActionCaller, seams: Layer.Layer<AdmissionServices>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) =>
   Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.mergeAll(layerActionsFor(principal).pipe(Layer.provide(seams)), layerProfiles(file).pipe(Layer.provide(seams))))));
 
 describe("client grant", () => {

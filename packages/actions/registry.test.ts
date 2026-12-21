@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Deferred, Effect, Fiber, Layer, Ref, Schema } from "effect";
 import { type Rpc, RpcClient, type RpcGroup, RpcServer } from "effect/rpc";
+import { actionCommands } from "./cli.ts";
 import { action, actions, attemptShow, audienceOf, clientGrant, CommandPath, collisionsOf, effectOf, entriesOf, group, layerRunningWrites, mcpNameOf, wholeWrite } from "./registry.ts";
 
 const Pair = Schema.Struct({ first: Schema.Number, second: Schema.Number });
@@ -73,8 +74,9 @@ describe("the grant and attempt actions", () => {
 });
 
 describe("the audience of each action", () => {
-  test("F6: names who calls each of the 20 actions and the entries it answers on", () => {
+  test("F6: names who calls each of the 22 actions and the entries it answers on", () => {
     const owner = { audience: "owner", entries: ["ipc", "cli"] } as const;
+    const ipc = { audience: "owner", entries: ["ipc"] } as const;
     const desktop = { audience: "owner", entries: ["ipc", "cli", "mcpDesktopControl"] } as const;
     const client = { audience: "client", entries: ["ipc", "cli", "mcp"] } as const;
     expect(Object.fromEntries([...actions.requests.values()].map((rpc) => [rpc._tag, { audience: audienceOf(rpc), entries: entriesOf(rpc) }]))).toEqual({
@@ -91,6 +93,8 @@ describe("the audience of each action", () => {
       "attempt show": client,
       "attempt list": client,
       "tool call": owner,
+      "catalog list": ipc,
+      "catalog call": ipc,
       "schedule show": desktop,
       "schedule set": desktop,
       "schedule off": desktop,
@@ -99,5 +103,9 @@ describe("the audience of each action", () => {
       "storage show": desktop,
       "storage reclaim": desktop,
     });
+  });
+
+  test("F9: the command line holds a command for every action outside catalog list and catalog call", () => {
+    expect(actionCommands(actions, () => Effect.void).map(({ name }) => name)).toEqual(["schema", "status", "settings", "client", "account", "integration", "attempt", "tool", "schedule", "limit", "storage"]);
   });
 });

@@ -9,7 +9,7 @@ import { authorize, type CurrentTool, idOf, isWrite, type Resource, scopeOf } fr
 import { type Journal, journalMigrations, makeJournal } from "@ownmcp/core/journal";
 import type { Schedule } from "@ownmcp/core/schedule";
 import type { ReadTool } from "@ownmcp/core/tool";
-import { Clock, Deferred, Duration, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Cause, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import type { SqlClient } from "effect/sql";
 import { TestClock } from "effect/testing";
@@ -18,17 +18,25 @@ import { always, fixture, jsonRole, limitsOf, send, session, site, writeBinding 
 import { runAt, start, withSql } from "../../../packages/core/test/journal-store.ts";
 import { makeOrigin } from "../../../packages/core/test/origin.ts";
 import { scratch } from "../test/harness.ts";
+import { actionTools, layerActionsFor, platformToolOf } from "./actions.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
-import { accountsOf } from "../test/admission-seams.ts";
+import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
+import { PlatformDispatcher } from "./dispatch.ts";
+import { productToolNames } from "./product.ts";
 import { regranted } from "../test/grants.ts";
 import { fencedFor, principalFor } from "./policy.ts";
-import { actingAs, type Caller, closedGrant, owner, Profiles, stdio } from "./profiles.ts";
+import { type ActionCaller, actingAs, type Caller, closedGrant, desktop, owner, Principal, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
 type Branched<C> = [C] extends [Parameters<typeof principalFor>[0]] ? true : false;
 
-export type ACallerWithAThirdTagIsNoInputOfThePolicy = Holds<Branched<Caller | { readonly _tag: "Desktop" }> extends false ? true : false>;
-export type TheOwnerAndAProfileAreInputsOfThePolicy = Holds<Branched<Caller>>;
+export type ACallerWithAFourthTagIsNoInputOfThePolicy = Holds<Branched<Caller | { readonly _tag: "Root" }> extends false ? true : false>;
+export type TheOwnerAProfileAndTheDesktopAreInputsOfThePolicy = Holds<Branched<Caller>>;
+
+type Bindable<C> = [C] extends [Parameters<typeof layerActionsFor>[0]] ? true : false;
+
+export type TheDesktopIsNoCallerOfTheActionLayer = Holds<Bindable<{ readonly _tag: "Desktop" }> extends false ? true : false>;
+export type TheOwnerAndAProfileAreCallersOfTheActionLayer = Holds<Bindable<ActionCaller>>;
 
 const read = { name: "conversation_read", description: "Reads a conversation.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
 
@@ -184,13 +192,13 @@ const expectedSamples = (end: number) =>
   }, []);
 
 describe("the policy of a caller", () => {
-  test("P1: refuses the owner scope as a profile, and gives a profile and the owner their own scopes", () => {
+  test("P1: refuses the owner scope as a profile, and gives a profile, the owner and the desktop their own scopes", () => {
     const scoped = (caller: Caller) => Result.match(principalFor(caller), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
-    expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner)]).toEqual(["GrantDenied", "local-user", "local-user/local"]);
+    expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner), scoped(desktop)]).toEqual(["GrantDenied", "local-user", "local-user/local", "local-user/desktop"]);
   });
 
   test("P2: refuses a forged caller tag and leaves no claim when it dispatches", async () => {
-    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Desktop" }));
+    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Root" }));
     const observed = await policed({ caller: forged }, ({ call, journal, origin }) =>
       Effect.gen(function* () {
         const outcome = yield* call("message_send", { text: "hello", intentId: "i" });
@@ -567,5 +575,34 @@ describe("the bound on a setter's wait", () => {
       claims: [["dispatched", "maybe_committed"]],
       writes: 0,
     });
+  });
+});
+
+const validInputs: { readonly [tool: string]: Schema.Json } = {
+  ownmcp_settings_set: { autostart: true },
+  ownmcp_attempt_show: { attemptId: "h1" },
+  ownmcp_attempt_list: { tool: send.name, account: session.account },
+  ownmcp_schedule_show: { account: session.account },
+  ownmcp_schedule_set: { account: session.account, rules: [], on: false, expectedRevision: "r" },
+  ownmcp_schedule_off: { account: session.account, expectedRevision: "r" },
+  ownmcp_limit_show: { account: session.account },
+  ownmcp_limit_set: { account: session.account, key: "day", limit: 1, expectedRevision: "r" },
+  ownmcp_storage_reclaim: { selections: ["AAAAAAAAAAAAAAAAAAAAAA.AAAAAAAAAAAAAAAAAAAAAA"] },
+};
+
+describe("a desktop bound as the principal of an engine tool", () => {
+  test("P13: is GrantDenied by every action tool and by a platform tool for a valid input, and reaches no handler and no platform dispatch", async () => {
+    const bound: Caller = desktop;
+    const dispatched: Array<string> = [];
+    const recording = { call: (_: unknown, caller: Caller) => Effect.sync(() => (dispatched.push(caller._tag), { value: {} })), definitionOf: () => Effect.succeedNone };
+    const outcomes = await Effect.runPromise(
+      Effect.gen(function* () {
+        const tools = [...(yield* actionTools), yield* platformToolOf(read)];
+        return yield* Effect.forEach(tools, (tool) =>
+          Effect.map(Effect.exit(Effect.provideService(tool.run(validInputs[tool.definition.name] ?? {}), Principal, bound)), (exit) => [tool.definition.name, Exit.isSuccess(exit) ? "answered" : Option.match(Cause.findErrorOption(exit.cause), { onNone: () => "defect", onSome: ({ _tag }) => _tag })] as const),
+        );
+      }).pipe(Effect.provideService(PlatformDispatcher, recording), Effect.provide(layerNoPlatform)),
+    );
+    expect({ outcomes: Object.fromEntries(outcomes), dispatched }).toEqual({ outcomes: Object.fromEntries([...productToolNames, read.name].map((name) => [name, "GrantDenied"])), dispatched: [] });
   });
 });
