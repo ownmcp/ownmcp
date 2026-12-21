@@ -30,6 +30,7 @@ import {
 import { Refused } from "../errors.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
+import type { Generation } from "../supervisor.ts";
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
@@ -249,20 +250,22 @@ describe("an anonymous account through the engine composition", () => {
 
   test("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
     const consented = new Map([...fixtureRecipes, [openIntegration, openRecipeProbedAt("/open/consent")]]);
-    const read = async (instrument?: Instrument) =>
-      (
-        await composedWith(
-          [enrolledOpen("open-1")],
-          async ({ site, client }) => ({ answer: structured(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site) }),
-          instrument,
-          consented,
-        )
-      ).observed;
-    const without = await read();
-    const consent = await read((_, chrome) => Effect.as(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: "http://127.0.0.1:8787/" }] })), chrome));
+    const read = async (prepare: (chrome: Generation) => Effect.Effect<void>) => {
+      const watch = watching();
+      const { observed } = await composedWith(
+        [enrolledOpen("open-1")],
+        async ({ site, client }) => ({ answer: structured(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site) }),
+        (account, chrome) => Effect.tap(watch.instrument(account, chrome), prepare),
+        consented,
+      );
+      const generations = watch.watched();
+      return { ...observed, record: pagesIn(generations), unexplained: unexplainedPages(generations) };
+    };
+    const without = await read(() => Effect.void);
+    const consent = await read((chrome) => Effect.asVoid(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: "http://127.0.0.1:8787/" }] }))));
     expect({ without, consent }).toEqual({
-      without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0] },
-      consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0] },
+      without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0], record: [], unexplained: [] },
+      consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0], record: [], unexplained: [] },
     });
   }, 120_000);
 
