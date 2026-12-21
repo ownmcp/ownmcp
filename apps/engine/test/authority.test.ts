@@ -2,14 +2,13 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { actions } from "@ownmcp/actions/registry";
 import type { Entry, Grant, Level } from "@ownmcp/contracts/grant";
+import { readAttempt } from "@ownmcp/core/attempt";
 import type { Executor } from "@ownmcp/core/executor";
 import { preface } from "@ownmcp/protocol/interface";
 import { Clock, Effect, Layer, Logger, Option, Result, SubscriptionRef } from "effect";
-import { RpcTest } from "effect/rpc";
-import { layerActionsFor } from "../src/actions.ts";
-import { PlatformTools } from "../src/admission.ts";
+import { PlatformTools, WriteJournal } from "../src/admission.ts";
+import { fencedFor } from "../src/policy.ts";
 import { desktop, layerProfiles } from "../src/profiles.ts";
 import { connect } from "../src/transport.ts";
 import { accountsOf } from "./admission-seams.ts";
@@ -481,8 +480,11 @@ const refusalOf = (exit: unknown) => {
 
 const shownAsDesktop = (root: string, attemptId: string) => {
   const seams = Layer.mergeAll(platformAt(root).platform, accountsOf([{ kind: "account", account: "a", integration }]), Layer.succeed(PlatformTools)({ current: Effect.succeed([{ name: "send_message", effect: "write" as const, integration }]) }));
-  const bound = Layer.mergeAll(layerActionsFor(desktop).pipe(Layer.provide(seams)), layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(seams))).pipe(Layer.provide(Logger.layer([])));
-  return Effect.runPromise(Effect.scoped(Effect.flatMap(RpcTest.makeClient(actions, { flatten: true }), (client) => client("attempt show", { attemptId }))).pipe(Effect.provide(bound)));
+  const stores = Layer.mergeAll(seams, layerProfiles(path.join(root, "profiles.json")).pipe(Layer.provide(seams))).pipe(Layer.provide(Logger.layer([])));
+  const read = Effect.gen(function* () {
+    return yield* readAttempt(yield* fencedFor(desktop), { attemptId }, yield* WriteJournal);
+  });
+  return Effect.runPromise(read.pipe(Effect.provide(stores)));
 };
 
 describe("the desktop through catalog list and catalog call", () => {
@@ -553,7 +555,7 @@ describe("the desktop through catalog list and catalog call", () => {
     expect({ sources, reduced, handoffs: engine.acquired().length - handoffs, requests: site.requests().length - requests }).toEqual({ sources: ["live", "mirror"], reduced: "GrantDenied", handoffs: 0, requests: 0 });
   });
 
-  test("D5: a desktop write lies in the desktop scope, attempt show bound to the desktop names the desktop as its writer, and the owner and a profile find no such attempt", async () => {
+  test("D5: a desktop write lies in the desktop scope, the desktop's attempt read of the journal names the desktop as its writer, and the owner and a profile find no such attempt", async () => {
     const site = fixtureSite();
     const engine = await started(site);
     await desktopOver(engine.target, [on("a", "readWrite")]);

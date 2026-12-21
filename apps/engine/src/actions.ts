@@ -11,7 +11,7 @@ import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
-import { type Caller, desktop, owner, Principal, Profiles } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -97,7 +97,7 @@ const handlers = {
   "storage reclaim": reclaimStorage,
 } satisfies Handlers;
 
-export const layerActionsFor = (caller: Caller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
+export const layerActionsFor = (caller: ActionCaller) => Layer.mergeAll(actions.toLayer(actions.of(handlers)), layerRunningWrites).pipe(Layer.provide(Layer.succeed(Principal)(caller)));
 
 export const layerActions = layerActionsFor(owner);
 
@@ -115,7 +115,7 @@ type Codec = Schema.Codec<unknown, JsonObject>;
 export const toolOf = <I extends Codec, O extends Codec>(rpc: Rpc.Any & { readonly payloadSchema: I; readonly successSchema: O }, handler: (input: I["Type"]) => Effect.Effect<O["Type"], CatalogError, Principal>) => {
   const revisionRead = revisionReadOf(rpc);
   const shared = { name: mcpNameOf(rpc), description: describedBy(rpc), input: rpc.payloadSchema, output: rpc.successSchema, ...(revisionRead === undefined ? {} : { revisionRead }) };
-  const run = (input: I["Type"]) => Effect.catch(handler(input), asToolError);
+  const run = (input: I["Type"]) => Effect.catch(Effect.andThen(actionCaller, handler(input)), asToolError);
   const tool = effectOf(rpc) === "read" ? engineTool({ ...shared, annotations: read }, run) : engineTool({ ...shared, annotations: write }, (input) => Effect.flatMap(Effect.forkDetach(admittedWrite(run(input))), Fiber.join));
   return mcpOf(rpc) === "desktopControl" ? { ...tool, desktopControl: true as const } : tool;
 };
@@ -130,7 +130,7 @@ export const platformToolOf = Effect.fnUntraced(function* (definition: ToolDefin
       if (Result.isFailure(split)) return yield* Effect.fail(split.failure);
       const { account, ...content } = split.success.content;
       if (account !== undefined && typeof account !== "string") return yield* Effect.fail(selectorRefused);
-      const sent = call({ tool: definition.name, ...(account === undefined ? {} : { account }), input: content, controls: split.success.controls }, yield* Principal);
+      const sent = call({ tool: definition.name, ...(account === undefined ? {} : { account }), input: content, controls: split.success.controls }, yield* actionCaller);
       return yield* definition.annotations.readOnlyHint ? sent : Effect.flatMap(Effect.forkDetach(admittedWrite(sent)), Fiber.join);
     }).pipe(Effect.catch(asToolError));
   const tool: EngineTool = { definition, provider: true, run };

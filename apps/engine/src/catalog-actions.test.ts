@@ -10,7 +10,7 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { scratch } from "../test/harness.ts";
 import { type Enrolled, Installed } from "./accounts.ts";
 import { layerActionsFor } from "./actions.ts";
-import { actingAs, type Caller, layerProfiles, owner } from "./profiles.ts";
+import { type ActionCaller, actingAs, layerProfiles, owner } from "./profiles.ts";
 
 type Node = { [name: string]: unknown };
 
@@ -63,7 +63,7 @@ const connected = Effect.gen(function* () {
   return client;
 });
 
-const served = <A, E>(caller: Caller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) => {
+const served = <A, E>(caller: ActionCaller, grants: ReadonlyArray<Grant>, catalog: Layer.Layer<never>, program: (client: Effect.Success<typeof connected>) => Effect.Effect<A, E>) => {
   const seams = Layer.mergeAll(layerNoPlatform, accountsOf([{ kind: "account", account: "a1", integration: "site" }]));
   const layer = Layer.mergeAll(layerActionsFor(caller).pipe(Layer.provide(seams)), layerProfiles(store(grants)).pipe(Layer.provide(seams)));
   return Effect.runPromise(Effect.scoped(Effect.flatMap(connected, program)).pipe(Effect.provide(Layer.merge(layer, catalog))));
@@ -116,7 +116,7 @@ const accounts: ReadonlyArray<Enrolled> = [
   { account: "s-1", integration: "site", paused: false, bindings: [] },
 ];
 
-const listed = (caller: Caller, grants: ReadonlyArray<Grant>) =>
+const listed = (caller: ActionCaller, grants: ReadonlyArray<Grant>) =>
   served(caller, grants, installed(accounts, { site: plain }), (client) => Effect.map(client["account list"]({}), (answer) => wire(accountList.successSchema, answer)));
 
 describe("account list", () => {
