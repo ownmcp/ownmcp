@@ -55,7 +55,7 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
       );
       const outcome = yield* inTurnResult(call);
       if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureText(outcome.failure) });
-      yield* Effect.sync(() => answered(key, submission));
+      yield* Effect.sync(() => answered(submission));
       return ToolMessage.Ran({ result: JSON.stringify(outcome.success.result, null, 2), failure: null });
     }),
   );

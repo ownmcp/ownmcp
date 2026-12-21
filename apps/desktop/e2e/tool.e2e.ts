@@ -191,3 +191,26 @@ test("a write first pressed while the grant hides the tool takes an intent id on
   expect(hidden?.intentId).toBeUndefined();
   expect(listed?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
 });
+
+test("a write with an unknown outcome keeps its intent id while another write of the same tool completes", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, { "alex-morgan": "readWrite" });
+  await running(page);
+  const text = page.getByRole("textbox", { name: "text", exact: true });
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = null;
+  });
+  await text.fill("bye");
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  await text.fill("hi");
+  await run(page).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(3);
+  const [lost, other, retried] = await sent(page);
+  expect(other?.input).toEqual({ conversation: "c-1", text: "bye" });
+  expect(other?.intentId).not.toBe(lost?.intentId);
+  expect(retried).toEqual(lost);
+});

@@ -9,9 +9,11 @@ export const keepDraft = (location: string, inputs: Inputs) => {
   drafts.set(location, inputs);
 };
 
-type Submission = { readonly account: string; readonly form: string; readonly input: Schema.JsonObject; readonly intentId: string | undefined };
+type Submission = { readonly tool: string; readonly key: string; readonly account: string; readonly input: Schema.JsonObject; readonly intentId: string | undefined };
 
-const submissions = new Map<string, Submission>();
+const unresolved = new Map<string, Submission>();
+
+const latest = new Map<string, Submission>();
 
 const formOf = (fields: Inputs) => {
   const grouped = new Map<string, ReadonlyArray<string>>();
@@ -20,16 +22,16 @@ const formOf = (fields: Inputs) => {
 };
 
 export const submissionFor = (tool: string, account: string, fields: Inputs, input: Schema.JsonObject, intent: () => string | undefined): Submission => {
-  const form = formOf(fields);
-  const open = submissions.get(tool);
-  if (open?.intentId !== undefined && open.account === account && open.form === form) return open;
-  const next = { account, form, input, intentId: intent() };
-  submissions.set(tool, next);
-  return next;
+  const key = JSON.stringify([tool, account, formOf(fields)]);
+  const submission = unresolved.get(key) ?? { tool, key, account, input, intentId: intent() };
+  if (submission.intentId !== undefined) unresolved.set(key, submission);
+  latest.set(tool, submission);
+  return submission;
 };
 
-export const openAccount = (tool: string) => submissions.get(tool)?.account ?? null;
+export const openAccount = (tool: string) => latest.get(tool)?.account ?? null;
 
-export const answered = (tool: string, submission: Submission) => {
-  if (submissions.get(tool) === submission) submissions.delete(tool);
+export const answered = (submission: Submission) => {
+  if (unresolved.get(submission.key) === submission) unresolved.delete(submission.key);
+  if (latest.get(submission.tool) === submission) latest.delete(submission.tool);
 };
