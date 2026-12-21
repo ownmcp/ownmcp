@@ -200,13 +200,13 @@ export const AssistantIntegrationNoDeps = Html.component({
           onToggle: () => IntegrationMessage.Cycled({ names: [action.name] }),
           class: "mt-0.5",
         }),
-        h.div.class("flex min-w-0 grow flex-col @2xl:flex-row @2xl:gap-4").children(
+        h.div.class("flex min-w-0 grow flex-col @2xl:flex-row @2xl:flex-wrap @2xl:gap-x-4").children(
           h.label.attr("for", box).class(cn("flex min-w-0 flex-wrap items-center gap-x-2 text-sm leading-5 @2xl:w-2/5 @2xl:shrink-0", locked && "text-muted-foreground")).children(
             h.span.class("min-w-0 wrap-break-word").children(action.label),
             draft.grant.newTools === "off" && !draft.saved.known.includes(action.name) ? Badge(h, {}).children("New") : null,
           ),
-          h.p.class("text-muted-foreground min-w-0 grow text-sm leading-5 wrap-break-word").children(where),
-          reason === null ? null : h.p.class(cn("text-sm leading-5 @2xl:shrink-0", locked ? "text-foreground/70" : "text-muted-foreground")).children(reason),
+          h.p.class("text-muted-foreground min-w-0 grow text-sm leading-5 wrap-break-word @2xl:min-w-1/4 @2xl:basis-0").children(where),
+          reason === null ? null : h.p.class(cn("min-w-0 text-sm leading-5 wrap-break-word", locked ? "text-foreground/70" : "text-muted-foreground")).children(reason),
         ),
         Badge(h, { variant: "outline", class: cn("shrink-0", locked && "text-muted-foreground") }).children(action.effect === "write" ? "Writes" : "Reads"),
       );
