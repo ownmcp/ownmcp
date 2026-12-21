@@ -22,3 +22,39 @@ test("the interface holds exactly its twelve commands and the window drag", asyn
     files: ["main.json"],
   });
 });
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+const isObject = (value: Json | undefined): value is { readonly [key: string]: Json } => typeof value === "object" && value !== null && !Array.isArray(value);
+
+const mergePatch = (target: Json | undefined, patch: Json): Json => {
+  if (!isObject(patch)) return patch;
+  const merged: Record<string, Json> = isObject(target) ? { ...target } : {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (value === null) delete merged[key];
+    else merged[key] = mergePatch(merged[key], value);
+  }
+  return merged;
+};
+
+const fontSources = (config: Json) => {
+  const security = isObject(config) && isObject(config["app"]) ? config["app"]["security"] : undefined;
+  const csp = isObject(security) ? security["csp"] : undefined;
+  return typeof csp === "string"
+    ? csp
+        .split(";")
+        .map((directive) => directive.trim().split(/\s+/))
+        .filter(([name]) => name === "font-src")
+        .map(([, ...sources]) => sources)
+    : csp;
+};
+
+test("the packaged builds load fonts only from the app origin, and Geist only from the bundled file", async () => {
+  const base: Json = await Bun.file(path.join(shell, "tauri.conf.json")).json();
+  const release: Json = await Bun.file(path.join(shell, "tauri.release.json")).json();
+  expect([base, mergePatch(base, release)].map(fontSources)).toEqual([[["'self'"]], [["'self'"]]]);
+  const css = await Bun.file(path.join(import.meta.dir, "src/effect/app.css")).text();
+  const geist = [...css.matchAll(/@font-face\s*\{([^}]*)\}/g)].map(([, body]) => body ?? "").filter((body) => /font-family:\s*["']Geist["']/.test(body));
+  expect(geist.flatMap((body) => [...body.matchAll(/src:\s*([^;]+);/g)].map(([, source]) => source))).toEqual(['url("./fonts/geist-latin-wght.woff2") format("woff2")']);
+  expect(await Bun.file(path.join(import.meta.dir, "src/effect/fonts/geist-latin-wght.woff2")).exists()).toBe(true);
+});
