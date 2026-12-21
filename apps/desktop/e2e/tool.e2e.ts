@@ -28,7 +28,9 @@ const requested = (page: Page) => page.evaluate(() => [...new Set(window.ownmcpS
 
 const run = (page: Page) => page.getByRole("button", { name: "Run" });
 
-test("Run shows the result with the desktop grant open and the GrantDenied text with it at none", async ({ page }) => {
+const chip = (page: Page, name: string) => page.locator("[data-slot=account-chip]").getByText(name, { exact: true }).locator("xpath=..");
+
+test("Run shows the result with the desktop grant open, and at none names the tool and account and links to App access for that account", async ({ page }) => {
   await page.goto("/tool/linkedin/search_people?keywords=product+designer&limit=5");
   await grantDesktop(page, { "alex-morgan": "read" });
   await running(page);
@@ -37,13 +39,19 @@ test("Run shows the result with the desktop grant open and the GrantDenied text 
   await expect(page.locator('[data-slot="tool-result"]')).toContainText("Dana Whitfield");
   await grantDesktop(page, { "alex-morgan": "none" });
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("The grant of this client does not cover the call.");
+  const alert = page.getByRole("alert");
+  await expect(alert).toHaveText("This app is not allowed to run search_people on alex-morgan. Change in App access");
   await expect(page.locator('[data-slot="tool-result"]')).toHaveCount(0);
   expect(await page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, input }) => ({ tool, account, input })))).toEqual([
     { tool: "search_people", account: "alex-morgan", input: { keywords: "product designer", limit: 5 } },
     { tool: "search_people", account: "alex-morgan", input: { keywords: "product designer", limit: 5 } },
   ]);
   expect(await requested(page)).not.toContain("tool call");
+  await alert.getByRole("link", { name: "Change in App access" }).click();
+  await expect(page).toHaveURL((url) => url.pathname === "/settings/access/linkedin" && url.search === "?account=alex-morgan");
+  await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
+  await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "true");
+  await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "false");
 });
 
 test("Run on a tool the desktop grant hides shows the unknown-tool text", async ({ page }) => {
@@ -74,7 +82,7 @@ test("a retry of a submission keeps its intent id and account, and the next subm
   await page.getByRole("combobox", { name: "Account" }).click();
   await page.getByRole("option", { name: "alex-morgan-consulting" }).click();
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("The grant of this client does not cover the call.");
+  await expect(page.getByRole("alert")).toHaveText("This app is not allowed to run send_message on alex-morgan-consulting. Change in App access");
   await run(page).click();
   await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(5);
   const [lost, retried, next, moved, again] = await calls(page);

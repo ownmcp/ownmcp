@@ -1,10 +1,12 @@
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountList } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { answered, draftOf, keepDraft, openAccount, submissionFor } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
-import { listAccounts } from "../access/contract.ts";
+import { desktop, integrationHref, listAccounts } from "../access/contract.ts";
+import { desktopCopy } from "../access/copy.ts";
 import { CatalogTool, failureText, fieldNames, inputFor, listCatalog } from "../catalog.ts";
 import { PlayIcon } from "../icons.ts";
 import { Button } from "../ui/button.ts";
@@ -24,6 +26,16 @@ type Field = typeof Field.Type;
 
 const Accounts = AccountList.fields.accounts;
 
+const Failure = Schema.TaggedUnion({
+  Text: { text: Schema.String },
+  Denied: { tool: Schema.String, integration: Schema.String, account: Schema.String },
+});
+
+type Run = { readonly tool: string; readonly integration: string; readonly account: string };
+
+const failureOf = (error: CatalogError, run: Run): typeof Failure.Type =>
+  error._tag === "GrantDenied" ? { _tag: "Denied", ...run } : { _tag: "Text", text: failureText(error) };
+
 const ToolMessage = UiSchema.TaggedEnum({
   Edited: { index: Schema.Number, value: Schema.String },
   Read: { tools: Schema.Array(CatalogTool), accounts: Accounts },
@@ -31,7 +43,7 @@ const ToolMessage = UiSchema.TaggedEnum({
   ChangedMenu: { open: Schema.Boolean },
   PickedAccount: { account: Schema.String },
   Submitted: {},
-  Ran: { result: Schema.NullOr(Schema.String), failure: Schema.NullOr(Schema.String) },
+  Ran: { result: Schema.NullOr(Schema.String), failure: Schema.NullOr(Failure) },
 });
 
 class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
@@ -42,10 +54,10 @@ class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
 }
 
 class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
-  args: { key: Schema.String, tool: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
+  args: { key: Schema.String, tool: Schema.String, integration: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
   success: ToolMessage,
 }) {
-  static readonly layer = this.toLayer(({ key, tool, account, fields, input, write }) =>
+  static readonly layer = this.toLayer(({ key, tool, integration, account, fields, input, write }) =>
     Effect.gen(function* () {
       const submission = yield* Effect.sync(() => submissionFor(key, account, fields, input, () => (write ? crypto.randomUUID() : undefined)));
       const call = Effect.scoped(
@@ -54,7 +66,7 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
         ),
       );
       const outcome = yield* inTurnResult(call);
-      if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureText(outcome.failure) });
+      if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureOf(outcome.failure, { tool, integration, account: submission.account }) });
       yield* Effect.sync(() => answered(submission));
       return ToolMessage.Ran({ result: JSON.stringify(outcome.success.result, null, 2), failure: null });
     }),
@@ -76,7 +88,7 @@ export const ToolNoDeps = Html.component({
     menuOpen: Schema.Boolean,
     running: Schema.Boolean,
     result: Schema.NullOr(Schema.String),
-    failure: Schema.NullOr(Schema.String),
+    failure: Schema.NullOr(Failure),
     unread: Schema.NullOr(Schema.String),
   }),
   message: ToolMessage,
@@ -116,8 +128,8 @@ export const ToolNoDeps = Html.component({
         if (running || !read || account === null) return $;
         const fields = $.model.fields.map(({ key, value }) => [key, value] as const);
         return Result.match(inputFor(tool, fields), {
-          onFailure: (error) => $.evolve({ result: null, failure: failureText(error) }),
-          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ key: submissionKey($.props), tool: $.props.name, account, fields, input, write: tool?.effect === "write" })),
+          onFailure: (error) => $.evolve({ result: null, failure: failureOf(error, { tool: $.props.name, integration: $.props.integration, account }) }),
+          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ key: submissionKey($.props), tool: $.props.name, integration: $.props.integration, account, fields, input, write: tool?.effect === "write" })),
         });
       },
       Ran: ({ result, failure }) => $.evolve({ running: false, result, failure }),
@@ -131,7 +143,15 @@ export const ToolNoDeps = Html.component({
   view: (h, model) => {
     const outcome =
       model.failure !== null
-        ? h.p.attr("role", "alert").class("text-destructive min-w-0 grow text-sm").children(model.failure)
+        ? h.p.attr("role", "alert").class("text-destructive min-w-0 grow text-sm").children(
+            ...Failure.match(model.failure, {
+              Text: ({ text }) => [text],
+              Denied: ({ tool, integration, account }) => [
+                `${desktopCopy.denied(tool, account)} `,
+                h.a.class("whitespace-nowrap underline underline-offset-4").attr("href", integrationHref(desktop, { slug: integration, selector: account })).children(desktopCopy.change),
+              ],
+            }),
+          )
         : model.result !== null
           ? h.pre.attr("data-slot", "tool-result").class("bg-background min-w-0 grow overflow-x-auto rounded-[10px] border p-4 font-mono text-sm leading-5 whitespace-pre-wrap break-words").children(model.result)
           : null;

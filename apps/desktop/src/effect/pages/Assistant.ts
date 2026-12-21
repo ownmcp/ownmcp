@@ -5,6 +5,7 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
+import { integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
@@ -15,7 +16,6 @@ import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icons.ts";
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
-import { AppRoute } from "../routes.ts";
 import { lastUse } from "./Assistants.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
@@ -86,9 +86,6 @@ const logoImage = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent
 const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
-
-const integrationHref = (principal: Principal, row: { readonly slug: string; readonly selector: string }) =>
-  `${principal.entry === "stdio" ? AppRoute.AssistantIntegration.href({ params: { id: principal.profile, integration: row.slug } }) : AppRoute.AccessIntegration.href({ params: { integration: row.slug } })}?account=${encodeURIComponent(row.selector)}`;
 
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
