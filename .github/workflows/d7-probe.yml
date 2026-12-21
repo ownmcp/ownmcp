@@ -22,6 +22,7 @@ jobs:
     timeout-minutes: 45
     env:
       ROWS: ${{ inputs.rows || 'R0 R1 O1 O2 O3 O3F O7 O8' }}
+      D7_DEADLINE: ${{ matrix.runner == 'windows-11-arm' && '420' || '150' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -35,6 +36,7 @@ jobs:
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-ARM64)
               sudo apt-get update && sudo apt-get install -y --no-install-recommends xvfb openbox x11-utils wmctrl imagemagick
+              sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
               bunx playwright@1.57.0 install --with-deps chromium
               chromium=$(find "$HOME/.cache/ms-playwright" -type f -name chrome -perm -u+x | head -1)
               echo "D7_EXECUTABLE=$chromium" >> "$GITHUB_ENV"

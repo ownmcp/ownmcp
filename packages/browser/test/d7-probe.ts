@@ -21,6 +21,7 @@ const { values } = parseArgs({
     after: { type: "string" },
     executable: { type: "string" },
     wait: { type: "string", default: "25" },
+    deadline: { type: "string", default: "150" },
   },
 });
 
@@ -33,9 +34,9 @@ const out = path.resolve(values.out ?? "d7-out");
 mkdirSync(out, { recursive: true });
 const started = performance.now();
 setTimeout(() => {
-  console.info(`D7-MATRIX ${JSON.stringify({ option, label, fault: values.fault, platform: process.platform, arch: process.arch, result: { failed: "no result within 150 s" } })}`);
+  console.info(`D7-MATRIX ${JSON.stringify({ option, label, fault: values.fault, platform: process.platform, arch: process.arch, result: { failed: `no result within ${values.deadline} s` } })}`);
   process.exit(2);
-}, 150_000).unref();
+}, Number(values.deadline) * 1000).unref();
 const elapsed = () => Math.round(performance.now() - started);
 
 const reports: Record<string, { readonly at: number; readonly body: unknown }> = {};
@@ -101,6 +102,7 @@ const graphics = (kind) => {
 };
 (async () => {
   try {
+    if (document.readyState !== "complete") await new Promise((resolve) => addEventListener("load", resolve, { once: true }));
     const frame = await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); });
     const d7 = { visibility: document.visibilityState, focus: document.hasFocus(), inner: [innerWidth, innerHeight], outer: [outerWidth, outerHeight], sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0), frame };
     const coherence = { screen: [screen.width, screen.height], avail: [screen.availWidth, screen.availHeight], availOrigin: [screen.availLeft, screen.availTop], dpr: devicePixelRatio, colorDepth: screen.colorDepth, position: [screenX, screenY] };
@@ -303,7 +305,7 @@ const treeOf = (listed: ReadonlyArray<Process>, roots: ReadonlyArray<number>, pr
   return listed.filter(({ pid }) => members.has(pid));
 };
 
-const cpuOf = (roots: ReadonlyArray<number>, profile: string) => treeOf(processes(), roots, profile).reduce((sum, { cpu }) => sum + cpu, 0);
+const cpuOf = (roots: ReadonlyArray<number>, profile: string) => new Map(treeOf(processes(), roots, profile).map(({ pid, cpu }) => [pid, cpu]));
 
 const macWindows = `ObjC.import("CoreGraphics");
 function run(argv) {
@@ -411,7 +413,7 @@ const measure = async (roots: ReadonlyArray<number>, profile: string) => {
   const firstRead = reports["page"]?.at ?? null;
   const before = cpuOf(roots, profile);
   await Bun.sleep(10_000);
-  const cpu = cpuOf(roots, profile) - before;
+  const cpu = [...cpuOf(roots, profile)].reduce((sum, [pid, now]) => sum + now - (before.get(pid) ?? 0), 0);
   const tree = treeOf(processes(), roots, profile).map(({ pid }) => pid);
   const seen = desktop(tree, `${label}${values.fault ? "-fault" : ""}`);
   return { firstReadMs: firstRead, documentMs: headers["document"]?.at ?? null, cpuSecondsOver10s: Math.round(cpu * 100) / 100, processes: tree.length, desktop: seen };
@@ -536,7 +538,7 @@ const line = {
   platform: process.platform,
   arch: process.arch,
   runner: { name: process.env["RUNNER_NAME"] ?? null, os: process.env["ImageOS"] ?? null, version: process.env["ImageVersion"] ?? null },
-  result: result._tag === "Success" ? result.success : { failed: String(result.failure) },
+  result: result._tag === "Success" ? result.success : { failed: `${String(result.failure)} ${JSON.stringify(result.failure)}` },
   page: reports["page"]?.body ?? null,
   worker: reports["worker"]?.body ?? null,
   sw: reports["sw"]?.body ?? null,

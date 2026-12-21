@@ -9,6 +9,7 @@ for row in $rows; do
     [ "$fault" = yes ] && args+=(--fault)
     case "$row" in O3*) args+=(--reference "$out/R0.json") ;; esac
     [ -n "${D7_EXECUTABLE:-}" ] && args+=(--executable "$D7_EXECUTABLE")
+    [ -n "${D7_DEADLINE:-}" ] && args+=(--deadline "$D7_DEADLINE")
     bun packages/browser/test/d7-probe.ts "${args[@]}" 2>&1 | tee -a "$out/rows.log" | grep '^D7-MATRIX ' >> "$out/rows.jsonl"
   done
 done
