@@ -647,7 +647,13 @@ const rowed = (executable: string, flags: ReadonlyArray<string>) =>
       forget();
       const chrome = yield* generation({ executable, layout, admission: Effect.void, flags, env });
       const version = yield* outcome(chrome.call("Browser.getVersion"));
-      const targetId = yield* opened(chrome, rounds);
+      const reached = yield* Effect.result(opened(chrome, rounds));
+      if (reached._tag === "Failure") {
+        steps["targets"] = yield* outcome(chrome.call("Target.getTargets", { filter: [{}] }));
+        const measured = yield* Effect.promise(() => measure([chrome.pid], layout.profile));
+        return { chrome: { pid: chrome.pid, version }, setup: steps, measured, refused: String(reached.failure) };
+      }
+      const targetId = reached.success;
       const measured = yield* Effect.promise(() => measure([chrome.pid], layout.profile));
       steps["windowAfter"] = yield* outcome(chrome.call("Browser.getWindowForTarget", { targetId }));
       steps["targets"] = yield* outcome(chrome.call("Target.getTargets", { filter: [{}] }));
