@@ -115,9 +115,13 @@ test("an overflowing row shows a scrollbar and the fade at its hidden edge, a sh
 
 test("a caller's class and style replace the Button and Sidebar recipe values", async ({ page }) => {
   const report = await page.evaluate(() => window.__OWNMCP_GATE__.run("overrides"));
-  expect(report).toMatchObject({ still: { property: "none" }, tinted: { background: "rgb(18, 52, 86)" }, sidebar: { width: "317px", duration: "0.5s", timing: "linear" } });
-  expect(report).not.toMatchObject({ recipe: { property: "none" } });
-  expect(report).not.toMatchObject({ recipe: { background: "rgb(18, 52, 86)" } });
+  expect(report).toMatchObject({
+    tokens: { property: expect.stringContaining("background-color") },
+    still: { property: "none", duration: "0s" },
+    tinted: { background: "rgb(18, 52, 86)" },
+    sidebar: { property: "left, right, width, opacity, translate, visibility", width: "317px", duration: "0.5s", timing: "linear" },
+  });
+  expect(report["recipe"]).toEqual(report["tokens"]);
 });
 
 test("Escape closes the dialog and returns focus to its trigger", async ({ page }) => {

@@ -2,7 +2,7 @@ import { Effect, Layer, Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { BrowserHost, Html } from "effect/ui/html"
 import { Dialog } from "effect/ui/kit"
-import "./app.css"
+import "./scene.css"
 import { installHook, report, until } from "./gate-hook.ts"
 import { Button } from "./ui/button.ts"
 import { Checkbox } from "./ui/checkbox.ts"
@@ -113,6 +113,7 @@ const Scene = Html.component({
         Button(h).attr("id", "recipe").children("Save"),
         Button(h, { class: "transition-none" }).attr("id", "still").children("Save"),
         Button(h, { class: "bg-[#123456]" }).attr("id", "tinted").children("Save"),
+        h.span.attr("id", "button-tokens").class("hidden bg-primary transition-control-colors"),
       ),
       h.section.attr("data-test", "sidebar").class("relative h-24 w-[400px] transform-gpu overflow-hidden").children(
         SidebarProvider(h, {
@@ -221,11 +222,10 @@ const painted = (selector: string) => {
   return { text, width, geist, fallback, painted: paintedIn(width, geist, fallback) }
 }
 
-const transition = (selector: string) => {
-  const element = document.querySelector(selector)
+const transition = (element: Element | null) => {
   if (element === null) return null
   const style = getComputedStyle(element)
-  return { property: style.transitionProperty, duration: style.transitionDuration, timing: style.transitionTimingFunction, background: style.backgroundColor, width: style.width }
+  return { property: style.transitionProperty, duration: style.transitionDuration, timing: style.transitionTimingFunction, background: style.backgroundColor }
 }
 
 const mounted = () => until(() => document.querySelector('[data-test="german"]'))
@@ -233,7 +233,15 @@ const mounted = () => until(() => document.querySelector('[data-test="german"]')
 installHook({
   overrides: async () => {
     await mounted()
-    return { recipe: transition("#recipe"), still: transition("#still"), tinted: transition("#tinted"), sidebar: transition('[data-slot="sidebar-container"]') }
+    const read = (selector: string) => transition(document.querySelector(selector))
+    const container = document.querySelector('[data-slot="sidebar-container"]')
+    return {
+      recipe: read("#recipe"),
+      tokens: read("#button-tokens"),
+      still: read("#still"),
+      tinted: read("#tinted"),
+      sidebar: container === null ? null : { ...transition(container), width: getComputedStyle(container).width },
+    }
   },
   fonts: async () => {
     await mounted()

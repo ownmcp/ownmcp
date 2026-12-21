@@ -471,15 +471,24 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     expect("scene", &ready, "/path", &"/scene.html".into(), &mut failures);
     let overrides = shell.gate("overrides");
     expect("overrides", &overrides, "/still/property", &"none".into(), &mut failures);
+    expect("overrides", &overrides, "/still/duration", &"0s".into(), &mut failures);
     expect("overrides", &overrides, "/tinted/background", &"rgb(18, 52, 86)".into(), &mut failures);
+    expect(
+        "overrides",
+        &overrides,
+        "/sidebar/property",
+        &"left, right, width, opacity, translate, visibility".into(),
+        &mut failures,
+    );
     expect("overrides", &overrides, "/sidebar/width", &"317px".into(), &mut failures);
     expect("overrides", &overrides, "/sidebar/duration", &"0.5s".into(), &mut failures);
     expect("overrides", &overrides, "/sidebar/timing", &"linear".into(), &mut failures);
     check(
         "overrides",
-        overrides["recipe"]["property"].is_string()
-            && overrides["recipe"]["property"] != "none"
-            && overrides["recipe"]["background"] != overrides["tinted"]["background"],
+        overrides["tokens"]["property"]
+            .as_str()
+            .is_some_and(|property| property.contains("background-color"))
+            && overrides["recipe"] == overrides["tokens"],
         &overrides,
         &mut failures,
     );
