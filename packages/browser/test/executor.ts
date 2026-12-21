@@ -701,7 +701,7 @@ describe("the Chrome executor on an anonymous binding", () => {
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const directory = yield* data;
-        const chrome = yield* Scope.make();
+        const chrome = yield* Scope.fork(yield* Effect.scope, "sequential");
         const browser = yield* Scope.provide(started(directory), chrome);
         const record = yield* Scope.provide(targetRecord(browser), chrome);
         const attempt = (target: Effect.Effect<{ readonly targetId: string }, unknown>, extra: Parameters<typeof bound>[4]) =>
