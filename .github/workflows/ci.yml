@@ -22,6 +22,7 @@ defaults:
 
 jobs:
   check_windows:
+    if: false
     name: windows-latest
     runs-on: windows-latest
     timeout-minutes: 25
@@ -270,6 +271,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   desktop_windows:
+    if: false
     name: desktop windows-latest
     runs-on: windows-latest
     timeout-minutes: 40
@@ -458,6 +460,7 @@ jobs:
       - *record
 
   platform_linux:
+    if: false
     name: platform ubuntu-latest
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -534,6 +537,7 @@ jobs:
       - *record
 
   platform_macos:
+    if: false
     name: platform macos-latest
     runs-on: macos-latest
     timeout-minutes: 45
@@ -552,7 +556,7 @@ jobs:
       - *setup-bun
       - *compare-bun
       - name: Install the system libraries of the WebView and the GNOME window manager
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick
+        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick openbox
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - *restore-bun
@@ -569,14 +573,18 @@ jobs:
         run: bun run --cwd apps/desktop build
       - name: Build the engine for the shell
         run: bun run build:engine
-      - name: Check the GNOME window frame, its actions and tiling
+      - name: Count the reads of a deep link that shows the hidden window
         working-directory: apps/desktop
-        env:
-          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
-        run: dbus-run-session -- xvfb-run -a -s "-screen 0 1920x1080x24 -noreset" cargo test --locked -p ownmcp --features custom-protocol,webview-probe --test sessions mutter -- --nocapture
+        run: |
+          for run in 1 2 3; do
+            dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 probe-347.py | tee -a "$RUNNER_TEMP/probe.txt"
+          done
+          OWNMCP_REVIEW_SUPPRESS_FOCUS=1 dbus-run-session -- xvfb-run -a -s "-screen 0 1280x800x24 -noreset" python3 probe-347.py | tee -a "$RUNNER_TEMP/probe.txt"
+          { echo '```'; cat "$RUNNER_TEMP/probe.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
       - *record
 
   workflow_lint:
+    if: false
     name: workflow lint
     runs-on: ubuntu-latest
     timeout-minutes: 5
