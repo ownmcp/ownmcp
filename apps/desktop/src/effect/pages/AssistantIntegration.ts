@@ -238,7 +238,7 @@ export const AssistantIntegrationNoDeps = Html.component({
         level === "Not allowed"
           ? h.div.class(band).children(h.p.class("text-muted-foreground flex items-start gap-2 text-sm leading-5").children(Icon(h, LockIcon, { class: "mt-0.5 size-4 shrink-0" }), `${title} are not allowed, so these stay off. Set ${title} to Allowed to use them.`))
           : null,
-        level === "Allowed" && !searching
+        level === "Allowed" && !searching && all.length > 1
           ? h.div.class(band).children(
               Checkbox(h, {
                 key: `${effect}-all`,
@@ -261,7 +261,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     return h.div.class("contents").children(
       h.div.key("identity").class("flex flex-col gap-3 md:flex-row md:items-start").children(
         h.div.class("flex min-w-0 grow flex-col").children(
-          h.h2.class("truncate text-xl leading-7 font-semibold").children(offering.label),
+          h.h2.class("text-xl leading-7 font-semibold wrap-break-word").children(offering.label),
           h.p.class("text-muted-foreground text-sm leading-5").children(subtitle(accounts.length, offering.actions)),
         ),
         editing
