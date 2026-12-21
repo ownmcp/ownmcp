@@ -1,5 +1,5 @@
 import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
-import { Effect, Semaphore, Stream } from "effect";
+import { Clock, Effect, Semaphore, Stream } from "effect";
 import type { Reading } from "./setting.ts";
 
 export const inOrder = <A>(apply: (reading: Reading<A>) => void) => {
@@ -15,5 +15,12 @@ export const inOrder = <A>(apply: (reading: Reading<A>) => void) => {
 
 const openedOrRunning = (phases: Stream.Stream<string>) => Stream.filter(Stream.map(phases, (phase, index) => index === 0 || phase === "running"), (due) => due);
 
-export const rereads = (phases: Stream.Stream<string>) =>
-  Stream.mergeAll([openedOrRunning(phases), Stream.fromEventListener(window, "focus"), Stream.drop(Stream.tick("60 seconds"), 1)], { concurrency: "unbounded" });
+const settling = 1000;
+
+export const rereads = (phases: Stream.Stream<string>, focus: Stream.Stream<unknown> = Stream.fromEventListener(window, "focus")) =>
+  Stream.mergeAll([Stream.as(openedOrRunning(phases), "read" as const), Stream.as(focus, "focus" as const), Stream.as(Stream.drop(Stream.tick("60 seconds"), 1), "read" as const)], { concurrency: "unbounded" }).pipe(
+    Stream.mapAccumEffect(
+      () => Number.NEGATIVE_INFINITY,
+      (last, cause) => Effect.map(Clock.currentTimeMillis, (now): readonly [number, ReadonlyArray<void>] => (cause === "focus" && now - last < settling ? [last, []] : [now, [undefined]])),
+    ),
+  );
