@@ -678,6 +678,14 @@ const rowed = (executable: string, flags: ReadonlyArray<string>) =>
         const listed = run([values["desktop-tool"], "list", values.desktop, path.join(out, `${label}${values.fault ? "-fault" : ""}-probe-desktop.png`)], 60_000);
         steps["probeDesktop"] = listed.code === 0 ? JSON.parse(listed.stdout) : `failed: ${listed.stdout} ${listed.stderr}`;
       }
+      if (values.xvfb !== undefined) {
+        const onDisplay = (command: ReadonlyArray<string>) => {
+          const done = Bun.spawnSync([...command], { env: { ...process.env, DISPLAY: env["DISPLAY"], XAUTHORITY: env["XAUTHORITY"] }, timeout: 30_000 });
+          return { code: done.exitCode, stdout: done.stdout.toString(), stderr: done.stderr.toString().slice(0, 400) };
+        };
+        const shot = path.join(out, `${label}${values.fault ? "-fault" : ""}-private-display.png`);
+        steps["probeDisplay"] = { display: env["DISPLAY"], windows: onDisplay(["wmctrl", "-lpG"]), shot: onDisplay(["import", "-window", "root", shot]).code === 0 ? path.basename(shot) : null };
+      }
       return { chrome: { pid: chrome.pid, version }, setup: steps, measured };
     }),
   );

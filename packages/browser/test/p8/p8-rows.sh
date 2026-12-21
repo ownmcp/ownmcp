@@ -3,9 +3,9 @@ out=$(mkdir -p "${1:?usage: p8-rows.sh <out dir> [rows...]}" && cd "$1" && pwd)
 shift
 here=$(cd "$(dirname "$0")" && pwd)
 case "$(uname -s)" in
-  Linux) default="R0 P-O4wm P-O4wmf P-O4wmr" ;;
-  Darwin) default="R0 P-O1r P-O1s" ;;
-  *) default="R0 P-O6 P-O6f P-O6r" ;;
+  Linux) default="R0 R0p P-O4wm P-O4wmf P-O4wmr" ;;
+  Darwin) default="R0 R0p P-O1r P-O1s" ;;
+  *) default="R0 R0p P-O6 P-O6f P-O6r" ;;
 esac
 rows=${*:-$default}
 limit=$(command -v timeout || command -v gtimeout || true)
@@ -17,6 +17,7 @@ for row in $rows; do
     args=(--out "$out" --label "$row")
     case $row in
       R0) args+=(--option R0) ;;
+      R0p) args+=(--option PF) ;;
       P-O6) args+=(--option PB --desktop "p8desk$RANDOM" --desktop-tool "$tool") ;;
       P-O6f) args+=(--option PF --desktop "p8desk$RANDOM" --desktop-tool "$tool") ;;
       P-O6r) args+=(--option PB --restart --desktop "p8desk$RANDOM" --desktop-tool "$tool") ;;
