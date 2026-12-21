@@ -28,8 +28,8 @@ import {
   shifted,
   sourceWith,
   testEndpoint,
+  unexplainedPages,
   watching,
-  type Watched,
   withJournal,
 } from "./platform-engine.ts";
 
@@ -344,6 +344,8 @@ const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ target
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
+const Frame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ url: Schema.String }) }) });
+
 const Created = Schema.Struct({ targetId: Schema.String });
 
 const readClassOf = async (target: Endpoint, account: string) => {
@@ -393,8 +395,6 @@ const harnessClock = () => {
 const stationRequests = (site: FixtureSite["Service"]) => Effect.runPromise(Effect.map(site.count("stations"), ({ requests }) => requests));
 
 const marker = (root: string) => path.join(accountLayout(root, "open-1").profile, "ownmcp-marker");
-
-const unexplainedPages = (generations: ReadonlyArray<Watched>, made: ReadonlyArray<string>) => generations.flatMap(({ created }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId)));
 
 const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.then(() => true), Bun.sleep(ms).then(() => false)]);
 
@@ -546,7 +546,7 @@ describe("an anonymous account across Chrome generations", () => {
             writeFileSync(marker(root), "");
             const next = await engine.read();
             const successor = pidOf(root, "open-1");
-            return { first, interrupted, stations, ended, next, successor: successor !== undefined && successor !== generation.pid, markerAfter: existsSync(marker(root)), unexplained: unexplainedPages(watch.watched(), []) };
+            return { first, interrupted, stations, ended, next, successor: successor !== undefined && successor !== generation.pid, markerAfter: existsSync(marker(root)), unexplained: unexplainedPages(watch.watched()) };
           } finally {
             await engine.stop();
           }
@@ -554,6 +554,44 @@ describe("an anonymous account across Chrome generations", () => {
       }),
     );
     expect(observed).toEqual({ first: "public", interrupted: "SessionChanged", stations: 1, ended: true, next: "public", successor: true, markerAfter: false, unexplained: [] });
+  }, 120_000);
+
+  test("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["open-1"]);
+    const watch = watching();
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        return yield* Effect.promise(async () => {
+          const engine = await openEngine(root, harnessClock(), watch.instrument);
+          try {
+            const first = await engine.read();
+            const [generation] = watch.watched();
+            if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
+            const call = (method: string, params: object, sessionId?: string) => Effect.runPromise(generation.chrome.call(method, params, sessionId));
+            const bound = Schema.decodeUnknownSync(Targets)(await call("Target.getTargets", { filter: [{}] })).targetInfos.find(({ type, url }) => type !== "tab" && url.startsWith(`${site.origin}/`));
+            if (bound === undefined) throw new Error("No target holds the origin.");
+            const { sessionId } = Schema.decodeUnknownSync(Attached)(await call("Target.attachToTarget", { targetId: bound.targetId, flatten: true }));
+            const elsewhere = `${site.transportOrigin}/transport`;
+            await call("Page.navigate", { url: elsewhere }, sessionId);
+            const moved = async () => Schema.decodeUnknownSync(Frame)(await call("Page.getFrameTree", {}, sessionId)).frameTree.frame.url === elsewhere;
+            await until(moved, 10_000);
+            const loaded = await moved();
+            const replaced = await engine.read();
+            const stations = await stationRequests(site);
+            const ended = await within(Effect.runPromise(generation.chrome.stopped), 15_000);
+            writeFileSync(marker(root), "");
+            const next = await engine.read();
+            const successor = pidOf(root, "open-1");
+            return { first, loaded, replaced, stations, ended, next, successor: successor !== undefined && successor !== generation.pid, markerAfter: existsSync(marker(root)), unexplained: unexplainedPages(watch.watched()) };
+          } finally {
+            await engine.stop();
+          }
+        });
+      }),
+    );
+    expect(observed).toEqual({ first: "public", loaded: true, replaced: "SessionChanged", stations: 1, ended: true, next: "public", successor: true, markerAfter: false, unexplained: [] });
   }, 120_000);
 
   test("D11: a live process that no record names holds the profile of open-1, so list_stations ends with SessionUnavailable, no Chrome starts, the site sees no request, and the holder and the files in the profile stay", async () => {

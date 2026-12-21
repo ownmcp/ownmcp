@@ -7,7 +7,26 @@ import { FixtureSite, fixedPorts, layerWith } from "@ownmcp/fixture-site";
 import { Effect, Schema } from "effect";
 import type { Enrolled } from "../../../apps/engine/src/accounts.ts";
 import type { Instrument } from "../../../apps/engine/src/lease.ts";
-import { callAction, chromeEnrolment, enrolled, enrolledOpen, errorClassOf, grantOver, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, type Watched } from "../../../apps/engine/test/platform-engine.ts";
+import {
+  callAction,
+  chromeEnrolment,
+  enrolled,
+  enrolledOpen,
+  errorClassOf,
+  fixtureRecipes,
+  grantOver,
+  mcpAt,
+  openIntegration,
+  openRecipeProbedAt,
+  platformAt,
+  runDaemon,
+  seedAccounts,
+  sourceWith,
+  testEndpoint,
+  unexplainedPages,
+  watching,
+  type Watched,
+} from "../../../apps/engine/test/platform-engine.ts";
 import { Refused } from "../errors.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
@@ -44,7 +63,7 @@ const holding = async (root: string, accounts: ReadonlyArray<string>) => {
 
 const composed = <A>(accounts: ReadonlyArray<string>, use: (engine: Engine) => Promise<A>) => composedWith(accounts.map((account) => enrolled(account)), use);
 
-const composedWith = <A>(enrolments: ReadonlyArray<Enrolled>, use: (engine: Engine) => Promise<A>, instrument?: Instrument) =>
+const composedWith = <A>(enrolments: ReadonlyArray<Enrolled>, use: (engine: Engine) => Promise<A>, instrument?: Instrument, recipes = fixtureRecipes) =>
   Effect.runPromise(
     Effect.scoped(
       Effect.gen(function* () {
@@ -55,7 +74,7 @@ const composedWith = <A>(enrolments: ReadonlyArray<Enrolled>, use: (engine: Engi
           try {
             const accounts = enrolments.map(({ account }) => account);
             await seedAccounts(root, accounts);
-            const chrome = chromeEnrolment(root, sourceWith(enrolments), instrument);
+            const chrome = chromeEnrolment(root, sourceWith(enrolments), instrument, recipes);
             const target = testEndpoint(directory);
             const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
             await daemon.announced;
@@ -206,16 +225,44 @@ const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) =>
 
 describe("an anonymous account through the engine composition", () => {
   test("B6, D6: list_stations on open-1 returns the public stations from one Chrome on the pipe after one status and one stations request with no sign-in, and whoami on a still answers a", async () => {
-    const { observed, stops, left } = await composedWith([enrolled("a"), enrolledOpen("open-1")], async ({ site, root, client, signedIn }) => {
-      const answer = structured(await client.called("list_stations", { account: "open-1" }));
-      const signIns = signedIn();
-      const requests = await openCounts(site);
-      return { answer, signIns, requests, chromes: await leaders(root, "open-1"), whoami: structured(await client.called("whoami", { account: "a" })) };
-    });
-    expect({ observed, stops, left }).toEqual({
+    const watch = watching();
+    const { observed, stops, left } = await composedWith(
+      [enrolled("a"), enrolledOpen("open-1")],
+      async ({ site, root, client, signedIn }) => {
+        const answer = structured(await client.called("list_stations", { account: "open-1" }));
+        const signIns = signedIn();
+        const requests = await openCounts(site);
+        return { answer, signIns, requests, chromes: await leaders(root, "open-1"), whoami: structured(await client.called("whoami", { account: "a" })) };
+      },
+      watch.instrument,
+    );
+    const generations = watch.watched();
+    expect({ observed, stops, left, generations: generations.map(({ account }) => account).toSorted(), anonymousPages: pagesIn(generations.filter(({ account }) => account === "open-1")), unexplained: unexplainedPages(generations) }).toEqual({
       observed: { answer: { viewer: "public", stations: stationList }, signIns: [], requests: [1, 1, 1, 0], chromes: { count: 1, recorded: true, pipe: true }, whoami: { id: "a" } },
       stops: [expect.stringMatching(/^chrome of account a stopped at step [123]$/), expect.stringMatching(/^chrome of account open-1 stopped at step [123]$/)],
       left: [],
+      generations: ["a", "open-1"],
+      anonymousPages: [],
+      unexplained: [],
+    });
+  }, 120_000);
+
+  test("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
+    const consented = new Map([...fixtureRecipes, [openIntegration, openRecipeProbedAt("/open/consent")]]);
+    const read = async (instrument?: Instrument) =>
+      (
+        await composedWith(
+          [enrolledOpen("open-1")],
+          async ({ site, client }) => ({ answer: structured(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site) }),
+          instrument,
+          consented,
+        )
+      ).observed;
+    const without = await read();
+    const consent = await read((_, chrome) => Effect.as(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: "http://127.0.0.1:8787/" }] })), chrome));
+    expect({ without, consent }).toEqual({
+      without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0] },
+      consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0] },
     });
   }, 120_000);
 
@@ -290,4 +337,3 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 });
-

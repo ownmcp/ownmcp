@@ -7,7 +7,7 @@ import { type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged
 import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
-import { Clock, Duration, Effect, Exit, Layer, Option, Result, Schedule, Schema, type Scope } from "effect";
+import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, type Scope } from "effect";
 import type { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
@@ -215,6 +215,25 @@ export const anonymousAt = (extra: Overrides = anonymously()) =>
     const page = yield* hiddenOpened(browser, site.origin);
     const executor = yield* bound(browser, page.targetId, site.origin, undefined, extra);
     return { site, browser, page, executor };
+  });
+
+const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String }) });
+
+const isTargetCreated = Schema.is(TargetCreated);
+
+export const targetRecord = (browser: Generation) =>
+  Effect.gen(function* () {
+    const events = yield* browser.events;
+    const created: Array<typeof TargetCreated.Type.targetInfo> = [];
+    yield* Effect.forkScoped(
+      Effect.forever(
+        Effect.map(PubSub.take(events), (event) => {
+          if (event.method === "Target.targetCreated" && isTargetCreated(event.params)) created.push(event.params.targetInfo);
+        }),
+      ),
+    );
+    yield* Effect.orDie(browser.call("Target.setDiscoverTargets", { discover: true, filter: [{}] }));
+    return () => [...created];
   });
 
 export const stations = (extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation: "stations", method: "GET", url: "/open/stations", ...extra });
