@@ -140,16 +140,18 @@ export type Derived = typeof Derived.Type;
 const CheckpointMarker = Schema.Union([Schema.Struct({ text: Schema.NonEmptyString }), Schema.Struct({ selector: Schema.String }), Schema.Struct({ location: Schema.String })]);
 export type CheckpointMarker = typeof CheckpointMarker.Type;
 
-const Auth = Schema.Struct({
-  kind: Schema.Literal("browserSession"),
+const authFields = <Error extends Schema.Top>(error: Error) => ({
   probe: Name,
   derived: Schema.optionalKey(Derived),
   origins: Schema.optionalKey(Schema.Record(Schema.String, Schema.Struct({ probe: Name, derived: Schema.optionalKey(Derived) }))),
-  errors: Schema.optionalKey(
-    Schema.Array(Schema.Struct({ status: HttpStatus, error: Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]) })),
-  ),
+  errors: Schema.optionalKey(Schema.Array(Schema.Struct({ status: HttpStatus, error }))),
   checkpoint: Schema.optionalKey(Schema.NonEmptyArray(CheckpointMarker)),
 });
+
+const Auth = Schema.Union([
+  Schema.Struct({ kind: Schema.Literal("browserSession"), ...authFields(Schema.Literals(["SignedOut", "RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"])) }),
+  Schema.Struct({ kind: Schema.Literal("anonymous"), ...authFields(Schema.Literals(["RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"])) }),
+]).pipe(Schema.toTaggedUnion("kind"));
 
 const Limits = Schema.Struct({
   classes: Schema.Record(Name, Schema.Struct({ window: Schema.Literals(["utcDay", "utcWeek"]), recommended: Positive, maximum: Positive })),
@@ -376,6 +378,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
   const compiled = new Map<string, CompiledOperation>();
   const entities = document.entities ?? {};
   const derived = document.auth.derived ?? {};
+  const anonymous = document.auth.kind === "anonymous";
 
   const authorSchema = (path: Path, role: Role, schema: Json) => {
     const base = pointerOf(path);
@@ -485,7 +488,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         if (declaring.length === 0) refuse(at("request", "slots", name, "value"), `auth declares no derived value ${slot.value}`);
         else if (origin !== undefined && !declaring.includes(origin)) refuse(at("request", "slots", name), `the slot ${name} carries a cookie value and goes only to ${declaring.join(", ")}, the origins that declare it`);
       }
-      if (slot.from === "binding" && probes.has(id)) refuse(at("request", "slots", name), "the probe sends no binding value, so the same request serves a bound and an unbound probe");
+      if (slot.from === "binding" && anonymous) refuse(at("request", "slots", name), "an anonymous recipe sends no binding subject");
+      else if (slot.from === "binding" && probes.has(id)) refuse(at("request", "slots", name), "the probe sends no binding value, so the same request serves a bound and an unbound probe");
     }
     for (const name of paged) if (!placed.has(name)) refuse(at("paging"), `the paging slot ${name} stands in no template`);
     if (operation.paging?.kind === "cursor" || operation.paging?.kind === "nextLink") selectorAt(at("paging", "next"), operation.paging.next);
@@ -495,8 +499,10 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
         if ((operation.request?.query ?? []).some(({ name }) => name === value)) refuse(at("paging", "values", index), `the paging value ${value} is not a fixed query argument`);
       });
     }
-    if (operation.subject !== undefined) selectorAt(at("subject"), operation.subject);
-    if (operation.subject === undefined && probes.has(id)) refuse(at("subject"), "the probe declares the subject of its reply");
+    if (anonymous && operation.subject !== undefined) refuse(at("subject"), "an anonymous recipe declares no subject");
+    else if (operation.subject !== undefined) selectorAt(at("subject"), operation.subject);
+    else if (!anonymous && probes.has(id)) refuse(at("subject"), "the probe declares the subject of its reply");
+    if (anonymous && operation.effect === "write") refuse(at("effect"), "every operation of an anonymous recipe is a read");
 
     const projection = ((): Projection | undefined => {
       if (typeof operation.projection === "string") {
@@ -542,7 +548,8 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
     if (operation.effect === "read" && operation.outcomes !== undefined) refuse(at("outcomes"), "a read declares no write outcomes");
     const statusesOf = (status: number | ReadonlyArray<number>) => [...new Set(typeof status === "number" ? [status] : status)].toSorted((left, right) => left - right);
     const { condition } = operation;
-    if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
+    if (condition !== undefined && anonymous) refuse(at("condition"), "an anonymous recipe declares no condition");
+    else if (condition !== undefined && probes.has(id)) refuse(at("condition"), "the probe declares no condition");
     else if (condition !== undefined && operation.effect === "read") refuse(at("condition"), "a read declares no condition");
     else if (condition !== undefined && !Object.values(slots).some((slot) => slot.from === "binding")) refuse(at("condition"), "the request of a conditioned write carries the binding subject in a slot");
     if (condition !== undefined && (operation.outcomes ?? []).some(({ status, outcome }) => outcome === "committed" && statusesOf(status).includes(condition.mismatch))) {
@@ -556,6 +563,7 @@ const checkDocument = (document: RecipeDocument): Result.Result<CompiledRecipe, 
       const comparisons = Object.entries(predicate.equal ?? {});
       for (const [pointer, operand] of comparisons) {
         selectorAt(at("outcomes", index, "equal", pointer), pointer);
+        if (operand.from === "binding" && anonymous) refuse(at("outcomes", index, "equal", pointer), "an anonymous recipe compares no reply value with the binding subject");
         if (operand.from === "input" && !Object.hasOwn(inputFields, operand.field)) refuse(at("outcomes", index, "equal", pointer, "field"), `the input declares no field ${operand.field}`);
       }
       if (predicate.outcome !== "unknown" && comparisons.every(([, operand]) => operand.from === "const")) {

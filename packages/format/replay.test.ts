@@ -382,6 +382,20 @@ const validatedRun = (replayCase: Node) => {
 };
 const calls = (verdict: CaseVerdict): ReadonlyArray<Node> => verdict.calls.map(({ outcome, write }) => ({ ...(outcome._tag === "result" ? { result: outcome.value } : { error: outcome.error }), ...(write === undefined ? {} : { write }) }));
 
+describe("runCase for the anonymous open recipe", () => {
+  const openRecipe = Result.getOrThrow(validateRecipe(readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url))));
+  const openCases = Result.getOrThrow(validateCases(readFileSync(new URL("../../fixtures/site/open/cases.json", import.meta.url)), openRecipe)).cases;
+
+  test("returns the stations without a binding subject, and UpstreamChanged for a 503 reply, each after one request", async () => {
+    const verdicts = await Effect.runPromise(runCases(openRecipe, openCases));
+    expect(verdicts.map(({ id, passed, attempts, outcome }) => ({ id, passed, attempts, outcome }))).toEqual([
+      { id: "stations", passed: true, attempts: 1, outcome: { _tag: "result", value: { viewer: "public", stations: [{ id: "s-1", name: "Central" }, { id: "s-2", name: "Harbour" }] } } },
+      { id: "unavailable", passed: true, attempts: 1, outcome: { _tag: "error", error: "UpstreamChanged" } },
+    ]);
+    expect(openCases.map(({ binding }) => binding)).toEqual([undefined, undefined]);
+  });
+});
+
 describe("runCase with the format mechanisms", () => {
   const message = (reply: Node | undefined, extra: Node = {}): Node => ({
     id: "send",

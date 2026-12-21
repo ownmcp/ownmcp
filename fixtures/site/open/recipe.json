@@ -1,0 +1,56 @@
+{
+  "format": "ownmcp.recipe",
+  "version": 1,
+  "id": "site-open",
+  "name": "Fixture site open",
+  "logo": "icon.svg",
+  "brandColor": "#2E7D5B",
+  "operations": {
+    "status": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/open/status",
+      "input": { "type": "object" },
+      "projection": { "status": "#/status" },
+      "output": { "schema": { "type": "object", "properties": { "status": { "type": "string" } }, "required": ["status"] } },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "open"
+    },
+    "stations": {
+      "origin": "http://127.0.0.1:8787",
+      "method": "GET",
+      "path": "/open/stations",
+      "input": { "type": "object" },
+      "projection": { "viewer": "#/viewer", "stations": "#/stations" },
+      "output": {
+        "schema": {
+          "type": "object",
+          "properties": {
+            "viewer": { "type": "string" },
+            "stations": { "type": "array", "items": { "type": "object", "properties": { "id": { "type": "string" }, "name": { "type": "string" } }, "required": ["id", "name"] } }
+          },
+          "required": ["viewer", "stations"]
+        }
+      },
+      "effect": "read",
+      "class": "read",
+      "weight": 1,
+      "route": "open"
+    }
+  },
+  "tools": {
+    "list_stations": { "description": "Lists the stations of the open fixture site.", "task": { "kind": "single", "operation": "stations" } }
+  },
+  "auth": {
+    "kind": "anonymous",
+    "probe": "status",
+    "errors": [{ "status": 429, "error": "Cooldown" }]
+  },
+  "limits": {
+    "classes": { "read": { "window": "utcDay", "recommended": 500, "maximum": 1000 } },
+    "routes": { "open": { "perMinute": 30 } },
+    "accountPerDay": 2000
+  }
+}

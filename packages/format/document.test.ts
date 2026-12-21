@@ -7,11 +7,12 @@ import { authorshipOf, RecipeDocument, validateRecipe } from "./document.ts";
 type Node = { [name: string]: unknown };
 
 const source = readFileSync(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url));
+const openSource = readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url));
 const writeTools = (...roles: ReadonlyArray<string>) => ["send_message", "post_message"].flatMap((tool) => roles.map((role) => `/tools/${tool}/task/${role}`));
 const encode = (text: string) => new TextEncoder().encode(text);
 
-const edited = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => {
-  const document = JSON.parse(source.toString()) as Node;
+const editing = (base: Uint8Array) => (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown]>) => {
+  const document = JSON.parse(new TextDecoder().decode(base)) as Node;
   for (const [path, value] of edits) {
     const parent = path.slice(0, -1).reduce((node, key) => node[key] as Node, document);
     const last = path.at(-1) ?? "";
@@ -20,6 +21,8 @@ const edited = (...edits: ReadonlyArray<readonly [ReadonlyArray<string>, unknown
   }
   return encode(JSON.stringify(document));
 };
+const edited = editing(source);
+const openEdited = editing(openSource);
 
 const refusalsOf = (bytes: Uint8Array) => Result.match(validateRecipe(bytes), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ declaration, field, pointer }) => ({ declaration, field, pointer })) });
 const pointersOf = (bytes: Uint8Array) => refusalsOf(bytes).map(({ pointer }) => pointer);
@@ -250,7 +253,7 @@ describe("validateRecipe", () => {
       const parsed: unknown = JSON.parse(readFileSync(join(root, file), "utf8"));
       return typeof parsed === "object" && parsed !== null && "format" in parsed && parsed.format === "ownmcp.recipe";
     });
-    expect(recipes).toContain("fixtures/site/recipe/recipe.json");
+    expect(recipes).toEqual(expect.arrayContaining(["fixtures/site/recipe/recipe.json", "fixtures/site/open/recipe.json"]));
     expect(recipes.flatMap((file) => Result.match(validateRecipe(readFileSync(join(root, file))), { onSuccess: () => [], onFailure: (refusals) => refusals.map(({ pointer, reason }) => `${file} ${pointer} ${reason}`) }))).toEqual([]);
   });
 
@@ -607,5 +610,48 @@ describe("the format mechanisms", () => {
       unknown: [{ declaration: "operations.readConversation.rows", field: "entity", pointer: "/operations/readConversation/rows/0/entity" }],
       unkeyed: [{ declaration: "operations.readConversation.rows", field: "entity", pointer: "/operations/readConversation/rows/0/entity" }],
     });
+  });
+});
+
+describe("the anonymous account kind", () => {
+  test("accepts the open fixture recipe with an anonymous probe that declares no subject", () => {
+    const recipe = Result.getOrThrow(validateRecipe(openSource));
+    expect({ kind: recipe.document.auth.kind, origins: [...recipe.origins].map(([origin, { probe }]) => ({ origin, probe })) }).toEqual({ kind: "anonymous", origins: [{ origin: "http://127.0.0.1:8787", probe: "status" }] });
+  });
+
+  test("refuses a subject on the probe of an anonymous recipe, and still requires it on the probe of a browserSession recipe", () => {
+    expect(pointersOf(openEdited([["operations", "status", "subject"], "#/status"]))).toEqual(["/operations/status/subject"]);
+    expect(pointersOf(edited([["operations", "session", "subject"], undefined]))).toEqual(["/operations/session/subject"]);
+  });
+
+  test("refuses an operation subject, a binding slot, a binding operand on a read, a condition, a write and a SignedOut error, each at its pointer", () => {
+    const bound = { headers: { "x-account": "{who}" }, slots: { who: { from: "binding", value: "subject" } } };
+    const condition = { provider: "the acting account in x-account", mismatch: 409 };
+    const operand = [{ status: 200, equal: { "#/account": { from: "binding", value: "subject" } }, outcome: "unknown" }];
+    const compared = [{ status: 200, equal: { "#/viewer": { from: "binding", value: "subject" } }, outcome: "committed" }];
+    expect({
+      subject: pointersOf(openEdited([["operations", "stations", "subject"], "#/viewer"])),
+      slot: pointersOf(openEdited([["operations", "stations", "request"], bound])),
+      operand: pointersOf(openEdited([["operations", "stations", "outcomes"], operand])),
+      condition: pointersOf(openEdited([["operations", "stations", "condition"], condition])),
+      write: pointersOf(openEdited([["operations", "stations", "effect"], "write"], [["operations", "stations", "outcomes"], compared])),
+      signedOut: pointersOf(openEdited([["auth", "errors"], [{ status: 401, error: "SignedOut" }]])),
+      kind: pointersOf(openEdited([["auth", "kind"], "guest"])),
+    }).toEqual({
+      subject: ["/operations/stations/subject"],
+      slot: ["/operations/stations/request/slots/who"],
+      operand: ["/operations/stations/outcomes", "/operations/stations/outcomes/0/equal/#~1account"],
+      condition: ["/operations/stations/condition"],
+      write: ["/operations/stations/effect", "/operations/stations/outcomes/0/equal/#~1viewer"],
+      signedOut: ["/auth/errors/0/error"],
+      kind: ["/auth"],
+    });
+  });
+
+  test("refuses a subject on the probe of each anonymous origin", () => {
+    const second = "http://127.0.0.1:8788";
+    const probe = { ...JSON.parse(new TextDecoder().decode(openSource)).operations.status, origin: second };
+    expect(pointersOf(openEdited([["operations", "secondStatus"], { ...probe, subject: "#/status" }], [["auth", "origins"], { [second]: { probe: "secondStatus" } }]))).toEqual(["/operations/secondStatus/subject"]);
+    expect(pointersOf(openEdited([["operations", "secondStatus"], probe], [["auth", "origins"], { [second]: { probe: "secondStatus" } }]))).toEqual([]);
   });
 });

@@ -364,6 +364,11 @@ const checkpointChanges = (released: CompiledRecipe, candidate: CompiledRecipe):
     ? []
     : [{ level: "major", direction: "document", path: "/auth/checkpoint", reason: "the candidate changes the markers that settle a reply as AccountCheckpoint" }];
 
+const kindChanges = (released: CompiledRecipe, candidate: CompiledRecipe): ReadonlyArray<Change> =>
+  released.document.auth.kind === candidate.document.auth.kind
+    ? []
+    : [{ level: "major", direction: "document", path: "/auth/kind", reason: `the candidate changes the account kind from ${released.document.auth.kind} to ${candidate.document.auth.kind}` }];
+
 export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe, cases: ReadonlyArray<ReplayCase> = []): RecipeDiff => {
   const budget = gapBudget();
   const [before, after] = [contractsOf(released), contractsOf(candidate)];
@@ -387,7 +392,7 @@ export const diffRecipes = (released: CompiledRecipe, candidate: CompiledRecipe,
     return [...changed(contractChanges(budget, tool, left, right)), ...callerObservations(tool, released, candidate, cases), ...changed(tasks)];
   });
   const toolChanges = observed.flatMap((observation) => (observation._tag === "Change" ? [observation.change] : []));
-  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...checkpointChanges(released, candidate)];
+  const changes = [...toolChanges, ...operationChanges(budget, released, candidate, cases), ...entityChanges(released, candidate), ...kindChanges(released, candidate), ...checkpointChanges(released, candidate)];
   const omitted: ReadonlyArray<Note> = budget.omitted > 0 ? [{ path: "", reason: `the comparison omits ${budget.omitted} further gap paths after its budget of reported gaps` }] : [];
   const notes = [...observed.flatMap((observation) => (observation._tag === "Note" ? [observation.note] : [])), ...omitted];
   const outside = changes.length === 0 ? JsonPatch.get(normalDocument(released.document), normalDocument(candidate.document)) : [];

@@ -200,6 +200,21 @@ const search = (state: State, cookies: CookieJar, body: string) =>
     return Effect.map(state.search(account, decoded.value.with), (found) => (Option.isNone(found) ? failure(404, "not-found") : HttpServerResponse.jsonUnsafe({ account, match: { id: found.value.id } })));
   });
 
+const stations = [
+  { id: "s-1", name: "Central" },
+  { id: "s-2", name: "Harbour" },
+] as const;
+
+const openStatus = () => HttpServerResponse.jsonUnsafe({ status: "open" }, { headers: uncached });
+
+const stationList = (state: State, cookies: CookieJar) =>
+  Effect.map(state.session(cookies[sessionCookie]), (session) =>
+    HttpServerResponse.jsonUnsafe({ viewer: Option.match(session, { onNone: () => "public", onSome: ({ account }) => accounts[account] }), stations }, { headers: uncached }),
+  );
+
+const navigationSignIn = (state: State) =>
+  Effect.map(state.signIn("a"), ({ id }) => withSetCookies(document("Signed in", "<h1>Signed in</h1>"), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]));
+
 const limitedBy = (body: unknown) => HttpServerResponse.jsonUnsafe(body, { status: 429, headers: { "retry-after": String(writeRetryAfter) } });
 
 const outcomeResponse = (origin: string, outcome: Outcome) => {
@@ -407,6 +422,10 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
       ),
     ),
     HttpRouter.route("GET", "/next", counted(state, "page", () => Effect.succeed(document("Next", "<h1>Next</h1>")))),
+    HttpRouter.route("GET", "/open/status", counted(state, "status", () => Effect.succeed(openStatus()))),
+    HttpRouter.route("GET", "/open/consent", counted(state, "status", (request) => Effect.succeed(request.cookies["consent"] === "yes" ? openStatus() : failure(403, "consent")))),
+    HttpRouter.route("GET", "/open/stations", counted(state, "stations", (request) => stationList(state, request.cookies))),
+    HttpRouter.route("GET", "/open/sign-in", counted(state, "session", () => navigationSignIn(state))),
     HttpRouter.route(
       "GET",
       "/api/stream",

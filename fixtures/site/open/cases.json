@@ -1,0 +1,25 @@
+{
+  "format": "ownmcp.cases",
+  "version": 1,
+  "cases": [
+    {
+      "id": "stations",
+      "tool": "list_stations",
+      "input": {},
+      "expect": { "result": { "viewer": "public", "stations": [{ "id": "s-1", "name": "Central" }, { "id": "s-2", "name": "Harbour" }] } },
+      "exchanges": [
+        {
+          "request": { "method": "GET", "url": "http://127.0.0.1:8787/open/stations" },
+          "reply": { "status": 200, "json": { "viewer": "public", "stations": [{ "id": "s-1", "name": "Central" }, { "id": "s-2", "name": "Harbour" }] } }
+        }
+      ]
+    },
+    {
+      "id": "unavailable",
+      "tool": "list_stations",
+      "input": {},
+      "expect": { "error": "UpstreamChanged" },
+      "exchanges": [{ "request": { "method": "GET", "url": "http://127.0.0.1:8787/open/stations" }, "reply": { "status": 503, "json": { "error": "unavailable" } } }]
+    }
+  ]
+}

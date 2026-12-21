@@ -20,7 +20,7 @@ export type WriteOperation = "send" | "transport";
 
 export type HeldOperation = WriteOperation | "held" | "alternate";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download";
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations";
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 

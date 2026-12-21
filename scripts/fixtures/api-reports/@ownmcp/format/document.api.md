@@ -410,8 +410,7 @@ export const RecipeDocument: Schema.Struct<{
         readonly authorName: Schema.optionalKey<Schema.String>;
         readonly text: Schema.optionalKey<Schema.$Array<Schema.String>>;
     }>>>;
-    readonly auth: Schema.Struct<{
-        readonly kind: Schema.Literal<"browserSession">;
+    readonly auth: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly probe: Schema.String;
         readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
             readonly cookie: Schema.NonEmptyString;
@@ -435,7 +434,33 @@ export const RecipeDocument: Schema.Struct<{
         }>, Schema.Struct<{
             readonly location: Schema.String;
         }>]>>>;
-    }>;
+        readonly kind: Schema.Literal<"browserSession">;
+    }>, Schema.Struct<{
+        readonly probe: Schema.String;
+        readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+            readonly cookie: Schema.NonEmptyString;
+            readonly transform: Schema.Literals<readonly ["raw", "unquote"]>;
+        }>>>;
+        readonly origins: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+            readonly probe: Schema.String;
+            readonly derived: Schema.optionalKey<Schema.$Record<Schema.String, Schema.Struct<{
+                readonly cookie: Schema.NonEmptyString;
+                readonly transform: Schema.Literals<readonly ["raw", "unquote"]>;
+            }>>>;
+        }>>>;
+        readonly errors: Schema.optionalKey<Schema.$Array<Schema.Struct<{
+            readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+            readonly error: Schema.Literals<readonly ["RateLimited", "Cooldown", "UpstreamChanged", "RequestDenied"]>;
+        }>>>;
+        readonly checkpoint: Schema.optionalKey<Schema.NonEmptyArray<Schema.Union<readonly [Schema.Struct<{
+            readonly text: Schema.NonEmptyString;
+        }>, Schema.Struct<{
+            readonly selector: Schema.String;
+        }>, Schema.Struct<{
+            readonly location: Schema.String;
+        }>]>>>;
+        readonly kind: Schema.Literal<"anonymous">;
+    }>]>;
     readonly limits: Schema.Struct<{
         readonly classes: Schema.$Record<Schema.String, Schema.Struct<{
             readonly window: Schema.Literals<readonly ["utcDay", "utcWeek"]>;
