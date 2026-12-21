@@ -48,9 +48,11 @@ export const AccountChips = <Msg>(
       "Settings for",
       h.span.attr("data-slot", "chips-count").class("text-muted-foreground hidden font-normal group-has-[[data-has-overflow-x]]/chips:inline").children(` ${checked.length} of ${accounts.length} accounts`),
     ),
-    h.div.attrs({ role: "group", "aria-labelledby": "settings-for" }).class("flex min-w-0 items-center gap-2").children(
-      Chip(h, { key: "chip-all", label: "All", checked: all, indeterminate: !all && checked.length > 0, onToggle: options.onAll }),
-      h.span.attr("aria-hidden", "true").class("bg-border h-6 w-px shrink-0"),
+    h.div.attrs({ role: "group", "aria-labelledby": "settings-for" }).class("flex min-w-0 items-start gap-2").children(
+      h.div.class("flex shrink-0 items-center gap-2 pt-0.5").children(
+        Chip(h, { key: "chip-all", label: "All", checked: all, indeterminate: !all && checked.length > 0, onToggle: options.onAll }),
+        h.span.attr("aria-hidden", "true").class("bg-border h-6 w-px shrink-0"),
+      ),
       ScrollArea(
         h,
         { key: "chips-scroll", orientation: "horizontal", fade: true, label: "Accounts", class: "min-w-0 flex-1", contentClass: "flex w-max gap-2 px-0.5 pt-0.5 pb-3" },

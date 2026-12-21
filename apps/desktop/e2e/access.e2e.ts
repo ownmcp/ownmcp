@@ -79,6 +79,28 @@ const openJourneys = async (page: Page) => {
   await expect(page.getByRole("heading", { level: 2, name: journeys })).toBeVisible();
 };
 
+const edges = async (page: Page, name: string) => {
+  const box = await chip(page, name).boundingBox();
+  if (box === null) throw new Error(`The chip ${name} has no box.`);
+  return { top: box.y, bottom: box.y + box.height };
+};
+
+for (const width of [820, 390]) {
+  test.describe(`the chip row at ${width} px`, () => {
+    test.use({ viewport: { width, height: 720 } });
+
+    for (const accounts of [8, 2]) {
+      test(`with ${accounts} accounts, All and the first account chip share their top and bottom edges`, async ({ page }) => {
+        await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { accounts });
+        await settle(page);
+        const [all, first] = await Promise.all([edges(page, "All"), edges(page, "alex-morgan")]);
+        expect(all.top).toBeCloseTo(first.top, 0);
+        expect(all.bottom).toBeCloseTo(first.bottom, 0);
+      });
+    }
+  });
+}
+
 for (const width of [1120, 390]) {
   test.describe(`the integration page at ${width} px`, () => {
     test.use({ viewport: { width, height: 720 } });
