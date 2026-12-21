@@ -1,73 +1,28 @@
 import { splitControls } from "@ownmcp/contracts/controls";
-import { type CatalogError, invalidInput, type ToolResultError } from "@ownmcp/contracts/errors";
-import { isJournaled, type JsonObject, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
+import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
+import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
-import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
+import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
-import { type Caller, owner, Principal, Profiles } from "./profiles.ts";
+import { type Caller, desktop, owner, Principal, Profiles } from "./profiles.ts";
 import { scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
 import { ShellControl } from "./supervised.ts";
 import { type EngineTool, engineTool } from "./tools.ts";
 
-const JsonSchemaDocument = Schema.Record(Schema.String, Schema.Json);
-
-const documentOf = (schema: Schema.Top) => {
-  const { schema: root, definitions } = Schema.toJsonSchemaDocument(schema, { onExcessProperty: "error" });
-  return Effect.orDie(Schema.decodeUnknownEffect(JsonSchemaDocument)(Object.keys(definitions).length === 0 ? root : { ...root, $defs: definitions }));
-};
-
 const describe = (name: string) => {
   const rpc = actions.requests.get(name);
   if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: ["/action"] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
 };
-
-const controlNames = ["account", "intentId", "repeatOf", "fresh"] as const;
-
-const nestedControl = (name: string): CatalogError => ({
-  _tag: "InputInvalid",
-  details: [{ origin: "core", text: "The tool input takes no account, intentId, repeatOf or fresh; give account, intentId and fresh beside input." }],
-  paths: [`/input/${name}`],
-});
-
-const intentRequired: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A write through tool call takes an intent id." }], paths: ["/intentId"] };
-
-const toolInputOf = (definition: ToolDefinition, input: Schema.JsonObject) =>
-  Schema.decodeUnknownEffect(Schema.toCodecJson(definition.input), { onExcessProperty: "error" })(input).pipe(
-    Effect.mapError((issue): CatalogError => {
-      const refused = invalidInput(issue);
-      return { ...refused, paths: (refused.paths ?? []).map((path) => `/input${path}`) };
-    }),
-  );
-
-const fittedOutput = (definition: ToolDefinition, value: Schema.Json) =>
-  Schema.decodeUnknownEffect(Schema.toCodecJson(outputOf(definition)), { onExcessProperty: "error" })(value).pipe(
-    Effect.catch(() => Effect.die(new Error(`The tool ${definition.name} returned a value outside its output schema.`))),
-  );
-
-const callTool = ({ tool, account, input, intentId, fresh }: Input<"tool call">) =>
-  Effect.gen(function* () {
-    const nested = controlNames.find((name) => Object.hasOwn(input, name));
-    if (nested !== undefined) return yield* Effect.fail(nestedControl(nested));
-    const platform = yield* PlatformDispatcher;
-    const definition = yield* platform.definitionOf(tool);
-    if (Option.isNone(definition)) return yield* Effect.fail(grantDenied);
-    if (isJournaled(definition.value) && intentId === undefined) return yield* Effect.fail(intentRequired);
-    yield* toolInputOf(definition.value, input);
-    const controls = { ...(intentId === undefined ? {} : { intentId }), ...(fresh === undefined ? {} : { fresh }) };
-    const { value, attemptId, observation } = yield* platform.call({ tool, ...(account === undefined ? {} : { account }), input, controls }, yield* Principal);
-    yield* fittedOutput(definition.value, value);
-    return { result: value, ...(attemptId === undefined ? {} : { attemptId }), ...(observation === undefined ? {} : { observation }) };
-  });
 
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
@@ -130,7 +85,9 @@ const handlers = {
       const fenced = yield* fencedFor(yield* Principal);
       return { attempts: yield* listAttempts(fenced, { tool, account, limit: limit ?? 20 }, yield* WriteJournal) };
     }),
-  "tool call": callTool,
+  "tool call": (request) => Principal.use((caller) => runTool(caller, request)),
+  "catalog list": () => listTools(desktop),
+  "catalog call": (request) => callTool(desktop, request),
   "schedule show": showSchedule,
   "schedule set": setSchedule,
   "schedule off": turnScheduleOff,
@@ -196,6 +153,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
   "attempt list": toolOf(attemptList, (request) => Effect.provideContext(handlers["attempt list"](request), services)),
   "tool call": toolOf(toolCall, handlers["tool call"]),
+  "catalog list": toolOf(catalogList, () => Effect.provideContext(handlers["catalog list"](), services)),
+  "catalog call": toolOf(catalogCall, (request) => Effect.provideContext(handlers["catalog call"](request), services)),
   "schedule show": toolOf(scheduleShow, (request) => Effect.provideContext(handlers["schedule show"](request), services)),
   "schedule set": toolOf(scheduleSet, (request) => Effect.provideContext(handlers["schedule set"](request), services)),
   "schedule off": toolOf(scheduleOff, (request) => Effect.provideContext(handlers["schedule off"](request), services)),

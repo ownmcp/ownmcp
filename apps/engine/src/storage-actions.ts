@@ -21,6 +21,7 @@ export const showStorage = Effect.gen(function* () {
 const admission = Effect.gen(function* () {
   const principal = yield* Principal;
   if (principal._tag === "Owner") return ownerAdmits;
+  if (principal._tag === "Desktop") return yield* Effect.fail(grantDenied);
   const profiles = yield* Profiles;
   const profile = yield* profiles.find(principal.profile);
   if (Option.isNone(profile) || !profile.value.desktopControl) return yield* Effect.fail(grantDenied);

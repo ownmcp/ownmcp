@@ -22,13 +22,13 @@ import { Accounts, PlatformTools } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { fencedFor, principalFor } from "./policy.ts";
-import { actingAs, type Caller, closedGrant, owner, Profiles, stdio } from "./profiles.ts";
+import { actingAs, type Caller, closedGrant, desktop, owner, Profiles, stdio } from "./profiles.ts";
 
 type Holds<T extends true> = T;
 type Branched<C> = [C] extends [Parameters<typeof principalFor>[0]] ? true : false;
 
-export type ACallerWithAThirdTagIsNoInputOfThePolicy = Holds<Branched<Caller | { readonly _tag: "Desktop" }> extends false ? true : false>;
-export type TheOwnerAndAProfileAreInputsOfThePolicy = Holds<Branched<Caller>>;
+export type ACallerWithAFourthTagIsNoInputOfThePolicy = Holds<Branched<Caller | { readonly _tag: "Root" }> extends false ? true : false>;
+export type TheOwnerAProfileAndTheDesktopAreInputsOfThePolicy = Holds<Branched<Caller>>;
 
 const read = { name: "conversation_read", description: "Reads a conversation.", input: Schema.Struct({}), output: Schema.Struct({}), annotations: { readOnlyHint: true } } as const satisfies ReadTool;
 
@@ -184,13 +184,13 @@ const expectedSamples = (end: number) =>
   }, []);
 
 describe("the policy of a caller", () => {
-  test("P1: refuses the owner scope as a profile, and gives a profile and the owner their own scopes", () => {
+  test("P1: refuses the owner scope as a profile, and gives a profile, the owner and the desktop their own scopes", () => {
     const scoped = (caller: Caller) => Result.match(principalFor(caller), { onFailure: (refusal) => refusal._tag, onSuccess: (principal): string => scopeOf(principal) });
-    expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner)]).toEqual(["GrantDenied", "local-user", "local-user/local"]);
+    expect([scoped(actingAs("local-user/local")), scoped(actingAs("local-user")), scoped(owner), scoped(desktop)]).toEqual(["GrantDenied", "local-user", "local-user/local", "local-user/desktop"]);
   });
 
   test("P2: refuses a forged caller tag and leaves no claim when it dispatches", async () => {
-    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Desktop" }));
+    const forged: Caller = JSON.parse(JSON.stringify({ _tag: "Root" }));
     const observed = await policed({ caller: forged }, ({ call, journal, origin }) =>
       Effect.gen(function* () {
         const outcome = yield* call("message_send", { text: "hello", intentId: "i" });

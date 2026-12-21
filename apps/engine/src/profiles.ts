@@ -156,11 +156,13 @@ const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", de
 
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
 
-export type Caller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
+export type Caller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string } | { readonly _tag: "Desktop" };
 
 export class Principal extends Context.Service<Principal, Caller>()("ownmcp/engine/Principal") {}
 
 export const owner: Caller = { _tag: "Owner" };
+
+export const desktop: Caller = { _tag: "Desktop" };
 
 export const actingAs = (profile: string): Caller => ({ _tag: "Profile", profile });
 

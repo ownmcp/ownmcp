@@ -3,7 +3,7 @@ import { catalog, CatalogError, type Detail, invalidInputFor, pointerOf } from "
 import { Console, Context, Effect, FileSystem, Option, Result, Runtime, Schema, Stdio, Stream } from "effect";
 import { Command, Flag } from "effect/cli";
 import { OpenRpc, type RpcGroup } from "effect/rpc";
-import { CommandPath, type Declared, isEnvelope, isJournaledAction, revisionReadOf } from "./registry.ts";
+import { CommandPath, type Declared, entriesOf, isEnvelope, isJournaledAction, revisionReadOf } from "./registry.ts";
 
 export type Call<E, R> = (name: string, input: unknown, controls: Controls) => Effect.Effect<unknown, CatalogError | E, R>;
 
@@ -165,4 +165,5 @@ const second = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =
 const first = <E, R>(branches: ReadonlyMap<string, Branch>, call: Call<E, R>) =>
   [...branches].map(([word, { leaf, children }]) => (Option.isSome(leaf) ? commandOf(leaf.value, word, call) : Command.make(word).pipe(Command.withSubcommands(second(children, call)))));
 
-export const actionCommands = <Rpcs extends Declared, E, R>(group: RpcGroup.RpcGroup<Rpcs>, call: Call<E, R>) => first(branchesOf([...group.requests.values()], 0), call);
+export const actionCommands = <Rpcs extends Declared, E, R>(group: RpcGroup.RpcGroup<Rpcs>, call: Call<E, R>) =>
+  first(branchesOf([...group.requests.values()].filter((rpc) => entriesOf(rpc).includes("cli")), 0), call);

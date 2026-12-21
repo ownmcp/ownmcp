@@ -25,6 +25,7 @@ const authorized = (account: string) =>
       const owner: Actor = { principal: "local-user", entry: "local" };
       return owner;
     }
+    if (principal._tag === "Desktop") return yield* Effect.fail(grantDenied);
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(principal.profile);
     const grant = yield* profiles.grant(stdio(principal.profile));

@@ -71,6 +71,8 @@ const engine = Effect.gen(function* () {
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
     "attempt list": () => Effect.succeed({ attempts: [] }),
     "tool call": ({ input }) => Effect.succeed({ result: input }),
+    "catalog list": () => Effect.succeed({ tools: [] }),
+    "catalog call": ({ input }) => Effect.succeed({ result: input }),
     "schedule show": ({ account }) => Effect.flatMap(DateTime.now, (now) => Effect.succeed({ account, on: false, closedDates: [], rules: [], revision: "r", from: now, until: now })),
     "schedule set": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
     "schedule off": ({ expectedRevision }) => Effect.succeed({ status: "unchanged" as const, revision: expectedRevision }),
