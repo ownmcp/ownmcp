@@ -81,18 +81,21 @@ export const ToolNoDeps = Html.component({
   }),
   message: ToolMessage,
 }).make({
-  init: ({ props }) => ({
-    fields: draftOf(props.location, props.inputs).map(([key, value]) => ({ key, value })),
-    read: false,
-    tool: null,
-    accounts: [],
-    account: openAccount(submissionKey(props)),
-    menuOpen: false,
-    running: false,
-    result: null,
-    failure: null,
-    unread: null,
-  }),
+  init: ({ props }) => {
+    const draft = draftOf(props.location, props.inputs);
+    return {
+      fields: draft.map(([key, value]) => ({ key, value })),
+      read: false,
+      tool: null,
+      accounts: [],
+      account: openAccount(submissionKey(props), draft),
+      menuOpen: false,
+      running: false,
+      result: null,
+      failure: null,
+      unread: null,
+    };
+  },
   update: ($, message) =>
     ToolMessage.match(message, {
       Edited: ({ index, value }) => {
