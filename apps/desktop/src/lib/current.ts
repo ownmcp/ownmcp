@@ -13,5 +13,7 @@ export const inOrder = <A>(apply: (reading: Reading<A>) => void) => {
     );
 };
 
+const openedOrRunning = (phases: Stream.Stream<string>) => Stream.filter(Stream.map(phases, (phase, index) => index === 0 || phase === "running"), (due) => due);
+
 export const rereads = (phases: Stream.Stream<string>) =>
-  Stream.mergeAll([Stream.filter(phases, (phase) => phase === "running"), Stream.fromEventListener(window, "focus"), Stream.tick("60 seconds")], { concurrency: "unbounded" });
+  Stream.mergeAll([openedOrRunning(phases), Stream.fromEventListener(window, "focus"), Stream.drop(Stream.tick("60 seconds"), 1)], { concurrency: "unbounded" });

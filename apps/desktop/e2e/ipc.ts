@@ -88,7 +88,7 @@ const answerOf = (tag: string, payload: unknown): unknown => {
 
 const phases = new Map<number, Listener>();
 let subscribed = 0;
-let snapshot: EngineState | undefined;
+let snapshot: EngineState = { phase: "starting", since: Date.now(), episode: 0, version: "0.1.0" };
 const held: Array<() => void> = [];
 const restarts: Restart[] = [];
 const connections = new Map<number, Listener>();
@@ -165,7 +165,7 @@ mockIPC((command, payload) => {
     case "phases": {
       const listener = listenerOf(payload);
       if (listener === undefined) return 0;
-      if (snapshot !== undefined) listener.onmessage(snapshot);
+      listener.onmessage(snapshot);
       subscribed += 1;
       phases.set(subscribed, listener);
       return subscribed;
