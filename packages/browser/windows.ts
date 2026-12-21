@@ -233,6 +233,8 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     const application = wide(executable);
     const command = wide([executable, ...args, `--remote-debugging-io-pipes=${readRequest},${writeReply}`].map(quote).join(" "));
     const block = environmentBlock(environment);
+    const desktop = environment["D7_DESKTOP"] === undefined ? undefined : wide(`WinSta0\\${environment["D7_DESKTOP"]}`);
+    if (desktop !== undefined) startup.setBigUint64(16, BigInt(ptr(desktop)), true);
     try {
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, handleList, ptr(handles), BigInt(handles.byteLength), null, null), "UpdateProcThreadAttribute handle list");
       check(kernel.UpdateProcThreadAttribute(ptr(attributes), 0, jobList, ptr(jobs), BigInt(jobs.byteLength), null, null), "UpdateProcThreadAttribute job list");

@@ -22,6 +22,11 @@ const { values } = parseArgs({
     executable: { type: "string" },
     wait: { type: "string", default: "25" },
     deadline: { type: "string", default: "150" },
+    restart: { type: "boolean", default: false },
+    stub: { type: "boolean", default: false },
+    desktop: { type: "string" },
+    "desktop-tool": { type: "string" },
+    xvfb: { type: "string" },
   },
 });
 
@@ -108,7 +113,7 @@ const graphics = (kind) => {
     const coherence = { screen: [screen.width, screen.height], avail: [screen.availWidth, screen.availHeight], availOrigin: [screen.availLeft, screen.availTop], dpr: devicePixelRatio, colorDepth: screen.colorDepth, position: [screenX, screenY] };
     await fetch("/page-ping");
     new Worker("/worker.js");
-    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch((error) => report("sw", { error: String(error) }));
+    if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js" + location.search).catch((error) => report("sw", { error: String(error) }));
     else report("sw", { error: "no navigator.serviceWorker" });
     await report("page", { d7, coherence, identity: await identity(), webgl: { webgl1: graphics("webgl"), webgl2: graphics("webgl2") } });
   } catch (error) {
@@ -218,15 +223,19 @@ type Setup = {
   readonly mode: Mode;
   readonly fault: Fault;
   readonly flags: (known: Reference | undefined) => ReadonlyArray<string>;
-  readonly create?: Readonly<Record<string, boolean>>;
+  readonly create?: Readonly<Record<string, boolean | string>>;
   readonly window?: Readonly<Record<string, number | string>>;
   readonly hidden?: boolean;
   readonly override?: boolean;
+  readonly atUrl?: boolean;
 };
 
 const setups: Readonly<Record<string, Setup>> = {
   R0: { mode: "plain", fault: "covered", flags: () => [] },
   HEADED: { mode: "plain", fault: "covered", flags: () => [] },
+  PB: { mode: "pipe", fault: "covered", flags: () => [], create: { background: true }, atUrl: true },
+  PF: { mode: "pipe", fault: "covered", flags: () => [], create: { background: false }, atUrl: true },
+  PH: { mode: "pipe", fault: "unfocused", flags: () => [], create: { background: true, hidden: true }, hidden: true, atUrl: true },
   R1: { mode: "pipe", fault: "covered", flags: () => [], create: { background: true } },
   O1: { mode: "pipe", fault: "unfocused", flags: () => [], create: { background: true, hidden: true }, hidden: true },
   O2: { mode: "pipe", fault: "covered", flags: () => ["--headless=new"], create: {} },
@@ -522,11 +531,139 @@ const piped = (executable: string, flags: ReadonlyArray<string>, known: Referenc
     }),
   );
 
+const forget = () => {
+  for (const key of Object.keys(reports)) delete reports[key];
+  for (const key of Object.keys(headers)) delete headers[key];
+};
+
+const privateDesktop = (name: string) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      const { dlopen, FFIType, ptr } = await import("bun:ffi");
+      const user32 = dlopen("user32.dll", {
+        CreateDesktopW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr], returns: FFIType.ptr },
+        CloseDesktop: { args: [FFIType.ptr], returns: FFIType.i32 },
+        GetLastError: { args: [], returns: FFIType.u32 },
+      }).symbols;
+      const handle = user32.CreateDesktopW(ptr(Buffer.from(`${name}\0`, "utf16le")), null, null, 0, 0x10000000, null);
+      if (handle === null) throw new Error(`CreateDesktopW failed with error ${user32.GetLastError()}`);
+      return { close: () => user32.CloseDesktop(handle) };
+    }),
+    (made) => Effect.sync(made.close),
+  );
+
+const privateDisplay = (script: string, folder: string) =>
+  Effect.acquireRelease(
+    Effect.promise(async () => {
+      mkdirSync(folder, { recursive: true });
+      const child = Bun.spawn([script], { env: { ...process.env, ...environment, D7_OUT: folder }, stdout: "pipe", stderr: "inherit" });
+      const reader = child.stdout.getReader();
+      let text = "";
+      while (!text.includes("\n")) {
+        const { value, done } = await reader.read();
+        if (done) throw new Error(`the display helper ended: ${text}`);
+        text += new TextDecoder().decode(value);
+      }
+      const [, display = "", authority = ""] = text.trim().split(" ");
+      return { child, env: { DISPLAY: display, XAUTHORITY: authority } };
+    }),
+    ({ child }) =>
+      Effect.promise(async () => {
+        child.kill("SIGTERM");
+        await Promise.race([child.exited, Bun.sleep(15_000)]);
+      }),
+  );
+
+const stubExtension = (directory: string) => {
+  const stub = path.join(directory, "stub");
+  mkdirSync(stub, { recursive: true });
+  writeFileSync(path.join(stub, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "probe stub", version: "1", background: { service_worker: "worker.js" } }));
+  writeFileSync(path.join(stub, "worker.js"), "self.addEventListener('install', () => {});\n");
+  return stub;
+};
+
+const rowed = (executable: string, flags: ReadonlyArray<string>) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const directory = yield* Effect.acquireRelease(
+        Effect.sync(() => mkdtempSync(path.join(tmpdir(), "p8-row-"))),
+        (made) => Effect.sync(() => rmSync(made, { recursive: true, force: true })),
+      );
+      const layout = legacyLayout(path.join(directory, "account"));
+      const env: Record<string, string> = { ...environment };
+      if (values.desktop !== undefined) {
+        yield* privateDesktop(values.desktop);
+        env["D7_DESKTOP"] = values.desktop;
+      }
+      if (values.xvfb !== undefined) Object.assign(env, (yield* privateDisplay(values.xvfb, path.join(out, `${label}${values.fault ? "-fault" : ""}-private`))).env);
+      const stub = values.stub ? stubExtension(directory) : undefined;
+      const rounds = values.restart ? 2 : 1;
+      const steps: Record<string, unknown> = { env: Object.keys(env) };
+      const opened = (chrome: Generation, round: number) =>
+        Effect.gen(function* () {
+          const last = round === rounds;
+          const url = `${pageUrl}?round=${round}`;
+          const covered = last && values.fault && setup.fault === "covered";
+          if (stub !== undefined) steps[`stub${round}`] = yield* outcome(chrome.call("Extensions.loadUnpacked", { path: stub }));
+          steps[`targetsBefore${round}`] = yield* outcome(chrome.call("Target.getTargets", { filter: [{}] }));
+          const tries = { count: 0, last: "", firstMs: 0, acceptedMs: 0 };
+          tries.firstMs = elapsed();
+          const created = yield* Effect.suspend(() => {
+            tries.count++;
+            return chrome.call("Target.createTarget", { url: covered ? "about:blank" : url, ...setup.create });
+          }).pipe(
+            Effect.tapError((failure) => Effect.sync(() => (tries.last = "detail" in failure ? String(failure.detail) : failure._tag))),
+            Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)) }),
+            Effect.timeoutOption(Duration.seconds(5)),
+          );
+          tries.acceptedMs = elapsed();
+          steps[`create${round}`] = { ...tries, accepted: Option.isSome(created) };
+          if (Option.isNone(created)) return yield* Effect.fail(`round ${round}: Target.createTarget refused for 5 s after ${tries.count} attempts: ${tries.last}`);
+          const { targetId } = yield* Schema.decodeUnknownEffect(Created)(created.value);
+          const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
+          if (setup.hidden === true) {
+            if (!(last && values.fault && setup.fault === "unfocused")) steps[`focus${round}`] = yield* outcome(chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId));
+            steps[`metrics${round}`] = yield* outcome(chrome.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false }, sessionId));
+          }
+          if (covered) {
+            steps["cover"] = yield* outcome(chrome.call("Target.createTarget", { url: coverUrl, background: false }));
+            steps["navigate"] = yield* outcome(Effect.andThen(chrome.call("Page.enable", undefined, sessionId), chrome.call("Page.navigate", { url }, sessionId)));
+          }
+          return targetId;
+        });
+      for (let round = 1; round < rounds; round++) {
+        forget();
+        const earlier = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const chrome = yield* generation({ executable, layout, admission: Effect.void, flags, env });
+            yield* opened(chrome, round);
+            yield* Effect.promise(() => settled(elapsed() + 25_000));
+            steps[`round${round}`] = { pid: chrome.pid, page: reports["page"]?.body ?? null, sw: reports["sw"]?.body ?? null };
+            return chrome;
+          }),
+        );
+        steps[`stopped${round}`] = yield* earlier.stopped;
+      }
+      forget();
+      const chrome = yield* generation({ executable, layout, admission: Effect.void, flags, env });
+      const version = yield* outcome(chrome.call("Browser.getVersion"));
+      const targetId = yield* opened(chrome, rounds);
+      const measured = yield* Effect.promise(() => measure([chrome.pid], layout.profile));
+      steps["windowAfter"] = yield* outcome(chrome.call("Browser.getWindowForTarget", { targetId }));
+      steps["targets"] = yield* outcome(chrome.call("Target.getTargets", { filter: [{}] }));
+      if (values.desktop !== undefined && values["desktop-tool"] !== undefined) {
+        const listed = run([values["desktop-tool"], "list", values.desktop, path.join(out, `${label}${values.fault ? "-fault" : ""}-probe-desktop.png`)], 60_000);
+        steps["probeDesktop"] = listed.code === 0 ? JSON.parse(listed.stdout) : `failed: ${listed.stdout} ${listed.stderr}`;
+      }
+      return { chrome: { pid: chrome.pid, version }, setup: steps, measured };
+    }),
+  );
+
 const main = Effect.gen(function* () {
   const known = reference();
   const executable = yield* executableOf();
   const flags = [...setup.flags(known), ...values.flag];
-  const result = setup.mode === "plain" ? yield* plain(executable, flags) : yield* piped(executable, flags, known);
+  const result = setup.atUrl === true ? yield* rowed(executable, flags) : setup.mode === "plain" ? yield* plain(executable, flags) : yield* piped(executable, flags, known);
   return { executable, flags, ...result };
 });
 
