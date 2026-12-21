@@ -13,7 +13,7 @@ import { summarizeTool } from "@ownmcp/format/summary";
 import { Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
-import { type Executor, ExecutorLease, fixedLease, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
+import { type Executor, ExecutorLease, fixedLease, type Proof, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
 import { type Journal } from "./journal.ts";
 import { answerOf, fenceOf, type Held, MirrorAnswers } from "./mirror-answers.ts";
 import { MirrorPages } from "./mirror-pages.ts";
@@ -50,6 +50,9 @@ const unmapped = validated({ ...source, auth: { ...source.auth, errors: [{ statu
 const checkpointed = validated({ ...source, auth: { ...source.auth, checkpoint: [{ text: "Verify it is you" }, { selector: "#/challenge" }] } });
 const located = validated({ ...source, auth: { ...source.auth, checkpoint: [{ location: "/checkpoint/" }] } });
 const cases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", site)), recipe)).cases;
+const open = new URL("../../fixtures/site/open/", import.meta.url);
+const openRecipe = Result.getOrThrow(validateRecipe(readFileSync(new URL("recipe.json", open))));
+const openCases: ReadonlyArray<ReplayCase> = Result.getOrThrow(validateCases(readFileSync(new URL("cases.json", open)), openRecipe)).cases;
 const caseOf = (tool: string, id: string) => {
   const found = cases.find((replayCase) => replayCase.tool === tool && replayCase.id === id);
   if (found === undefined) throw new Error(`The fixture holds no case ${tool}/${id}.`);
@@ -493,6 +496,7 @@ describe("the mirror rules of the fixture site recipe", () => {
 
 describe("the probe roles", () => {
   const probesOf = (document: CompiledRecipe, subject: string | undefined) => Result.getOrThrow(compileRecipe(document, { ...context, subject })).probes;
+  const labelOf = (proof: Proof) => (proof._tag === "Anonymous" ? "anonymous" : (proof.subject ?? "nothing"));
 
   test("the compiled recipe holds one probe role per declared origin with the probe's request, bound or not", () => {
     const requests = (subject: string | undefined) => Object.fromEntries(Object.entries(probesOf(recipe, subject)).map(([origin, role]) => [origin, role.request()]));
@@ -509,7 +513,7 @@ describe("the probe roles", () => {
           if (role === undefined) return "no role";
           const reply = { status, headers, body: typeof body === "string" ? body : JSON.stringify(body) };
           const result = yield* Effect.result(role.decode(reply, undefined));
-          if (Result.isSuccess(result)) return result.success ?? "nothing";
+          if (Result.isSuccess(result)) return labelOf(result.success);
           return result.failure._tag === "Rejected" ? result.failure.error : result.failure._tag;
         }),
       );
@@ -526,6 +530,23 @@ describe("the probe roles", () => {
     });
     const row = { a: "a", b: "b", none: "nothing", signedOut: "SignedOut", redirected: "Redirected", missing: "UpstreamChanged", text: "AccountCheckpoint", selector: "AccountCheckpoint", throttled: "Throttled" };
     expect({ origin: await rows("http://127.0.0.1:8787"), transport: await rows("http://127.0.0.1:8788") }).toEqual({ origin: row, transport: row });
+  });
+
+  test("the open recipe's probe proves the anonymous context by its 200 reply, and the site recipe's probe gives a subject proof with or without a subject, never the anonymous one", async () => {
+    const decoded = (document: CompiledRecipe, body: Json) =>
+      runAt(
+        Effect.gen(function* () {
+          const role = probesOf(document, undefined)["http://127.0.0.1:8787"];
+          if (role === undefined) return "no role";
+          const result = yield* Effect.result(role.decode({ status: 200, headers: {}, body: JSON.stringify(body) }, undefined));
+          return Result.isSuccess(result) ? labelOf(result.success) : result.failure._tag;
+        }),
+      );
+    expect({
+      open: await decoded(openRecipe, { status: "open" }),
+      withoutSubject: await decoded(recipe, { status: "open" }),
+      withSubject: await decoded(recipe, { account: { id: "a", name: "Ada" } }),
+    }).toEqual({ open: "anonymous", withoutSubject: "nothing", withSubject: "a" });
   });
 
   test("a probe read applies the text and selector markers before the status mapping, and a marker on another read is no checkpoint", async () => {
@@ -553,7 +574,7 @@ describe("a probe redirect to a declared location", () => {
         const role = Result.getOrThrow(compileRecipe(document, context)).probes[origin];
         if (role === undefined) return "no role";
         const result = yield* Effect.result(role.decode({ status: 302, headers: {}, body: "", ...reply }, undefined));
-        if (Result.isSuccess(result)) return result.success ?? "nothing";
+        if (Result.isSuccess(result)) return result.success._tag === "Subject" ? (result.success.subject ?? "nothing") : "anonymous";
         return result.failure._tag === "Rejected" ? result.failure.error : result.failure._tag;
       }),
     );
@@ -663,6 +684,18 @@ describe("the compiled admission vector", () => {
       { classes: { read: 2, message: 2 }, routes: { api: 2, send: 1 }, day: 3 },
       { classes: { read: 3 }, routes: { api: 3 }, day: 3 },
     ]);
+  });
+});
+
+describe("the open fixture recipe without a context subject", () => {
+  test("each recorded open case gives its expectation through the compiled bindings, and list_stations is no signed-out read", async () => {
+    const tools = Result.getOrThrow(compileRecipe(openRecipe, { ...context, subject: undefined }));
+    const observed = [];
+    for (const replayCase of openCases) observed.push(await replayed(replayCase, replayCase.input, tools));
+    expect({ observed, signedOut: tools.bindings["list_stations"]?.signedOut }).toEqual({
+      observed: openCases.map((replayCase) => ({ outcome: replayCase.expect, sent: 1, claims: [`settled ${"error" in replayCase.expect ? "rejected" : "committed"}`] })),
+      signedOut: false,
+    });
   });
 });
 

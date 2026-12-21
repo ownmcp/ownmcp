@@ -71,7 +71,13 @@ export interface Role<I, O> {
   decode(reply: SessionReply, input: I): Effect.Effect<O, DecodeFailure>;
 }
 
-export interface ProbeRole extends Role<void, string | undefined> {
+export type Identity = { readonly _tag: "Subject"; readonly subject: string } | { readonly _tag: "Anonymous" };
+
+export type Proof = { readonly _tag: "Subject"; readonly subject: string | undefined } | { readonly _tag: "Anonymous" };
+
+export const proves = (identity: Identity, proof: Proof) => (identity._tag === "Anonymous" ? proof._tag === "Anonymous" : proof._tag === "Subject" && proof.subject === identity.subject);
+
+export interface ProbeRole extends Role<void, Proof> {
   readonly observesRedirect: boolean;
 }
 

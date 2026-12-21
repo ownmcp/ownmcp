@@ -3,9 +3,11 @@ import {
   CeilingReached,
   type DecodeFailure,
   type ExecutorFailure,
+  type Identity,
   OriginDenied,
   type ProbeRole,
   ProofFailed,
+  proves,
   Redirected,
   ReplyLost,
   SessionChanged,
@@ -26,7 +28,7 @@ export type Binding = {
   readonly current: Effect.Effect<Option.Option<Generation>>;
   readonly target: string;
   readonly account: string;
-  readonly subject: string;
+  readonly identity: Identity;
   readonly origin: string;
   readonly proof: ProbeRole;
   readonly bodyCeiling?: number;
@@ -78,7 +80,10 @@ const subjectAt = (value: unknown, path: ReadonlyArray<string>): string | undefi
 
 const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUndefined(Option.map(decodeJson(body), (value) => subjectAt(value, path)));
 
-const qualified = (request: SessionRequest, effect: "read" | "write") => request.subject !== undefined && ("provider" in request.subject || effect === "read");
+const qualified = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
+  identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : request.subject !== undefined && ("provider" in request.subject || effect === "read");
+
+const targetType = (identity: Identity) => (identity._tag === "Anonymous" ? "other" : "page");
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 
@@ -151,7 +156,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
       }).pipe(Effect.mapError(() => unavailable));
 
     const info = (yield* target).targetInfo;
-    if (info.type !== "page" || info.subtype !== undefined) return yield* unavailable;
+    if (info.type !== targetType(binding.identity) || info.subtype !== undefined) return yield* unavailable;
     yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
     const top = yield* topFrame;
     if (originOf(top.url) !== binding.origin) return yield* unavailable;
@@ -232,8 +237,8 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
         }
         const reply: SessionReply = { status: outcome.status, headers: outcome.headers, body: outcome.body };
         if (reply.status === 429) return yield* new ProofFailed({ failure: new Throttled({ operation: probe.operation, until: yield* cooldownUntil(reply), zeroEffect: true }) });
-        const subject = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
-        return subject === binding.subject ? reply : yield* changed;
+        const proof = yield* Effect.mapError(binding.proof.decode(reply, undefined), wrapped);
+        return proves(binding.identity, proof) ? reply : yield* changed;
       }).pipe(Effect.scoped, Effect.catchTag("ReplyLost", () => Effect.fail(changed)));
 
     const proved = (context: string) =>
@@ -251,7 +256,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
 
     const run = (request: SessionRequest, send: boolean, effect: "read" | "write") =>
       Effect.gen(function* () {
-        if (!qualified(request, effect)) return yield* new UpstreamChanged({ operation: request.operation });
+        if (!qualified(binding.identity, request, send, effect)) return yield* new UpstreamChanged({ operation: request.operation });
         if (request.account !== account) return yield* changed;
         const context = yield* authority(request.operation);
         const proof = yield* proved(context);
@@ -278,7 +283,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
             return undefined;
           case "reply":
             if (request.subject !== undefined && "provider" in request.subject && outcome.status === request.subject.mismatch) return yield* changed;
-            if (outcome.status >= 200 && outcome.status < 300 && request.subject !== undefined && "reply" in request.subject && subjectOf(outcome.body, request.subject.reply) !== binding.subject) return yield* changed;
+            if (outcome.status >= 200 && outcome.status < 300 && request.subject !== undefined && "reply" in request.subject && (binding.identity._tag !== "Subject" || subjectOf(outcome.body, request.subject.reply) !== binding.identity.subject)) return yield* changed;
             return { status: outcome.status, headers: outcome.headers, body: outcome.body } satisfies SessionReply;
         }
       });

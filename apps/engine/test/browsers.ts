@@ -5,14 +5,33 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, type Scope } from "effect";
+import { Cause, type Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, type Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
+import { longRunning } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import { callAction, chromeEnrolment, grantOver, enrolled, errorClassOf, mcpAt, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, withJournal } from "./platform-engine.ts";
+import type { Instrument } from "../src/lease.ts";
+import {
+  callAction,
+  chromeEnrolment,
+  enrolled,
+  enrolledOpen,
+  errorClassOf,
+  grantOver,
+  mcpAt,
+  platformAt,
+  runDaemon,
+  seedAccounts,
+  shifted,
+  sourceWith,
+  testEndpoint,
+  watching,
+  type Watched,
+  withJournal,
+} from "./platform-engine.ts";
 
 const directories: Array<string> = [];
 
@@ -317,5 +336,252 @@ describe("one Chrome per account across engine starts", () => {
     );
     expect(observed).toEqual({ answer: { id: "a" }, fenced: true, afterLoss: { alive: true, record: true }, next: { id: "a" }, chromes: true, added: [] });
   }, 120_000);
+});
+
+const LimitRows = Schema.Struct({ limits: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.NullOr(Schema.String), spent: Schema.Number, remaining: Schema.Number, configured: Schema.Struct({ revision: Schema.String }) })) });
+
+const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) });
+
+const Attached = Schema.Struct({ sessionId: Schema.String });
+
+const Created = Schema.Struct({ targetId: Schema.String });
+
+const readClassOf = async (target: Endpoint, account: string) => {
+  const row = Schema.decodeUnknownSync(LimitRows)(await callAction(target, "limit show", { account })).limits.find(({ key, name }) => key === "class" && name === "read");
+  if (row === undefined) throw new Error(`limit show lists no read class for ${account}.`);
+  return row;
+};
+
+const counted = async (target: Endpoint, root: string, account: string) => {
+  const { spent, remaining } = await readClassOf(target, account);
+  const claims = await withJournal(root, "retained", (journal) => journal.claims);
+  return { spent, remaining, claims: claims.filter((claim) => claim.account === account).length };
+};
+
+const limitTo = async (target: Endpoint, account: string, limit: number) =>
+  callAction(target, "limit set", { account, key: "class", name: "read", limit, expectedRevision: (await readClassOf(target, account)).configured.revision });
+
+const openEngine = async (root: string, clock: Clock.Clock, instrument?: Instrument) => {
+  const chrome = chromeEnrolment(root, sourceWith([enrolledOpen("open-1")]), instrument);
+  const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, clock);
+  await daemon.announced;
+  await grantOver(target, everyAccount);
+  const client = await mcpAt(target, "default");
+  const read = async () => {
+    const reply = await client.called("list_stations", { account: "open-1" });
+    const content = reply.result?.["structuredContent"];
+    return typeof content === "object" && content !== null && !Array.isArray(content) ? Reflect.get(content, "viewer") : errorClassOf(reply);
+  };
+  return {
+    chrome,
+    target,
+    read,
+    stop: async () => {
+      client.close();
+      await daemon.stop();
+    },
+  };
+};
+
+const harnessClock = () => {
+  const time = shifted();
+  time.at("2027-03-10T10:00:00.000Z");
+  return time.clock;
+};
+
+const stationRequests = (site: FixtureSite["Service"]) => Effect.runPromise(Effect.map(site.count("stations"), ({ requests }) => requests));
+
+const marker = (root: string) => path.join(accountLayout(root, "open-1").profile, "ownmcp-marker");
+
+const unexplainedPages = (generations: ReadonlyArray<Watched>, made: ReadonlyArray<string>) => generations.flatMap(({ created }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId)));
+
+const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.then(() => true), Bun.sleep(ms).then(() => false)]);
+
+describe("an anonymous account across Chrome generations", () => {
+  test("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["open-1"]);
+    const clock = harnessClock();
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        return yield* Effect.promise(async () => {
+          const steps: Array<unknown> = [];
+          const step = async (label: string, answer: unknown, engine: { readonly chrome: { readonly acquired: () => ReadonlyArray<string> } }) =>
+            steps.push({ label, answer, stations: await stationRequests(site), leases: engine.chrome.acquired().length });
+          const first = await openEngine(root, clock);
+          try {
+            await limitTo(first.target, "open-1", 1);
+            await step("first", await first.read(), first);
+            const killed = pidOf(root, "open-1");
+            if (killed === undefined) throw new Error("open-1 recorded no Chrome.");
+            await step("limited", await first.read(), first);
+            process.kill(killed, "SIGKILL");
+            await until(() => !alive(killed), 10_000);
+            await step("after the kill", await first.read(), first);
+            steps.push({ killed: !alive(killed), successor: ![undefined, killed].includes(pidOf(root, "open-1")) });
+            await limitTo(first.target, "open-1", 2);
+            await step("raised", await first.read(), first);
+            const relaunched = pidOf(root, "open-1");
+            steps.push({ relaunched: relaunched !== undefined && relaunched !== killed, shown: await readClassOf(first.target, "open-1").then(({ spent, remaining }) => ({ spent, remaining })) });
+          } finally {
+            await first.stop();
+          }
+          const second = await openEngine(root, clock);
+          try {
+            await step("restarted", await second.read(), second);
+          } finally {
+            await second.stop();
+          }
+          return { steps, directories: browserDirectories(root) };
+        });
+      }),
+    );
+    expect(observed).toEqual({
+      steps: [
+        { label: "first", answer: "public", stations: 1, leases: 1 },
+        { label: "limited", answer: "RateLimited", stations: 1, leases: 1 },
+        { label: "after the kill", answer: "RateLimited", stations: 1, leases: 1 },
+        { killed: true, successor: false },
+        { label: "raised", answer: "public", stations: 2, leases: 2 },
+        { relaunched: true, shown: { spent: 2, remaining: 0 } },
+        { label: "restarted", answer: "RateLimited", stations: 2, leases: 0 },
+      ],
+      directories: [Buffer.from("open-1", "utf8").toString("hex")],
+    });
+  }, 120_000);
+
+  test("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["open-1"]);
+    const gate = Promise.withResolvers<void>();
+    const closed: Array<{ readonly targetId: unknown; readonly closed: boolean }> = [];
+    const watch = watching((_, chrome) => (method, params, sessionId, within_) =>
+      method === "Target.closeTarget"
+        ? Effect.andThen(
+            Effect.promise(() => gate.promise),
+            Effect.onExit(chrome.call(method, params, sessionId, within_), (exit) => Effect.sync(() => closed.push({ targetId: Reflect.get(params ?? {}, "targetId"), closed: Exit.isSuccess(exit) }))),
+          )
+        : chrome.call(method, params, sessionId, within_),
+    );
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        return yield* Effect.promise(async () => {
+          const engine = await openEngine(root, harnessClock(), watch.instrument);
+          try {
+            const first = await engine.read();
+            const [generation] = watch.watched();
+            if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
+            const before = await counted(engine.target, root, "open-1");
+            const { targetId } = Schema.decodeUnknownSync(Created)(await Effect.runPromise(generation.chrome.call("Target.createTarget", { url: `${site.origin}/open/sign-in`, background: true })));
+            const confirmed = await until(async () => (await Effect.runPromise(site.count("seen"))).requests > 0, 10_000).then(async () => (await Effect.runPromise(site.count("seen"))).requests > 0);
+            writeFileSync(marker(root), "");
+            gate.resolve();
+            const ended = await within(Effect.runPromise(generation.chrome.stopped), 15_000);
+            const after = await counted(engine.target, root, "open-1");
+            const next = await engine.read();
+            const successor = pidOf(root, "open-1");
+            return {
+              first,
+              confirmed,
+              closed: closed.map((entry) => ({ ...entry, targetId: entry.targetId === targetId })),
+              ended,
+              unchanged: JSON.stringify(after) === JSON.stringify(before),
+              before,
+              next,
+              successor: successor !== undefined && successor !== generation.pid,
+              markerAfter: existsSync(marker(root)),
+              final: await counted(engine.target, root, "open-1"),
+              unexplained: unexplainedPages(watch.watched(), [targetId]),
+            };
+          } finally {
+            gate.resolve();
+            await engine.stop();
+          }
+        });
+      }),
+    );
+    expect(observed).toEqual({
+      first: "public",
+      confirmed: true,
+      closed: [{ targetId: true, closed: true }],
+      ended: true,
+      unchanged: true,
+      before: { spent: 1, remaining: 499, claims: 1 },
+      next: "public",
+      successor: true,
+      markerAfter: false,
+      final: { spent: 2, remaining: 498, claims: 2 },
+      unexplained: [],
+    });
+  }, 120_000);
+
+  test("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["open-1"]);
+    const watch = watching();
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        return yield* Effect.promise(async () => {
+          const engine = await openEngine(root, harnessClock(), watch.instrument);
+          try {
+            const first = await engine.read();
+            const [generation] = watch.watched();
+            if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
+            const call = (method: string, params: object, sessionId?: string) => Effect.runPromise(generation.chrome.call(method, params, sessionId));
+            const bound = Schema.decodeUnknownSync(Targets)(await call("Target.getTargets", { filter: [{}] })).targetInfos.find(({ type, url }) => type !== "tab" && url.startsWith(`${site.origin}/`));
+            if (bound === undefined) throw new Error("No target holds the origin.");
+            const { sessionId } = Schema.decodeUnknownSync(Attached)(await call("Target.attachToTarget", { targetId: bound.targetId, flatten: true }));
+            const hold = await Effect.runPromise(site.hold("status", "before"));
+            const held = engine.read();
+            await Effect.runPromise(hold.reached);
+            await call("Page.navigate", { url: `${site.origin}/open/sign-in` }, sessionId);
+            await Effect.runPromise(hold.release);
+            const interrupted = await held;
+            const stations = await stationRequests(site);
+            const ended = await within(Effect.runPromise(generation.chrome.stopped), 15_000);
+            writeFileSync(marker(root), "");
+            const next = await engine.read();
+            const successor = pidOf(root, "open-1");
+            return { first, interrupted, stations, ended, next, successor: successor !== undefined && successor !== generation.pid, markerAfter: existsSync(marker(root)), unexplained: unexplainedPages(watch.watched(), []) };
+          } finally {
+            await engine.stop();
+          }
+        });
+      }),
+    );
+    expect(observed).toEqual({ first: "public", interrupted: "SessionChanged", stations: 1, ended: true, next: "public", successor: true, markerAfter: false, unexplained: [] });
+  }, 120_000);
+
+  test("D11: a live process that no record names holds the profile of open-1, so list_stations ends with SessionUnavailable, no Chrome starts, the site sees no request, and the holder and the files in the profile stay", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["open-1"]);
+    const { profile } = accountLayout(root, "open-1");
+    mkdirSync(profile, { recursive: true });
+    writeFileSync(marker(root), "kept");
+    const holder = longRunning([`--user-data-dir=${profile}`]);
+    children.push(holder);
+    await until(async () => (await holding(root, ["open-1"])).includes(holder.pid), 10_000);
+    const watch = watching();
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        return yield* Effect.promise(async () => {
+          const engine = await openEngine(root, harnessClock(), watch.instrument);
+          try {
+            const answer = await engine.read();
+            const requests = await Effect.runPromise(Effect.all((["page", "status", "stations"] as const).map((operation) => Effect.map(site.count(operation), ({ requests: sent }) => sent))));
+            return { answer, launched: watch.watched().length, requests, holder: alive(holder.pid), marker: existsSync(marker(root)) ? readFileSync(marker(root), "utf8") : "absent" };
+          } finally {
+            await engine.stop();
+          }
+        });
+      }),
+    );
+    expect(observed).toEqual({ answer: "SessionUnavailable", launched: 0, requests: [0, 0, 0], holder: true, marker: "kept" });
+  }, 60_000);
 });
 
