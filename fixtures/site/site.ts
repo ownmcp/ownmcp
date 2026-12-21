@@ -213,7 +213,10 @@ const stationList = (state: State, cookies: CookieJar) =>
   );
 
 const navigationSignIn = (state: State) =>
-  Effect.map(state.signIn("a"), ({ id }) => withSetCookies(document("Signed in", "<h1>Signed in</h1>"), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]));
+  Effect.map(state.signIn("a"), ({ id }) => withSetCookies(document("Signed in", `<h1>Signed in</h1><img src="/open/seen" alt="">`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]));
+
+const seen = (state: State, cookies: CookieJar) =>
+  Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
 const limitedBy = (body: unknown) => HttpServerResponse.jsonUnsafe(body, { status: 429, headers: { "retry-after": String(writeRetryAfter) } });
 
@@ -422,10 +425,11 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
       ),
     ),
     HttpRouter.route("GET", "/next", counted(state, "page", () => Effect.succeed(document("Next", "<h1>Next</h1>")))),
-    HttpRouter.route("GET", "/open/status", counted(state, "status", () => Effect.succeed(openStatus()))),
+    HttpRouter.route("GET", "/open/status", counted(state, "status", () => Effect.as(state.pass("status", "before"), openStatus()))),
     HttpRouter.route("GET", "/open/consent", counted(state, "status", (request) => Effect.succeed(request.cookies["consent"] === "yes" ? openStatus() : failure(403, "consent")))),
     HttpRouter.route("GET", "/open/stations", counted(state, "stations", (request) => stationList(state, request.cookies))),
     HttpRouter.route("GET", "/open/sign-in", counted(state, "session", () => navigationSignIn(state))),
+    HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",
       "/api/stream",

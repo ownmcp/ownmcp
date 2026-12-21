@@ -13,14 +13,15 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, Result, Schema, SubscriptionRef } from "effect";
+import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
-import { layerChromeLease, type SignIn } from "../src/lease.ts";
+import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
 import { makeLimitStore } from "@ownmcp/core/limit-store";
@@ -256,6 +257,10 @@ export const fixtureLogo = readFileSync(path.join(import.meta.dir, "..", "..", "
 
 export const integration = "site";
 
+export const openRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "open", "recipe.json"))));
+
+export const openIntegration = "site-open";
+
 export const grantOver = async (target: Endpoint, grant: Grant, present: ReadonlyArray<string> = []) => {
   const { revision } = Schema.decodeUnknownSync(GrantAccess)(await callAction(target, "client access", { principal: grant.principal }));
   const unheld = present.filter((account) => !grant.entries.some((entry) => entry.kind === "account" && entry.account === account && entry.integration === integration)).map((account) => ({ kind: "account" as const, account, integration }));
@@ -265,6 +270,8 @@ export const grantOver = async (target: Endpoint, grant: Grant, present: Readonl
 };
 
 export const enrolled = (account: string, paused = false): Enrolled => ({ account, integration, paused, bindings: [...fixtureRecipe.origins.keys()].map((origin) => ({ origin, subject: account })) });
+
+export const enrolledOpen = (account: string): Enrolled => ({ account, integration: openIntegration, paused: false, bindings: [] });
 
 type Special = (request: SessionRequest) => SessionReply | undefined;
 
@@ -362,7 +369,10 @@ export type Source = SubscriptionRef.SubscriptionRef<ReadonlyArray<Enrolled>>;
 
 export const sourceWith = (accounts: ReadonlyArray<Enrolled>): Source => Effect.runSync(SubscriptionRef.make(accounts));
 
-const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([[integration, fixtureRecipe]]);
+const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([
+  [integration, fixtureRecipe],
+  [openIntegration, openRecipe],
+]);
 
 const sourceOf = (accounts: Source, recipes = fixtureRecipes) =>
   Layer.mergeAll(
@@ -374,7 +384,45 @@ export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], re
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
-export const chromeEnrolment = (root: string, accounts: Source) => {
+export type Created = { readonly targetId: string; readonly type: string; readonly url: string };
+
+export type Watched = { readonly account: string; readonly pid: number; readonly chrome: Generation; readonly created: ReadonlyArray<Created>; readonly final: ReadonlyArray<string> | undefined };
+
+const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String })) });
+
+const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String }) });
+
+const isTargetCreated = Schema.is(TargetCreated);
+
+export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
+  type Entry = Omit<Watched, "created" | "final"> & { readonly created: Array<Created>; final: ReadonlyArray<string> | undefined };
+  const watched: Array<Entry> = [];
+  const instrument: Instrument = (account, chrome) =>
+    Effect.gen(function* () {
+      const events = yield* chrome.events;
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], final: undefined };
+      watched.push(entry);
+      yield* Effect.addFinalizer(() =>
+        Effect.ignore(
+          Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) => {
+            entry.final = targetInfos.map(({ type }) => type);
+          }),
+        ),
+      );
+      yield* Effect.forkScoped(
+        Effect.forever(
+          Effect.map(PubSub.take(events), (event) => {
+            if (event.method === "Target.targetCreated" && isTargetCreated(event.params)) entry.created.push(event.params.targetInfo);
+          }),
+        ),
+      );
+      yield* Effect.orDie(chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] }));
+      return { ...chrome, call: intercept(account, chrome) };
+    });
+  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created] })) };
+};
+
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
   const signIn: SignIn = (tab) =>
@@ -388,7 +436,7 @@ export const chromeEnrolment = (root: string, accounts: Source) => {
       return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn)), Layer.provideMerge(sourceOf(accounts)), Layer.provide(BunServices.layer));
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts)), Layer.provide(BunServices.layer));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
 };
 

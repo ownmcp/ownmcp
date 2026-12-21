@@ -394,6 +394,26 @@ describe("fixture site open routes", () => {
       stations: { status: 200, body: { viewer: "Ada", stations } },
     });
   });
+
+  test("the sign-in page asks the browser for /open/seen, and the fixture counts that request only when it carries a live session", async () => {
+    const navigated = await fetch(`${fixture.site.origin}/open/sign-in`, { redirect: "manual" });
+    const cookie = navigated.headers.getSetCookie()[0]?.split(";")[0] ?? "";
+    const seen = async (header: string) => (await fetch(`${fixture.site.origin}/open/seen`, { headers: { cookie: header } })).status;
+    expect({
+      asks: (await navigated.text()).includes(`<img src="/open/seen"`),
+      answers: [await seen(""), await seen("sid=unknown"), await seen(cookie)],
+      counted: await fixture.run(Effect.map(fixture.site.count("seen"), ({ requests }) => requests)),
+    }).toEqual({ asks: true, answers: [204, 204, 204], counted: 1 });
+  });
+
+  test("holds an open status request before its answer until the hold is released", async () => {
+    const hold = await fixture.run(fixture.site.hold("status", "before"));
+    const answered = fetch(`${fixture.site.origin}/open/status`).then((response) => response.status);
+    await fixture.run(hold.reached);
+    const early = await Promise.race([answered, Bun.sleep(300).then(() => "held")]);
+    await fixture.run(hold.release);
+    expect({ early, answered: await answered }).toEqual({ early: "held", answered: 200 });
+  });
 });
 
 describe("fixture site options", () => {

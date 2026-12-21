@@ -20,6 +20,7 @@ import {
   type DecodeFailure,
   OriginDenied,
   type ProbeRole,
+  type Proof,
   Redirected,
   Rejected,
   type Role,
@@ -510,10 +511,11 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           observesRedirect: markers.some((marker) => "location" in marker),
           request: () => request,
           decode: (reply) =>
-            Effect.map(classified(operation)(reply), () => {
+            Effect.map(classified(operation)(reply), (): Proof => {
+              if (document.auth.kind === "anonymous") return { _tag: "Anonymous" };
               const { subject } = operation.declaration;
               const value = subject === undefined ? undefined : selected(readBody(reply.body), subject);
-              return typeof value === "string" ? value : undefined;
+              return { _tag: "Subject", subject: typeof value === "string" ? value : undefined };
             }),
         }),
     });

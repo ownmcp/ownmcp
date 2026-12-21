@@ -5,7 +5,36 @@ import { Duration, Effect, Exit, Fiber, Option, PubSub, Ref, Schema, Scope } fro
 import { attach } from "../cdp.ts";
 import type { AppChromeExecutor } from "../executor.ts";
 import type { Event } from "../supervisor.ts";
-import { account, askedForA, bound, composeRead, data, get, named, opened, outcome, post, probeAt, probeOn, type Recipe, run, runWith, signedIn, signedInAt, signIn, started, subjectInReply, tagOf, tokenIn, waitFor } from "./chrome.ts";
+import {
+  account,
+  anonymousAt,
+  anonymously,
+  askedForA,
+  bound,
+  composeRead,
+  data,
+  get,
+  hiddenOpened,
+  named,
+  opened,
+  openProbeAt,
+  outcome,
+  post,
+  probeAt,
+  probeOn,
+  type Recipe,
+  run,
+  runWith,
+  signedIn,
+  signedInAt,
+  signIn,
+  started,
+  stations,
+  subjectInReply,
+  tagOf,
+  tokenIn,
+  waitFor,
+} from "./chrome.ts";
 
 const proven = (effect: Effect.Effect<SessionReply, ExecutorFailure>) =>
   Effect.map(Effect.exit(effect), (exit) => {
@@ -575,5 +604,118 @@ describe("the Chrome executor against the fixture site", () => {
       }),
     );
     expect(observed).toEqual({ passed: { failure: "ReplyLost" }, afterPassed: { proofs: 1, sends: 0 }, open: { status: 201 }, sends: 1 });
+  }, 60_000);
+});
+
+const openCounts = (site: FixtureSite["Service"]) =>
+  Effect.map(Effect.all((["page", "status", "stations", "session"] as const).map((operation) => site.count(operation))), (counts) => counts.map(({ requests }) => requests));
+
+const viewerOf = (effect: Effect.Effect<SessionReply, ExecutorFailure>) => Effect.map(proven(effect), (result) => ("body" in result ? { status: result.status, viewer: result.body.viewer } : result));
+
+const checkpointAtLogin = (recipe: Recipe): Recipe => ({ ...recipe, auth: { ...recipe.auth, checkpoint: [{ location: "/login" }] } });
+
+const openProbedAt = (path: string, change?: (recipe: Recipe) => Recipe) =>
+  anonymously((origin) => {
+    const probe = openProbeAt(origin, change);
+    return { ...probe, request: () => ({ ...probe.request(), url: `${origin}${path}` }) };
+  });
+
+describe("the Chrome executor on an anonymous binding", () => {
+  test("B3: an anonymous binding in a hidden tab on a profile with no sign-in reads the public stations after one status and one stations request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const { site, executor } = yield* anonymousAt();
+        return { read: yield* viewerOf(executor.read(stations())), counts: yield* openCounts(site) };
+      }),
+    );
+    expect(observed).toEqual({ read: { status: 200, viewer: "public" }, counts: [1, 1, 1, 0] });
+  }, 60_000);
+
+  test("B4: another generation or none after the bind, a navigated document and a probe redirected to the login checkpoint each end before the stations request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const before = yield* started(yield* data);
+        const page = yield* hiddenOpened(before, site.origin);
+        const current = yield* Ref.make(Option.some(before));
+        const fenced = yield* bound(before, page.targetId, site.origin, Ref.get(current), anonymously());
+        yield* Ref.set(current, Option.some(yield* started(yield* data)));
+        const replaced = yield* outcome(fenced.read(stations()));
+        yield* Ref.set(current, Option.none());
+        const gone = yield* outcome(fenced.read(stations()));
+        const { page: hidden, executor } = yield* anonymousAt();
+        yield* hidden.evaluate(`location.href = "/next"`);
+        yield* hidden.until(`location.pathname === "/next" && document.readyState === "complete"`);
+        const navigated = yield* outcome(executor.read(stations()));
+        const checkpoint = yield* anonymousAt(openProbedAt("/probe/login", checkpointAtLogin));
+        const login = yield* proven(checkpoint.executor.read(stations()));
+        return { replaced, gone, navigated, login, stations: (yield* site.count("stations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ replaced: { failure: "SessionChanged" }, gone: { failure: "SessionUnavailable" }, navigated: { failure: "SessionChanged" }, login: { proof: "Rejected", error: "AccountCheckpoint" }, stations: 0 });
+  }, 120_000);
+
+  test("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const crossed = yield* anonymousAt(anonymously((origin) => probeOn(origin, "/next")));
+        const subjectProof = yield* outcome(crossed.executor.read(stations()));
+        const { site, executor } = yield* anonymousAt();
+        const refused = {
+          replyChecked: yield* outcome(executor.read(stations({ subject: subjectInReply }))),
+          write: yield* outcome(executor.write(stations({ method: "POST", body: "{}" }))),
+          prepare: tagOf(yield* Effect.exit(executor.prepare(stations({ method: "POST", body: "{}" })))),
+        };
+        const statuses = (yield* site.count("status")).requests;
+        const subject = yield* signedIn;
+        const bare = yield* outcome(subject.executor.read(stations()));
+        return { subjectProof, refused, statuses, bare, stations: (yield* site.count("stations")).requests };
+      }),
+    );
+    expect(observed).toEqual({
+      subjectProof: { failure: "SessionChanged" },
+      refused: { replyChecked: { failure: "UpstreamChanged" }, write: { failure: "UpstreamChanged" }, prepare: "UpstreamChanged" },
+      statuses: 0,
+      bare: { failure: "UpstreamChanged" },
+      stations: 0,
+    });
+  }, 90_000);
+
+  test("D1: an anonymous binding sends the profile's own cookies, so a probe that needs the consent cookie passes and the stations read returns public", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        yield* browser.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: `${site.origin}/` }] });
+        const page = yield* hiddenOpened(browser, site.origin);
+        const executor = yield* bound(browser, page.targetId, site.origin, undefined, openProbedAt("/open/consent"));
+        return { read: yield* viewerOf(executor.read(stations())), stations: (yield* site.count("stations")).requests };
+      }),
+    );
+    expect(observed).toEqual({ read: { status: 200, viewer: "public" }, stations: 1 });
+  }, 60_000);
+
+  test("D9: a subject binding on a hidden target and an anonymous binding on a page target each end with SessionUnavailable after one root navigation and no probe or operation request", async () => {
+    const observed = await run(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const browser = yield* started(yield* data);
+        const attempt = (target: Effect.Effect<{ readonly targetId: string }, unknown>, extra: Parameters<typeof bound>[4]) =>
+          Effect.gen(function* () {
+            const before = yield* openCounts(site);
+            const sessions = (yield* site.count("session")).requests;
+            const { targetId } = yield* Effect.orDie(target);
+            const result = tagOf(yield* Effect.exit(Effect.flatMap(bound(browser, targetId, site.origin, undefined, extra), (executor) => executor.read(extra?.identity?._tag === "Anonymous" ? stations() : get("conversation.list", "/api/conversations")))));
+            const after = yield* openCounts(site);
+            return { result, requests: after.map((count, index) => count - (before[index] ?? 0)), sessions: (yield* site.count("session")).requests - sessions, conversations: (yield* site.count("conversations")).requests };
+          });
+        return {
+          subjectOnHidden: yield* attempt(hiddenOpened(browser, site.origin), {}),
+          anonymousOnPage: yield* attempt(opened(browser, site.origin), anonymously()),
+        };
+      }),
+    );
+    const refused = { result: "SessionUnavailable", requests: [1, 0, 0, 0], sessions: 0, conversations: 0 };
+    expect(observed).toEqual({ subjectOnHidden: refused, anonymousOnPage: refused });
   }, 60_000);
 });

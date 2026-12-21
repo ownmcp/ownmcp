@@ -18,9 +18,9 @@ const peers = ["Pat", "Lee", "Kim", "Max", "Sam", "Ari", "Jo", "Noa", "Rae", "Ta
 
 export type WriteOperation = "send" | "transport";
 
-export type HeldOperation = WriteOperation | "held" | "alternate";
+export type HeldOperation = WriteOperation | "held" | "alternate" | "status";
 
-export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations";
+export type Operation = WriteOperation | "page" | "session" | "conversations" | "conversation" | "search" | "messages" | "compose" | "receipt" | "limited" | "redirect" | "probe" | "alternate" | "worker" | "stream" | "held" | "download" | "status" | "stations" | "seen";
 
 export type StreamEnds = { readonly cancelled: number; readonly completed: number };
 
