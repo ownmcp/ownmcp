@@ -139,6 +139,25 @@ test("a history entry with a malformed path opens Inbox in its place", async ({ 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Inbox");
 });
 
+test("an assistant page opened while the engine runs reads its profile once", async ({ page }) => {
+  await page.addInitScript(() => {
+    const internals = (window as unknown as { __TAURI_INTERNALS__: { invoke: (command: string, payload?: unknown, ...rest: unknown[]) => Promise<unknown> } }).__TAURI_INTERNALS__;
+    const invoke = internals.invoke;
+    const reads: string[] = [];
+    (window as unknown as { reads: string[] }).reads = reads;
+    internals.invoke = (command, payload, ...rest) => {
+      if (command === "rpc_send" && payload instanceof Uint8Array) reads.push(...new TextDecoder().decode(payload).split("\n").filter((line) => line.includes('"tag":"client list"')));
+      return invoke(command, payload, ...rest);
+    };
+    window.ownmcpShell.answering = true;
+    window.ownmcpShell.phase({ phase: "running", since: Date.now(), episode: 1, version: "0.1.0" });
+  });
+  await page.goto("/assistant/claude-desktop");
+  await expect(page.getByRole("heading", { level: 1, name: "Claude Desktop" })).toBeVisible();
+  await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+  expect(await page.evaluate(() => (window as unknown as { reads: string[] }).reads.length)).toBe(1);
+});
+
 test("an Assistants row keeps its open button inside the row in the narrowest docked window", async ({ page }) => {
   await page.setViewportSize({ width: 768, height: 720 });
   await page.goto("/assistants");
