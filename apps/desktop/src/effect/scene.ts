@@ -203,12 +203,11 @@ const probeWidth = (text: string, style: CSSStyleDeclaration, fontFamily: string
   return width
 }
 
-const near = (a: number, b: number) => Math.abs(a - b) <= 0.5
-
 const paintedIn = (width: number, geist: number, fallback: number) => {
-  if (near(width, geist) && !near(width, fallback)) return "Geist"
-  if (near(width, fallback) && !near(width, geist)) return "fallback"
-  return "unclear"
+  const toGeist = Math.abs(width - geist)
+  const toFallback = Math.abs(width - fallback)
+  if (Math.abs(geist - fallback) < 0.05 || Math.min(toGeist, toFallback) > 0.5 || toGeist === toFallback) return "unclear"
+  return toGeist < toFallback ? "Geist" : "fallback"
 }
 
 const painted = (selector: string) => {
