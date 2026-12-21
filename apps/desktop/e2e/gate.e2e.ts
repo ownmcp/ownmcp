@@ -353,11 +353,65 @@ for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect", "own
   test(`the shell link ${link} retires without a navigation`, async ({ page }) => {
     await listenForLinks(page);
     await load(page, "/settings");
+    await page.evaluate((state) => window.ownmcpShell.phase(state), running);
     await deliver(page, link, "/settings");
     expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1]);
     await expect(page.locator("h1")).toHaveText("Settings");
   });
 }
+
+test("a shell link opens a tool the desktop grant lists with its fields as the draft and calls nothing, also on replay", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await page.evaluate(() => {
+    const hidden = { level: "read" as const, integration: "linkedin", exceptions: ["send_message"] };
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "alex-morgan", ...hidden }, { kind: "account", account: "alex-morgan-consulting", ...hidden }] },
+        revision: "r1",
+      },
+    };
+  });
+  for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect&extra=1", "ownmcp://tool/linkedin/send_message?text=hi", "ownmcp://tool/linkedin/delete_everything", "ownmcp://tool/linkedin/search_people?limit=500"]) {
+    await deliver(page, link, "/settings");
+    await expect(page.locator("h1")).toHaveText("Settings");
+  }
+  const tool = "/tool/linkedin/search_people?keywords=product+designer&keywords=x";
+  await deliver(page, `ownmcp:/${tool}`, "/settings");
+  const link = "ownmcp://tool/linkedin/search_people?keywords=product+designer&limit=5";
+  await deliver(page, link, "/tool/linkedin/search_people?keywords=product+designer&limit=5");
+  await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("product designer");
+  await expect(page.getByRole("textbox", { name: "limit" })).toHaveValue("5");
+  await deliver(page, link, "/tool/linkedin/search_people?keywords=product+designer&limit=5");
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(await page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "catalog call" || tag === "tool call"))).toEqual([]);
+});
+
+test("a shell link to a listed tool that arrives while the engine starts opens once the engine runs", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate(() => {
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "alex-morgan", integration: "linkedin", level: "read", exceptions: [] }] },
+        revision: "r1",
+      },
+    };
+    window.ownmcpShell.answering = false;
+    window.ownmcpShell.phase({ phase: "starting", since: 0, episode: 2, version: "0.1.0" });
+  });
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate(() => (window as Shell).deliver?.("ownmcp://tool/linkedin/search_people?keywords=effect"));
+  await page.evaluate(() => {
+    window.ownmcpShell.answering = true;
+    window.ownmcpShell.phase({ phase: "running", since: 0, episode: 2, version: "0.1.0" });
+  });
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/tool/linkedin/search_people?keywords=effect");
+  await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("effect");
+});
 
 test("the tray's default place opens Inbox over the saved place, live and at launch", async ({ page }) => {
   await listenForLinks(page);

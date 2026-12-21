@@ -5,6 +5,7 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { engine } from "$lib/shell.ts";
+import { stdio } from "../access/contract.ts";
 import { levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, dirty, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Badge } from "../ui/badge.ts";
@@ -59,11 +60,11 @@ class GroupClient extends Command.Service<GroupClient>()("ownmcp/GroupClient", {
 }
 
 class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
-  args: { id: Schema.String, payload: GrantSave },
+  args: { payload: GrantSave },
   success: AssistantMessage,
 }) {
-  static readonly layer = this.toLayer(({ id, payload }) =>
-    Effect.map(save(id, payload), (saving) => {
+  static readonly layer = this.toLayer(({ payload }) =>
+    Effect.map(save(payload), (saving) => {
       switch (saving._tag) {
         case "Saved":
           return AssistantMessage.Saved({ access: saving.access });
@@ -126,7 +127,7 @@ export const AssistantNoDeps = Html.component({
           ? $.evolve({ menuOpen: false })
           : $.evolve({ menuOpen: false, access: { ...access, draft: setNewAccounts(access.draft, accountsOf(access.accounts), level) } }),
       Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, accountsOf(access.accounts)), changed: [] } })),
-      SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveAccess.make({ id: $.props.id, payload: payload(access.draft) }))),
+      SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveAccess.make({ payload: payload(access.draft) }))),
       Saved: ({ access: saved }) =>
         access === null
           ? $.evolve({ saving: false })
@@ -146,7 +147,7 @@ export const AssistantNoDeps = Html.component({
     ),
     Subscription.make(
       `access ${props.id}`,
-      accessReads(props.id).pipe(
+      accessReads(stdio(props.id)).pipe(
         Stream.map((result) => (Result.isSuccess(result) ? AssistantMessage.AccessRead({ snapshot: result.success }) : AssistantMessage.AccessFailed({ error: result.failure }))),
       ),
     ),

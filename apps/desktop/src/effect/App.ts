@@ -3,9 +3,10 @@ import { Command, Component, Head, Router, Subscription, UiSchema } from "effect
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
-import { deviceName, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
+import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
 import { appById, installedApps } from "./apps.ts";
 import { signedOutCounts } from "./attention.ts";
+import { listCatalog, listedIn } from "./catalog.ts";
 import { renderCommits } from "./commits.ts";
 import { HistoryIcon, LaptopIcon, PlugIcon } from "./icons.ts";
 import { Activity } from "./pages/Activity.ts";
@@ -16,7 +17,7 @@ import { Assistants } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
 import { Tool } from "./pages/Tool.ts";
-import { AppRoute, inputsOf, linkPath, noInstalledTools } from "./routes.ts";
+import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
 import { InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
@@ -93,9 +94,24 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
     }),
     (next) => setTimeout(next, 10),
   );
+  let listed: ListedTools = noListedTools;
+  let turn = Promise.resolve();
+  const running = Effect.timeoutOption(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running")), "10 seconds");
+  const reread = Effect.andThen(
+    running,
+    Effect.map(Effect.orElseSucceed(listCatalog, () => []), (tools) => {
+      listed = listedIn(tools);
+    }),
+  );
+  const checked = (deliver: (delivery: Delivery) => void) => (delivery: Delivery) => {
+    turn = turn
+      .then(() => (delivery[1].some(([, entry]) => toolOf(entry) !== undefined) ? Effect.runPromise(reread) : undefined))
+      .then(() => deliver(delivery))
+      .catch(() => undefined);
+  };
   return Effect.promise(() =>
-    followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(deliver), {
-      path: (url) => linkPath(url, noInstalledTools),
+    followLinks((deliver: (delivery: Delivery) => void) => listenForLinks(checked(deliver)), {
+      path: (url) => linkPath(url, listed),
       go: (path, replace) =>
         Option.map(AppRoute.resolve(path), (found) => {
           const route = found.redirected ? AppRoute.Inbox() : found.route;
@@ -334,7 +350,7 @@ export const App = Html.component({
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
                     const inputs = inputsOf(location);
-                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, inputs } });
+                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, name: params.name, inputs } });
                   },
                   NotFound: () => null,
                 }),

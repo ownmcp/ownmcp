@@ -54,9 +54,11 @@ export type Place = "default" | "settings";
 
 export type Entry = string | { readonly place: Place };
 
-export type InstalledTools = (integration: string, name: string) => boolean;
+export type ToolLink = { readonly integration: string; readonly name: string; readonly inputs: Inputs };
 
-export const noInstalledTools: InstalledTools = () => false;
+export type ListedTools = (tool: ToolLink) => boolean;
+
+export const noListedTools: ListedTools = () => false;
 
 const placePaths: Record<Place, string> = { default: AppRoute.Inbox.href(), settings: AppRoute.Settings.href() };
 
@@ -65,14 +67,24 @@ const readsBack = (location: string) => {
   return url !== null && `${url.pathname}${url.search}` === location;
 };
 
-export const linkPath = (entry: Entry, installed: InstalledTools): string | undefined => {
-  if (typeof entry !== "string") return placePaths[entry.place];
+type Destination = { readonly location: string; readonly tool: ToolLink | undefined };
+
+const destinationOf = (entry: string): Destination | undefined => {
   const url = URL.parse(entry);
   const location = url === null ? "" : `/${url.host}${url.pathname}${url.search}`;
   if (url === null || url.protocol !== "ownmcp:" || url.host === "" || entry !== `ownmcp:/${location}` || !readsBack(location)) return undefined;
   const resolved = Option.getOrUndefined(AppRoute.resolve(location));
   if (resolved === undefined || resolved.redirected || resolved.notFound) return undefined;
   const { route } = resolved;
-  if (route._tag !== "Tool") return url.search === "" ? location : undefined;
-  return inputsOf(location) !== undefined && installed(route.params.integration, route.params.name) ? location : undefined;
+  if (route._tag !== "Tool") return url.search === "" ? { location, tool: undefined } : undefined;
+  const inputs = inputsOf(location);
+  return inputs === undefined ? undefined : { location, tool: { integration: route.params.integration, name: route.params.name, inputs } };
+};
+
+export const toolOf = (entry: Entry) => (typeof entry === "string" ? destinationOf(entry)?.tool : undefined);
+
+export const linkPath = (entry: Entry, listed: ListedTools): string | undefined => {
+  if (typeof entry !== "string") return placePaths[entry.place];
+  const destination = destinationOf(entry);
+  return destination === undefined || (destination.tool !== undefined && !listed(destination.tool)) ? undefined : destination.location;
 };

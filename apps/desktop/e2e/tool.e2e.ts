@@ -1,0 +1,87 @@
+import type { Page } from "@playwright/test";
+import type { Level } from "@ownmcp/contracts/grant";
+import { expect, running, test } from "./fixture.ts";
+
+const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, exceptions: readonly string[] = []) =>
+  page.evaluate(
+    ({ levels, exceptions }) => {
+      window.ownmcpShell.access = {
+        ...window.ownmcpShell.access,
+        desktop: {
+          grant: {
+            principal: { entry: "desktop" },
+            selection: { kind: "namedAccounts" },
+            newTools: "level",
+            known: [],
+            entries: Object.entries(levels).map(([account, level]) => ({ kind: "account" as const, account, integration: "linkedin", level, exceptions: [...exceptions] })),
+          },
+          revision: `d${Date.now()}`,
+        },
+      };
+    },
+    { levels, exceptions },
+  );
+
+const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, intentId }) => ({ tool, account, intentId })));
+
+const requested = (page: Page) => page.evaluate(() => [...new Set(window.ownmcpShell.requests)]);
+
+const run = (page: Page) => page.getByRole("button", { name: "Run" });
+
+test("Run shows the result with the desktop grant open and the GrantDenied text with it at none", async ({ page }) => {
+  await page.goto("/tool/linkedin/search_people?keywords=product+designer&limit=5");
+  await grantDesktop(page, { "alex-morgan": "read" });
+  await running(page);
+  await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toContainText("Dana Whitfield");
+  await grantDesktop(page, { "alex-morgan": "none" });
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("The grant of this client does not cover the call.");
+  await expect(page.locator('[data-slot="tool-result"]')).toHaveCount(0);
+  expect(await page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, input }) => ({ tool, account, input })))).toEqual([
+    { tool: "search_people", account: "alex-morgan", input: { keywords: "product designer", limit: 5 } },
+    { tool: "search_people", account: "alex-morgan", input: { keywords: "product designer", limit: 5 } },
+  ]);
+  expect(await requested(page)).not.toContain("tool call");
+});
+
+test("Run on a tool the desktop grant hides shows the unknown-tool text", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
+  await running(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("The input is invalid. No tool of this name is in catalog list.");
+});
+
+test("a retry of a submission keeps its intent id and account, and the next submission takes a new intent id", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, { "alex-morgan": "readWrite" });
+  await running(page);
+  await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = { _tag: "OutcomeUnknown" };
+  });
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = null;
+  });
+  await run(page).click();
+  await expect(page.locator('[data-slot="tool-result"]')).toContainText('"c-1-m2"');
+  await run(page).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(3);
+  await page.getByRole("combobox", { name: "Account" }).click();
+  await page.getByRole("option", { name: "alex-morgan-consulting" }).click();
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("The grant of this client does not cover the call.");
+  await run(page).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(5);
+  const [lost, retried, next, moved, again] = await calls(page);
+  expect([lost?.account, retried?.account, next?.account, moved?.account, again?.account]).toEqual(["alex-morgan", "alex-morgan", "alex-morgan", "alex-morgan-consulting", "alex-morgan-consulting"]);
+  expect(lost?.intentId).toMatch(/^[A-Za-z0-9_-]{1,128}$/);
+  expect(retried?.intentId).toBe(lost?.intentId);
+  expect(next?.intentId).not.toBe(lost?.intentId);
+  expect(moved?.intentId).not.toBe(next?.intentId);
+  expect(again?.intentId).toBe(moved?.intentId);
+});

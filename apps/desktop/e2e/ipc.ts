@@ -1,5 +1,8 @@
 import { mockIPC } from "@tauri-apps/api/mocks";
-import type { Grant } from "@ownmcp/contracts/grant";
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import type { Grant, Principal } from "@ownmcp/contracts/grant";
+import { checkGrant, listed } from "@ownmcp/core/grant";
+import { Result } from "effect";
 import type { Link } from "../src/lib/links.ts";
 import type { EngineState } from "../src/lib/shell.ts";
 
@@ -13,15 +16,28 @@ type Offered = { readonly name: string; readonly effect: "read" | "write"; reado
 
 type Offering = { readonly label: string; readonly logo: string; readonly actions: readonly Offered[] };
 
-type Access = { grant: Grant; revision: string; accounts: readonly Listed[]; integrations: Readonly<Record<string, Offering>> };
+type Row = { readonly grant: Grant; readonly revision: string };
+
+type Access = { grant: Grant; revision: string; desktop: Row | null; accounts: readonly Listed[]; integrations: Readonly<Record<string, Offering>> };
+
+type Json = null | boolean | number | string | readonly Json[] | { readonly [key: string]: Json };
+
+type Installed = { readonly name: string; readonly integration: string; readonly description: string; readonly effect: "read" | "write"; readonly input: { readonly [key: string]: Json } };
+
+type CatalogCall = { readonly tool: string; readonly account: string; readonly input: { readonly [key: string]: Json }; readonly intentId?: string };
 
 export type MockedShell = {
   answering: boolean;
   holding: readonly string[];
   links: readonly Link[];
   access: Access;
+  tools: readonly Installed[];
+  results: Readonly<Record<string, Json>>;
+  failing: CatalogError | null;
   refusing: unknown;
   readonly saves: unknown[];
+  readonly requests: string[];
+  readonly calls: CatalogCall[];
   readonly phase: (state: EngineState) => void;
   readonly listeners: () => number;
   readonly restarts: () => readonly number[];
@@ -61,14 +77,54 @@ const answers: Readonly<Record<string, unknown>> = {
 
 const isSave = (payload: unknown): payload is { readonly grant: Grant; readonly expectedRevision: string } => typeof payload === "object" && payload !== null && "grant" in payload && "expectedRevision" in payload;
 
+const isCall = (payload: unknown): payload is CatalogCall => typeof payload === "object" && payload !== null && "tool" in payload && "account" in payload && "input" in payload;
+
+const closed = (principal: Principal): Grant => ({ principal, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [] });
+
+const rowOf = (access: Access, principal: unknown): Row | undefined => {
+  if (typeof principal !== "object" || principal === null || !("entry" in principal)) return undefined;
+  if (principal.entry === "desktop") return access.desktop ?? { grant: closed({ entry: "desktop" }), revision: "r0" };
+  const own = access.grant.principal;
+  return own.entry === "stdio" && "profile" in principal && principal.profile === own.profile ? { grant: access.grant, revision: access.revision } : undefined;
+};
+
+const unknownProfile: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }], paths: ["/principal"] };
+
+const unknownTool = (tool: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No tool of this name is in catalog list." }, { origin: "caller", text: tool }], paths: ["/tool"] });
+
+const desktopView = () => {
+  const { access, tools } = window.ownmcpShell;
+  const grant = rowOf(access, { entry: "desktop" })?.grant ?? closed({ entry: "desktop" });
+  const resources = access.accounts.map(({ selector, integration }) => ({ kind: "account" as const, account: selector, integration }));
+  const current = tools.map(({ name, integration, effect }) => ({ name, integration, effect }));
+  const shown = listed(grant, resources, current);
+  return { grant, resources, current, shown: tools.filter((tool) => shown.some(({ name, integration }) => name === tool.name && integration === tool.integration)) };
+};
+
+const called = (payload: unknown): unknown => {
+  if (!isCall(payload)) return undefined;
+  window.ownmcpShell.calls.push(payload);
+  const { grant, resources, current, shown } = desktopView();
+  if (!shown.some(({ name }) => name === payload.tool)) return { refused: unknownTool(payload.tool) };
+  if (window.ownmcpShell.failing !== null) return { refused: window.ownmcpShell.failing };
+  if (Result.isFailure(checkGrant(grant, resources, current, { tool: payload.tool, account: payload.account }))) return { refused: { _tag: "GrantDenied" } };
+  return { result: window.ownmcpShell.results[payload.tool] ?? {} };
+};
+
 let revisions = 1;
 let attempts = 0;
 
 const answerOf = (tag: string, payload: unknown): unknown => {
   const access = window.ownmcpShell.access;
   switch (tag) {
-    case "client access":
-      return { grant: access.grant, revision: access.revision };
+    case "client access": {
+      const row = rowOf(access, channelOf(payload, "principal"));
+      return row === undefined ? { refused: unknownProfile } : { grant: row.grant, revision: row.revision };
+    }
+    case "catalog list":
+      return { tools: desktopView().shown };
+    case "catalog call":
+      return called(payload);
     case "account list":
       return { accounts: access.accounts };
     case "integration actions": {
@@ -76,15 +132,19 @@ const answerOf = (tag: string, payload: unknown): unknown => {
       const offering = typeof integration === "string" ? access.integrations[integration] : undefined;
       return typeof integration === "string" && offering !== undefined ? { integration, ...offering } : undefined;
     }
-    case "client grant":
+    case "client grant": {
       if (!isSave(payload)) return undefined;
       attempts += 1;
       if (window.ownmcpShell.refusing !== null) return { refused: window.ownmcpShell.refusing };
-      if (payload.expectedRevision !== access.revision) return { refused: { _tag: "SettingsConflict", read: "client access" } };
+      const row = rowOf(access, payload.grant.principal);
+      if (row === undefined) return { refused: unknownProfile };
+      if (payload.expectedRevision !== row.revision) return { refused: { _tag: "SettingsConflict", read: "client access" } };
       window.ownmcpShell.saves.push(payload);
       revisions += 1;
-      window.ownmcpShell.access = { ...access, grant: payload.grant, revision: `r${revisions}` };
-      return { grant: payload.grant, revision: `r${revisions}` };
+      const saved = { grant: payload.grant, revision: `r${revisions}` };
+      window.ownmcpShell.access = payload.grant.principal.entry === "desktop" ? { ...access, desktop: saved } : { ...access, ...saved };
+      return saved;
+    }
     default:
       return answers[tag];
   }
@@ -107,6 +167,7 @@ const reply = (body: unknown, connection: number) => {
     const request: unknown = JSON.parse(line);
     if (typeof request !== "object" || request === null || !("_tag" in request) || request._tag !== "Request" || !("id" in request) || !("tag" in request)) continue;
     const tag = String(request.tag);
+    window.ownmcpShell.requests.push(tag);
     const value = answerOf(tag, "payload" in request ? request.payload : undefined);
     if (value === undefined) continue;
     const exit = typeof value === "object" && value !== null && "refused" in value ? { _tag: "Failure", cause: [{ _tag: "Fail", error: value.refused }] } : { _tag: "Success", value };
@@ -129,6 +190,7 @@ window.ownmcpShell = {
       entries: [{ kind: "account", account: "alex-morgan-consulting", integration: "linkedin", level: "read", exceptions: ["send_message"] }],
     },
     revision: "r1",
+    desktop: null,
     accounts: [
       { selector: "alex-morgan", label: "alex-morgan", integration: "linkedin", state: "active" },
       { selector: "alex-morgan-consulting", label: "alex-morgan-consulting", integration: "linkedin", state: "active" },
@@ -144,8 +206,36 @@ window.ownmcpShell = {
       },
     },
   },
+  tools: [
+    {
+      name: "search_people",
+      integration: "linkedin",
+      description: "Finds people by name, company or title.",
+      effect: "read",
+      input: { type: "object", properties: { keywords: { type: "string" }, location: { type: "string" }, limit: { type: "integer", minimum: 1, maximum: 50 } }, additionalProperties: false },
+    },
+    {
+      name: "send_message",
+      integration: "linkedin",
+      description: "Sends a message to a conversation.",
+      effect: "write",
+      input: { type: "object", properties: { conversation: { type: "string" }, text: { type: "string", minLength: 1 } }, required: ["conversation", "text"], additionalProperties: false },
+    },
+  ],
+  results: {
+    search_people: {
+      people: [
+        { name: "Dana Whitfield", headline: "Product Designer at Northwind Labs, Berlin" },
+        { name: "Priya Raman", headline: "Senior Product Designer at Fabrikam Mobility, Berlin" },
+      ],
+    },
+    send_message: { id: "c-1-m2" },
+  },
+  failing: null,
   refusing: null,
   saves: [],
+  requests: [],
+  calls: [],
   phase: (state) => {
     snapshot = state;
     for (const listener of phases.values()) listener.onmessage(state);

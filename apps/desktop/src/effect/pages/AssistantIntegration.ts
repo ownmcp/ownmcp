@@ -6,6 +6,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { actionOf, commonOrigin, matches, ownOrigins, siteOf, touches } from "../access/actions.ts";
 import { AccountChips, revealChip } from "../access/chips.ts";
+import { stdio } from "../access/contract.ts";
 import { type Account, type Action, cycle, type Draft, keyOf, levelLine, mixedReason, payload, saveNote, start, stateOf } from "../access/draft.ts";
 import { accessReads, accountsOf, DraftModel, dirty, labelOf, type Listed, received, save, Snapshot } from "../access/reads.ts";
 import { collectiveState, type Group, type SectionLevel, sectionLevel, sectionsOf, setSection } from "../access/sections.ts";
@@ -47,11 +48,11 @@ const IntegrationEvents = UiSchema.TaggedEnum({
 });
 
 class SaveIntegration extends Command.Service<SaveIntegration>()("ownmcp/SaveIntegration", {
-  args: { id: Schema.String, payload: GrantSave },
+  args: { payload: GrantSave },
   success: IntegrationMessage,
 }) {
-  static readonly layer = this.toLayer(({ id, payload }) =>
-    Effect.map(save(id, payload), (saving) => (saving._tag === "Saved" ? IntegrationMessage.Saved({ access: saving.access }) : IntegrationMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot }))),
+  static readonly layer = this.toLayer(({ payload }) =>
+    Effect.map(save(payload), (saving) => (saving._tag === "Saved" ? IntegrationMessage.Saved({ access: saving.access }) : IntegrationMessage.SaveRefused({ error: saving.error, snapshot: saving.snapshot }))),
   );
 }
 
@@ -153,7 +154,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       PickedLevel: ({ effect, allowed }) => (access === null ? $.evolve({ open: null }) : $.evolve({ open: null, access: { ...access, draft: setSection(access.draft, effect, allowed) } })),
       Cycled: ({ names }) => edit((draft, accounts) => cycle(draft, accounts, actionsNamed(names))),
       Cancelled: () => (access === null ? $ : $.evolve({ access: { ...access, draft: start(access.draft.saved, access.draft.revision, access.draft.checked), changed: [] } })),
-      SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveIntegration.make({ id: $.props.id, payload: payload(access.draft) }))),
+      SaveRequested: () => (access === null || $.model.saving ? $ : $.evolve({ saving: true }).run(SaveIntegration.make({ payload: payload(access.draft) }))),
       Saved: ({ access: saved }) =>
         access === null ? $.evolve({ saving: false }) : $.evolve({ saving: false, accessFailure: null, access: { ...access, draft: start(saved.grant, saved.revision, access.draft.checked), changed: [] } }),
       SaveRefused: ({ error, snapshot }) =>
@@ -164,7 +165,7 @@ export const AssistantIntegrationNoDeps = Html.component({
     Subscription.make(`profile ${props.id}`, rereading(profileOf(props.id)).pipe(Stream.map((read) => ("failure" in read ? IntegrationMessage.Failed(read) : IntegrationMessage.Read({ profile: read.answer }))))),
     Subscription.make(
       `access ${props.id}`,
-      accessReads(props.id).pipe(Stream.map((result) => (Result.isSuccess(result) ? IntegrationMessage.AccessRead({ snapshot: result.success }) : IntegrationMessage.AccessFailed({ error: result.failure })))),
+      accessReads(stdio(props.id)).pipe(Stream.map((result) => (Result.isSuccess(result) ? IntegrationMessage.AccessRead({ snapshot: result.success }) : IntegrationMessage.AccessFailed({ error: result.failure })))),
     ),
   ],
   view: (h, model) => {
