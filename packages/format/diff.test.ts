@@ -532,6 +532,27 @@ describe("diffRecipes", () => {
   });
 });
 
+describe("the account kind in the recipe diff", () => {
+  const open = JSON.parse(readFileSync(new URL("../../fixtures/site/open/recipe.json", import.meta.url), "utf8")) as Node;
+  const session = structuredClone(open);
+  at(session, "auth").kind = "browserSession";
+  at(session, "operations", "status").subject = "#/status";
+  const added = structuredClone(open);
+  at(added, "auth").kind = "browserSession";
+  at(added, "auth").probe = "session";
+  at(added, "operations").session = { ...structuredClone(at(open, "operations", "status")), path: "/session", projection: { id: "#/account/id" }, output: { schema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } }, subject: "#/account/id" };
+  const kindChange = { level: "major", direction: "document", path: "/auth/kind" } as const;
+  const kindOf = ({ level, changes }: RecipeDiff) => ({ level, kind: changes.filter(({ path }) => path === "/auth/kind").map(shown) });
+
+  test("requires a major at /auth/kind from browserSession to anonymous, and back to a candidate that adds its own subject probe", () => {
+    expect({ forward: kindOf(diffRecipes(compiled(session), compiled(open))), reverse: kindOf(diffRecipes(compiled(open), compiled(added))), same: diffRecipes(compiled(open), compiled(open)).level }).toEqual({
+      forward: { level: "major", kind: [kindChange] },
+      reverse: { level: "major", kind: [kindChange] },
+      same: "none",
+    });
+  });
+});
+
 describe("the encoded projection of a native codec", () => {
   test("emits a recursive definition with the renamed wire key and a self-reference", () => {
     interface Category {

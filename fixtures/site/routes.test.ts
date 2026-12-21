@@ -149,6 +149,7 @@ type Declared = {
 };
 
 const recipe = JSON.parse(readFileSync(new URL("./recipe/recipe.json", import.meta.url), "utf8")) as { readonly operations: Readonly<Record<string, Declared>> };
+const openRecipe = JSON.parse(readFileSync(new URL("./open/recipe.json", import.meta.url), "utf8")) as { readonly operations: Readonly<Record<string, Declared>> };
 const recipeOrigins = { primary: "http://127.0.0.1:8787", transport: "http://127.0.0.1:8788" };
 
 const at = (body: unknown, fragment: string) =>
@@ -328,6 +329,70 @@ describe("fixture site route contract", () => {
     expect({ status: refused.status, body: await refused.json() }).toEqual({ status: 412, body: { error: "account-mismatch" } });
     expect((await post("a")).status).toBe(201);
     expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 2, effects: 1, misdirected: 0 });
+  });
+});
+
+describe("fixture site open routes", () => {
+  const stations = [
+    { id: "s-1", name: "Central" },
+    { id: "s-2", name: "Harbour" },
+  ];
+  const requests = (operation: "status" | "stations" | "session") => Effect.map(fixture.site.count(operation), ({ requests }) => requests);
+  const json = async (response: Response) => ({ status: response.status, body: (await response.json()) as unknown });
+
+  test("answers each operation of the open recipe without a cookie with 200 and its projection, and counts each under its own operation name", async () => {
+    const observed = [];
+    for (const [name, declared] of Object.entries(openRecipe.operations)) {
+      const { status, body } = await json(await fetch(new URL(declared.path, fixture.site.origin)));
+      observed.push({ name, status, projected: projected(declared, body) !== undefined });
+    }
+    expect({ observed, counted: await fixture.run(Effect.all([requests("status"), requests("stations"), requests("session")])) }).toEqual({
+      observed: [
+        { name: "status", status: 200, projected: true },
+        { name: "stations", status: 200, projected: true },
+      ],
+      counted: [1, 1, 0],
+    });
+  });
+
+  test("answers the stations as public without a session and as the account's name with one", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const read = async (cookie: string) => json(await fetch(`${fixture.site.origin}/open/stations`, { headers: { cookie } }));
+    expect([await read(""), await read(ada.cookie)]).toEqual([
+      { status: 200, body: { viewer: "public", stations } },
+      { status: 200, body: { viewer: "Ada", stations } },
+    ]);
+  });
+
+  test("answers the consent probe with 403 without the cookie consent=yes and 200 with it", async () => {
+    const consent = async (cookie: string) => json(await fetch(`${fixture.site.origin}/open/consent`, { headers: { cookie } }));
+    expect({ answers: [await consent(""), await consent("consent=no"), await consent("consent=yes")], counted: await fixture.run(requests("status")) }).toEqual({
+      answers: [
+        { status: 403, body: { error: "consent" } },
+        { status: 403, body: { error: "consent" } },
+        { status: 200, body: { status: "open" } },
+      ],
+      counted: 3,
+    });
+  });
+
+  test("signs the profile in as a by a navigation, with a session cookie that lasts 3600 seconds", async () => {
+    const navigated = await fetch(`${fixture.site.origin}/open/sign-in`, { redirect: "manual" });
+    const [setCookie = ""] = navigated.headers.getSetCookie();
+    const cookie = setCookie.split(";")[0] ?? "";
+    expect({
+      status: navigated.status,
+      type: navigated.headers.get("content-type"),
+      attributes: setCookie.split("; ").slice(1).toSorted(),
+      session: await json(await fetch(`${fixture.site.origin}/session`, { headers: { cookie } })),
+      stations: await json(await fetch(`${fixture.site.origin}/open/stations`, { headers: { cookie } })),
+    }).toEqual({
+      status: 200,
+      type: "text/html",
+      attributes: ["HttpOnly", "Max-Age=3600", "Path=/", "SameSite=Lax"],
+      session: { status: 200, body: { account: { id: "a", name: "Ada" } } },
+      stations: { status: 200, body: { viewer: "Ada", stations } },
+    });
   });
 });
 

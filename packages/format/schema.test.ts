@@ -5,6 +5,7 @@ import { casesSchemaFile, recipeSchemaFile, renderCasesSchema, renderRecipeSchem
 
 const read = (url: URL) => readFileSync(url, "utf8").replaceAll("\r\n", "\n");
 const recipe = JSON.parse(read(new URL("../../fixtures/site/recipe/recipe.json", import.meta.url)));
+const open = JSON.parse(read(new URL("../../fixtures/site/open/recipe.json", import.meta.url)));
 const cases = JSON.parse(read(new URL("../../fixtures/site/recipe/cases.json", import.meta.url)));
 const ajv = new Ajv2020({ strict: false, allowUnionTypes: true });
 const validateRecipe = ajv.compile(JSON.parse(read(recipeSchemaFile)));
@@ -17,6 +18,10 @@ describe("the emitted JSON Schema documents", () => {
 
   test("let an independent reader accept the fixture recipe and its replay cases", () => {
     expect({ recipe: validateRecipe(recipe), cases: validateCases(cases) }).toEqual({ recipe: true, cases: true });
+  });
+
+  test("let an independent reader accept the anonymous open recipe and refuse SignedOut among its auth errors", () => {
+    expect([validateRecipe(open), validateRecipe({ ...open, auth: { ...open.auth, errors: [{ status: 401, error: "SignedOut" }] } }), validateRecipe({ ...open, auth: { ...open.auth, kind: "guest" } })]).toEqual([true, false, false]);
   });
 
   test("let an independent reader refuse another version, an undeclared member and a malformed brand colour", () => {
