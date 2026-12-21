@@ -374,7 +374,13 @@ test("a shell link opens a tool the desktop grant lists with its fields as the d
       },
     };
   });
-  for (const link of ["ownmcp://tool/linkedin/search_people?keywords=effect&extra=1", "ownmcp://tool/linkedin/send_message?text=hi", "ownmcp://tool/linkedin/delete_everything", "ownmcp://tool/linkedin/search_people?limit=500"]) {
+  for (const link of [
+    "ownmcp://tool/linkedin/search_people?keywords=effect&extra=1",
+    "ownmcp://tool/linkedin/search_people?keywords=effect&extra=",
+    "ownmcp://tool/linkedin/send_message?text=hi",
+    "ownmcp://tool/linkedin/delete_everything",
+    "ownmcp://tool/linkedin/search_people?limit=500",
+  ]) {
     await deliver(page, link, "/settings");
     await expect(page.locator("h1")).toHaveText("Settings");
   }
@@ -385,7 +391,7 @@ test("a shell link opens a tool the desktop grant lists with its fields as the d
   await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("product designer");
   await expect(page.getByRole("textbox", { name: "limit" })).toHaveValue("5");
   await deliver(page, link, "/tool/linkedin/search_people?keywords=product+designer&limit=5");
-  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3, 4, 5, 6, 7]);
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   expect(await page.evaluate(() => window.ownmcpShell.requests.filter((tag) => tag === "catalog call" || tag === "tool call"))).toEqual([]);
 });
 

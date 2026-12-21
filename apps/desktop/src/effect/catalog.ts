@@ -25,18 +25,16 @@ const propertiesOf = (input: Document): Schema.JsonObject => {
 
 export const fieldNames = (tool: CatalogTool) => Object.keys(propertiesOf(tool.input));
 
-const listsOf = (input: Document) => (key: string) => {
-  const property = propertiesOf(input)[key];
-  return isObject(property) && property["type"] === "array";
-};
+const isList = (property: Schema.Json | undefined) => isObject(property) && property["type"] === "array";
 
-export const treeOf = (inputs: Inputs, lists: (key: string) => boolean): Schema.JsonObject => {
+const treeOf = (inputs: Inputs, properties: Schema.JsonObject | null): Schema.JsonObject => {
+  const known = (key: string) => properties === null || Object.hasOwn(properties, key);
   const grouped = new Map<string, ReadonlyArray<string>>();
-  for (const [key, value] of inputs) if (value !== "") grouped.set(key, [...(grouped.get(key) ?? []), value]);
+  for (const [key, value] of inputs) if (value !== "" || !known(key)) grouped.set(key, [...(grouped.get(key) ?? []), value]);
   return Object.fromEntries(
     [...grouped].map(([key, values]) => {
       const [only, ...more] = values;
-      return [key, only !== undefined && more.length === 0 && !lists(key) ? only : values];
+      return [key, only !== undefined && more.length === 0 && !isList(properties?.[key]) ? only : values];
     }),
   );
 };
@@ -52,7 +50,7 @@ const schemaOf = (input: Document) =>
 const decoded = (input: Document, inputs: Inputs) =>
   Result.flatMap(schemaOf(input), (schema) =>
     Result.mapError(
-      Result.flatMap(Schema.decodeUnknownResult(Schema.toCodecStringTree(schema), strict)(treeOf(inputs, listsOf(input))), Schema.encodeUnknownResult(Schema.toCodecJson(schema))),
+      Result.flatMap(Schema.decodeUnknownResult(Schema.toCodecStringTree(schema), strict)(treeOf(inputs, propertiesOf(input))), Schema.encodeUnknownResult(Schema.toCodecJson(schema))),
       (issue): CatalogError => invalidInput(issue),
     ),
   );
@@ -68,7 +66,7 @@ const ToolInput = Schema.Record(Schema.String, Schema.Json);
 
 export const inputFor = (tool: CatalogTool | null, inputs: Inputs): Result.Result<Schema.JsonObject, CatalogError> =>
   tool === null
-    ? Result.succeed(treeOf(inputs, () => false))
+    ? Result.succeed(treeOf(inputs, null))
     : Result.flatMap(decoded(tool.input, inputs), (value) => Result.mapError(Schema.decodeUnknownResult(ToolInput)(value), (): CatalogError => unreadable));
 
 export const failureText = (error: CatalogError) =>

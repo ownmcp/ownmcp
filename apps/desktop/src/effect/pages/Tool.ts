@@ -2,7 +2,7 @@ import { AccountList } from "@ownmcp/contracts/grant";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
-import { answered, draftOf, keepDraft, submissionFor } from "$lib/drafts.ts";
+import { answered, draftOf, keepDraft, openAccount, submissionFor } from "$lib/drafts.ts";
 import { engine } from "$lib/shell.ts";
 import { listAccounts } from "../access/contract.ts";
 import { CatalogTool, failureText, fieldNames, inputFor, listCatalog } from "../catalog.ts";
@@ -82,7 +82,7 @@ export const ToolNoDeps = Html.component({
     read: false,
     tool: null,
     accounts: [],
-    account: null,
+    account: openAccount(props.location),
     menuOpen: false,
     running: false,
     result: null,
@@ -98,7 +98,7 @@ export const ToolNoDeps = Html.component({
       Read: ({ tools, accounts }) => {
         const tool = tools.find((held) => held.integration === $.props.integration && held.name === $.props.name) ?? null;
         const own = accounts.filter((held) => held.integration === $.props.integration);
-        const account = own.some((held) => held.selector === $.model.account) ? $.model.account : (own[0]?.selector ?? null);
+        const account = $.model.account ?? own[0]?.selector ?? null;
         return $.evolve({ read: true, tool, accounts: own, account, fields: withFieldsOf($.model.fields, tool), unread: null });
       },
       Failed: ({ failure }) => $.evolve({ unread: failure }),
@@ -134,6 +134,8 @@ export const ToolNoDeps = Html.component({
         : model.result !== null
           ? h.pre.attr("data-slot", "tool-result").class("bg-background min-w-0 grow overflow-x-auto rounded-[10px] border p-4 font-mono text-sm leading-5 whitespace-pre-wrap break-words").children(model.result)
           : null;
+    const listed = model.accounts.map(({ selector, label }) => ({ value: selector, label }));
+    const items = model.account === null || listed.some(({ value }) => value === model.account) ? listed : [...listed, { value: model.account, label: model.account }];
     const form = h.form
       .class("flex flex-col gap-4")
       .on("submit", () => ToolMessage.Submitted())
@@ -142,7 +144,7 @@ export const ToolNoDeps = Html.component({
           Label(h).attr("for", "account").children("Account"),
           Select(h, {
             key: "account",
-            props: { open: model.menuOpen, items: model.accounts.map(({ selector, label }) => ({ value: selector, label })), value: model.account, id: "account", disabled: model.running },
+            props: { open: model.menuOpen, items, value: model.account, id: "account", disabled: model.running },
             label: "Account",
             onOpenChange: (open) => ToolMessage.ChangedMenu({ open }),
             onPick: (account) => ToolMessage.PickedAccount({ account }),

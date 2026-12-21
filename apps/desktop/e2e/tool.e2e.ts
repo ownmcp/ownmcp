@@ -85,3 +85,58 @@ test("a retry of a submission keeps its intent id and account, and the next subm
   expect(moved?.intentId).not.toBe(next?.intentId);
   expect(again?.intentId).toBe(moved?.intentId);
 });
+
+const lose = (page: Page) =>
+  page.evaluate(() => {
+    window.ownmcpShell.failing = { _tag: "OutcomeUnknown" };
+  });
+
+const retry = async (page: Page) => {
+  await page.evaluate(() => {
+    window.ownmcpShell.failing = null;
+  });
+  await run(page).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(2);
+  const [lost, retried] = await calls(page);
+  return { lost, retried };
+};
+
+test("a retry after a reread drops the account of the submission sends that account and intent id again", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, { "alex-morgan": "readWrite", "alex-morgan-consulting": "readWrite" });
+  await running(page);
+  const account = page.getByRole("combobox", { name: "Account" });
+  await expect(account).toHaveText("alex-morgan");
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.filter(({ selector }) => selector !== "alex-morgan") };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await account.click();
+  await expect(page.getByRole("option")).toHaveText(["alex-morgan-consulting", "alex-morgan"]);
+  await page.keyboard.press("Escape");
+  await expect(account).toHaveText("alex-morgan");
+  const { lost, retried } = await retry(page);
+  expect(retried).toEqual({ tool: "send_message", account: "alex-morgan", intentId: lost?.intentId });
+});
+
+test("a retry after the user leaves and reopens the tool view sends the account and intent id of the open submission", async ({ page }) => {
+  await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
+  await grantDesktop(page, { "alex-morgan": "readWrite", "alex-morgan-consulting": "readWrite" });
+  await running(page);
+  const account = page.getByRole("combobox", { name: "Account" });
+  await account.click();
+  await page.getByRole("option", { name: "alex-morgan-consulting" }).click();
+  await lose(page);
+  await run(page).click();
+  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await page.goBack();
+  await expect(account).toHaveText("alex-morgan-consulting");
+  const { lost, retried } = await retry(page);
+  expect(retried).toEqual({ tool: "send_message", account: "alex-morgan-consulting", intentId: lost?.intentId });
+});

@@ -31,6 +31,7 @@ describe("a tool link's fields", () => {
 
   test("fit no tool when a field is excess, out of range, mistyped or repeated for one value", () => {
     expect(fits(sendMessage, [["extra", "1"]])).toBe(false);
+    expect(fits(sendMessage, [["text", "hi"], ["extra", ""]])).toBe(false);
     expect(fits(listConversations, [["limit", "51"]])).toBe(false);
     expect(fits(listConversations, [["limit", "five"]])).toBe(false);
     expect(fits(sendMessage, [["text", "a"], ["text", "b"]])).toBe(false);
@@ -52,6 +53,7 @@ describe("a tool link's fields", () => {
 describe("the input of a press", () => {
   test("takes the typed value of each field and leaves out an empty field", () => {
     expect(inputFor(listConversations, [["limit", "5"], ["continuation", ""]])).toEqual(Result.succeed({ limit: 5 }));
+    expect(inputFor(listConversations, [["limit", ""]])).toEqual(Result.succeed({}));
   });
 
   test("refuses a press without a required field and names its path", () => {

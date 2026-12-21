@@ -23,6 +23,8 @@ export const submissionFor = (location: string, account: string, input: Schema.J
   return next;
 };
 
+export const openAccount = (location: string) => submissions.get(location)?.account ?? null;
+
 export const answered = (location: string, submission: Submission) => {
   if (submissions.get(location) === submission) submissions.delete(location);
 };
