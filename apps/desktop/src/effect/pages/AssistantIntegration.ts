@@ -96,6 +96,8 @@ const subtitle = (accounts: number, actions: ReadonlyArray<IntegrationAction>) =
   return `${held}, ${every ? "all" : "most"} actions on ${siteOf(common)}`;
 };
 
+const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
+
 const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
 
 export const AssistantIntegrationNoDeps = Html.component({
@@ -191,7 +193,7 @@ export const AssistantIntegrationNoDeps = Html.component({
       const box = `action-${action.name}`;
       const locked = state._tag === "locked";
       const reason = state._tag === "locked" ? state.reason : state._tag === "mixed" ? mixedReason(state.on, draft.checked, name) : null;
-      return h.li.key(action.name).attr("data-action", action.name).class("flex items-start gap-3 px-4 py-3").children(
+      return h.li.key(action.name).attr("data-action", action.name).class("flex items-start gap-3 px-4 py-2 md:py-2.5").children(
         Checkbox(h, {
           key: box,
           props: { id: box, checked: state._tag === "on", indeterminate: state._tag === "mixed", disabled: locked || model.saving },
@@ -217,10 +219,10 @@ export const AssistantIntegrationNoDeps = Html.component({
       const level = sectionLevel(draft, effect);
       const collective = collectiveState(draft, accounts, all);
       const line = level === "Differs" ? levelLine(draft, name) : null;
-      return h.section.key(effect).attr("aria-labelledby", `${effect}-heading`).class("flex flex-col gap-3").children(
-        h.div.class("bg-background flex flex-col gap-3 rounded-[10px] border p-4 md:flex-row md:items-center").children(
+      return h.section.key(effect).attr("aria-labelledby", `${effect}-heading`).class("bg-background overflow-hidden rounded-xl border").children(
+        h.div.class("flex flex-col gap-3 p-4 md:flex-row md:items-center md:gap-4").children(
           h.div.class("flex min-w-0 grow flex-col").children(
-            h.h3.attr("id", `${effect}-heading`).class("text-sm leading-5 font-medium").children(title, h.span.class("text-muted-foreground ml-1.5 font-normal").children(counted(all.length, "action", "actions"))),
+            h.h3.attr("id", `${effect}-heading`).class("text-base leading-6 font-semibold").children(title, h.span.class("text-muted-foreground ml-1.5 text-sm font-normal").children(counted(all.length, "action", "actions"))),
             h.p.class("text-muted-foreground text-sm leading-5").children(sentence(effect, assistant, offering.label)),
           ),
           Select(h, {
@@ -232,25 +234,25 @@ export const AssistantIntegrationNoDeps = Html.component({
             class: "w-full md:w-36",
           }),
         ),
-        line === null ? null : h.p.attr("data-slot", "level-line").class("text-muted-foreground px-4 text-sm leading-5").children(line),
+        line === null ? null : h.div.class(band).children(h.p.attr("data-slot", "level-line").class("text-muted-foreground text-sm leading-5 text-balance").children(line)),
         level === "Not allowed"
-          ? h.p.class("text-muted-foreground flex items-center gap-2 px-4 text-sm leading-5").children(Icon(h, LockIcon, { class: "size-4 shrink-0" }), `${title} are not allowed, so these stay off. Set ${title} to Allowed to use them.`)
+          ? h.div.class(band).children(h.p.class("text-muted-foreground flex items-start gap-2 text-sm leading-5").children(Icon(h, LockIcon, { class: "mt-0.5 size-4 shrink-0" }), `${title} are not allowed, so these stay off. Set ${title} to Allowed to use them.`))
           : null,
         level === "Allowed" && !searching
-          ? h.div.class("flex items-center gap-3 px-4").children(
+          ? h.div.class(band).children(
               Checkbox(h, {
                 key: `${effect}-all`,
                 props: { id: `${effect}-all`, checked: collective === "checked", indeterminate: collective === "indeterminate", disabled: model.saving },
                 onToggle: () => IntegrationMessage.Cycled({ names: all.map((action) => action.name) }),
               }),
               h.label.attr("for", `${effect}-all`).class("text-sm leading-5 font-medium").children(`All ${all.length} ${title.toLowerCase()}`),
-              collective === "indeterminate" ? h.p.class("text-muted-foreground ml-auto text-sm leading-5 md:ml-0").children("On for some") : null,
+              collective === "indeterminate" ? h.p.class("text-muted-foreground -ml-1 text-sm leading-5").children("On for some") : null,
             )
           : null,
         ...shown.map((group) =>
-          h.div.key(`${effect}-${group.name}`).class("flex flex-col gap-2").children(
-            h.h4.class("text-muted-foreground text-sm leading-5 font-normal").children(group.name),
-            h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(...group.actions.map(row)),
+          h.div.key(`${effect}-${group.name}`).class("border-t pt-3 pb-1 md:pb-1.5").children(
+            h.h4.class("text-muted-foreground px-4 text-xs leading-4 font-medium md:pb-0.5").children(group.name),
+            h.ul.children(...group.actions.map(row)),
           ),
         ),
       );
@@ -294,7 +296,7 @@ export const AssistantIntegrationNoDeps = Html.component({
           ),
         ),
         searching ? h.p.attr("role", "status").class("text-muted-foreground text-sm leading-5").children(found.size === 1 ? "1 action matches" : `${found.size} actions match`) : null,
-        ...sectionsOf(actions).map((held) => section(held.effect, held.title, held.groups)),
+        h.div.class("flex flex-col gap-6").children(...sectionsOf(actions).map((held) => section(held.effect, held.title, held.groups))),
       ),
       alert,
     );
