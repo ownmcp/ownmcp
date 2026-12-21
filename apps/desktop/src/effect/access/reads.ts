@@ -1,0 +1,91 @@
+import type { CatalogError } from "@ownmcp/contracts/errors";
+import { AccountList, Grant, GrantAccess, type GrantSave, type Level } from "@ownmcp/contracts/grant";
+import { Effect, Result, Schema, Stream } from "effect";
+import { rereads } from "$lib/current.ts";
+import { enginePhases } from "$lib/shell.ts";
+import { inTurnResult } from "../pages/reads.ts";
+import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
+import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
+
+const Names = Schema.ReadonlySet(Schema.String);
+
+export const DraftModel = Schema.Struct({
+  saved: Grant,
+  revision: Schema.String,
+  grant: Grant,
+  checked: Schema.Array(Schema.Struct({ kind: Schema.Literal("account"), account: Schema.String, integration: Schema.String })),
+  accepted: Schema.ReadonlyMap(Schema.String, Names),
+  cycles: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Names)),
+});
+
+const Offered = Schema.Record(Schema.String, Schema.Struct({ label: Schema.String, logo: Schema.String, names: Schema.Array(Schema.String) }));
+
+type Listed = AccountList["accounts"][number];
+
+export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountList.fields.accounts, offered: Offered });
+
+export type Snapshot = typeof Snapshot.Type;
+
+export const labelOf = (listed: ReadonlyArray<Listed>) => (key: string) => listed.find((held) => `${held.integration}/${held.selector}` === key)?.label ?? key.slice(key.indexOf("/") + 1);
+
+export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
+
+const offeredOn = (accounts: ReadonlyArray<Listed>) =>
+  Effect.map(
+    Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, names: actions.map((action) => action.name) }] as const)),
+    (pairs) => Object.fromEntries(pairs),
+  );
+
+const snapshotOf = (profile: string): Effect.Effect<Snapshot, CatalogError> =>
+  Effect.flatMap(Effect.all({ access: readAccess(profile), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
+
+export const accessReads = (profile: string) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(profile)));
+
+const sameGrant = Schema.toEquivalence(Grant);
+
+export const dirty = (draft: Draft) => !sameGrant(draft.grant, draft.saved) || [...draft.accepted.values()].some((names) => names.size > 0);
+
+const hasEntry = (grant: Draft["grant"], account: Account) =>
+  grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);
+
+const keepSaved = (draft: Draft, accounts: ReadonlyArray<Account>): Draft =>
+  JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection)
+    ? draft
+    : {
+        ...draft,
+        grant: accounts.reduce(
+          (grant, account) =>
+            hasEntry(grant, account)
+              ? grant
+              : { ...grant, entries: [...grant.entries, { kind: "account" as const, account: account.account, integration: account.integration, level: levelOf(draft.saved, account), exceptions: [] }] },
+          draft.grant,
+        ),
+      };
+
+export const received = (draft: Draft | null, changed: ReadonlyArray<string>, snapshot: Snapshot): { readonly draft: Draft; readonly changed: ReadonlyArray<string> } => {
+  const accounts = accountsOf(snapshot.accounts);
+  if (draft === null || !dirty(draft)) return { draft: start(snapshot.access.grant, snapshot.access.revision, accounts), changed: [] };
+  if (draft.revision === snapshot.access.revision) return { draft: keepSaved(draft, accounts), changed };
+  const rebased = rebase(draft, snapshot.access, accounts);
+  return { draft: rebased.draft, changed: [...changed, ...rebased.changed.filter((name) => !changed.includes(name))] };
+};
+
+export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };
+
+export const save = (profile: string, body: GrantSave): Effect.Effect<Saving> =>
+  Effect.flatMap(inTurnResult(saveGrant(body)), (result): Effect.Effect<Saving> =>
+    Result.isSuccess(result)
+      ? Effect.succeed({ _tag: "Saved", access: result.success })
+      : Effect.map(inTurnResult(snapshotOf(profile)), (reread): Saving => ({ _tag: "Refused", error: result.failure, snapshot: Result.isSuccess(reread) ? reread.success : null })),
+  );
+
+export const newAccountsLevel = (grant: Draft["grant"]): Level => (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
+
+export const accountRows = (draft: Draft, listed: ReadonlyArray<Listed>, offered: Snapshot["offered"]) =>
+  listed.flatMap((held) => {
+    const entry = draft.grant.entries.find((candidate) => candidate.kind === "account" && candidate.account === held.selector && candidate.integration === held.integration);
+    if (entry === undefined && draft.grant.selection.kind !== "allAccounts") return [];
+    const account: Account = { kind: "account", account: held.selector, integration: held.integration };
+    const offering = offered[held.integration];
+    return [{ key: `${held.integration}/${held.selector}`, label: held.label, integration: offering?.label ?? held.integration, logo: offering?.logo ?? null, state: held.state, level: levelOf(draft.grant, account), off: (entry?.exceptions ?? []).filter((name) => offering?.names.includes(name) === true).length }];
+  });

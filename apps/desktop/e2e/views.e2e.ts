@@ -1,3 +1,4 @@
+import type { Page } from "@playwright/test";
 import { expect, running, test } from "./fixture.ts";
 
 test("Assistants lists each client profile as a link to its page", async ({ page }) => {
@@ -147,4 +148,214 @@ test("an Assistants row keeps its open button inside the row in the narrowest do
   await expect(row).toContainText("This device");
   const [outer, open] = await Promise.all([row.boundingBox(), row.locator(":scope > span:nth-child(4)").boundingBox()]);
   expect((open?.x ?? Infinity) + (open?.width ?? 0)).toBeLessThanOrEqual((outer?.x ?? 0) + (outer?.width ?? 0));
+});
+
+const openAssistant = async (page: Page) => {
+  await page.goto("/assistant/claude-desktop");
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
+};
+
+const accountRow = (page: Page, account: string) => page.locator(`[data-account="linkedin/${account}"]`);
+
+const newAccounts = (page: Page) => page.locator("[data-slot=dropdown-menu-trigger]");
+
+const changeAccess = (page: Page, changes: ReadonlyArray<{ readonly account: string; readonly level: "none" | "read" | "readWrite" }>, revision: string) =>
+  page.evaluate(
+    ({ changes, revision }) => {
+      const access = window.ownmcpShell.access;
+      const changed = changes.reduce(
+        (entries, { account, level }) =>
+          entries.some((held) => held.kind === "account" && held.account === account)
+            ? entries.map((held) => (held.kind === "account" && held.account === account ? { ...held, level } : held))
+            : [...entries, { kind: "account" as const, account, integration: "linkedin", level, exceptions: [] }],
+        access.grant.entries,
+      );
+      window.ownmcpShell.access = { ...access, revision, grant: { ...access.grant, entries: changed } };
+    },
+    { changes, revision },
+  );
+
+const pickNewAccounts = async (page: Page, level: string) => {
+  await newAccounts(page).click();
+  await page.getByRole("menuitem", { name: level }).click();
+  await expect(newAccounts(page)).toHaveText(level);
+};
+
+test("an account row shows its level, and the actions off only while it has exceptions of its integration", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    const entries = access.grant.entries.map((held) => ({ ...held, exceptions: [...held.exceptions, "send_whatsapp_message"] }));
+    window.ownmcpShell.access = { ...access, grant: { ...access.grant, entries } };
+  });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read only");
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("1 action off");
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await expect(accountRow(page, "alex-morgan")).not.toContainText("off");
+});
+
+test("New accounts at No access saves named accounts and keeps each account at its shown level", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves)).toEqual([
+    {
+      grant: {
+        principal: { entry: "stdio", profile: "claude-desktop" },
+        selection: { kind: "namedAccounts" },
+        newTools: "level",
+        known: [],
+        entries: [
+          { kind: "account", account: "alex-morgan-consulting", integration: "linkedin", level: "read", exceptions: ["send_message"] },
+          { kind: "account", account: "alex-morgan", integration: "linkedin", level: "readWrite", exceptions: [] },
+        ],
+      },
+      expectedRevision: "r1",
+      edit: { accepted: [], removed: [] },
+    },
+  ]);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read only");
+  await expect(newAccounts(page)).toHaveText("No access");
+});
+
+test("New actions start off shows only while the grant starts new actions off", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await expect(page.getByText("New actions start off", { exact: true })).toHaveCount(0);
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, revision: "r2", grant: { ...access.grant, newTools: "off" } };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(page.getByText("New actions start off", { exact: true })).toBeVisible();
+});
+
+test("a draft keeps its edit through a focus reread and a 60 s reread and names each account changed meanwhile", async ({ page }) => {
+  await page.clock.install();
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read and write");
+  await expect(newAccounts(page)).toHaveText("No access");
+  await changeAccess(page, [{ account: "alex-morgan", level: "read" }], "r9");
+  await page.clock.fastForward("01:00");
+  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting, alex-morgan changed outside this page.");
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read only");
+  await expect(newAccounts(page)).toHaveText("No access");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([
+    {
+      expectedRevision: "r9",
+      grant: {
+        selection: { kind: "namedAccounts" },
+        entries: [
+          { account: "alex-morgan-consulting", level: "readWrite" },
+          { account: "alex-morgan", level: "read" },
+        ],
+      },
+    },
+  ]);
+  await expect(page.getByRole("status")).toHaveCount(0);
+});
+
+test("a page without a draft shows the grant the engine changed once the window regains focus", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await changeAccess(page, [{ account: "alex-morgan", level: "read" }], "r2");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read only");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
+test("an account that appears during a draft keeps its saved level", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "Read only");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: [...access.accounts, { selector: "casey", label: "casey", integration: "linkedin", state: "active" }] };
+    window.dispatchEvent(new Event("focus"));
+  });
+  await expect(accountRow(page, "casey")).toContainText("Read and write");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([
+    { expectedRevision: "r1", grant: { selection: { kind: "allAccounts", defaultLevel: "read" }, entries: [{ account: "alex-morgan-consulting", level: "read" }, { account: "alex-morgan", level: "readWrite" }, { account: "casey", level: "readWrite" }] } },
+  ]);
+});
+
+test("a refused Save reads the grant again, keeps the draft on it and saves against the new revision", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = { _tag: "OutcomeUnknown" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("alex-morgan-consulting changed outside this page.");
+  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Read and write");
+  await expect(newAccounts(page)).toHaveText("No access");
+  await page.evaluate(() => {
+    window.ownmcpShell.refusing = null;
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Save" })).toBeHidden();
+  expect(await page.evaluate(() => window.ownmcpShell.saves.map((save) => JSON.parse(JSON.stringify(save))))).toMatchObject([{ expectedRevision: "r8", grant: { selection: { kind: "namedAccounts" } } }]);
+});
+
+test("a Save refused for a stale revision shows what changed and no error", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await changeAccess(page, [{ account: "alex-morgan-consulting", level: "readWrite" }], "r8");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan-consulting" ? { ...held, label: "LinkedIn 2" } : held)) };
+    window.ownmcpShell.refusing = { _tag: "SettingsConflict", read: "client access" };
+  });
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("status")).toHaveText("LinkedIn 2 changed outside this page.");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(newAccounts(page)).toHaveText("No access");
+});
+
+test("an account row names a paused or signed-out account", async ({ page }) => {
+  await page.goto("/assistant/claude-desktop");
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, state: "signedOut" as const } : { ...held, state: "paused" as const })) };
+  });
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThanOrEqual(2);
+  await running(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Signed out");
+  await expect(accountRow(page, "alex-morgan-consulting")).toContainText("Paused");
+});
+
+test("an account row shows its integration by name and draws the logo as a mask", async ({ page }) => {
+  await openAssistant(page);
+  const row = accountRow(page, "alex-morgan");
+  await expect(row).toContainText("LinkedIn");
+  expect(await row.locator("[data-slot=integration-logo]").evaluate((logo) => getComputedStyle(logo).maskImage)).toContain("data:image/svg+xml");
+  await expect(row.locator("svg")).toHaveCount(0);
+});
+
+test("picking the saved New accounts level again leaves nothing to save", async ({ page }) => {
+  await openAssistant(page);
+  await expect(accountRow(page, "alex-morgan")).toContainText("Read and write");
+  await pickNewAccounts(page, "No access");
+  await expect(page.getByRole("button", { name: "Save" })).toBeVisible();
+  await pickNewAccounts(page, "Read and write");
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
 });
