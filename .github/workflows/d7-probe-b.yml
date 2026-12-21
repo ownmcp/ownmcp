@@ -33,7 +33,7 @@ jobs:
         shell: bash
         run: |
           echo "image: ${ImageOS:-} ${ImageVersion:-}, arch: $RUNNER_ARCH"
-          cft() { curl -fsSL --retry 3 -o "$RUNNER_TEMP/$1.zip" "https://storage.googleapis.com/chrome-for-testing-public/$CFT/$2/$1-$2.zip" && unzip -q -o "$RUNNER_TEMP/$1.zip" -d "$RUNNER_TEMP"; }
+          cft() { curl -fsSL --retry 3 -o "$RUNNER_TEMP/$1.zip" "https://storage.googleapis.com/chrome-for-testing-public/$CFT/$2/$1-$2.zip" && if command -v unzip >/dev/null; then unzip -q -o "$RUNNER_TEMP/$1.zip" -d "$RUNNER_TEMP"; else /c/Windows/System32/tar.exe -xf "$(cygpath -w "$RUNNER_TEMP/$1.zip")" -C "$(cygpath -w "$RUNNER_TEMP")"; fi; }
           case "$RUNNER_OS-$RUNNER_ARCH" in
             Linux-ARM64)
               sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
