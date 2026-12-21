@@ -398,8 +398,10 @@ const marker = (root: string) => path.join(accountLayout(root, "open-1").profile
 
 const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.then(() => true), Bun.sleep(ms).then(() => false)]);
 
+const onMacOS = test.skipIf(process.platform !== "darwin");
+
 describe("an anonymous account across Chrome generations", () => {
-  test("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
+  onMacOS("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const clock = harnessClock();
@@ -452,7 +454,7 @@ describe("an anonymous account across Chrome generations", () => {
     });
   }, 120_000);
 
-  test("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
+  onMacOS("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const gate = Promise.withResolvers<void>();
@@ -518,7 +520,7 @@ describe("an anonymous account across Chrome generations", () => {
     });
   }, 120_000);
 
-  test("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
+  onMacOS("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const watch = watching();
@@ -556,7 +558,7 @@ describe("an anonymous account across Chrome generations", () => {
     expect(observed).toEqual({ first: "public", interrupted: "SessionChanged", stations: 1, ended: true, next: "public", successor: true, markerAfter: false, unexplained: [] });
   }, 120_000);
 
-  test("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
+  onMacOS("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const watch = watching();

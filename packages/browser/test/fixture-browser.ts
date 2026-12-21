@@ -224,8 +224,10 @@ const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) =>
   }
 };
 
+const onMacOS = test.skipIf(process.platform !== "darwin");
+
 describe("an anonymous account through the engine composition", () => {
-  test("B6, D6: list_stations on open-1 returns the public stations from one Chrome on the pipe after one status and one stations request with no sign-in, and whoami on a still answers a", async () => {
+  onMacOS("B6, D6: list_stations on open-1 returns the public stations from one Chrome on the pipe after one status and one stations request with no sign-in, and whoami on a still answers a", async () => {
     const watch = watching();
     const { observed, stops, left } = await composedWith(
       [enrolled("a"), enrolledOpen("open-1")],
@@ -248,7 +250,7 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 
-  test("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
+  onMacOS("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
     const consented = new Map([...fixtureRecipes, [openIntegration, openRecipeProbedAt("/open/consent")]]);
     const read = async (prepare: (chrome: Generation) => Effect.Effect<void>) => {
       const watch = watching();
@@ -269,7 +271,7 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 
-  test("D2: with a signed in in its own profile, list_stations on open-1 returns the public stations and each account has its own profile directory", async () => {
+  onMacOS("D2: with a signed in in its own profile, list_stations on open-1 returns the public stations and each account has its own profile directory", async () => {
     const { observed } = await composedWith([enrolled("a"), enrolledOpen("open-1")], async ({ root, client }) => ({
       whoami: structured(await client.called("whoami", { account: "a" })),
       answer: structured(await client.called("list_stations", { account: "open-1" })),
@@ -278,8 +280,17 @@ describe("an anonymous account through the engine composition", () => {
     expect(observed).toEqual({ whoami: { id: "a" }, answer: { viewer: "public", stations: stationList }, directories: [hexOf("a"), hexOf("open-1")].toSorted() });
   }, 120_000);
 
-  test("D7: open-1 reads from a hidden target with focus and a viewport, and no page target or on-screen window exists from the Chrome start", async () => {
+  test("D7: on macOS open-1 reads from a hidden target with focus and a viewport, and no page target or on-screen window exists from the Chrome start; on Linux and Windows list_stations on open-1 ends with SessionUnavailable before any Chrome start or request", async () => {
     const watch = watching();
+    if (process.platform !== "darwin") {
+      const { observed, stops } = await composedWith(
+        [enrolledOpen("open-1")],
+        async ({ site, root, client }) => ({ answer: errorClassOf(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site), directories: browserDirectories(root) }),
+        watch.instrument,
+      );
+      expect({ observed, stops, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], directories: [] }, stops: [], generations: 0 });
+      return;
+    }
     const { observed } = await composedWith(
       [enrolledOpen("open-1")],
       async ({ client }) =>
@@ -320,7 +331,7 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 
-  test("D8: a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no page target exists at any time", async () => {
+  onMacOS("D8: a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no page target exists at any time", async () => {
     const watch = watching((_, chrome) => (method, params, sessionId, within) =>
       method === "Target.createTarget" && params !== undefined && Reflect.get(params, "hidden") === true
         ? Effect.fail(new Refused({ method, detail: "Hidden target can be created only when remote debugging is enabled" }))

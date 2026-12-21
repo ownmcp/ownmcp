@@ -128,6 +128,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const recipe = enrolled === undefined ? Option.none() : recipes.of(enrolled.integration);
           if (enrolled === undefined || Option.isNone(recipe)) return yield* unavailable;
           const anonymous = recipe.value.document.auth.kind === "anonymous";
+          if (anonymous && process.platform !== "darwin") return yield* unavailable;
           const bindings = yield* Effect.forEach([...recipe.value.origins.keys()], (origin) =>
             Effect.gen(function* () {
               const subject = enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
