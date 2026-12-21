@@ -10,6 +10,7 @@ esac
 rows=${*:-$default}
 limit=$(command -v timeout || command -v gtimeout || true)
 win=$(cygpath -w "$here/d7win.exe" 2>/dev/null || echo "$here/d7win.exe")
+${limit:+$limit 200} bun packages/browser/test/d7-probe.ts --option R0 --label warmup --out "$out/warmup" ${D7_EXECUTABLE:+--executable "$D7_EXECUTABLE"} > "$out/warmup.log" 2>&1 || true
 for row in $rows; do
   for fault in no yes; do
     mkdir -p "$out/helpers/$row-$fault"

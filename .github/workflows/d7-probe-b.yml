@@ -60,6 +60,7 @@ jobs:
               else
                 bash .github/chrome-stable.sh || true
               fi
+              powershell.exe -NoProfile -NonInteractive -Command "(Get-Item -LiteralPath '$(cygpath -w "$(cygpath -u "$PROGRAMFILES")/Google/Chrome/Application/chrome.exe")').VersionInfo.ProductVersion" || true
               cft chrome-headless-shell win64
               echo "D7_HEADLESS_SHELL=$RUNNER_TEMP/chrome-headless-shell-win64/chrome-headless-shell.exe" >> "$GITHUB_ENV"
               /c/Windows/Microsoft.NET/Framework/v4.0.30319/csc.exe -nologo -platform:anycpu -r:System.Drawing.dll -r:System.Management.dll -out:"$(cygpath -w packages/browser/test/d7-b/d7win.exe)" "$(cygpath -w packages/browser/test/d7-b/d7win.cs)"
