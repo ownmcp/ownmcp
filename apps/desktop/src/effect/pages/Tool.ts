@@ -18,6 +18,8 @@ const Field = Schema.Struct({ key: Schema.String, value: Schema.String });
 
 const Inputs = Schema.Array(Schema.Tuple([Schema.String, Schema.String]));
 
+const submissionKey = ({ integration, name }: { readonly integration: string; readonly name: string }) => JSON.stringify([integration, name]);
+
 type Field = typeof Field.Type;
 
 const Accounts = AccountList.fields.accounts;
@@ -40,12 +42,12 @@ class KeepDraft extends Command.Service<KeepDraft>()("ownmcp/KeepDraft", {
 }
 
 class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
-  args: { location: Schema.String, tool: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
+  args: { key: Schema.String, tool: Schema.String, account: Schema.String, fields: Inputs, input: Schema.JsonObject, write: Schema.Boolean },
   success: ToolMessage,
 }) {
-  static readonly layer = this.toLayer(({ location, tool, account, fields, input, write }) =>
+  static readonly layer = this.toLayer(({ key, tool, account, fields, input, write }) =>
     Effect.gen(function* () {
-      const submission = yield* Effect.sync(() => submissionFor(location, account, fields, input, () => (write ? crypto.randomUUID() : undefined)));
+      const submission = yield* Effect.sync(() => submissionFor(key, account, fields, input, () => (write ? crypto.randomUUID() : undefined)));
       const call = Effect.scoped(
         Effect.flatMap(engine, (client) =>
           client["catalog call"]({ tool, account: submission.account, input: submission.input, ...(submission.intentId === undefined ? {} : { intentId: submission.intentId }) }),
@@ -53,7 +55,7 @@ class RunTool extends Command.Service<RunTool>()("ownmcp/RunTool", {
       );
       const outcome = yield* inTurnResult(call);
       if (Result.isFailure(outcome)) return ToolMessage.Ran({ result: null, failure: failureText(outcome.failure) });
-      yield* Effect.sync(() => answered(location, submission));
+      yield* Effect.sync(() => answered(key, submission));
       return ToolMessage.Ran({ result: JSON.stringify(outcome.success.result, null, 2), failure: null });
     }),
   );
@@ -84,7 +86,7 @@ export const ToolNoDeps = Html.component({
     read: false,
     tool: null,
     accounts: [],
-    account: openAccount(props.location),
+    account: openAccount(submissionKey(props)),
     menuOpen: false,
     running: false,
     result: null,
@@ -112,7 +114,7 @@ export const ToolNoDeps = Html.component({
         const fields = $.model.fields.map(({ key, value }) => [key, value] as const);
         return Result.match(inputFor(tool, fields), {
           onFailure: (error) => $.evolve({ result: null, failure: failureText(error) }),
-          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ location: $.props.location, tool: $.props.name, account, fields, input, write: tool?.effect === "write" })),
+          onSuccess: (input) => $.evolve({ running: true }).run(RunTool.make({ key: submissionKey($.props), tool: $.props.name, account, fields, input, write: tool?.effect === "write" })),
         });
       },
       Ran: ({ result, failure }) => $.evolve({ running: false, result, failure }),

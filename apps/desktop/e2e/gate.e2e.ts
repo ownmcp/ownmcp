@@ -592,3 +592,77 @@ test("a reload reopens the saved location, the sidebar of each place and the unc
   await expect(page.locator("[data-location]")).toBeVisible();
   expect(await gate(page, "reopened")).toEqual({ location: "/inbox/m0003", sidebar: "expanded", intent: "Not confirmed: unread", app: "collapsed" });
 });
+
+const grantSend = (page: Page) =>
+  page.evaluate(() => {
+    window.ownmcpShell.access = {
+      ...window.ownmcpShell.access,
+      desktop: {
+        grant: { principal: { entry: "desktop" }, selection: { kind: "namedAccounts" }, newTools: "level", known: [], entries: [{ kind: "account", account: "alex-morgan", integration: "linkedin", level: "readWrite", exceptions: [] }] },
+        revision: "r1",
+      },
+    };
+  });
+
+const sendLink = (query: string) => [`ownmcp://tool/linkedin/send_message?${query}`, `/tool/linkedin/send_message?${query}`] as const;
+
+const losing = (page: Page, lost: boolean) =>
+  page.evaluate((on) => {
+    window.ownmcpShell.failing = on ? { _tag: "OutcomeUnknown" } : null;
+  }, lost);
+
+const press = async (page: Page, count: number) => {
+  await page.getByRole("button", { name: "Run" }).click();
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.calls.length)).toBe(count);
+};
+
+const sentCalls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ account, input, intentId }) => ({ account, input, intentId })));
+
+const unknownOutcome = "No readable reply arrived, so the outcome of the call is unknown.";
+
+const intent = /^[A-Za-z0-9_-]{1,128}$/;
+
+test("a link to an open write with its fields in another order retries the write with its intent id after a visit to Settings", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await losing(page, true);
+  await press(page, 1);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await losing(page, false);
+  await page.getByRole("link", { name: "Settings" }).click();
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await deliver(page, ...sendLink("text=hi&conversation=c-1"));
+  await press(page, 2);
+  const [first, retried] = await sentCalls(page);
+  expect(first?.intentId).toMatch(intent);
+  expect(retried).toEqual(first);
+});
+
+test("a second link to the open tool applies its fields, retries the open write when only the order differs and starts a new one for a changed value", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await page.evaluate((state) => window.ownmcpShell.phase(state), running);
+  await grantSend(page);
+  await deliver(page, ...sendLink("conversation=c-1&text=hi"));
+  await losing(page, true);
+  await press(page, 1);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await deliver(page, ...sendLink("text=hi&conversation=c-1"));
+  expect(await page.locator("form input[name]").evaluateAll((inputs) => inputs.map((input) => input.getAttribute("name")))).toEqual(["text", "conversation"]);
+  await press(page, 2);
+  await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
+  await deliver(page, ...sendLink("conversation=c-1&text=bye"));
+  await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("bye");
+  await losing(page, false);
+  await press(page, 3);
+  await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
+  expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3]);
+  const [first, reordered, changed] = await sentCalls(page);
+  expect(first?.intentId).toMatch(intent);
+  expect(reordered).toEqual(first);
+  expect(changed).toEqual({ account: "alex-morgan", input: { conversation: "c-1", text: "bye" }, intentId: expect.stringMatching(intent) });
+  expect(changed?.intentId).not.toBe(first?.intentId);
+});

@@ -81,6 +81,11 @@ const named = (route: AppRoute) => route._tag === "Assistant" || route._tag === 
 
 const page = () => document.querySelector<HTMLElement>("[data-location]")?.dataset;
 
+const pathOf = (location: string) => {
+  const at = location.indexOf("?");
+  return at < 0 ? location : location.slice(0, at);
+};
+
 const rendered = () => page()?.["location"] ?? "";
 
 const report = () => shown(rendered());
@@ -223,10 +228,14 @@ export const App = Html.component({
           $.model.route._tag === "OpenApp" ? { ...$.model, apps: { ...$.model.apps, [$.model.route.params.id]: open } } : { ...$.model, sidebar: open };
         return $.evolve({ sidebar: next.sidebar, apps: next.apps }).run(persist(next));
       },
-      FollowedLink: ({ location, replace }) =>
-        $.evolve({ visit: $.model.visit + 1 }).run(
-          location === $.model.location ? HtmlCommand.focus(Heading, () => AppMessage.Focused()) : Navigate.make({ href: location, replace }).pipe(Command.asNoop),
-        ),
+      FollowedLink: ({ location, replace }) => {
+        const focus = HtmlCommand.focus(Heading, () => AppMessage.Focused());
+        const visited = $.evolve({ visit: $.model.visit + 1 });
+        if (location === $.model.location) return visited.run(focus);
+        const samePage = pathOf(location) === pathOf($.model.location);
+        const navigate = Navigate.make({ href: location, replace: replace || samePage }).pipe(Command.asNoop);
+        return samePage ? visited.run(navigate, focus) : visited.run(navigate);
+      },
       NamedAssistant: ({ label }) => $.evolve({ assistant: label, naming: false }),
       ChoseOpenLink: () => $.evolve({}).run(HtmlCommand.focus(Heading, () => AppMessage.Focused())),
       Focused: () => $.model,
