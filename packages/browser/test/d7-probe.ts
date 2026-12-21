@@ -543,10 +543,11 @@ const privateDesktop = (name: string) =>
       const user32 = dlopen("user32.dll", {
         CreateDesktopW: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr], returns: FFIType.ptr },
         CloseDesktop: { args: [FFIType.ptr], returns: FFIType.i32 },
-        GetLastError: { args: [], returns: FFIType.u32 },
       }).symbols;
-      const handle = user32.CreateDesktopW(ptr(Buffer.from(`${name}\0`, "utf16le")), null, null, 0, 0x10000000, null);
-      if (handle === null) throw new Error(`CreateDesktopW failed with error ${user32.GetLastError()}`);
+      const kernel32 = dlopen("kernel32.dll", { GetLastError: { args: [], returns: FFIType.u32 } }).symbols;
+      const wideName = Buffer.from(`${name}\0`, "utf16le");
+      const handle = user32.CreateDesktopW(ptr(wideName), null, null, 0, 0x10000000, null);
+      if (handle === null) throw new Error(`CreateDesktopW failed with error ${kernel32.GetLastError()}`);
       return { close: () => user32.CloseDesktop(handle) };
     }),
     (made) => Effect.sync(made.close),
@@ -556,7 +557,7 @@ const privateDisplay = (script: string, folder: string) =>
   Effect.acquireRelease(
     Effect.promise(async () => {
       mkdirSync(folder, { recursive: true });
-      const child = Bun.spawn([script], { env: { ...process.env, ...environment, D7_OUT: folder }, stdout: "pipe", stderr: "inherit" });
+      const child = Bun.spawn([script], { env: { ...process.env, ...environment, D7_OUT: folder }, stdout: "pipe", stderr: Bun.file(path.join(folder, "helper.err")) });
       const reader = child.stdout.getReader();
       let text = "";
       while (!text.includes("\n")) {
@@ -639,6 +640,22 @@ const rowed = (executable: string, flags: ReadonlyArray<string>) =>
             yield* opened(chrome, round);
             yield* Effect.promise(() => settled(elapsed() + 25_000));
             steps[`round${round}`] = { pid: chrome.pid, page: reports["page"]?.body ?? null, sw: reports["sw"]?.body ?? null };
+            const closing = elapsed();
+            steps[`close${round}`] = yield* outcome(chrome.call("Browser.close", undefined, undefined, Duration.seconds(30)));
+            const ended = yield* Effect.timeoutOption(chrome.ended, Duration.seconds(30));
+            steps[`pipeEnded${round}`] = { afterMs: elapsed() - closing, ended: Option.isSome(ended) };
+            const exited = yield* Effect.promise(async () => {
+              while (elapsed() - closing < 60_000) {
+                try {
+                  process.kill(chrome.pid, 0);
+                } catch {
+                  return elapsed() - closing;
+                }
+                await Bun.sleep(50);
+              }
+              return null;
+            });
+            steps[`exited${round}`] = { afterMs: exited, remaining: treeOf(processes(), [], layout.profile).map(({ pid, command }) => ({ pid, command: command.slice(0, 160) })) };
             return chrome;
           }),
         );

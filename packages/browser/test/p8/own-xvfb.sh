@@ -23,11 +23,13 @@ if [ $# -eq 0 ]; then
     DISPLAY=":$n" XAUTHORITY="$auth" wmctrl -lpG >"$out/o4-private-windows.txt" 2>&1
     awk '{print "xvfbCpuSeconds", ($14+$15)/100}' "/proc/$xvfb/stat" >>"$out/o4-display.json" 2>/dev/null
     [ "$wm" != 0 ] && kill "$wm" 2>/dev/null
-    kill "$xvfb" 2>/dev/null; rm -rf "$dir"; exit 0
+    kill "$xvfb" "$sleeper" 2>/dev/null; rm -rf "$dir"; exit 0
   }
   trap serve TERM INT
   echo "D7XVFB :$n $auth"
-  sleep 3600 & wait $!
+  sleep 3600 >/dev/null 2>&1 &
+  sleeper=$!
+  wait "$sleeper"
   serve
 fi
 DISPLAY=":$n" XAUTHORITY="$auth" "$@" &
