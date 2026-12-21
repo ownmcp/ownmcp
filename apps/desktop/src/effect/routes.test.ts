@@ -14,6 +14,7 @@ describe("the route map", () => {
     expect(parsed("/activity")?._tag).toBe("Activity");
     expect(parsed("/assistants")?._tag).toBe("Assistants");
     expect(parsed("/assistant/default")).toEqual(AppRoute.Assistant({ params: { id: "default" } }));
+    expect(parsed("/assistant/default/linkedin?account=alex-morgan")).toEqual(AppRoute.AssistantIntegration({ params: { id: "default", integration: "linkedin" } }));
     expect(parsed("/integration/mail%20box")).toEqual(AppRoute.Integration({ params: { id: "mail box" } }));
     expect(parsed("/tool/mail/send%20draft?to=a%40b.example&subject=Hi%20there")).toEqual(AppRoute.Tool({ params: { integration: "mail", name: "send draft" } }));
     expect(inputsOf("/tool/mail/send%20draft?to=a%40b.example&subject=Hi%20there")).toEqual([

@@ -8,6 +8,7 @@ const places = {
   Activity: Route.make("/activity"),
   Assistants: Route.make("/assistants"),
   Assistant: Route.make("/assistant/:id", { params: { id: Schema.String } }),
+  AssistantIntegration: Route.make("/assistant/:id/:integration", { params: { id: Schema.String, integration: Schema.String } }),
   Integration: Route.make("/integration/:id", { params: { id: Schema.String } }),
   Tool: Route.make("/tool/:integration/:name", { params: { integration: Schema.String, name: Schema.String } }),
   Settings: Route.make("/settings"),

@@ -225,3 +225,53 @@ describe("a reread that changes known actions during the three-click cycle", () 
     expect(stateOf(next, accounts, inbox)).toEqual({ _tag: "on" });
   });
 });
+
+describe("a refused Save after the owner decided on a pending action", () => {
+  const pending = grantOf({ newTools: "off", known: [], entries: [entry(alex, "readWrite"), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+  const accepted = toggle(start(pending, "r1", [alex]), alex, send, true);
+
+  test("keeps the owner's exception on the accepted account, names it and sends no acceptance", () => {
+    const denied = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const rebased = rebase(accepted, { grant: denied, revision: "r2" }, accounts);
+    expect(stateOf(rebased.draft, accounts, send)).toEqual({ _tag: "off" });
+    expect(rebased.changed).toContain("linkedin/alex-morgan");
+    expect(payload(rebased.draft).grant.entries).toEqual(denied.entries);
+    expect(payload(rebased.draft).edit.accepted).toEqual([]);
+  });
+
+  test("leaves nothing to save once the owner turns new actions on by level", () => {
+    const level = grantOf({ ...pending, newTools: "level" });
+    const rebased = rebase(accepted, { grant: level, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant).toEqual(level);
+    expect(payload(rebased).edit.accepted).toEqual([]);
+  });
+
+  test("leaves nothing to save once the owner excepts the still unknown action on the accepted account", () => {
+    const denied = grantOf({ ...pending, entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite")] });
+    const rebased = rebase(accepted, { grant: denied, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant).toEqual(denied);
+    expect(payload(rebased).edit.accepted).toEqual([]);
+  });
+
+  test("keeps the acceptance while the action stays unknown and open", () => {
+    const other = grantOf({ ...pending, entries: [entry(alex, "readWrite"), entry(consulting, "read"), entry(sam, "readWrite")] });
+    const rebased = rebase(accepted, { grant: other, revision: "r2" }, accounts).draft;
+    expect(stateOf(rebased, accounts, send)).toEqual({ _tag: "on" });
+    expect(payload(rebased).edit.accepted).toEqual([{ resource: alex, names: [send.name] }]);
+  });
+
+  test("names an action accepted on two accounts once", () => {
+    const both = toggle(toggle(start(pending, "r1", [alex, sam]), alex, send, true), sam, send, true);
+    const other = grantOf({ ...pending, entries: [entry(alex, "readWrite"), entry(consulting, "read"), entry(sam, "readWrite")] });
+    const rebased = rebase(both, { grant: other, revision: "r2" }, accounts).draft;
+    expect(payload(rebased).grant.known).toEqual([send.name]);
+  });
+
+  test("sends no acceptance after the owner makes the action unknown again", () => {
+    const known = grantOf({ newTools: "off", known: [send.name], entries: [entry(alex, "readWrite", [send.name]), entry(consulting, "readWrite"), entry(sam, "readWrite", [send.name])] });
+    const once = rebase(accepted, { grant: known, revision: "r2" }, accounts).draft;
+    const twice = rebase(once, { grant: pending, revision: "r3" }, accounts).draft;
+    expect(payload(twice).edit.accepted).toEqual([]);
+    expect(stateOf(twice, accounts, send)).toEqual({ _tag: "new" });
+  });
+});
