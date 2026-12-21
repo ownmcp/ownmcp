@@ -257,7 +257,11 @@ export const fixtureLogo = readFileSync(path.join(import.meta.dir, "..", "..", "
 
 export const integration = "site";
 
-export const openRecipe = Result.getOrThrow(validateRecipe(readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "open", "recipe.json"))));
+const openText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "fixtures", "site", "open", "recipe.json"), "utf8");
+
+export const openRecipe = Result.getOrThrow(validateRecipe(new TextEncoder().encode(openText)));
+
+export const openRecipeProbedAt = (probe: string) => Result.getOrThrow(validateRecipe(new TextEncoder().encode(openText.replace('"path": "/open/status"', `"path": ${JSON.stringify(probe)}`))));
 
 export const openIntegration = "site-open";
 
@@ -369,7 +373,7 @@ export type Source = SubscriptionRef.SubscriptionRef<ReadonlyArray<Enrolled>>;
 
 export const sourceWith = (accounts: ReadonlyArray<Enrolled>): Source => Effect.runSync(SubscriptionRef.make(accounts));
 
-const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([
+export const fixtureRecipes: ReadonlyMap<string, CompiledRecipe> = new Map([
   [integration, fixtureRecipe],
   [openIntegration, openRecipe],
 ]);
@@ -386,7 +390,14 @@ export type SignedIn = { readonly origin: string; readonly subject: string; read
 
 export type Created = { readonly targetId: string; readonly type: string; readonly url: string };
 
-export type Watched = { readonly account: string; readonly pid: number; readonly chrome: Generation; readonly created: ReadonlyArray<Created>; readonly final: ReadonlyArray<string> | undefined };
+export type Watched = {
+  readonly account: string;
+  readonly pid: number;
+  readonly chrome: Generation;
+  readonly created: ReadonlyArray<Created>;
+  readonly made: ReadonlyArray<string>;
+  readonly final: ReadonlyArray<string> | undefined;
+};
 
 const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String })) });
 
@@ -394,13 +405,15 @@ const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Sche
 
 const isTargetCreated = Schema.is(TargetCreated);
 
+const isMade = Schema.is(Schema.Struct({ targetId: Schema.String }));
+
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "final"> & { readonly created: Array<Created>; final: ReadonlyArray<string> | undefined };
+  type Entry = Omit<Watched, "created" | "made" | "final"> & { readonly created: Array<Created>; readonly made: Array<string>; final: ReadonlyArray<string> | undefined };
   const watched: Array<Entry> = [];
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
-      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], final: undefined };
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], final: undefined };
       watched.push(entry);
       yield* Effect.addFinalizer(() =>
         Effect.ignore(
@@ -417,12 +430,24 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
         ),
       );
       yield* Effect.orDie(chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] }));
-      return { ...chrome, call: intercept(account, chrome) };
+      const call = intercept(account, chrome);
+      return {
+        ...chrome,
+        call: (method, params, sessionId, within) =>
+          Effect.tap(call(method, params, sessionId, within), (reply) =>
+            Effect.sync(() => {
+              if (method === "Target.createTarget" && isMade(reply)) entry.made.push(reply.targetId);
+            }),
+          ),
+      };
     });
-  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created] })) };
+  return { instrument, watched: (): ReadonlyArray<Watched> => watched.map((entry) => ({ ...entry, created: [...entry.created], made: [...entry.made] })) };
 };
 
-export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument) => {
+export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
+  generations.flatMap(({ created, made }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !test.includes(targetId)));
+
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
   const signIn: SignIn = (tab) =>
@@ -436,7 +461,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
       return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts)), Layer.provide(BunServices.layer));
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
 };
 

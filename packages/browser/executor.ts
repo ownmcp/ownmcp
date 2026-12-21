@@ -165,6 +165,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
     const boundDocument = (operation: string) =>
       Effect.gen(function* () {
         const now = yield* topFrame;
+        if (binding.identity._tag === "Anonymous" && now.loaderId !== anchor.loaderId) return yield* changed;
         if (originOf(now.url) !== binding.origin) return yield* new OriginDenied({ operation });
         if (now.loaderId !== anchor.loaderId) return yield* changed;
         return anchor.context;
