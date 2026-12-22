@@ -2,10 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Cause, Effect, Exit, Layer, Logger, ManagedRuntime, Schema } from "effect";
-import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
+import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Schema } from "effect";
+import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, chromeEnrolment, enrolled, errorClassOf, evaluatedIn, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -19,12 +19,12 @@ const Observation = Schema.Struct({ source: Schema.String, readAt: Schema.Number
 
 const isObservation = Schema.is(Observation);
 
-export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined };
+export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly text: string };
 
 const answerOf = (reply: McpReply): Answer => {
   const meta = reply.result?.["_meta"];
   const observation = isObject(meta) ? meta["ownmcp/observation"] : undefined;
-  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined };
+  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined, meta: isObject(meta) ? meta["ownmcp/error"] : undefined, text: JSON.stringify(reply.result?.["content"] ?? null) };
 };
 
 export const field = (value: Schema.Json | undefined, name: string) => (isObject(value) ? value[name] : undefined);
@@ -91,14 +91,23 @@ const frontOver = (origin: string) => {
 
 export type Front = ReturnType<typeof frontOver>;
 
-export const heldOnce = (matches: Rule["matches"]) => {
+const arrival = (reached: Promise<void>) => (call: Promise<unknown>) =>
+  Promise.race([
+    reached,
+    call.then(() => {
+      throw new Error("The call ended before it reached the hold.");
+    }),
+  ]);
+
+export const heldOnce = (matches: Rule["matches"], passing = 0) => {
   const reached = Promise.withResolvers<void>();
   const released = Promise.withResolvers<void>();
-  let taken = false;
+  let passed = 0;
   const rule: Rule = {
-    matches: (method, url) => !taken && matches(method, url),
+    matches: (method, url) => passed <= passing && matches(method, url),
     answer: async (forward) => {
-      taken = true;
+      passed += 1;
+      if (passed <= passing) return forward();
       const reply = await forward();
       const body = await reply.arrayBuffer();
       reached.resolve();
@@ -106,22 +115,44 @@ export const heldOnce = (matches: Rule["matches"]) => {
       return new Response(body, { status: reply.status, headers: reply.headers });
     },
   };
-  const reachedBy = (call: Promise<unknown>) =>
-    Promise.race([
-      reached.promise,
-      call.then(() => {
-        throw new Error("The call ended before its request reached the site.");
-      }),
-    ]);
-  return { rule, reachedBy, release: () => released.resolve() };
+  return { rule, reachedBy: arrival(reached.promise), release: () => released.resolve() };
 };
 
-const engineAt = async (root: string, accounts: ReadonlyArray<string>) => {
+type Intercept = NonNullable<Parameters<typeof watching>[0]>;
+
+export const pausedCalls = () => {
+  type Stop = { readonly side: "before" | "after"; readonly matches: (expression: string) => boolean; readonly reached: PromiseWithResolvers<void>; readonly released: PromiseWithResolvers<void> };
+  let next: Stop | undefined;
+  const expressionIn = (params: object | undefined) => {
+    const expression: unknown = params === undefined ? undefined : Reflect.get(params, "expression");
+    return typeof expression === "string" ? expression : "";
+  };
+  const intercept: Intercept = (_, chrome) => (method, params, sessionId, within) =>
+    Effect.suspend(() => {
+      const call = chrome.call(method, params, sessionId, within);
+      const stop = next;
+      if (stop === undefined || method !== "Runtime.evaluate" || !stop.matches(expressionIn(params))) return call;
+      next = undefined;
+      const held = Effect.promise(() => {
+        stop.reached.resolve();
+        return stop.released.promise;
+      });
+      return stop.side === "before" ? Effect.andThen(held, call) : Effect.tap(call, () => held);
+    });
+  const pause = (side: Stop["side"], matches: Stop["matches"]) => {
+    const stop: Stop = { side, matches, reached: Promise.withResolvers<void>(), released: Promise.withResolvers<void>() };
+    next = stop;
+    return { reachedBy: arrival(stop.reached.promise), release: () => stop.released.resolve() };
+  };
+  return { intercept, before: (matches: Stop["matches"]) => pause("before", matches), after: (matches: Stop["matches"]) => pause("after", matches) };
+};
+
+const engineAt = async (root: string, { accounts, clock, intercept }: { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined }) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
-  const watch = watching();
+  const watch = watching(intercept);
   const chrome = chromeEnrolment(root, sourceWith(accounts.map((account) => enrolled(account))), watch.instrument, fixtureRecipes);
   const target = testEndpoint(directory);
-  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, clock);
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -152,11 +183,21 @@ const LimitRows = Schema.Struct({ limits: Schema.Array(Schema.Struct({ key: Sche
 
 export interface Options {
   readonly accounts?: ReadonlyArray<string>;
+  readonly csrf?: CsrfOptions;
+  readonly clock?: Clock.Clock;
+  readonly intercept?: Intercept;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"] }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept }: Options, stopSite: () => Promise<void>) => {
   await seedAccounts(root, accounts);
-  let running = await engineAt(root, accounts);
+  let running = await engineAt(root, { accounts, clock, intercept });
+  const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
+    const account = "a";
+    const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
+    const row = limits.find((held) => held.key === key && held.name === name);
+    if (row === undefined) throw new Error(`limit show lists no ${key} ${name ?? ""} for ${account}.`);
+    await callAction(running.target, "limit set", { account, key, ...(name === null ? {} : { name }), limit, expectedRevision: row.configured.revision });
+  };
   return {
     engine: {
       site,
@@ -171,20 +212,33 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"] }: Options,
         return { value, requests, proved: after.session > before.session };
       },
       chromeStarts: () => running.watch.watched().length,
+      inTabs: async (expression: string) => {
+        const generation = running.watch.watched().at(-1);
+        if (generation === undefined) throw new Error("The lease started no Chrome.");
+        return evaluatedIn(generation, expression, Schema.Json);
+      },
+      replaceDocuments: async (change: string) => {
+        const generation = running.watch.watched().at(-1);
+        if (generation === undefined) throw new Error("The lease started no Chrome.");
+        await evaluatedIn(generation, `globalThis.replaced = false; setTimeout(() => { ${change} }, 0); true`, Schema.Json);
+        const ready = () => evaluatedIn(generation, `globalThis.replaced === undefined && document.readyState === "complete"`, Schema.Json).catch(() => [false]);
+        while (!(await ready()).every((value) => value === true)) await Bun.sleep(50);
+      },
+      killChrome: () => {
+        const generation = running.watch.watched().at(-1);
+        if (generation === undefined) throw new Error("The lease started no Chrome.");
+        process.kill(generation.pid, "SIGKILL");
+      },
       outcomes: () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (claims) => claims.flatMap(({ operation, outcome }) => (operation === "sendMessage" || operation === "transportWrite" ? [outcome] : [])))),
       spent: async (account = "a") => {
         const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
         return Object.fromEntries(limits.map(({ key, name, spent }) => [name === null ? key : `${key} ${name}`, spent]));
       },
-      limitReads: async (limit: number, account = "a") => {
-        const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
-        const row = limits.find(({ key, name }) => key === "class" && name === "read");
-        if (row === undefined) throw new Error(`limit show lists no read class for ${account}.`);
-        await callAction(running.target, "limit set", { account, key: "class", name: "read", limit, expectedRevision: row.configured.revision });
-      },
+      limited,
+      limitReads: (limit: number) => limited("class", "read", limit),
       restart: async () => {
         await running.stop();
-        running = await engineAt(root, accounts);
+        running = await engineAt(root, { accounts, clock, intercept });
       },
     },
     stop: () => running.stop(),
@@ -195,7 +249,7 @@ export type Engine = Awaited<ReturnType<typeof engineOn>>["engine"];
 
 const composedOver = async <A>(options: Options, fronted: boolean, use: (engine: Engine, front: Front | undefined) => Promise<A>) => {
   const ports = fronted ? { ...fixedPorts, origin: 0 } : fixedPorts;
-  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports }), Logger.layer([])));
+  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports, ...(options.csrf === undefined ? {} : { csrf: options.csrf }) }), Logger.layer([])));
   const root = temporary("ownmcp-fixture-");
   try {
     const site = await runtime.runPromise(FixtureSite);
