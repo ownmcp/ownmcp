@@ -7,7 +7,7 @@ import { type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged
 import { compileRecipe } from "../../core/recipe.ts";
 import { validateRecipe } from "../../format/document.ts";
 import { accountHeader, FixtureSite, layerWith, type SiteOptions } from "@ownmcp/fixture-site";
-import { Clock, Duration, Effect, Exit, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Clock, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, type Scope } from "effect";
 import type { NoAnswer } from "../errors.ts";
 import { type Binding, bindAppChrome } from "../executor.ts";
 import { locate } from "../locator.ts";
@@ -17,6 +17,8 @@ import { type Generation, generation } from "../supervisor.ts";
 export const account = "account-a";
 
 const recipeText = readFileSync(new URL("../../../fixtures/site/recipe/recipe.json", import.meta.url), "utf8");
+
+const openText = readFileSync(new URL("../../../fixtures/site/open/recipe.json", import.meta.url), "utf8");
 
 export type Recipe = { readonly auth: object; readonly [field: string]: unknown };
 
@@ -29,6 +31,14 @@ export const probeAt = (origin: string, change: (recipe: Recipe) => Recipe = (re
   const document = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(change(rebased)))));
   const probe = Result.getOrThrow(compileRecipe(document, { account, device: "", generation: 0, subject: "a" })).probes[origin];
   if (probe === undefined) throw new Error(`The fixture recipe declares no probe for ${origin}.`);
+  return probe;
+};
+
+export const openProbeAt = (origin: string, change: (recipe: Recipe) => Recipe = (recipe) => recipe): ProbeRole => {
+  const rebased: Recipe = JSON.parse(openText.replaceAll(declared.origin, origin));
+  const document = Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify(change(rebased)))));
+  const probe = Result.getOrThrow(compileRecipe(document, { account, device: "", generation: 0, subject: undefined })).probes[origin];
+  if (probe === undefined) throw new Error(`The open fixture recipe declares no probe for ${origin}.`);
   return probe;
 };
 
@@ -123,16 +133,13 @@ const diagnosed =
         }),
     );
 
-export const opened = (browser: Generation, origin: string) =>
+const attachedTo = (browser: Generation, origin: string, targetId: string, prepared: (sessionId: string) => Effect.Effect<void, unknown>) =>
   Effect.gen(function* () {
-    const { targetId } = yield* Effect.flatMap(
-      diagnosed(browser)(named(`Target.createTarget for ${origin}/`)(browser.call("Target.createTarget", { url: `${origin}/`, background: true }))),
-      Schema.decodeUnknownEffect(Created),
-    );
     const { sessionId } = yield* Effect.flatMap(
       diagnosed(browser)(named(`Target.attachToTarget for ${origin}/`)(browser.call("Target.attachToTarget", { targetId, flatten: true }))),
       Schema.decodeUnknownEffect(Attached),
     );
+    yield* Effect.orDie(prepared(sessionId));
     const evaluate = (expression: string) =>
       Effect.map(
         Effect.flatMap(named(`Runtime.evaluate ${expression}`)(browser.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)), Schema.decodeUnknownEffect(Evaluated)),
@@ -141,7 +148,31 @@ export const opened = (browser: Generation, origin: string) =>
     const until = (expression: string) =>
       Effect.asVoid(diagnosed(browser)(waitFor(`until ${expression}`, Effect.catchTag(evaluate(expression), "Refused", () => Effect.succeed(undefined)), (value) => value === true, Duration.seconds(10))));
     yield* until(`document.readyState === "complete" && location.origin === ${JSON.stringify(origin)}`);
-    return { targetId, evaluate, until };
+    return { targetId, sessionId, evaluate, until };
+  });
+
+export const opened = (browser: Generation, origin: string) =>
+  Effect.gen(function* () {
+    const { targetId } = yield* Effect.flatMap(
+      diagnosed(browser)(named(`Target.createTarget for ${origin}/`)(browser.call("Target.createTarget", { url: `${origin}/`, background: true }))),
+      Schema.decodeUnknownEffect(Created),
+    );
+    return yield* attachedTo(browser, origin, targetId, () => Effect.void);
+  });
+
+export const hiddenOpened = (browser: Generation, origin: string) =>
+  Effect.gen(function* () {
+    const created = yield* browser.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
+      Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: Schedule.spaced(Duration.millis(25)) }),
+      Effect.timeoutOption(Duration.seconds(5)),
+      Effect.flatMap(Option.match({ onNone: () => Effect.die(new Error(`Chrome refused a hidden target for ${origin}/ for 5 s.`)), onSome: Schema.decodeUnknownEffect(Created) })),
+    );
+    return yield* attachedTo(browser, origin, created.targetId, (sessionId) =>
+      Effect.andThen(
+        browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId),
+        browser.call("Emulation.setDeviceMetricsOverride", { width: 1280, height: 720, deviceScaleFactor: 0, mobile: false }, sessionId),
+      ),
+    );
   });
 
 export const signIn = (page: Effect.Success<ReturnType<typeof opened>>, who: "a" | "b") =>
@@ -156,7 +187,7 @@ export const bound = (
 ) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
-    return yield* bindAppChrome({ generation: browser, current, target, account, subject: "a", origin, proof: proof(origin, { origin: site.origin, transport: site.transportOrigin }), ...extra });
+    return yield* bindAppChrome({ generation: browser, current, target, account, identity: { _tag: "Subject", subject: "a" }, origin, proof: proof(origin, { origin: site.origin, transport: site.transportOrigin }), ...extra });
   });
 
 export const signedInAt = (start: string, inFlight?: number, extra: Overrides = {}) =>
@@ -174,6 +205,38 @@ export const signedInAt = (start: string, inFlight?: number, extra: Overrides = 
   });
 
 export const signedIn = signedInAt("/");
+
+export const anonymously = (proof: (origin: string) => Binding["proof"] = (origin) => openProbeAt(origin)): Overrides => ({ identity: { _tag: "Anonymous" }, proof });
+
+export const anonymousAt = (extra: Overrides = anonymously()) =>
+  Effect.gen(function* () {
+    const site = yield* FixtureSite;
+    const browser = yield* started(yield* data);
+    const page = yield* hiddenOpened(browser, site.origin);
+    const executor = yield* bound(browser, page.targetId, site.origin, undefined, extra);
+    return { site, browser, page, executor };
+  });
+
+const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String }) });
+
+const isTargetCreated = Schema.is(TargetCreated);
+
+export const targetRecord = (browser: Generation) =>
+  Effect.gen(function* () {
+    const events = yield* browser.events;
+    const created: Array<typeof TargetCreated.Type.targetInfo> = [];
+    yield* Effect.forkScoped(
+      Effect.forever(
+        Effect.map(PubSub.take(events), (event) => {
+          if (event.method === "Target.targetCreated" && isTargetCreated(event.params)) created.push(event.params.targetInfo);
+        }),
+      ),
+    );
+    yield* Effect.orDie(browser.call("Target.setDiscoverTargets", { discover: true, filter: [{}] }));
+    return () => [...created];
+  });
+
+export const stations = (extra: Partial<SessionRequest> = {}): SessionRequest => ({ account, operation: "stations", method: "GET", url: "/open/stations", ...extra });
 
 export const tagOf = <A, E extends { readonly _tag: string }>(exit: Exit.Exit<A, E>) => (Exit.isSuccess(exit) ? "bound" : Exit.findErrorOption(exit).pipe(Option.map((error) => error._tag), Option.getOrUndefined));
 
