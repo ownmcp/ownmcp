@@ -111,7 +111,7 @@ export const clients = [
       win32: {
         signals: [
           { kind: "package", at: ["localAppData", "Packages", "Claude_pzs8sxrjxfjjc"] },
-          { kind: "executable", at: ["localAppData", "AnthropicClaude", "Update.exe"] },
+          { kind: "executable", at: ["localAppData", "AnthropicClaude", "claude.exe"] },
         ],
         destination: { at: ["appData", "Claude", "claude_desktop_config.json"] },
       },

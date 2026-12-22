@@ -22,7 +22,7 @@ The entry is `mcpServers.ownmcp` in JSON.
 | --- | --- | --- |
 | macOS | `~/Library/Application Support/Claude/claude_desktop_config.json` | App bundle `/Applications/Claude.app`, not checked<br>App bundle `~/Applications/Claude.app`, not checked |
 | Linux | `~/.config/Claude/claude_desktop_config.json` | Executable `/usr/bin/claude-desktop`, checked 2026-12-09 on Linux with claude-desktop 18.35363.2<br>Executable on the login path `claude-desktop`, not checked |
-| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, not checked<br>Executable `%LOCALAPPDATA%\AnthropicClaude\Update.exe`, not checked |
+| Windows | `%APPDATA%\Claude\claude_desktop_config.json` | Package registration `%LOCALAPPDATA%\Packages\Claude_pzs8sxrjxfjjc`, not checked<br>Executable `%LOCALAPPDATA%\AnthropicClaude\claude.exe`, not checked |
 
 Local stdio entry:
 
