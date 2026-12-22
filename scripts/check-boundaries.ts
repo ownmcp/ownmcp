@@ -1008,12 +1008,12 @@ export const describeViolation = (violation: Violation): string => {
       return `${violation.unit}: API Extractor cannot report the declarations of ${violation.specifier}\n${violation.output}`;
     case "declaration-changed":
       return [
-        `${violation.unit}: the declaration report of ${violation.specifier} differs from its baseline. Run bun run check:api ${writeFlag} to accept the change.`,
+        `${violation.unit}: the declaration report of ${violation.specifier} differs from its baseline. Run bun scripts/check-boundaries-api.ts ${writeFlag} to accept the change.`,
         ...violation.removed.map((line) => `- ${line}`),
         ...violation.added.map((line) => `+ ${line}`),
       ].join("\n");
     case "declaration-unrecorded":
-      return `${violation.unit}: ${violation.specifier} has no baseline declaration report. Run bun run check:api ${writeFlag} to record it.`;
+      return `${violation.unit}: ${violation.specifier} has no baseline declaration report. Run bun scripts/check-boundaries-api.ts ${writeFlag} to record it.`;
     case "declaration-stale":
       return violation.unit === undefined
         ? `a baseline declaration report names ${violation.specifier}, an entry of no author-facing package`
