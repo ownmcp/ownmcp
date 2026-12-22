@@ -219,15 +219,23 @@ const editsOf = (draft: Draft): ReadonlyArray<LevelEdit> =>
 const sameEntry = (left: Entry | undefined, right: Entry | undefined) =>
   left?.level === right?.level && [...(left?.exceptions ?? [])].sort().join("\n") === [...(right?.exceptions ?? [])].sort().join("\n");
 
+export const withoutGone = (draft: Draft, accounts: ReadonlyArray<Account>): Draft => {
+  const enrolled = new Set(accounts.map(keyOf));
+  const entries = draft.grant.entries.flatMap((entry) =>
+    entry.kind !== "account" || enrolled.has(`${entry.integration}/${entry.account}`) ? [entry] : draft.saved.entries.filter((saved) => entryKey(saved) === entryKey(entry)),
+  );
+  return { ...draft, grant: { ...draft.grant, entries }, choices: new Map([...draft.choices].filter(([key]) => enrolled.has(key))) };
+};
+
 export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly revision: string }, accounts: ReadonlyArray<Account>) => {
   const base = start(fresh.grant, fresh.revision, draft.checked);
   const selectionChanged = JSON.stringify(draft.grant.selection) !== JSON.stringify(draft.saved.selection);
   const switching = selectionChanged && JSON.stringify(draft.grant.selection) !== JSON.stringify(fresh.grant.selection);
   const prepared = switching ? materialize(base, accounts) : base;
-  const opened = (key: string) => draft.saved.selection.kind === "namedAccounts" && accounts.some((account) => accountKey(account) === key);
+  const addsEntries = prepared.grant.selection.kind === "allAccounts" || draft.saved.selection.kind === "namedAccounts";
   const entries = editsOf(draft).reduce<ReadonlyArray<Entry>>((current, edit) => {
     const found = current.find((entry) => entryKey(entry) === edit.key);
-    if (found === undefined) return !edit.saved && (prepared.grant.selection.kind === "allAccounts" || opened(edit.key)) ? [...current, edit.entry] : current;
+    if (found === undefined) return !edit.saved && addsEntries ? [...current, edit.entry] : current;
     return current.map((entry) => (entryKey(entry) === edit.key ? { ...found, level: edit.entry.level } : entry));
   }, prepared.grant.entries);
   const grant: Grant = { ...prepared.grant, entries, selection: selectionChanged ? draft.grant.selection : prepared.grant.selection };

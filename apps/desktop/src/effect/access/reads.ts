@@ -5,7 +5,7 @@ import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
 import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
-import { type Account, type Draft, dirty, levelOf, rebase, start } from "./draft.ts";
+import { type Account, type Draft, dirty, levelOf, rebase, start, withoutGone } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
 
@@ -58,8 +58,9 @@ const keepSaved = (draft: Draft, accounts: ReadonlyArray<Account>): Draft =>
         ),
       };
 
-export const received = (draft: Draft | null, changed: ReadonlyArray<string>, snapshot: Snapshot): { readonly draft: Draft; readonly changed: ReadonlyArray<string> } => {
+export const received = (previous: Draft | null, changed: ReadonlyArray<string>, snapshot: Snapshot): { readonly draft: Draft; readonly changed: ReadonlyArray<string> } => {
   const accounts = accountsOf(snapshot.accounts);
+  const draft = previous === null ? null : withoutGone(previous, accounts);
   if (draft === null || !dirty(draft)) return { draft: start(snapshot.access.grant, snapshot.access.revision, accounts), changed: [] };
   if (draft.revision === snapshot.access.revision) return { draft: keepSaved(draft, accounts), changed };
   const rebased = rebase(draft, snapshot.access, accounts);
