@@ -341,6 +341,9 @@ jobs:
             apps/desktop/target/release/bundle/deb/*.deb
           if-no-files-found: error
           retention-days: 7
+      - name: Download the dependencies of the positive DEB
+        if: runner.os == 'Linux'
+        run: bun scripts/apt-get.ts download --no-install-recommends "$PWD"/apps/desktop/target/release/bundle/deb/*.deb
       - name: Run the installed store matrix on the positive package
         timeout-minutes: 15
         run: bun apps/engine/test/installed-store.ts positive apps/desktop/target/release/bundle packages/sqlcipher/build/*/build-record.json "$RUNNER_TEMP/cross-open"

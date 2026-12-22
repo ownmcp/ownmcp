@@ -47,13 +47,14 @@ const fetchPackages = async (seconds: number, args: readonly string[]): Promise<
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     const list = await mirrorList();
     if (list === undefined) console.log(`The apt sources do not use ${mirrorsPath}, so every attempt has the same source.`);
-    tried.push(list === undefined ? "the apt sources" : (mirrorsOf(list)[0] ?? "no mirror"));
+    const first = list === undefined ? undefined : mirrorsOf(list)[0];
+    tried.push(first ?? "the apt sources");
     const before = await bytesIn(directories);
     const status = await Bun.spawn(["sudo", "timeout", `--kill-after=${secondsToStop}`, String(seconds), "apt-get", ...args], { stdio: ["ignore", "inherit", "inherit"] }).exited;
     if (!stoppedByTimeout(status)) return status;
     bytes += Math.max(0, (await bytesIn(directories)) - before);
     if (attempt < attempts) {
-      console.log(`::warning::apt-get ${args[0]} was not done after ${seconds} s with ${tried.at(-1)}, attempt ${attempt} of ${attempts}.`);
+      console.log(`::warning::apt-get ${args[0]} was not done after ${seconds} s with ${first === undefined ? "the apt sources" : `${first} as the first mirror`}, attempt ${attempt} of ${attempts}.`);
       if (list !== undefined) {
         const next = firstMirrorLast(list);
         await $`sudo tee ${mirrorsPath} < ${new Response(next)}`.quiet();
