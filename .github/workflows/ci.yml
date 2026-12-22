@@ -175,7 +175,7 @@ jobs:
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
-        run: bun run check:platform
+        run: bun run check:platform ${{ runner.os == 'macOS' && '--parallel=3' || '' }}
       - &compare-the-declaration-report-of-each
         name: Compare the declaration report of each packed author entry
         if: runner.os == 'Linux'
