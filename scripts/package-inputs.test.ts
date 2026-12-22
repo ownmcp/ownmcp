@@ -72,6 +72,8 @@ describe("a merge that changes an input of the macOS packages", () => {
     ["an indirect dependency", { "packages/format/package.json": '{"version":"1.0.0"}\n', "bun.lock": '{"version":1}\n' }],
     ["a script next to a CI change", { "scripts/required.ts": "export const a = 1;\n", "scripts/release/sign.ts": "export {};\n" }],
     ["the release workflow", { ".github/workflows/release.yml": "name: release\n" }],
+    ["the Cargo configuration of the repository", { ".cargo/config.toml": "[build]\n" }],
+    ["the Cargo configuration of the shell", { "apps/desktop/.cargo/config.toml": "[build]\n" }],
   ])("packages on a change of %s", async (_, files) => {
     await expectMacos(await merged(files), true);
   });

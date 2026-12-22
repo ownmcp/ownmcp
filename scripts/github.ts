@@ -11,8 +11,8 @@ export const field = (value: unknown, key: string): unknown => (isObject(value) 
 
 const nextLink = (header: string | null): string | undefined => /<([^>]+)>;\s*rel="next"/u.exec(header ?? "")?.[1];
 
-export const client = (token: string, root = "https://api.github.com"): { readonly get: Get; readonly post: Post } => {
-  const call = async (method: "GET" | "POST", url: string, body?: unknown): Promise<Page> => {
+export const client = (token: string, root = "https://api.github.com"): { readonly get: Get; readonly post: Post; readonly patch: Post } => {
+  const call = async (method: "GET" | "POST" | "PATCH", url: string, body?: unknown): Promise<Page> => {
     const target = url.startsWith("https://") ? url : `${root}/${url}`;
     if (!target.startsWith(`${root}/`)) throw new GitHubError(`GitHub pointed outside ${root}: ${url}.`);
     const response = await fetch(target, {
@@ -23,7 +23,7 @@ export const client = (token: string, root = "https://api.github.com"): { readon
     if (!response.ok) throw new GitHubError(`GitHub answered ${response.status} for ${method} ${url}.`);
     return { body: await response.json(), next: nextLink(response.headers.get("link")) };
   };
-  return { get: (url) => call("GET", url), post: async (url, body) => (await call("POST", url, body)).body };
+  return { get: (url) => call("GET", url), post: async (url, body) => (await call("POST", url, body)).body, patch: async (url, body) => (await call("PATCH", url, body)).body };
 };
 
 export const pages = async (get: Get, url: string, items: (body: unknown) => unknown = (body) => body): Promise<readonly unknown[]> => {

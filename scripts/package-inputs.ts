@@ -9,6 +9,7 @@ const macosPackage: readonly RegExp[] = [
   /^packages\/(sqlcipher\/|icu\/|mirror\/selection\.ts$)/u,
   /^(bun\.lock|bunfig\.toml|package\.json)$/u,
   /^patches\//u,
+  /(^|\/)\.cargo\//u,
 ];
 
 const pathCount: Readonly<Record<string, number>> = { A: 1, D: 1, M: 1, T: 1, R: 2, C: 2 };
