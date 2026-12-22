@@ -932,7 +932,9 @@ describe("the sign-in window of an account", () => {
       const { close } = await window("a", site.origin);
       const { generation, page } = signInPage();
       await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
-      await finishIn(generation, await popupIn({ generation, page })).catch(() => undefined);
+      await popupIn({ generation, page })
+        .then((popup) => finishIn(generation, popup))
+        .catch(() => undefined);
       await Bun.sleep(1_000);
       const viewer = await evaluateIn(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
       await close();
