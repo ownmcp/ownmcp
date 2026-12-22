@@ -2,23 +2,25 @@ import { describe, expect, test } from "bun:test";
 import { type Get, GitHubError } from "./github.ts";
 import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts";
 
-const [split, merged] = ci.shapes as readonly [readonly string[], readonly string[]];
+const [expected] = ci.shapes;
+const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
+const browserApart = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
-const passing = succeeded(split);
+const passing = succeeded(expected);
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 6 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
     ["a failed job", passing.map((job) => (job.name === "windows-latest" ? { ...job, conclusion: "failure" } : job)), "windows-latest ended with failure."],
     ["a cancelled job", passing.map((job) => (job.name === "workflow lint" ? { ...job, conclusion: "cancelled" } : job)), "workflow lint ended with cancelled."],
-    ["a skipped job", passing.map((job) => (job.name === "macos-latest" ? { ...job, conclusion: "skipped" } : job)), "macos-latest ended with skipped."],
-    ["a missing job", passing.filter((job) => job.name !== "desktop macos-latest"), "desktop macos-latest did not run."],
+    ["a skipped job", passing.map((job) => (job.name === "platform macos-latest" ? { ...job, conclusion: "skipped" } : job)), "platform macos-latest ended with skipped."],
+    ...["platform ubuntu-latest", "platform macos-latest"].map((missing) => [`a run without ${missing}`, passing.filter((job) => job.name !== missing), `${missing} did not run.`] as const),
     ["a skipped sessions job", passing.map((job) => (job.name === "desktop sessions ubuntu-24.04" ? { ...job, conclusion: "skipped" } : job)), "desktop sessions ubuntu-24.04 ended with skipped."],
     ["a missing sessions job", passing.filter((job) => job.name !== "desktop sessions ubuntu-24.04"), "desktop sessions ubuntu-24.04 did not run."],
-    ["a repeated job", [...passing, { name: "ubuntu-latest", conclusion: "success" }], "ubuntu-latest ran 2 times."],
+    ["a repeated job", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "platform ubuntu-latest ran 2 times."],
     ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which the verdict does not expect."],
   ])("fails on %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
@@ -26,16 +28,21 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  test("passes a run that holds the merged platform jobs", () => {
-    expect(verdict(ci, succeeded(merged))).toEqual({ state: "success", summary: "The 6 jobs of .github/workflows/ci.yml succeeded." });
+  test("passes a run with a Windows browser job of its own", () => {
+    expect(verdict(ci, succeeded(browserApart))).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
+  });
+
+  test.each(["check windows-latest", "browser windows-latest"])("fails when %s is missing or red", (name) => {
+    const jobs = succeeded(browserApart);
+    expect(verdict(ci, jobs.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
+    expect(verdict(ci, jobs.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
   });
 
   test.each([
-    ["the split shape without its desktop jobs", passing.filter((job) => !job.name.startsWith("desktop ubuntu") && !job.name.startsWith("desktop macos")), "desktop ubuntu-latest did not run. desktop macos-latest did not run."],
-    ["the merged shape with a split desktop job", [...succeeded(merged), { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
-    ["a mix of the two shapes", succeeded(merged.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "which the verdict does not expect."],
-    ...["platform ubuntu-latest", "platform macos-latest"].map((missing) => [`the merged shape without ${missing}`, succeeded(merged.filter((name) => name !== missing)), `${missing} did not run.`] as const),
-    ["a skipped merged job", succeeded(merged).map((job) => (job.name === "platform macos-latest" ? { ...job, conclusion: "skipped" } : job)), "platform macos-latest ended with skipped."],
+    ["the browser job beside a Windows job of the old name", [...passing, { name: "browser windows-latest", conclusion: "success" }], "browser windows-latest"],
+    ["the split check and desktop jobs", succeeded(split), "platform ubuntu-latest did not run. platform macos-latest did not run."],
+    ["a split desktop job beside the platform jobs", [...passing, { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
+    ["a split check job in place of a platform job", succeeded(expected.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "platform macos-latest did not run."],
   ])("fails %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
     expect(result.state).toBe("failure");
@@ -76,11 +83,9 @@ const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "succ
 
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
 const jobsBefore = [
-  ["check_linux", "ubuntu-latest"],
-  ["check_macos", "macos-latest"],
+  ["platform_linux", "platform ubuntu-latest"],
+  ["platform_macos", "platform macos-latest"],
   ["check_windows", "windows-latest"],
-  ["desktop_linux", "desktop ubuntu-latest"],
-  ["desktop_macos", "desktop macos-latest"],
   ["desktop_windows", "desktop windows-latest"],
   ["workflow_lint", "workflow lint"],
 ] as const;
@@ -88,6 +93,7 @@ const workflowWith = (jobs: readonly (readonly [string, string])[]) =>
   `name: ci\n\non:\n  pull_request:\n  push:\n    branches: [main]\n\njobs:\n${jobs.map(([key, name]) => `  ${key}:\n    name: ${name}\n    runs-on: ubuntu-latest\n    steps:\n      - run: "true"\n`).join("")}`;
 const ciBefore = workflowWith(jobsBefore);
 const ciNow = workflowWith([...jobsBefore, sessionsJob]);
+const ciSplit = workflowWith(split.map((name, index) => [`job_${index}`, name]));
 const passingBefore = passing.filter((job) => job.name !== sessionsJob[1]);
 
 const annotation = (level: string, message: string) => ({ path: ".github", blob_href: `https://github.com/ownmcp/ownmcp/blob/${head}/.github`, start_line: 1, start_column: null, end_line: 1, end_column: null, annotation_level: level, title: "", message, raw_details: "" });
@@ -153,14 +159,14 @@ describe("the status required on the head commit", () => {
 
   const twin = 49780130388;
   const original = 49780129575;
-  const cancelled = (notes: (index: number) => readonly unknown[] | null): readonly Annotated[] => merged.map((name, index) => ({ name, conclusion: "cancelled", annotations: notes(index) }));
+  const cancelled = (notes: (index: number) => readonly unknown[] | null): readonly Annotated[] => expected.map((name, index) => ({ name, conclusion: "cancelled", annotations: notes(index) }));
   const twins = (jobs: readonly Annotated[], status = "completed") =>
     github(
       [
         { id: twin, status: "completed", conclusion: "cancelled" },
         { id: original, status },
       ],
-      { [twin]: jobs, [original]: succeeded(merged) },
+      { [twin]: jobs, [original]: passing },
     );
 
   test("judges the run that a twin on the same head took over from, not the cancelled twin", async () => {
@@ -173,7 +179,7 @@ describe("the status required on the head commit", () => {
     const [review, reviewTwin] = [49780129765, 49780130336];
     const { posted, run } = github(
       [{ id: original, status: "completed" }],
-      { [original]: succeeded(merged), [review]: reviewed, [reviewTwin]: [{ name: "dependency review", conclusion: "cancelled", annotations: [annotation("failure", "Canceling since a higher priority waiting request for dependency review-245 exists")] }] },
+      { [original]: passing, [review]: reviewed, [reviewTwin]: [{ name: "dependency review", conclusion: "cancelled", annotations: [annotation("failure", "Canceling since a higher priority waiting request for dependency review-245 exists")] }] },
       [
         { id: reviewTwin, status: "completed", conclusion: "cancelled" },
         { id: review, status: "completed" },
@@ -213,7 +219,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
-    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 6 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
@@ -282,7 +288,7 @@ describe("the status required on the head commit", () => {
   test("judges an older main commit by the jobs of its own ci.yml after main adds a job", async () => {
     const { posted, run } = github([{ id: 11, status: "completed", event: "push" }], { 11: passingBefore }, [], ciBefore);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 11)]);
+    expect(posted).toEqual([status("success", "The 5 jobs of .github/workflows/ci.yml succeeded.", 11)]);
   });
 
   test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
@@ -304,7 +310,7 @@ describe("the status required on the head commit", () => {
   test.each(["identical", "ahead"])("judges a commit by its own ci.yml when main is %s", async (onMain) => {
     const { posted, run } = github([{ id: 15, status: "completed", event: "push" }], { 15: passingBefore }, [], ciBefore, onMain);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 15)]);
+    expect(posted).toEqual([status("success", "The 5 jobs of .github/workflows/ci.yml succeeded.", 15)]);
   });
 
   test.each(["behind", "diverged"])("judges a push named main by the jobs main expects when main is %s", async (onMain) => {
@@ -313,11 +319,14 @@ describe("the status required on the head commit", () => {
     expect(posted).toEqual([status("failure", "desktop sessions ubuntu-24.04 did not run.", 16)]);
   });
 
-  test("judges an older main commit by its own ci.yml, not by the merged shape", async () => {
-    const { posted, run } = github([{ id: 17, status: "completed", event: "push" }], { 17: succeeded(merged) }, [], ciNow);
+  test.each([
+    ["passes", "its split jobs", "success", succeeded(split)],
+    ["fails", "the platform jobs", "failure", passing],
+  ])("%s a main commit with a split ci.yml that ran %s", async (_, __, state, jobs) => {
+    const { posted, run } = github([{ id: 17, status: "completed", event: "push" }], { 17: jobs }, [], ciSplit);
     await run();
     const [{ body }] = posted as [{ body: { state: string } }];
-    expect(body.state).toBe("failure");
+    expect(body.state).toBe(state);
   });
 
   test("refuses a main commit whose ci.yml names a job with an expression", async () => {
