@@ -622,10 +622,8 @@ const openProbedAt = (path: string, change?: (recipe: Recipe) => Recipe) =>
     return { ...probe, request: () => ({ ...probe.request(), url: `${origin}${path}` }) };
   });
 
-const exceptOnLinux = test.skipIf(process.platform === "linux");
-
 describe("the Chrome executor on an anonymous binding", () => {
-  exceptOnLinux("B3: an anonymous binding in the tab of its system on a profile with no sign-in reads the public stations after one status and one stations request", async () => {
+  test("B3: an anonymous binding in the tab of its system on a profile with no sign-in reads the public stations after one status and one stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const { site, executor } = yield* anonymousAt();
@@ -635,7 +633,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ read: { status: 200, viewer: "public" }, counts: [1, 1, 1, 0] });
   }, 60_000);
 
-  exceptOnLinux("B4: another generation or none after the bind, a navigated document and a probe redirected to the login checkpoint each end before the stations request", async () => {
+  test("B4: another generation or none after the bind, a navigated document and a probe redirected to the login checkpoint each end before the stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -659,7 +657,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ replaced: { failure: "SessionChanged" }, gone: { failure: "SessionUnavailable" }, navigated: { failure: "SessionChanged" }, login: { proof: "Rejected", error: "AccountCheckpoint" }, stations: 0 });
   }, 120_000);
 
-  exceptOnLinux("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
+  test("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const crossed = yield* anonymousAt(anonymously((origin) => probeOn(origin, "/next")));
@@ -685,7 +683,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     });
   }, 90_000);
 
-  exceptOnLinux("D1: an anonymous binding sends the profile's own cookies, so a probe that needs the consent cookie passes and the stations read returns public", async () => {
+  test("D1: an anonymous binding sends the profile's own cookies, so a probe that needs the consent cookie passes and the stations read returns public", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;

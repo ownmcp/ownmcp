@@ -1,7 +1,9 @@
 import { Cause, Deferred, Duration, Effect, Exit, Option, Queue, type Scope, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { privateDisplay } from "./display.ts";
 import { PipeEnded, SetupFailed } from "./errors.ts";
 import { processTable } from "./processes.ts";
+import type { Layout } from "./profile.ts";
 
 export type Launched = {
   readonly pid: number;
@@ -127,5 +129,10 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
     return launched;
   });
 
-export const launch = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>, place: Place): Effect.Effect<Launched, SetupFailed, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
-  process.platform === "win32" ? native(executable, args, environment, place) : posix(executable, args, environment);
+const onPrivateDisplay = (executable: string, layout: Layout, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>) =>
+  Effect.flatMap(privateDisplay(layout), (display) => posix(executable, [...args, "--ozone-platform=x11"], { ...environment, ...display }));
+
+export const launch = (executable: string, layout: Layout, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>, place: Place): Effect.Effect<Launched, SetupFailed, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> => {
+  if (process.platform === "win32") return native(executable, args, environment, place);
+  return process.platform === "linux" && place === "ownDesktop" ? onPrivateDisplay(executable, layout, args, environment) : posix(executable, args, environment);
+};
