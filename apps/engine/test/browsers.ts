@@ -9,6 +9,7 @@ import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, La
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
+import { foreground } from "../../../packages/browser/test/foreground.ts";
 import { onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
@@ -419,6 +420,8 @@ const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ target
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
+const BrowserWindow = Schema.Struct({ windowId: Schema.Number, bounds: Schema.Struct({ windowState: Schema.optionalKey(Schema.String) }) });
+
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
 
 const Frame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ url: Schema.String }) }) });
@@ -787,6 +790,71 @@ describe("the sign-in window of an account", () => {
       return { ended, answer, after: await whoami() };
     });
     expect(observed).toEqual({ ended: Option.some("personClosed"), answer: { id: "a" }, after: { id: "a" } });
+  }, 120_000);
+
+  const windowOf = async ({ chrome }: Watched, targetId: string) => {
+    const { windowId, bounds } = Schema.decodeUnknownSync(BrowserWindow)(await Effect.runPromise(chrome.call("Browser.getWindowForTarget", { targetId })));
+    return { minimized: bounds.windowState === "minimized", minimize: () => Effect.runPromise(chrome.call("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } })) };
+  };
+
+  const inFront = async ({ generation, page }: { readonly generation: Watched; readonly page: string }, site: FixtureSite["Service"], look: () => string, besides = "") => {
+    await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+    await settles(async () => look() !== "" && look() !== besides, "The window in front");
+    await Bun.sleep(1_000);
+    return look();
+  };
+
+  for (const hidden of ["minimized", "behind the window of b"]) {
+    test(`raise brings the window of a that is ${hidden} to the front, and opens nothing after the end of the scope`, async () => {
+      const observed = await using([enrolled("a"), enrolled("b")], async ({ window, signInPage }, site) => {
+        const look = await foreground();
+        const { opened, close } = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        const front = await inFront({ generation, page }, site, look);
+        const state = async () => ({ minimized: (await windowOf(generation, page)).minimized, front: look() === front });
+        const raise = () => Effect.runPromise(opened?.raise ?? Effect.void);
+        let uncover = async () => {};
+        if (hidden === "minimized") await (await windowOf(generation, page)).minimize();
+        else {
+          uncover = (await window("b", site.origin)).close;
+          await inFront(signInPage(), site, look, front);
+        }
+        await Bun.sleep(1_000);
+        const before = await state();
+        await raise();
+        await Bun.sleep(1_500);
+        const after = await state();
+        await close();
+        await raise();
+        const left = await onScreen(async (windowsOf) => {
+          await Bun.sleep(1_000);
+          return windowsOf(generation.pid);
+        });
+        await uncover();
+        return { hidden: before.minimized || !before.front, after, left };
+      });
+      expect(observed).toEqual({ hidden: true, after: { minimized: false, front: true }, left: 0 });
+    }, 120_000);
+  }
+
+  test("a read of a and a read of b leave the window of b in front of the window of a", async () => {
+    const observed = await using([enrolled("a"), enrolled("b")], async ({ window, signInPage, whoami }, site) => {
+      const look = await foreground();
+      const first = await window("a", site.origin);
+      const front = await inFront(signInPage(), site, look);
+      const second = await window("b", site.origin);
+      const covering = await inFront(signInPage(), site, look, front);
+      const keptAfter = async (account: string) => {
+        await whoami(account);
+        await Bun.sleep(1_500);
+        return look() === covering;
+      };
+      const kept = { a: await keptAfter("a"), b: await keptAfter("b") };
+      await second.close();
+      await first.close();
+      return kept;
+    });
+    expect(observed).toEqual({ a: true, b: true });
   }, 120_000);
 
   test("a Chrome that dies with the window of a open ends it as chromeEnded, and the next whoami gets its answer from a new Chrome", async () => {
