@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { type AppChromeExecutor, type Binding, bindAppChrome } from "@ownmcp/browser/executor";
+import { clearDisplay } from "@ownmcp/browser/display";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, type ProcessTable, readRecord, resetProfiles, settledRows } from "@ownmcp/browser/profile";
@@ -63,13 +64,6 @@ const loadedTab = (chrome: Generation, origin: string, targetId: string, session
 
 const attached = (chrome: Generation, targetId: string) => Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
 
-const tabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
-  Effect.gen(function* () {
-    const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, background: true }), Schema.decodeUnknownEffect(Created));
-    const { sessionId } = yield* attached(chrome, targetId);
-    return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable);
-  }).pipe(Effect.mapError(() => unavailable));
-
 const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
     const created = yield* chrome.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
@@ -101,9 +95,10 @@ type TabPlace = { readonly open: typeof desktopTabOn; readonly targetType: Bindi
 const tabPlaces: { readonly [system in NodeJS.Platform]?: TabPlace } = {
   darwin: { open: hiddenTabOn, targetType: "other", place: "userDesktop" },
   win32: { open: desktopTabOn, targetType: "page", place: "ownDesktop" },
+  linux: { open: desktopTabOn, targetType: "page", place: "ownDesktop" },
 };
 
-const tabPlace: TabPlace = tabPlaces[process.platform] ?? { open: tabOn, targetType: "page", place: "userDesktop" };
+const tabPlace = tabPlaces[process.platform];
 
 const extensionManifest = JSON.stringify({ manifest_version: 3, name: "OwnMCP", version: "1", background: { service_worker: "worker.js" } });
 
@@ -149,11 +144,17 @@ const foreignPages = (chrome: Generation, own: OwnPages, end: Effect.Effect<void
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable(), instrument: Instrument = (_, chrome) => Effect.succeed(chrome)) =>
   Layer.effect(AccountLease)(
     Effect.gen(function* () {
-      const layouts: ReadonlyArray<readonly [Layout, string]> = [...(yield* accountLayouts(data)).map((layout) => [layout, `account ${layout.account}`] as const), [legacyLayout(data), "the legacy profile"]];
+      const accounts = yield* accountLayouts(data);
+      const layouts: ReadonlyArray<readonly [Layout, string]> = [...accounts.map((layout) => [layout, `account ${layout.account}`] as const), [legacyLayout(data), "the legacy profile"]];
       const recorded = yield* Effect.filter(layouts, ([layout]) => Effect.map(readRecord(layout), Option.isSome));
       const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(recoverWithin);
-      const rows = yield* Effect.cached(settledRows(process.platform, recorded.map(([layout]) => layout), recoverWithin, table));
-      for (const [layout, name] of recorded) yield* recovered(layout, name, rows, table, deadline);
+      let latest: Option.Option<Effect.Success<ProcessTable>> = Option.none();
+      const listed = Effect.tap(table, (rows) => Effect.sync(() => (latest = Option.some(rows))));
+      const rows = yield* Effect.cached(settledRows(process.platform, recorded.map(([layout]) => layout), recoverWithin, listed));
+      for (const [layout, name] of recorded) yield* recovered(layout, name, rows, listed, deadline);
+      const lastListed = Effect.flatMap(Clock.currentTimeMillis, (now) => Option.match(latest, { onNone: () => settledRows(process.platform, [], Duration.millis(Math.max(0, deadline - now)), listed), onSome: Effect.succeed }));
+      if (process.platform === "linux")
+        for (const layout of accounts) yield* Effect.catch(clearDisplay(layout, lastListed), ({ setup, detail }) => Effect.logWarning(`display of account ${layout.account} not recovered: ${setup}, ${detail}`));
       const source = yield* AccountSource;
       const recipes = yield* Recipes;
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
@@ -168,7 +169,6 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const recipe = enrolled === undefined ? Option.none() : recipes.of(enrolled.integration);
           if (enrolled === undefined || Option.isNone(recipe)) return yield* unavailable;
           const anonymous = recipe.value.document.auth.kind === "anonymous";
-          if (anonymous && tabPlaces[process.platform] === undefined) return yield* unavailable;
           const bindings = yield* Effect.forEach([...recipe.value.origins.keys()], (origin) =>
             Effect.gen(function* () {
               const subject = enrolled.bindings.find((binding) => binding.origin === origin)?.subject;
@@ -191,6 +191,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const started = (account: string, made: Deferred.Deferred<Chrome, LeaseFailure>) =>
         Effect.gen(function* () {
           const unavailable = new SessionUnavailable({ account });
+          if (tabPlace === undefined) return yield* unavailable;
           const { anonymous, bindings } = yield* planOf(account);
           const layout = accountLayout(data, account);
           const { executable } = yield* Effect.mapError(locate, () => unavailable);
@@ -205,7 +206,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return yield* Effect.gen(function* () {
             launched = yield* generation({ executable, layout, admission: anonymous ? emptied(layout, table, unavailable) : Effect.void, place: tabPlace.place }).pipe(
               Scope.provide(scope),
-              Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag}`)),
+              Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag === "SetupFailed" ? `${failure.setup}, ${failure.detail}` : failure._tag}`)),
               Effect.mapError(() => unavailable),
             );
             const chrome = yield* Scope.provide(instrument(account, launched), scope);

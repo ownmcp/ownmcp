@@ -46,3 +46,16 @@ export const alive = (pid: number) => {
 };
 
 export const longRunning = (args: ReadonlyArray<string>) => Bun.spawn([process.execPath, path.join(import.meta.dir, "idle.ts"), ...args], { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+
+export const withEnvironment = async <A>(values: Readonly<Record<string, string>>, use: () => Promise<A>) => {
+  const before = Object.keys(values).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, values);
+  try {
+    return await use();
+  } finally {
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+};

@@ -5,6 +5,7 @@
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {
+    "./display": "./display.ts",
     "./executor": "./executor.ts",
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",

@@ -446,7 +446,7 @@ export const pagesIn = ({ chrome }: Watched) =>
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
-const Drawn = Schema.Struct({ result: Schema.Struct({ value: Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean }) }) });
+const Drawn = Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean });
 
 const windowed = process.platform === "darwin" ? "true" : "outerHeight > innerHeight";
 
@@ -458,18 +458,20 @@ const drawing = `(async () => ({
   frame: await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); }),
 }))()`;
 
-export const drawn = (origin: string): typeof Drawn.Type.result.value => ({ origin, visibility: "visible", focus: true, sized: true, frame: true });
+export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibility: "visible", focus: true, sized: true, frame: true });
 
-export const documentsIn = ({ chrome, made }: Watched) =>
+export const evaluatedIn = <A>({ chrome, made }: Watched, expression: string, value: Schema.Codec<A>) =>
   Effect.runPromise(
     Effect.forEach(made, (targetId) =>
       Effect.gen(function* () {
         const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression: drawing, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Drawn));
+        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
         return result.value;
       }),
     ),
   );
+
+export const documentsIn = (watched: Watched) => evaluatedIn(watched, drawing, Drawn);
 
 export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn) => {
   const acquired: Array<string> = [];

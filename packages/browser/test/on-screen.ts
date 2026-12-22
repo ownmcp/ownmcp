@@ -23,28 +23,23 @@ function run(argv) {
   return JSON.stringify({ samples, seen });
 }`;
 
-const samplers: { readonly [system in NodeJS.Platform]?: ReadonlyArray<string> } = {
-  darwin: ["osascript", "-l", "JavaScript", "-e", samplerScript],
-  win32: [process.execPath, path.join(import.meta.dir, "user-windows.ts")],
-};
+const sampler = process.platform === "darwin" ? ["osascript", "-l", "JavaScript", "-e", samplerScript] : [process.execPath, path.join(import.meta.dir, "user-windows.ts")];
 
 export const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) => Promise<A>) => {
-  const command = samplers[process.platform];
-  if (command === undefined) return use(async () => 0);
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-windows-"));
   const stop = path.join(directory, "stop");
-  const sampler = Bun.spawn([...command, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
+  const sampling = Bun.spawn([...sampler, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
   try {
     return await use(async (pid) => {
       writeFileSync(stop, "");
-      const [text] = await Promise.all([new Response(sampler.stdout).text(), sampler.exited]);
+      const [text] = await Promise.all([new Response(sampling.stdout).text(), sampling.exited]);
       const { samples, seen }: { readonly samples: number; readonly seen: Readonly<Record<string, number>> } = JSON.parse(text);
       if (samples === 0) throw new Error("The window sampler took no sample.");
       return seen[String(pid)] ?? 0;
     });
   } finally {
-    sampler.kill();
-    await sampler.exited;
+    sampling.kill();
+    await sampling.exited;
     rmSync(directory, { recursive: true, force: true });
   }
 };
