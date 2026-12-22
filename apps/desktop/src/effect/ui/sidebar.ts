@@ -39,6 +39,9 @@ const SIDEBAR_COOKIE_MAX_AGE = 60 * 60 * 24 * 365
 const SIDEBAR_WIDTH = "16rem"
 const SIDEBAR_WIDTH_MOBILE = "18rem"
 const SIDEBAR_WIDTH_ICON = "3rem"
+const SIDEBAR_OPEN_MS = 380
+const SIDEBAR_CLOSE_MS = 320
+const SIDEBAR_EASE = "cubic-bezier(0.32, 0.72, 0, 1)"
 const SIDEBAR_KEYBOARD_SHORTCUT = "b"
 const MOBILE_QUERY = "(max-width: 767px)"
 
@@ -210,27 +213,35 @@ interface ClassOption {
   readonly class?: string | undefined
 }
 
+export const sidebarWrapperClass = "group/sidebar-wrapper flex min-h-svh-below-notices w-full has-data-[variant=inset]:bg-sidebar motion-reduce:[--sidebar-duration:0ms]!"
+
 /**
  * The flex box around the sidebar and the page, which sets the sidebar's
- * widths. `style` adds custom properties, such as a dragged `--sidebar-width`.
+ * widths and its motion. `style` adds custom properties, such as a dragged
+ * `--sidebar-width`.
  */
 export const SidebarWrapper = <Msg>(h: Html.H<Msg>, sidebar: SidebarParts, options: ClassOption & { readonly style?: Html.Style | undefined } = {}) =>
   sidebar
-    .wrapper(
-      h.div.class(cn("group/sidebar-wrapper flex min-h-svh-below-notices w-full has-data-[variant=inset]:bg-sidebar", options.class))
-    )
+    .wrapper(h.div.class(cn(sidebarWrapperClass, options.class)))
     .attr("data-slot", "sidebar-wrapper")
-    .style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON, ...options.style })
+    .style({ "--sidebar-width": SIDEBAR_WIDTH, "--sidebar-width-icon": SIDEBAR_WIDTH_ICON, "--sidebar-duration": `${sidebar.open ? SIDEBAR_OPEN_MS : SIDEBAR_CLOSE_MS}ms`, "--sidebar-ease": SIDEBAR_EASE, ...options.style })
 
 export type SidebarSide = "left" | "right"
 export type SidebarVariant = "sidebar" | "floating" | "inset"
 export type SidebarCollapsible = "offcanvas" | "fade" | "icon" | "none"
 
+export const sidebarGapClass = "relative w-(--sidebar-width) bg-transparent transition-[width] duration-(--sidebar-duration) ease-(--sidebar-ease) group-data-[collapsible=offcanvas]:w-0 group-data-[side=right]:rotate-180"
+
+export const sidebarContainerClass = "fixed top-(--top-notices-height,0px) z-10 hidden h-svh-below-notices w-(--sidebar-width) transition-[left,right,width] duration-(--sidebar-duration) ease-(--sidebar-ease) md:flex"
+
+export const sidebarInnerClass =
+  "flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border"
+
 /**
  * The sidebar. `collapsible` is how it closes: sliding off the page, fading
  * out in place under the page, down to its icons, or not at all. On mobile it
- * opens as a sheet over the page. `motion` replaces the duration and curve of
- * the docked sidebar, `sheet` and `backdrop` add classes to the mobile sheet.
+ * opens as a sheet over the page. `sheet` and `backdrop` add classes to the
+ * mobile sheet.
  */
 export const Sidebar = <Msg>(
   h: Html.H<Msg>,
@@ -240,16 +251,14 @@ export const Sidebar = <Msg>(
     readonly variant?: SidebarVariant | undefined
     readonly collapsible?: SidebarCollapsible | undefined
     readonly id?: string | undefined
-    readonly motion?: string | undefined
     readonly sheet?: string | undefined
     readonly backdrop?: string | undefined
   } = {}
 ) => {
-  const motion = options.motion ?? "duration-200 ease-sidebar"
   const side = options.side ?? "left"
   const variant = options.variant ?? "sidebar"
   const collapsible = options.collapsible ?? "offcanvas"
-  const inner = h.div.class("flex size-full flex-col bg-sidebar group-data-[variant=floating]:rounded-lg group-data-[variant=floating]:shadow-sm group-data-[variant=floating]:ring-1 group-data-[variant=floating]:ring-sidebar-border").attrs({ "data-sidebar": "sidebar", "data-slot": "sidebar-inner", id: options.id })
+  const inner = h.div.class(sidebarInnerClass).attrs({ "data-sidebar": "sidebar", "data-slot": "sidebar-inner", id: options.id })
   if (collapsible === "none") {
     return h.div
       .class(cn("flex h-full w-(--sidebar-width) flex-col bg-sidebar text-sidebar-foreground", options.class))
@@ -294,10 +303,8 @@ export const Sidebar = <Msg>(
         h.div
           .class(
             cn(
-              "relative w-(--sidebar-width) bg-transparent transition-[width] motion-reduce:transition-none",
-              motion,
-              "group-data-[collapsible=offcanvas]:w-0 group-data-[collapsible=fade]:w-0",
-              "group-data-[side=right]:rotate-180",
+              sidebarGapClass,
+              "group-data-[collapsible=fade]:w-0",
               variant === "floating" || variant === "inset"
                 ? "group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4)))]"
                 : "group-data-[collapsible=icon]:w-(--sidebar-width-icon)"
@@ -307,10 +314,9 @@ export const Sidebar = <Msg>(
         h.div
           .class(
             cn(
-              "fixed top-(--top-notices-height,0px) z-10 hidden h-svh-below-notices w-(--sidebar-width) transition-[left,right,width,opacity,translate,visibility] motion-reduce:transition-none md:flex",
-              motion,
+              sidebarContainerClass,
               side === "left" ? "start-0 group-data-[collapsible=offcanvas]:-start-(--sidebar-width)" : "end-0 group-data-[collapsible=offcanvas]:-end-(--sidebar-width)",
-              "group-data-[collapsible=fade]:invisible group-data-[collapsible=fade]:opacity-0",
+              "transition-[left,right,width,opacity,translate,visibility] group-data-[collapsible=fade]:invisible group-data-[collapsible=fade]:opacity-0",
               side === "left" ? "group-data-[collapsible=fade]:-translate-x-2" : "group-data-[collapsible=fade]:translate-x-2",
               variant === "floating" || variant === "inset"
                 ? "p-2 group-data-[collapsible=icon]:w-[calc(var(--sidebar-width-icon)+(--spacing(4))+2px)]"
@@ -451,12 +457,16 @@ export const SidebarEdge = <Msg>(
     })
     .onMount(WatchEdge().pipe(Mount.map(options.onMove)))
 
+export const sidebarInsetClass =
+  "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:transition-[margin,border-radius,box-shadow] md:peer-data-[variant=inset]:duration-(--sidebar-duration) md:peer-data-[variant=inset]:ease-(--sidebar-ease) md:peer-data-[variant=inset]:peer-data-[collapsible=icon]:ml-2 md:peer-data-[variant=inset]:peer-data-[collapsible=offcanvas]:m-0 md:peer-data-[variant=inset]:peer-data-[collapsible=offcanvas]:rounded-none md:peer-data-[variant=inset]:peer-data-[collapsible=offcanvas]:shadow-none"
+
 /** The page next to the sidebar. */
 export const SidebarInset = <Msg>(h: Html.H<Msg>, options: ClassOption & { readonly surface?: "default" | "sidebar" | undefined } = {}) =>
   h.main
     .class(
       cn(
-        "relative flex w-full flex-1 flex-col bg-background md:peer-data-[variant=inset]:m-2 md:peer-data-[variant=inset]:ml-0 md:peer-data-[variant=inset]:rounded-xl md:peer-data-[variant=inset]:shadow-sm md:peer-data-[variant=inset]:peer-data-[state=collapsed]:ml-2",
+        sidebarInsetClass,
+        "md:peer-data-[variant=inset]:peer-data-[collapsible=fade]:m-0 md:peer-data-[variant=inset]:peer-data-[collapsible=fade]:rounded-none md:peer-data-[variant=inset]:peer-data-[collapsible=fade]:shadow-none",
         options.surface === "sidebar" && "bg-sidebar dark:bg-background",
         options.class
       )

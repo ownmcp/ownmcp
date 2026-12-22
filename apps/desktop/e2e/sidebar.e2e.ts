@@ -4,7 +4,7 @@ import { closing, signOut } from "./shell.ts";
 
 const wide = { width: 1120, height: 720 };
 const narrow = { width: 600, height: 720 };
-const curve = "cubic-bezier(0.23, 1, 0.32, 1)";
+const curve = "cubic-bezier(0.32, 0.72, 0, 1)";
 const panelLeft = [
   ["rect", { width: "18", height: "18", x: "3", y: "3", rx: "2" }],
   ["path", { d: "M9 3v18" }],
@@ -284,12 +284,12 @@ test.describe("the opener icon", () => {
 });
 
 test.describe("the motion", () => {
-  test("the sidebar opens and closes in the starter's 200 ms on its ease-sidebar curve", async ({ page }) => {
+  test("the sidebar opens in 380 ms and closes in 320 ms on the starter's curve", async ({ page }) => {
     const { container, inset } = shell(page);
     const gap = page.locator('[data-slot="sidebar-gap"]');
     for (const open of [true, false]) {
       for (const part of [container, gap, inset]) {
-        expect(await style(part, "transition-duration")).toBe("0.2s");
+        expect(await style(part, "transition-duration")).toBe(open ? "0.38s" : "0.32s");
         expect(await style(part, "transition-timing-function")).toBe(curve);
       }
       if (open) await toggle(page);
@@ -304,8 +304,7 @@ test.describe("the motion", () => {
 
   test("under reduced motion the sidebar closes and opens in one step", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    for (const slot of ["sidebar-container", "sidebar-gap"]) expect(await style(page.locator(`[data-slot="${slot}"]`), "transition-property")).toBe("none");
-    expect(await style(shell(page).inset, "transition-duration")).toBe("0s");
+    for (const slot of ["sidebar-container", "sidebar-gap", "sidebar-inset"]) expect(await style(page.locator(`[data-slot="${slot}"]`), "transition-duration")).toBe("0s");
     expect((await closing(page))["between"]).toBe(0);
   });
 
@@ -390,9 +389,9 @@ test.describe("the edge", () => {
     await settle(page);
     await toggle(page);
     expect((await box(sidebar)).width).toBe(304);
-    expect(await style(container, "transition-duration")).toBe("0.2s");
+    expect(await style(container, "transition-duration")).toBe("0.38s");
     await toggle(page);
-    expect(await style(container, "transition-duration")).toBe("0.2s");
+    expect(await style(container, "transition-duration")).toBe("0.32s");
   });
 
   test("a drag that a narrowing window ends without a pointer release keeps the full motion once the window is wide again", async ({ page }) => {
@@ -409,7 +408,7 @@ test.describe("the edge", () => {
     await page.mouse.up();
     await resize(page, wide);
     await expect(shell(page).opener).toHaveAttribute("aria-expanded", "true");
-    expect(await style(container, "transition-duration")).toBe("0.2s");
+    expect(await style(container, "transition-duration")).toBe("0.38s");
   });
 
   test("the shortcut moves focus from the edge to the opener when it closes the sidebar", async ({ page }) => {
@@ -459,6 +458,19 @@ test.describe("the signed-out dot", () => {
     expect(dot.x + dot.width).toBeLessThanOrEqual(opener.x + opener.width);
     expect(dot.y).toBeGreaterThanOrEqual(opener.y);
     expect(dot.y + dot.height).toBeLessThanOrEqual(opener.y + opener.height / 2);
+  });
+
+  test("the dot fades in once the docked or the floating sidebar has closed", async ({ page }) => {
+    const { container, dot } = shell(page);
+    const sheet = page.locator('[data-slot="sidebar"][data-mobile="true"]');
+    await signOut(page, 1);
+    await toggle(page);
+    expect([await style(dot, "animation-delay"), await style(container, "transition-duration")]).toEqual(["0.32s", "0.32s"]);
+    await resize(page, narrow);
+    await toggle(page);
+    const closes = await style(sheet, "transition-duration");
+    await page.keyboard.press("Escape");
+    expect([await style(dot, "animation-delay"), closes]).toEqual(["0.2s", "0.2s"]);
   });
 
   test("the open sidebar shows no dot", async ({ page }) => {
