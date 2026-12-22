@@ -7,7 +7,7 @@ import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
 import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, grantOver, integration, mcpAt, type McpReply, openIntegration, platformAt, runDaemon, seedAccounts, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -70,7 +70,7 @@ const frontOver = (origin: string) => {
   const seen: Array<string> = [];
   const server = Bun.serve({
     hostname: "127.0.0.1",
-    port: fixedPorts.origin,
+    port: 0,
     idleTimeout: 0,
     fetch: async (request) => {
       const url = new URL(request.url);
@@ -83,6 +83,7 @@ const frontOver = (origin: string) => {
     },
   });
   return {
+    origin: server.url.origin,
     during: async <A>(rule: Rule, work: () => Promise<A>) => {
       rules = [rule, ...rules];
       try {
@@ -193,12 +194,29 @@ export const pausedCalls = () => {
   return { intercept, before: (matches: Stop["matches"]) => pause("before", matches), after: (matches: Stop["matches"]) => pause("after", matches) };
 };
 
-const platformEntry = path.join(import.meta.dir, "..", "platform-engine.ts");
+export type Origins = { readonly origin: string; readonly transport: string };
 
-const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) => {
+type ToolChange = (tools: Schema.JsonObject) => Schema.JsonObject;
+
+const recipeAt = (name: "recipe" | "open", { origin, transport }: Origins, change: ToolChange = (tools) => tools): CompiledRecipe => {
+  const declared = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", name, "recipe.json"), "utf8");
+  const document: unknown = JSON.parse(declared.replaceAll(`http://127.0.0.1:${fixedPorts.origin}`, origin).replaceAll(`http://127.0.0.1:${fixedPorts.transport}`, transport));
+  if (!isObject(document) || !isObject(document["tools"])) throw new Error("The recipe holds no tools.");
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...document, tools: change(document["tools"]) }))));
+};
+
+export const recipesAt = (origins: Origins, change?: ToolChange) =>
+  new Map([
+    [integration, recipeAt("recipe", origins, change)],
+    [openIntegration, recipeAt("open", origins)],
+  ]);
+
+export const signedInAt = ({ origin, transport }: Origins, account: string, paused = false) => ({ ...enrolled(account, paused), bindings: [origin, transport].map((bound) => ({ origin: bound, subject: account })) });
+
+const engineProcessAt = async (root: string, { accounts, origins }: { readonly accounts: ReadonlyArray<string>; readonly origins: Origins }) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const target = testEndpoint(directory);
-  const child = Bun.spawn([process.execPath, platformEntry, root, JSON.stringify(target), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "process", "engine.ts"), root, JSON.stringify(target), JSON.stringify(origins), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   const stop = async () => {
     child.kill("SIGKILL");
     await child.exited;
@@ -225,21 +243,13 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) =>
   }
 };
 
-const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
+type Started = { readonly origins: Origins; readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined; readonly home: string | undefined; readonly change?: ToolChange | undefined };
 
-export const changedRecipe = (change: (tools: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
-  const document: unknown = JSON.parse(recipeText);
-  if (!isObject(document) || !isObject(document["tools"])) throw new Error("The recipe holds no tools.");
-  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...document, tools: change(document["tools"]) }))));
-};
-
-type Started = { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined; readonly home: string | undefined; readonly recipe?: CompiledRecipe | undefined };
-
-const engineAt = async (root: string, { accounts, clock, intercept, stores, home, recipe }: Started) => {
+const engineAt = async (root: string, { origins, accounts, clock, intercept, stores, home, change }: Started) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const watch = watching(intercept);
-  const source = sourceWith(accounts.map((account) => enrolled(account)));
-  const chrome = chromeEnrolment(root, source, watch.instrument, recipe === undefined ? fixtureRecipes : new Map([...fixtureRecipes, [integration, recipe]]));
+  const source = sourceWith(accounts.map((account) => signedInAt(origins, account)));
+  const chrome = chromeEnrolment(root, source, watch.instrument, recipesAt(origins, change));
   const target = home === undefined ? testEndpoint(directory) : await Effect.runPromise(childTarget(home));
   const daemon = runDaemon(platformAt(root, stores).place, target, undefined, chrome.enrolment, clock);
   let stopped = false;
@@ -281,7 +291,8 @@ export interface Options {
   readonly stores?: FixtureOptions;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, origin: string, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false }: Options, stopSite: () => Promise<void>) => {
+  const origins = { origin, transport: site.transportOrigin };
   await seedAccounts(root, accounts);
   writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl: false })) }));
   const home = entries ? path.join(root, "home") : undefined;
@@ -294,7 +305,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
     if (home === undefined) throw new Error("The engine has no entries for a child process.");
     return childEnvironment(home);
   };
-  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores, home });
+  let running = killable ? await engineProcessAt(root, { accounts, origins }) : await engineAt(root, { origins, accounts, clock, intercept, stores, home });
   const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
     const account = "a";
     const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
@@ -305,6 +316,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
   return {
     engine: {
       site,
+      origin,
       root,
       stopSite,
       call: async (tool: string, input: { readonly [key: string]: Schema.Json }, account: string | null = "a") => answerOf(await running.client.called(tool, account === null ? input : { account, ...input })),
@@ -313,7 +325,7 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         grantOver(running.target, { ...levelled(profile, level), entries: held.map((entry) => ({ kind: "account", integration, ...entry })) }, accounts),
       paused: async (account: string) => {
         if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
-        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, true) : entry))));
+        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? signedInAt(origins, account, true) : entry))));
       },
       stdio: async (profile: string) => {
         const client = await stdioChild(environment(), profile);
@@ -376,11 +388,11 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       },
       limited,
       limitReads: (limit: number) => limited("class", "read", limit),
-      restart: async (order = accounts, { recipe, stopped }: { readonly recipe?: CompiledRecipe; readonly stopped?: () => Promise<unknown> } = {}) => {
+      restart: async (order = accounts, { change, stopped }: { readonly change?: ToolChange; readonly stopped?: () => Promise<unknown> } = {}) => {
         await disconnect();
         await running.stop();
         await stopped?.();
-        running = await engineAt(root, { accounts: order, clock, intercept, stores, home, recipe });
+        running = await engineAt(root, { origins, accounts: order, clock, intercept, stores, home, change });
       },
     },
     stop: async () => {
@@ -393,14 +405,13 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
 export type Engine = Awaited<ReturnType<typeof engineOn>>["engine"];
 
 const composedOver = async <A>(options: Options, fronted: boolean, use: (engine: Engine, front: Front | undefined) => Promise<A>) => {
-  const ports = fronted ? { ...fixedPorts, origin: 0 } : fixedPorts;
-  const runtime = ManagedRuntime.make(Layer.merge(layerWith({ ports, ...(options.csrf === undefined ? {} : { csrf: options.csrf }) }), Logger.layer([])));
+  const runtime = ManagedRuntime.make(Layer.merge(layerWith(options.csrf === undefined ? {} : { csrf: options.csrf }), Logger.layer([])));
   const root = temporary("ownmcp-fixture-");
   try {
     const site = await runtime.runPromise(FixtureSite);
     const front = fronted ? frontOver(site.origin) : undefined;
     try {
-      const { engine, stop } = await engineOn(site, root, options, () => runtime.dispose());
+      const { engine, stop } = await engineOn(site, front?.origin ?? site.origin, root, options, () => runtime.dispose());
       try {
         return await use(engine, front);
       } finally {

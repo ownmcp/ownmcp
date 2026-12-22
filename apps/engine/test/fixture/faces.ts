@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { Effect } from "effect";
-import { type Answer, changedRecipe, composed, composedBehindFront, type Engine, field, heldOnce, listIn } from "./harness.ts";
+import { type Answer, composed, composedBehindFront, type Engine, field, heldOnce, listIn } from "./harness.ts";
 
 const hello = { conversation: "c-1", text: "hello" };
 
@@ -212,10 +212,9 @@ describe("the faces of the engine over a signed-in account in its Chrome", () =>
   }, 120_000);
 
   test("after a restart on a recipe without one tool and with a write under the name of a former read, a call of the first is an unknown tool and a call of the second with its former input is refused, both with no request", async () => {
-    const recipe = changedRecipe(({ post_message: retired, read_receipt: read, send_message: write, ...rest }) => ({ ...rest, send_message: write ?? null, read_receipt: write ?? null }));
     const seen = await composed({}, async ({ call, listed, restart, sent }) => {
       const before = await listed();
-      await restart(["a"], { recipe });
+      await restart(["a"], { change: ({ post_message: retired, read_receipt: read, send_message: write, ...rest }) => ({ ...rest, send_message: write ?? null, read_receipt: write ?? null }) });
       const after = await listed();
       const calls = await sent(async () => [await call("post_message", { thread: "c-1", body: "hello" }), await call("read_receipt", { id: "c-1-m1" })]);
       return { gone: before.filter((name) => !after.includes(name)), answers: calls.value.map(said), requests: calls.requests };

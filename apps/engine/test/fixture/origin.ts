@@ -5,7 +5,7 @@ import { composed, composedBehindFront, field, heldOnce, pausedCalls, rewritten 
 
 const composes = (expression: string) => expression.includes("/api/compose") && expression.includes('"send":true');
 
-const readsConversation = (expression: string) => expression.includes('"url":"http://127.0.0.1:8787/api/conversations/c-1"') && expression.includes('"send":true');
+const readsConversation = (expression: string) => /"url":"[^"]*\/api\/conversations\/c-1"/u.test(expression) && expression.includes('"send":true');
 
 const sends = (expression: string) => expression.includes('"method":"POST"') && expression.includes('"send":true');
 
@@ -188,9 +188,9 @@ describe("the origin rules of a signed-in account through its Chrome", () => {
   }, 120_000);
 
   test("a service worker that answers the page of the tab does not answer a read, which reaches the site", async () => {
-    const seen = await composed({}, async ({ call, sent, inTabs }) => {
+    const seen = await composed({}, async ({ call, sent, inTabs, origin }) => {
       await call("whoami", {});
-      const [served] = await inTabs(`location.port !== "8787" ? true : navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => new Promise((resolve) => {
+      const [served] = await inTabs(`location.origin !== "${origin}" ? true : navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => new Promise((resolve) => {
         const taken = () => (navigator.serviceWorker.controller === null ? setTimeout(taken, 20) : resolve(fetch("/api/conversations/c-1").then((response) => response.headers.get("x-served-by"))));
         taken();
       }))`);
