@@ -23,6 +23,8 @@ const Observation = Schema.Struct({ source: Schema.String, readAt: Schema.Number
 
 const isObservation = Schema.is(Observation);
 
+const Located = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, url: Schema.String })) });
+
 export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly attempt: string | undefined; readonly text: string; readonly code: number | undefined };
 
 const answerOf = (reply: McpReply): Answer => {
@@ -340,6 +342,20 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         const generation = running.watch.watched().findLast((started) => account === undefined || started.account === account);
         if (generation === undefined) throw new Error("The lease started no Chrome.");
         return evaluatedIn(generation, expression, Schema.Json);
+      },
+      onLocalhost: async (place: "frame" | "page", expression: string, account: string) => {
+        const generation = running.watch.watched().findLast((started) => started.account === account);
+        if (generation === undefined) throw new Error("The lease started no Chrome.");
+        const url = `${site.secondOrigin.replace("127.0.0.1", "localhost")}/${place}/${crypto.randomUUID()}`;
+        if (place === "frame") await evaluatedIn({ ...generation, made: generation.made.slice(0, 1) }, `document.body.append(Object.assign(document.createElement("iframe"), { src: "${url}" })); true`, Schema.Json);
+        else await Effect.runPromise(generation.chrome.call("Target.createTarget", { url }));
+        for (;;) {
+          const { targetInfos } = Schema.decodeUnknownSync(Located)(await Effect.runPromise(generation.chrome.call("Target.getTargets", { filter: [{ type: "tab", exclude: true }, {}] })));
+          const made = targetInfos.flatMap((target) => (target.url === url ? [target.targetId] : []));
+          const [value = false] = await evaluatedIn({ ...generation, made }, `location.href === "${url}" && document.readyState === "complete" ? ${expression} : false`, Schema.Json).catch(() => []);
+          if (value !== false) return value;
+          await Bun.sleep(50);
+        }
       },
       replaceDocuments: async (change: string) => {
         const generation = running.watch.watched().at(-1);

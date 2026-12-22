@@ -22,32 +22,40 @@ const kept = `[location.origin, document.cookie.includes("kept=" + localStorage.
 const keep = (account: string) => `document.cookie = "kept=${account}; Path=/; Max-Age=3600"; localStorage.setItem("kept", "${account}"); true`;
 
 describe("two accounts of one site, each in its own Chrome", () => {
-  test("a and b read and write in turn with their own data, and their cookies, site storage, stored answers and search entries outlive a restart of the engine and a kill of Chrome", async () => {
-    const seen = await composed({ accounts }, async ({ call, inTabs, killChrome, restart, root, sent, site }) => {
+  test("a and b read and write in turn with their own data, and their cookies, site storage, storage of a frame from another site, stored answers and search entries outlive a restart of the engine and a kill of Chrome", async () => {
+    const seen = await composed({ accounts }, async ({ call, chromeStarts, inTabs, killChrome, onLocalhost, restart, root, sent, site }) => {
       await each((account) => call("send_message", { conversation: "c-1", text: `from ${account}` }, account));
       await each((account) => call("get_conversation", { id: "c-1" }, account));
       await each((account) => call("list_messages", { conversation: "c-1" }, account));
       await each((account) => inTabs(keep(account), account));
+      await each((account) => onLocalhost("frame", `(localStorage.setItem("kept", "${account}"), true)`, account));
+      const framed = () => each(async (account) => ({ frame: await onLocalhost("frame", `localStorage.getItem("kept")`, account), page: await onLocalhost("page", `localStorage.getItem("kept")`, account) }));
       await restart();
       const stored = await sent(() => each(async (account) => readIn(await call("get_conversation", { id: "c-1" }, account))));
       const search = await each(async (account) => searchable(root, account));
       const fresh = () => each(async (account) => readIn(await call("get_conversation", { id: "c-1", fresh: true }, account)));
       const live = await fresh();
-      const restarted = await each((account) => inTabs(kept, account));
+      const restarted = [await each((account) => inTabs(kept, account)), await framed()];
+      const starts = [chromeStarts()];
       await each(async (account) => killChrome(account));
       const again = await fresh();
-      const killed = await each((account) => inTabs(kept, account));
+      starts.push(chromeStarts());
+      const killed = [await each((account) => inTabs(kept, account)), await framed()];
       const applied = await each(async (account) => (await Effect.runPromise(site.messages(account, "c-1"))).slice(3).map(({ text }) => text));
-      return { stored, search, live, restarted, again, killed, applied };
+      return { stored, search, live, restarted, starts, again, killed, applied };
     });
     const own = (source: string) => ({ a: ["Pat and Ada", source], b: ["Pat and Ben", source] });
     const profile = (account: string) => ["http://127.0.0.1:8787", "http://127.0.0.1:8788"].map((origin) => [origin, account]);
-    const profiles = { a: profile("a"), b: profile("b") };
+    const profiles = [
+      { a: profile("a"), b: profile("b") },
+      { a: { frame: "a", page: null }, b: { frame: "b", page: null } },
+    ];
     expect(seen).toEqual({
       stored: { value: own("mirror"), requests: {}, proved: false },
       search: { a: ["c-1-m1", "c-1-m2"], b: ["c-1-m1", "c-1-m2"] },
       live: own("live"),
       restarted: profiles,
+      starts: [2, 4],
       again: own("live"),
       killed: profiles,
       applied: { a: ["from a"], b: ["from b"] },
