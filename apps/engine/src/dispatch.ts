@@ -1,7 +1,7 @@
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
-import { AccountPaused, ExecutorLease } from "@ownmcp/core/executor";
+import { AccountPaused, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -16,7 +16,23 @@ import { fencedFor, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller } from "./profiles.ts";
 
-export class AccountLease extends Context.Service<AccountLease, { readonly leaseOf: (account: string) => ExecutorLease["Service"] }>()("ownmcp/engine/AccountLease") {}
+export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
+
+export class WindowOpen extends Schema.TaggedError<WindowOpen>()("WindowOpen", { account: Schema.String }) {}
+
+export type WindowFailure = NoSignIn | WindowOpen | SessionUnavailable;
+
+export type WindowEnd = "personClosed" | "scopeClosed" | "chromeEnded";
+
+export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd> };
+
+export class AccountLease extends Context.Service<
+  AccountLease,
+  {
+    readonly leaseOf: (account: string) => ExecutorLease["Service"];
+    readonly window: (account: string, origin: string) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
+  }
+>()("ownmcp/engine/AccountLease") {}
 
 export type PlatformCall = { readonly tool: string; readonly account?: string; readonly input: Schema.JsonObject; readonly controls: Controls };
 

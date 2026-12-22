@@ -1,13 +1,15 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readdirSync } from "node:fs";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Duration, Effect, Fiber, Layer } from "effect";
+import { Context, Duration, Effect, Fiber, Layer } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "../../../packages/browser/processes.ts";
 import { accountLayout, writeRecord } from "../../../packages/browser/profile.ts";
 import { layerNoSource } from "../src/accounts.ts";
+import { AccountLease } from "../src/dispatch.ts";
 import { layerChromeLease } from "../src/lease.ts";
 import { scratch } from "./harness.ts";
+import { chromeEnrolment, enrolled, enrolledOpen, sourceWith } from "./platform-engine.ts";
 
 describe("the Chrome lease of an installation without accounts", () => {
   test("E7: lists no processes, starts no Chrome and writes no file when the daemon builds it", async () => {
@@ -40,6 +42,27 @@ describe("the Chrome lease of an installation without accounts", () => {
     });
     await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
     expect({ listings, records: layouts.map((layout) => existsSync(layout.record)) }).toEqual({ listings: 1, records: [false, false] });
+  });
+});
+
+describe("the sign-in window of an account", () => {
+  const refusal = (account: string, origin: string) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const context = yield* Layer.build(chromeEnrolment(scratch("lease-window"), sourceWith([enrolled("a"), enrolledOpen("open-1")])).enrolment);
+          return yield* Effect.flip(Context.get(context, AccountLease).window(account, origin));
+        }),
+      ),
+    );
+
+  test("tells an account without a sign-in apart from an account it does not know and an origin the account does not have", async () => {
+    const refusals = [await refusal("open-1", "http://127.0.0.1:8787"), await refusal("unknown", "http://127.0.0.1:8787"), await refusal("a", "https://elsewhere.example")];
+    expect(refusals.map(({ _tag, account }) => ({ _tag, account }))).toEqual([
+      { _tag: "NoSignIn", account: "open-1" },
+      { _tag: "SessionUnavailable", account: "unknown" },
+      { _tag: "SessionUnavailable", account: "a" },
+    ]);
   });
 });
 
