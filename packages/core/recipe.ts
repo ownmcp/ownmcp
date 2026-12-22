@@ -401,7 +401,7 @@ export const compileTools = (recipe: CompiledRecipe, context: RecipeContext, pol
           ...keysOf(listOperation),
           task: { kind: "listThenDetail", list, detail, cap: task.cap },
           screen: screenOf([listOperation]),
-          ...withRows(rowsOf(detailOperation, false), (value) => (Array.isArray(value) ? value : [])),
+          ...withRows(rowsOf(detailOperation, false), (value) => (isObject(value) && Array.isArray(value["items"]) ? value["items"] : [])),
         };
         return Result.succeed(binding);
       }
