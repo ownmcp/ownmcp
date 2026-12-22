@@ -651,6 +651,8 @@ jobs:
       - *bun-run-e2e-development
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
+      - *bun-run-e2e-connect-client
+      - *bun-run-e2e-agent-setup
       - *test-the-browser-supervisor-against-google
       - *compare-the-chrome-build
       - *test-the-chrome-executor-against-the
