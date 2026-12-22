@@ -8,7 +8,7 @@ import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayou
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
 import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { Clock, Deferred, Duration, Effect, Exit, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
+import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountSource, Recipes } from "./accounts.ts";
 import { AccountLease } from "./dispatch.ts";
@@ -32,6 +32,8 @@ const loadWithin = Duration.seconds(10);
 
 const recoverWithin = Duration.seconds(1);
 
+const answerWithin = Duration.seconds(5);
+
 const hiddenWithin = Duration.seconds(5);
 
 const hiddenRetry = Schedule.spaced(Duration.millis(25));
@@ -46,6 +48,9 @@ const recovered = (layout: Layout, name: string, rows: ProcessTable, fresh: Proc
       onSuccess: (ended) => (ended === 0 ? Effect.void : Effect.logInfo(`chrome of ${name} recovered: ${ended} processes ended`)),
     },
   );
+
+const pipeOpen = (chrome: Generation) =>
+  Effect.match(chrome.call("Browser.getVersion", undefined, undefined, answerWithin), { onFailure: (failure) => failure._tag === "NoAnswer", onSuccess: () => true });
 
 const loadedTab = (chrome: Generation, origin: string, targetId: string, sessionId: string, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
@@ -262,9 +267,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           return Effect.andThen(Effect.forkIn(start, lifetime), ready(made));
         });
 
+      const openChromeOf = (account: string) =>
+        Effect.flatMap(chromeOf(account), (chrome) => Effect.flatMap(pipeOpen(chrome.generation), (open) => (open ? Effect.succeed(chrome) : Effect.andThen(Effect.flatMap(Effect.forkIn(chrome.end, lifetime), Fiber.join), chromeOf(account)))));
+
       return {
         leaseOf: (account) => ({
-          acquire: (origin) => Effect.flatMap(chromeOf(account), (chrome) => Option.match(Option.fromUndefinedOr(chrome.executors.get(origin)), { onNone: () => Effect.fail(new SessionUnavailable({ account })), onSome: Effect.succeed })),
+          acquire: (origin) => Effect.flatMap(openChromeOf(account), (chrome) => Option.match(Option.fromUndefinedOr(chrome.executors.get(origin)), { onNone: () => Effect.fail(new SessionUnavailable({ account })), onSome: Effect.succeed })),
         }),
       };
     }),
