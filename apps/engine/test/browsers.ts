@@ -5,9 +5,10 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, type Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, type Scope } from "effect";
+import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, type Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
+import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
@@ -24,6 +25,7 @@ import {
   enrolledOpen,
   errorClassOf,
   grantOver,
+  fixtureRecipes,
   mcpAt,
   pagesIn,
   platformAt,
@@ -278,6 +280,71 @@ describe("one Chrome per account across engine starts", () => {
       }),
     );
     expect(observed).toEqual({ a: expect.stringMatching(/^Session(Changed|Unavailable)$/), b: 200, bChrome: true, next: 200, aChrome: true });
+  }, 120_000);
+
+  test("E14: a killed Chrome of a whose end the lease has not seen is replaced before the next call on a, and that call answers from the new Chrome", async () => {
+    const root = temporary("ownmcp-browsers-");
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const unseen: Instrument = (_, chrome) => Effect.succeed({ ...chrome, ended: Effect.never });
+        const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a"]), unseen).enrolment);
+        const lease = Context.get(context, AccountLease).leaseOf("a");
+        const request = { account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } };
+        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin), (executor) => executor.read(request))));
+        const first = yield* read;
+        const killed = recordOf(root, "a").pid;
+        process.kill(killed, "SIGKILL");
+        const next = yield* read;
+        return { first: outcomeOf(first), next: outcomeOf(next), replaced: ![undefined, killed].includes(pidOf(root, "a")) };
+      }),
+    );
+    expect(observed).toEqual({ first: 200, next: 200, replaced: true });
+  }, 120_000);
+
+  test("E15: a call on a that is cancelled while the killed Chrome of a still ends leaves the next call waiting for that end, and the next call answers from the new Chrome", async () => {
+    const root = temporary("ownmcp-browsers-");
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const ending = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const started: Array<Generation> = [];
+        let starts = 0;
+        const recipes = Object.assign(new Map(fixtureRecipes), {
+          get: (integration: string) => {
+            starts++;
+            return fixtureRecipes.get(integration);
+          },
+        });
+        const held: Instrument = (_, chrome) =>
+          Effect.gen(function* () {
+            started.push(chrome);
+            if (started.length > 1) return chrome;
+            yield* Effect.addFinalizer(() => Effect.andThen(Deferred.succeed(ending, undefined), Deferred.await(released)));
+            return { ...chrome, ended: Effect.never };
+          });
+        const context = yield* Layer.build(chromeEnrolment(root, sourceOf(["a"]), held, recipes).enrolment);
+        const lease = Context.get(context, AccountLease).leaseOf("a");
+        const request = { account: "a", operation: "held", method: "GET", url: "/api/held", subject: { reply: ["account", "id"] } };
+        const read = Effect.exit(Effect.scoped(Effect.flatMap(lease.acquire(site.origin), (executor) => executor.read(request))));
+        const first = yield* read;
+        const [old] = started;
+        if (old === undefined) throw new Error("The lease started no Chrome for a.");
+        process.kill(old.pid, "SIGKILL");
+        const cancelled = yield* Effect.forkChild(read);
+        yield* Deferred.await(ending);
+        yield* Effect.forkChild(Fiber.interrupt(cancelled));
+        const entered = yield* Deferred.make<void>();
+        const next = yield* Effect.forkChild(Effect.andThen(Deferred.succeed(entered, undefined), read));
+        yield* Deferred.await(entered);
+        yield* Effect.promise(() => until(() => starts > 1, 1_000));
+        const startsWhileEnding = starts;
+        yield* Deferred.succeed(released, undefined);
+        return { first: outcomeOf(first), startsWhileEnding, next: outcomeOf(yield* Fiber.join(next)), resolved: (yield* old.stopped).resolved };
+      }),
+    );
+    expect(observed).toEqual({ first: 200, startsWhileEnding: 1, next: 200, resolved: true });
   }, 120_000);
 
   for (const retained of [false, true]) {
