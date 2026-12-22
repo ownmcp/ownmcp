@@ -27,6 +27,7 @@ import {
   rootIn,
   undoIn,
 } from "./configurator-fixture.ts";
+import { scratch } from "./harness.ts";
 
 const posix = system !== "win32";
 
@@ -412,6 +413,11 @@ describe("receipts and retries", () => {
       leftovers: [],
       undo: ["client_managed", "shared_file", undefined],
     });
+  });
+
+  test.skipIf(!posix)("a file that the system takes only in part counts as failed, and one that fits counts as written", async () => {
+    const child = Bun.spawn(["sh", "-c", `trap '' XFSZ; ulimit -f 8; exec "$0" "$@"`, process.execPath, path.join(import.meta.dir, "stage-limited.ts"), scratch("size-limit")], { stdout: "pipe", stderr: "inherit" });
+    expect(await child.stdout.text()).toBe('{"atLimit":"Staged","overLimit":"Failed"}\n');
   });
 
   test("the installation id is generated once in the data directory and every written entry carries it", async () => {

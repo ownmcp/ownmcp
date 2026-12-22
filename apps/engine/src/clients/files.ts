@@ -56,7 +56,7 @@ export const stage = (file: string, bytes: Uint8Array) =>
       return isRefusal(error) ? { _tag: "Refused" } : { _tag: "Failed" };
     }
     try {
-      fs.writeSync(descriptor, bytes);
+      fs.writeFileSync(descriptor, bytes);
       fs.fsyncSync(descriptor);
       return { _tag: "Staged", generation: generationOf(descriptor, bytes) };
     } catch {
