@@ -27,6 +27,7 @@ export type Binding = {
   readonly generation: Generation;
   readonly current: Effect.Effect<Option.Option<Generation>>;
   readonly target: string;
+  readonly targetType: "other" | "page";
   readonly account: string;
   readonly identity: Identity;
   readonly origin: string;
@@ -82,8 +83,6 @@ const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUnd
 
 const qualified = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
   identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : request.subject !== undefined && ("provider" in request.subject || effect === "read");
-
-const targetType = (identity: Identity) => (identity._tag === "Anonymous" ? "other" : "page");
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 
@@ -156,7 +155,7 @@ export const bindAppChrome = (binding: Binding): Effect.Effect<AppChromeExecutor
       }).pipe(Effect.mapError(() => unavailable));
 
     const info = (yield* target).targetInfo;
-    if (info.type !== targetType(binding.identity) || info.subtype !== undefined) return yield* unavailable;
+    if (info.type !== binding.targetType || info.subtype !== undefined) return yield* unavailable;
     yield* Effect.mapError(browser("Browser.setDownloadBehavior", { behavior: "deny" }), () => unavailable);
     const top = yield* topFrame;
     if (originOf(top.url) !== binding.origin) return yield* unavailable;

@@ -8,15 +8,18 @@ import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.
 import { Cause, type Clock, Context, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, type Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
+import { onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { type Endpoint } from "../src/endpoint.ts";
 import { EngineFenced } from "../src/errors.ts";
-import type { Instrument } from "../src/lease.ts";
+import type { Instrument, SignIn } from "../src/lease.ts";
 import {
   callAction,
   chromeEnrolment,
+  documentsIn,
+  drawn,
   enrolled,
   enrolledOpen,
   errorClassOf,
@@ -399,6 +402,50 @@ const marker = (root: string) => path.join(accountLayout(root, "open-1").profile
 const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.then(() => true), Bun.sleep(ms).then(() => false)]);
 
 const onMacOS = test.skipIf(process.platform !== "darwin");
+
+describe("a signed-in account across engine starts", () => {
+  onMacOS("M1: a signed in once through a cookie with an expiry answers whoami again after an engine restart with no sign-in, both times with no on-screen window and from documents that are visible, focused and sized and draw a frame", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["a"]);
+    const read = async (signIn: SignIn) => {
+      const watch = watching();
+      const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+      const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"]), watch.instrument, undefined, signIn).enrolment);
+      await daemon.announced;
+      try {
+        const client = await served(target);
+        try {
+          return await onScreen(async (windowsOf) => {
+            const reply = await client.called("whoami", { account: "a" });
+            const [generation] = watch.watched();
+            if (generation === undefined) throw new Error("The lease started no Chrome for a.");
+            const documents = errorClassOf(reply) === undefined ? await documentsIn(generation) : [];
+            return { answer: structured(reply), documents, windows: await windowsOf(generation.pid), unexplained: unexplainedPages(watch.watched()) };
+          });
+        } finally {
+          client.close();
+        }
+      } finally {
+        await daemon.stop();
+      }
+    };
+    const observed = await withSite(
+      Effect.promise(async () => {
+        const signedIn = new Set<string>();
+        const first = await read((tab) =>
+          Effect.suspend(() => {
+            if (signedIn.has(tab.subject)) return Effect.void;
+            signedIn.add(tab.subject);
+            return Effect.asVoid(tab.evaluate(`fetch("/open/sign-in").then((response) => response.status)`));
+          }),
+        );
+        return { first, restarted: await read(() => Effect.void) };
+      }),
+    );
+    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0, unexplained: [] };
+    expect(observed).toEqual({ first: answered, restarted: answered });
+  }, 120_000);
+});
 
 describe("an anonymous account across Chrome generations", () => {
   onMacOS("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {

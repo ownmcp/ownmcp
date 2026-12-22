@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { type AppChromeExecutor, bindAppChrome } from "@ownmcp/browser/executor";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
@@ -82,6 +83,24 @@ const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUna
     yield* chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId);
     return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable);
   }).pipe(Effect.mapError(() => unavailable));
+
+const tabPlace = process.platform === "darwin" ? ({ open: hiddenTabOn, targetType: "other" } as const) : ({ open: tabOn, targetType: "page" } as const);
+
+const extensionManifest = JSON.stringify({ manifest_version: 3, name: "OwnMCP", version: "1", background: { service_worker: "worker.js" } });
+
+const loadExtension = (chrome: Generation, layout: Layout, account: string) =>
+  Effect.gen(function* () {
+    const directory = path.join(layout.root, "stub");
+    yield* Effect.try({
+      try: () => {
+        mkdirSync(directory, { recursive: true });
+        writeFileSync(path.join(directory, "manifest.json"), extensionManifest);
+        writeFileSync(path.join(directory, "worker.js"), "");
+      },
+      catch: (cause) => ({ _tag: "Unwritten" as const, detail: String(cause) }),
+    });
+    yield* chrome.call("Extensions.loadUnpacked", { path: directory });
+  }).pipe(Effect.catch((failure) => Effect.logWarning(`the extension of account ${account} not loaded: ${failure._tag}${"detail" in failure ? `, ${failure.detail}` : ""}`)));
 
 const emptied = (layout: Layout, table: ProcessTable, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
@@ -188,11 +207,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const current = Effect.sync(() => Option.fromUndefinedOr(live.get(account)));
             const executors = new Map<string, Executor>();
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, end, lifetime), scope), () => unavailable);
+            if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
             for (const { origin, identity, proof } of bindings) {
-              const tab = yield* (anonymous ? hiddenTabOn : tabOn)(chrome, origin, unavailable);
+              const tab = yield* tabPlace.open(chrome, origin, unavailable);
               if (identity === undefined) continue;
               if (identity._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
-              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, account, identity, origin, proof }), end));
+              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof }), end));
             }
             live.set(account, chrome);
             yield* Effect.forkIn(Effect.andThen(chrome.ended, end), lifetime);

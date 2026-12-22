@@ -698,7 +698,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ read: { status: 200, viewer: "public" }, stations: 1 });
   }, 60_000);
 
-  test("D9: a subject binding on a hidden target and an anonymous binding on a page target each end with SessionUnavailable after one root navigation and no probe or operation request", async () => {
+  test("D9: a subject and an anonymous binding each end on a hidden target bound as a page and on a page bound as a hidden target with SessionUnavailable after one root navigation and no probe or operation request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
@@ -715,17 +715,23 @@ describe("the Chrome executor on an anonymous binding", () => {
             const after = yield* openCounts(site);
             return { targetId, observed: { result, requests: after.map((count, index) => count - (before[index] ?? 0)), sessions: (yield* site.count("session")).requests - sessions, conversations: (yield* site.count("conversations")).requests } };
           });
-        const subjectOnHidden = yield* attempt(hiddenOpened(browser, site.origin), {});
-        const anonymousOnPage = yield* attempt(opened(browser, site.origin), anonymously());
+        const hidden = hiddenOpened(browser, site.origin);
+        const page = opened(browser, site.origin);
+        const attempts = {
+          subjectOnHidden: yield* attempt(hidden, { targetType: "page" }),
+          subjectOnPage: yield* attempt(page, { targetType: "other" }),
+          anonymousOnHidden: yield* attempt(hidden, { ...anonymously(), targetType: "page" }),
+          anonymousOnPage: yield* attempt(page, { ...anonymously(), targetType: "other" }),
+        };
+        const pages = [attempts.subjectOnPage.targetId, attempts.anonymousOnPage.targetId];
         yield* Scope.close(chrome, Exit.void);
         return {
-          subjectOnHidden: subjectOnHidden.observed,
-          anonymousOnPage: anonymousOnPage.observed,
-          unexplained: record().filter(({ type, targetId }) => type === "page" && targetId !== anonymousOnPage.targetId),
+          attempts: Object.fromEntries(Object.entries(attempts).map(([name, { observed }]) => [name, observed])),
+          unexplained: record().filter(({ type, targetId }) => type === "page" && !pages.includes(targetId)),
         };
       }),
     );
     const refused = { result: "SessionUnavailable", requests: [1, 0, 0, 0], sessions: 0, conversations: 0 };
-    expect(observed).toEqual({ subjectOnHidden: refused, anonymousOnPage: refused, unexplained: [] });
+    expect(observed).toEqual({ attempts: { subjectOnHidden: refused, subjectOnPage: refused, anonymousOnHidden: refused, anonymousOnPage: refused }, unexplained: [] });
   }, 60_000);
 });

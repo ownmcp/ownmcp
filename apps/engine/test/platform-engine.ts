@@ -447,10 +447,35 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
   generations.flatMap(({ created, made }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !test.includes(targetId)));
 
-export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes) => {
+const Attached = Schema.Struct({ sessionId: Schema.String });
+
+const Drawn = Schema.Struct({ result: Schema.Struct({ value: Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean }) }) });
+
+const drawing = `(async () => ({
+  origin: location.origin,
+  visibility: document.visibilityState,
+  focus: document.hasFocus(),
+  sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0),
+  frame: await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); }),
+}))()`;
+
+export const drawn = (origin: string): typeof Drawn.Type.result.value => ({ origin, visibility: "visible", focus: true, sized: true, frame: true });
+
+export const documentsIn = ({ chrome, made }: Watched) =>
+  Effect.runPromise(
+    Effect.forEach(made, (targetId) =>
+      Effect.gen(function* () {
+        const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
+        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression: drawing, awaitPromise: true, returnByValue: true }, sessionId), Schema.decodeUnknownEffect(Drawn));
+        return result.value;
+      }),
+    ),
+  );
+
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
-  const signIn: SignIn = (tab) =>
+  const sessionSignIn: SignIn = (tab) =>
     Effect.flatMap(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then((response) => response.status)`), (status) => {
       signedIn.push({ origin: tab.origin, subject: tab.subject, status });
       return status === 200 ? Effect.void : Effect.fail(new SessionUnavailable({ account: tab.subject }));
@@ -461,7 +486,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
       return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, signIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
 };
 

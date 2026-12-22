@@ -1,15 +1,17 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "@ownmcp/fixture-site";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import type { Enrolled } from "../../../apps/engine/src/accounts.ts";
 import type { Instrument } from "../../../apps/engine/src/lease.ts";
 import {
   callAction,
   chromeEnrolment,
+  documentsIn,
+  drawn,
   enrolled,
   enrolledOpen,
   errorClassOf,
@@ -31,6 +33,7 @@ import { Refused } from "../errors.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
 import type { Generation } from "../supervisor.ts";
+import { onScreen } from "./on-screen.ts";
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
@@ -177,53 +180,6 @@ const hexOf = (account: string) => Buffer.from(account, "utf8").toString("hex");
 
 const pagesIn = (generations: ReadonlyArray<Watched>) => generations.flatMap(({ created }) => created.filter(({ type }) => type === "page"));
 
-const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.Unknown }) });
-
-const Attached = Schema.Struct({ sessionId: Schema.String });
-
-const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String })) });
-
-const samplerScript = `ObjC.import("CoreGraphics");
-ObjC.import("Foundation");
-function run(argv) {
-  const files = $.NSFileManager.defaultManager;
-  const seen = {};
-  const deadline = Date.now() + Number(argv[1]);
-  let samples = 0;
-  while (!files.fileExistsAtPath(argv[0]) && Date.now() < deadline) {
-    const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID));
-    for (let index = 0; index < list.count; index++) {
-      const window = list.objectAtIndex(index);
-      const bounds = window.objectForKey("kCGWindowBounds");
-      if (window.objectForKey("kCGWindowLayer").intValue !== 0 || bounds.objectForKey("Width").doubleValue < 50 || bounds.objectForKey("Height").doubleValue < 50) continue;
-      const pid = String(window.objectForKey("kCGWindowOwnerPID").intValue);
-      seen[pid] = (seen[pid] || 0) + 1;
-    }
-    samples++;
-  }
-  return JSON.stringify({ samples, seen });
-}`;
-
-const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) => Promise<A>) => {
-  if (process.platform !== "darwin") return use(async () => 0);
-  const directory = temporary("ownmcp-windows-");
-  const stop = path.join(directory, "stop");
-  const sampler = Bun.spawn(["osascript", "-l", "JavaScript", "-e", samplerScript, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
-  try {
-    return await use(async (pid) => {
-      writeFileSync(stop, "");
-      const [text] = await Promise.all([new Response(sampler.stdout).text(), sampler.exited]);
-      const { samples, seen }: { readonly samples: number; readonly seen: Readonly<Record<string, number>> } = JSON.parse(text);
-      if (samples === 0) throw new Error("The window sampler took no sample.");
-      return seen[String(pid)] ?? 0;
-    });
-  } finally {
-    sampler.kill();
-    await sampler.exited;
-    rmSync(directory, { recursive: true, force: true });
-  }
-};
-
 const onMacOS = test.skipIf(process.platform !== "darwin");
 
 describe("an anonymous account through the engine composition", () => {
@@ -280,58 +236,48 @@ describe("an anonymous account through the engine composition", () => {
     expect(observed).toEqual({ whoami: { id: "a" }, answer: { viewer: "public", stations: stationList }, directories: [hexOf("a"), hexOf("open-1")].toSorted() });
   }, 120_000);
 
-  test("D7: on macOS open-1 reads from a hidden target with focus and a viewport, and no page target or on-screen window exists from the Chrome start; on Linux and Windows list_stations on open-1 ends with SessionUnavailable before any Chrome start or request", async () => {
+  test.skipIf(process.platform === "darwin")("D7: on Linux and Windows list_stations on open-1 ends with SessionUnavailable before any Chrome start or request", async () => {
     const watch = watching();
-    if (process.platform !== "darwin") {
-      const { observed, stops } = await composedWith(
-        [enrolledOpen("open-1")],
-        async ({ site, root, client }) => ({ answer: errorClassOf(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site), directories: browserDirectories(root) }),
-        watch.instrument,
-      );
-      expect({ observed, stops, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], directories: [] }, stops: [], generations: 0 });
-      return;
-    }
-    const { observed } = await composedWith(
+    const { observed, stops } = await composedWith(
       [enrolledOpen("open-1")],
-      async ({ client }) =>
-        onScreen(async (windowsOf) => {
-          const answer = structured(await client.called("list_stations", { account: "open-1" }));
-          const [generation] = watch.watched();
-          if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
-          const recordAtBind = generation.created.map(({ type }) => type);
-          const call = (method: string, params: object, sessionId?: string) => Effect.runPromise(generation.chrome.call(method, params, sessionId));
-          const targets = Schema.decodeUnknownSync(Targets)(await call("Target.getTargets", { filter: [{}] })).targetInfos;
-          const bound = targets.find(({ type, url }) => type !== "tab" && url.startsWith("http://127.0.0.1:8787/"));
-          if (bound === undefined) throw new Error(`No target holds the origin: ${JSON.stringify(targets)}.`);
-          const window = await call("Browser.getWindowForTarget", { targetId: bound.targetId }).then(
-            () => "found",
-            (failure: unknown) => (failure instanceof Refused ? failure.detail : String(failure)),
-          );
-          const { sessionId } = Schema.decodeUnknownSync(Attached)(await call("Target.attachToTarget", { targetId: bound.targetId, flatten: true }));
-          const evaluated = async (expression: string) => Schema.decodeUnknownSync(Evaluated)(await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
-          const document = await evaluated(`({ visibility: document.visibilityState, focus: document.hasFocus(), sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0) })`);
-          const frame = await evaluated(`new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); })`);
-          return { answer, recordAtBind: recordAtBind.filter((type) => type === "page"), pages: targets.filter(({ type }) => type === "page").length, bound: bound.type, recorded: generation.created.some(({ targetId }) => targetId === bound.targetId), window, document, frame, windows: await windowsOf(generation.pid) };
-        }),
+      async ({ site, root, client }) => ({ answer: errorClassOf(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site), directories: browserDirectories(root) }),
       watch.instrument,
     );
-    expect({ observed, record: pagesIn(watch.watched()) }).toEqual({
-      observed: {
-        answer: { viewer: "public", stations: stationList },
-        recordAtBind: [],
-        pages: 0,
-        bound: "other",
-        recorded: true,
-        window: "Browser window not found",
-        document: { visibility: "visible", focus: true, sized: true },
-        frame: true,
-        windows: 0,
+    expect({ observed, stops, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], directories: [] }, stops: [], generations: 0 });
+  }, 120_000);
+
+  onMacOS("D7: on macOS open-1 and a each read with no on-screen window from the Chrome start, and every document they read from is visible, focused and sized and draws a frame", async () => {
+    const watch = watching();
+    const { observed } = await composedWith(
+      [enrolledOpen("open-1"), enrolled("a")],
+      async ({ client }) => {
+        const reads = [];
+        for (const [account, tool] of [
+          ["open-1", "list_stations"],
+          ["a", "whoami"],
+        ] as const)
+          reads.push(
+            await onScreen(async (windowsOf) => {
+              const answer = structured(await client.called(tool, { account }));
+              const generation = watch.watched().find((watched) => watched.account === account);
+              if (generation === undefined) throw new Error(`The lease started no Chrome for ${account}.`);
+              return { answer, documents: await documentsIn(generation), windows: await windowsOf(generation.pid) };
+            }),
+          );
+        return reads;
       },
-      record: [],
+      watch.instrument,
+    );
+    expect({ observed, unexplained: unexplainedPages(watch.watched()) }).toEqual({
+      observed: [
+        { answer: { viewer: "public", stations: stationList }, documents: [drawn("http://127.0.0.1:8787")], windows: 0 },
+        { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0 },
+      ],
+      unexplained: [],
     });
   }, 120_000);
 
-  onMacOS("D8: a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no page target exists at any time", async () => {
+  onMacOS("D8: a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no page target or on-screen window exists at any time", async () => {
     const watch = watching((_, chrome) => (method, params, sessionId, within) =>
       method === "Target.createTarget" && params !== undefined && Reflect.get(params, "hidden") === true
         ? Effect.fail(new Refused({ method, detail: "Hidden target can be created only when remote debugging is enabled" }))
@@ -339,12 +285,18 @@ describe("an anonymous account through the engine composition", () => {
     );
     const { observed } = await composedWith(
       [enrolledOpen("open-1")],
-      async ({ site, client }) => ({ answer: errorClassOf(await client.called("list_stations", { account: "open-1" })), requests: await openCounts(site) }),
+      async ({ site, client }) =>
+        onScreen(async (windowsOf) => {
+          const answer = errorClassOf(await client.called("list_stations", { account: "open-1" }));
+          const [generation] = watch.watched();
+          if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
+          return { answer, requests: await openCounts(site), windows: await windowsOf(generation.pid) };
+        }),
       watch.instrument,
     );
     const generations = watch.watched();
     expect({ observed, generations: generations.length, record: pagesIn(generations), final: generations.map(({ final }) => final?.filter((type) => type === "page")) }).toEqual({
-      observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0] },
+      observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], windows: 0 },
       generations: 1,
       record: [],
       final: [[]],
