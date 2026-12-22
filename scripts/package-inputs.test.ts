@@ -6,7 +6,7 @@ import { $ } from "bun";
 import { field, isObject } from "./github.ts";
 import { changedPaths, macosPackageChanged } from "./package-inputs.ts";
 
-const script = new URL("./package-inputs.ts", import.meta.url).pathname;
+const script = join(import.meta.dir, "package-inputs.ts");
 const repos: string[] = [];
 let commits = 0;
 
@@ -42,7 +42,7 @@ const merged = async (topic: Files, onBase: Files = {}, renames: readonly (reado
   const repo = await mkdtemp(join(tmpdir(), "package-inputs-"));
   repos.push(repo);
   await $`git init -q -b main`.cwd(repo);
-  await $`git config user.name test && git config user.email test@example.com && git config commit.gpgsign false`.cwd(repo);
+  await $`git config user.name test && git config user.email test@example.com && git config commit.gpgsign false && git config core.autocrlf false`.cwd(repo);
   await write(repo, start);
   await $`git checkout -q -b topic`.cwd(repo);
   for (const [from, to] of renames) await $`mkdir -p ${join(repo, to, "..")} && git mv ${from} ${to}`.cwd(repo);
@@ -125,7 +125,7 @@ describe("a merge that changes an input of the macOS packages", () => {
     const repo = await mkdtemp(join(tmpdir(), "package-inputs-"));
     repos.push(repo);
     await $`git init -q -b main`.cwd(repo);
-    await $`git config user.name test && git config user.email test@example.com && git config commit.gpgsign false`.cwd(repo);
+    await $`git config user.name test && git config user.email test@example.com && git config commit.gpgsign false && git config core.autocrlf false`.cwd(repo);
     await write(repo, start);
     await $`git checkout -q -b topic`.cwd(repo);
     const head = await write(repo, { "scripts/generate.ts": "export const generate = 2;\n" });
