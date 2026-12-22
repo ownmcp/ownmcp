@@ -9,6 +9,7 @@
     "./client": "./client.ts",
     "./control": "./control.ts",
     "./clients": "./clients.ts",
+    "./qualified": "./qualified.ts",
     "./cli": "./cli.ts"
   },
   "dependencies": {

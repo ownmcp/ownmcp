@@ -196,6 +196,10 @@ jobs:
           cargo clippy --locked --all-targets
       - &bun-run-e2e-command
         run: bun run e2e:command
+      - &bun-run-e2e-connect-client
+        run: bun run e2e:connect-client
+      - &bun-run-e2e-agent-setup
+        run: bun run e2e:agent-setup
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
         if: ${{ !cancelled() && runner.os == 'macOS' }}
@@ -539,6 +543,8 @@ jobs:
       - *bun-run-e2e-development
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
+      - *bun-run-e2e-connect-client
+      - *bun-run-e2e-agent-setup
       - *test-the-browser-supervisor-against-google
       - *keyring-debs
       - *keyring-debs-cache

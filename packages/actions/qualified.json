@@ -1,0 +1,12 @@
+[
+  {
+    "client": "codex-cli",
+    "build": "0.172.0",
+    "system": "linux",
+    "filesystem": "ext4",
+    "route": "localStdio",
+    "scope": "personal",
+    "operation": "creation",
+    "date": "2026-12-09"
+  }
+]

@@ -1,5 +1,5 @@
 import { actionCommands } from "@ownmcp/actions/cli";
-import { ProfileId } from "@ownmcp/contracts/profile";
+import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
 import { actions } from "@ownmcp/actions/registry";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -12,6 +12,7 @@ import { CliConfig, CliError, CliOutput, Command, Flag, GlobalFlag } from "effec
 import { AccountSource, layerAccounts, layerNoSource, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
+import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
 import { AccountLease, layerPlatformDispatcher, platformDefinitions } from "./dispatch.ts";
@@ -122,7 +123,7 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
 const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
     Layer.provideMerge(layerProfiles(path.join(place.installation, "profiles.json"))),
-    Layer.provideMerge(Layer.merge(layerAccounts, layerSettings)),
+    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSettings, layerClientConfigurator(place.installation))),
     Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
   );
 
@@ -145,8 +146,10 @@ const modes = (toolbox: ProductToolbox, grace: number, daemonLayer: Layer.Layer<
             : fencedDaemon(toolbox, installedMirror(data), { daemonLayer }),
         ),
       ),
-      Command.make("stdio", { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional) }, ({ profile }) =>
-        Effect.scoped(stdio(grace, Option.getOrUndefined(profile))),
+      Command.make(
+        "stdio",
+        { profile: Flag.String("client-profile").pipe(Flag.withSchema(ProfileId), Flag.optional), installation: Flag.String("installation").pipe(Flag.withSchema(InstallationId), Flag.optional) },
+        ({ profile, installation }) => Effect.scoped(stdio(grace, Option.getOrUndefined(profile), Option.getOrUndefined(installation))),
       ),
       doctor,
       ...(probing() ? [probe] : []),

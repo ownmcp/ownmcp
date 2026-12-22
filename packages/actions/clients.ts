@@ -1,3 +1,4 @@
+import { ProfileId } from "@ownmcp/contracts/profile";
 import { Schema } from "effect";
 
 export const systems = ["darwin", "linux", "win32"] as const;
@@ -40,7 +41,9 @@ export type Format = { readonly format: "json"; readonly key: readonly ["mcpServ
 
 export type Launch = { readonly command: string; readonly args: ReadonlyArray<string> };
 
-export const launchOf = (command: string, profile: string): Launch => ({ command, args: ["stdio", "--client-profile", profile] });
+export const launchOf = (command: string, profile: string, installation: string): Launch => ({ command, args: ["stdio", "--client-profile", profile, "--installation", installation] });
+
+export const httpRouteOf = (address: string, installation: string) => `${address.replace(/\/+$/u, "")}/installations/${installation}/mcp`;
 
 type Entry = { readonly [name: string]: Schema.Json };
 
@@ -53,6 +56,8 @@ export type Commands = {
 
 export type Group = "device" | "phoneAndWeb";
 
+export type Version = { readonly args: ReadonlyArray<string>; readonly build: RegExp };
+
 type Shown = { readonly id: string; readonly name: string; readonly surface: string; readonly logo: `logos/${string}.svg`; readonly group: Group };
 
 export type LocalClient = Shown & {
@@ -61,6 +66,7 @@ export type LocalClient = Shown & {
   readonly format: Format;
   readonly entries: Entries;
   readonly commands?: Commands;
+  readonly version?: Version;
   readonly after: string;
   readonly systems: { readonly [S in System]: OsSetup<S> };
 };
@@ -128,6 +134,7 @@ export const clients = [
       },
       remove: ["claude", "mcp", "remove", alias, "--scope", "user"],
     },
+    version: { args: ["--version"], build: /^(\S+) \(Claude Code\)$/mu },
     after: "Start a new Claude Code session, then run /mcp to see OwnMCP.",
     systems: {
       darwin: {
@@ -184,6 +191,7 @@ export const clients = [
       add: { stdio: ({ command, args }) => ["codex", "mcp", "add", alias, "--", command, ...args], http: (url) => ["codex", "mcp", "add", alias, "--url", url] },
       remove: ["codex", "mcp", "remove", alias],
     },
+    version: { args: ["--version"], build: /^codex-cli (\S+)$/mu },
     after: "Start a new Codex session.",
     systems: {
       darwin: { signals: [{ kind: "loginPath", name: "codex" }], destination: { at: ["home", ".codex", "config.toml"], override: { variable: "CODEX_HOME", file: "config.toml" } } },
@@ -274,6 +282,8 @@ const unobserved = Schema.optionalKey(Observation);
 
 const Observations = Schema.Struct({
   configuration: unobserved,
+  creation: unobserved,
+  removal: unobserved,
   attach: unobserved,
   oauthIdentity: unobserved,
   firstMethod: unobserved,
@@ -296,12 +306,15 @@ const Features = Schema.Struct({
 export const EvidenceRow = Schema.Struct({
   client: Schema.Literals(clients.map(({ id }) => id)),
   class: Schema.Literals(["observed", "synthetic", "vendor-declared"]),
+  run: Schema.optionalKey(Schema.String.check(Schema.isPattern(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/actions\/runs\/\d+$/u))),
   observedOn: Day,
   build: Schema.optionalKey(Schema.String),
   system: Schema.optionalKey(Schema.Literals(systems)),
+  filesystem: Schema.optionalKey(Schema.String),
   surface: Schema.optionalKey(Schema.String),
   channel: Schema.optionalKey(Schema.String),
   route: Schema.optionalKey(Schema.Literals(["localStdio", "deviceHttp", "relayHttp", "privateNetwork", "hosted"])),
+  scope: Schema.optionalKey(Schema.Literal("personal")),
   tier: Schema.optionalKey(Schema.String),
   runtime: Schema.optionalKey(Schema.String),
   settings: Schema.optionalKey(Schema.String),
@@ -311,7 +324,9 @@ export const EvidenceRow = Schema.Struct({
 
 export type EvidenceRow = typeof EvidenceRow.Type;
 
-export const Evidence = Schema.Struct({ rows: Schema.Array(EvidenceRow) });
+export const Evidence = Schema.Struct({
+  rows: Schema.Array(EvidenceRow.check(Schema.makeFilter((row) => row.class !== "synthetic" || row.run !== undefined || "A synthetic row names the run that recorded it."))),
+});
 
 export type Evidence = typeof Evidence.Type;
 
@@ -329,3 +344,83 @@ export const verdictOf = (rows: ReadonlyArray<EvidenceRow>): Verdict => {
   const revisions = observed.map(reachedRevision);
   return revisions.some((revision) => revision === "earlier" || (revision !== undefined && revision < protocolRevision)) ? "notSupported" : "unverified";
 };
+
+export const fileOperations = ["creation", "removal"] as const;
+
+export type FileOperation = (typeof fileOperations)[number];
+
+export const QualifiedOperation = Schema.Struct({
+  client: LocalClientId,
+  build: Schema.String,
+  system: Schema.Literals(systems),
+  filesystem: Schema.String,
+  route: Schema.Literal("localStdio"),
+  scope: Schema.Literal("personal"),
+  operation: Schema.Literals(fileOperations),
+  date: Day,
+});
+
+export type QualifiedOperation = typeof QualifiedOperation.Type;
+
+export const unknownFilesystem = "unknown";
+
+const isQualified = Schema.is(QualifiedOperation);
+
+export const qualifiedIn = ({ rows }: Evidence): ReadonlyArray<QualifiedOperation> =>
+  rows.flatMap(({ client, build, system, filesystem, route, scope, observedOn: date, observations, class: kind }) =>
+    kind === "observed" && filesystem !== unknownFilesystem
+      ? fileOperations.flatMap((operation) => (observations[operation]?.outcome === "passed" ? [{ client, build, system, filesystem, route, scope, operation, date }] : [])).filter(isQualified)
+      : [],
+  );
+
+export const qualifiedBuilds = (qualified: ReadonlyArray<QualifiedOperation>, wanted: Omit<QualifiedOperation, "client" | "build" | "date"> & { readonly client: string }) =>
+  qualified.flatMap((row) =>
+    row.client === wanted.client && row.system === wanted.system && row.filesystem === wanted.filesystem && row.route === wanted.route && row.scope === wanted.scope && row.operation === wanted.operation ? [row.build] : [],
+  );
+
+export const ConnectRequest = Schema.Struct({ client: LocalClientId, profile: Schema.optionalKey(ProfileId) });
+
+export const UndoRequest = Schema.Struct({ client: LocalClientId });
+
+export const Step = Schema.Struct({
+  kind: Schema.Literals(["add", "remove"]),
+  key: Schema.String,
+  entry: Schema.optionalKey(Schema.String),
+  command: Schema.optionalKey(Schema.Array(Schema.String)),
+  after: Schema.String,
+});
+
+export type Step = typeof Step.Type;
+
+export const observedKinds = ["absent", "own_fingerprint", "foreign_entry"] as const;
+
+export type ObservedKind = (typeof observedKinds)[number];
+
+export const managedReasons = ["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"] as const;
+
+export type ManagedReason = (typeof managedReasons)[number];
+
+const Unresolved = Schema.Struct({ state: Schema.Literal("unresolved"), operation: Schema.String, destination: Schema.String, observed: Schema.Literals(observedKinds), step: Step });
+
+const Managed = { state: Schema.Literal("client_managed"), destination: Schema.String, reason: Schema.Literals(managedReasons), step: Step };
+
+const Registered = { receipt: Schema.String, destination: Schema.String, readiness: Schema.Literal("unverified"), next: Schema.String };
+
+export const Connected = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("applied"), ...Registered }),
+  Schema.Struct({ state: Schema.Literal("already_registered"), ...Registered }),
+  Schema.Struct({ state: Schema.Literal("already_configured"), destination: Schema.String }),
+  Schema.Struct(Managed),
+  Unresolved,
+]);
+
+export type Connected = typeof Connected.Type;
+
+export const Undone = Schema.Union([
+  Schema.Struct({ state: Schema.Literal("removed"), receipt: Schema.String, destination: Schema.String }),
+  Schema.Struct({ state: Schema.Literal("already_absent"), destination: Schema.String, receipt: Schema.optionalKey(Schema.String) }),
+  Schema.Struct({ ...Managed, receipt: Schema.optionalKey(Schema.String) }),
+  Unresolved,
+]);
+
+export type Undone = typeof Undone.Type;

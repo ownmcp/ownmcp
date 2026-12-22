@@ -121,7 +121,14 @@
                           "CarrierUnavailable",
                           "StoreRefused",
                           "AccountCheckpoint",
-                          "RequestDenied"
+                          "RequestDenied",
+                          "NameInUse",
+                          "InvalidConfig",
+                          "ConfigUnreadable",
+                          "ReadOnly",
+                          "InstalledCommandMissing",
+                          "ClientRegistrationChanged",
+                          "ClientRegistrationBusy"
                         ]
                       },
                       "write": {
@@ -241,7 +248,14 @@
                                 "CarrierUnavailable",
                                 "StoreRefused",
                                 "AccountCheckpoint",
-                                "RequestDenied"
+                                "RequestDenied",
+                                "NameInUse",
+                                "InvalidConfig",
+                                "ConfigUnreadable",
+                                "ReadOnly",
+                                "InstalledCommandMissing",
+                                "ClientRegistrationChanged",
+                                "ClientRegistrationBusy"
                               ]
                             },
                             "write": {

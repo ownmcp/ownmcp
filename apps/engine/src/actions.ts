@@ -1,15 +1,17 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientDetect, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientConnect, clientDetect, clientGrant, clientGroup, clientList, clientUndo, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
+import { type LocalDefinition, localClients } from "@ownmcp/actions/clients";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
 import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
+import { ClientConfigurator, type Configurator } from "./clients/configurator.ts";
 import { installedClients } from "./clients/detect.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
@@ -24,6 +26,22 @@ const describe = (name: string) => {
   const rpc = actions.requests.get(name);
   if (rpc === undefined) return Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No action has this name." }, { origin: "caller", text: name }], paths: ["/action"] });
   return Effect.all({ name: Effect.succeed(rpc._tag), effect: Effect.succeed(effectOf(rpc)), input: documentOf(rpc.payloadSchema), output: documentOf(rpc.successSchema) });
+};
+
+const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, CatalogError, Principal>) =>
+  Effect.gen(function* () {
+    const principal = yield* Principal;
+    if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
+    const configurator = yield* ClientConfigurator;
+    if (Option.isNone(configurator)) return yield* Effect.fail<CatalogError>({ _tag: "StoreRefused" });
+    return yield* use(configurator.value);
+  });
+
+const definitionOf = (client: LocalDefinition["id"]) => {
+  const definition = localClients.find(({ id }) => id === client);
+  return definition === undefined
+    ? Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No assistant program with local setup has this id." }, { origin: "caller", text: client }], paths: ["/client"] })
+    : Effect.succeed(definition);
 };
 
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
@@ -76,6 +94,20 @@ const handlers = {
       return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
     }),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
+  "client connect": ({ client, profile }) =>
+    configured((configurator) =>
+      Effect.gen(function* () {
+        const definition = yield* definitionOf(client);
+        const id = profile ?? defaultProfile;
+        const profiles = yield* Profiles;
+        if (Option.isNone(yield* profiles.find(id))) {
+          return yield* Effect.fail<CatalogError>({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }], paths: ["/profile"] });
+        }
+        return yield* configurator.connect({ client: definition, profile: id });
+      }),
+    ),
+  "client undo": ({ client }) =>
+    configured((configurator) => Effect.flatMap(definitionOf(client), (definition) => configurator.undo({ client: definition }))),
   "account list": () => listAccounts,
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
@@ -152,6 +184,8 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client access": toolOf(clientAccess, handlers["client access"]),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
   "client detect": toolOf(clientDetect, handlers["client detect"]),
+  "client connect": toolOf(clientConnect, (request) => Effect.provideContext(handlers["client connect"](request), services)),
+  "client undo": toolOf(clientUndo, handlers["client undo"]),
   "account list": toolOf(accountList, handlers["account list"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),

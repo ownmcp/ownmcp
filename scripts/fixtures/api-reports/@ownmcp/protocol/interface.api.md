@@ -9,10 +9,10 @@ import { Schema } from 'effect';
 import { YieldableError } from 'effect/Cause';
 
 // @public (undocumented)
-export const maxPrefaceBytes = 44;
+export const maxPrefaceBytes = 84;
 
 // @public (undocumented)
-export const preface: (route: Route, profile?: string) => Uint8Array;
+export const preface: (route: Route, profile?: string, installation?: string) => Uint8Array;
 
 // @public (undocumented)
 export class PrefaceInvalid extends PrefaceInvalid_base {
@@ -31,6 +31,7 @@ export type Route = typeof Route.Type;
 export type Routed = {
     readonly route: Route;
     readonly profile: string | undefined;
+    readonly installation: string | undefined;
     readonly readable: ReadableStream<Uint8Array>;
 };
 

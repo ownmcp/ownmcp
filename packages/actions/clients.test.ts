@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { Schema } from "effect";
 import { checkLogo } from "../format/brand.ts";
-import { clients, type EvidenceRow, launchOf, type LocalClient, localClients } from "./clients.ts";
-import { clientsDocumentFile, readEvidence, renderClientsDocument } from "./clients-document.ts";
+import { clients, Evidence, type EvidenceRow, httpRouteOf, launchOf, type LocalClient, localClients, qualifiedBuilds, qualifiedIn } from "./clients.ts";
+import { clientsDocumentFile, qualifiedFile, readEvidence, renderClientsDocument, renderQualified } from "./clients-document.ts";
 
 const row = (client: EvidenceRow["client"], kind: EvidenceRow["class"], revision: string): EvidenceRow => ({
   client,
@@ -23,9 +24,9 @@ describe("the assistant program definitions", () => {
     const document = renderClientsDocument({ rows: [row("claude-desktop", "synthetic", "2026-07-28"), row("codex-desktop", "observed", "2025-06-18"), row("grok-terminal", "observed", "2026-07-28")] });
     const readsOf = (heading: string) => sectionOf(document, heading).split("\n").filter((line) => line.startsWith("Read on") || line.startsWith("| 2026-"));
     expect([readsOf("## Claude, Desktop app"), readsOf("## Codex, ChatGPT desktop app"), readsOf("## Grok Build, Terminal")]).toEqual([
-      ["Read on Desktop app: unverified.", "| 2026-12-01 | synthetic | 9.9.9 | not recorded | Desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
-      ["Read on ChatGPT desktop app: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.", "| 2026-12-01 | observed | 9.9.9 | not recorded | ChatGPT desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-06-18, initialize<br>list, passed | listChange, failed |"],
-      ["Read on Terminal: unverified.", "| 2026-12-01 | observed | 9.9.9 | not recorded | Terminal | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
+      ["Read on Desktop app: unverified.", "| 2026-12-01 | synthetic | 9.9.9 | not recorded | not recorded | Desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
+      ["Read on ChatGPT desktop app: not supported until it updates. An observed row opened on an earlier revision than 2026-07-28.", "| 2026-12-01 | observed | 9.9.9 | not recorded | not recorded | ChatGPT desktop app | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-06-18, initialize<br>list, passed | listChange, failed |"],
+      ["Read on Terminal: unverified.", "| 2026-12-01 | observed | 9.9.9 | not recorded | not recorded | Terminal | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2026-07-28, initialize<br>list, passed | listChange, failed |"],
     ]);
   });
 
@@ -48,18 +49,81 @@ describe("the assistant program definitions", () => {
     expect(checked).toEqual(clients.map(({ id }) => [id, []] as const));
   });
 
+  test("every HTTP entry carries the installation id in its route", () => {
+    const routes = localClients.flatMap(({ id, entries }: LocalClient) => (entries.http === undefined ? [] : [[id, entries.http(httpRouteOf("https://relay.example/", "abcdefghijklmnopqrstuvwxyz"))["url"]]]));
+    expect(routes).toEqual(routes.map(([id]) => [id, "https://relay.example/installations/abcdefghijklmnopqrstuvwxyz/mcp"]));
+  });
+
+  const passing: EvidenceRow = {
+    client: "codex-cli",
+    class: "observed",
+    observedOn: "2026-12-09",
+    build: "0.172.0",
+    system: "linux",
+    filesystem: "ext4",
+    route: "localStdio",
+    scope: "personal",
+    observations: { creation: { outcome: "passed", detail: "free text" } },
+    features: {},
+  };
+
+  const without = (key: "build" | "system" | "filesystem" | "route" | "scope"): EvidenceRow => {
+    const { [key]: _, ...rest } = passing;
+    return rest;
+  };
+
+  test("packages/actions/qualified.json equals the output of bun packages/actions/clients-document.ts over docs/clients/evidence.json", async () => {
+    expect((await Bun.file(qualifiedFile).text()).replaceAll("\r\n", "\n")).toBe(renderQualified(await readEvidence()));
+  });
+
+  test("an observed passing creation or removal qualifies with its program, build, system, filesystem, route, scope, operation and date, and no free text", () => {
+    const shared = { client: "codex-cli" as const, build: "0.172.0", system: "linux" as const, filesystem: "ext4", route: "localStdio" as const, scope: "personal" as const, date: "2026-12-09" };
+    expect(qualifiedIn({ rows: [{ ...passing, observations: { ...passing.observations, removal: { outcome: "passed" } } }] })).toEqual([
+      { ...shared, operation: "creation" },
+      { ...shared, operation: "removal" },
+    ]);
+  });
+
+  test.each<readonly [string, EvidenceRow]>([
+    ["a synthetic row", { ...passing, class: "synthetic" }],
+    ["a vendor-declared row", { ...passing, class: "vendor-declared" }],
+    ["a failed creation", { ...passing, observations: { creation: { outcome: "failed" } } }],
+    ["a row without a creation or removal", { ...passing, observations: { configuration: { outcome: "passed" } } }],
+    ["a row with an unknown filesystem", { ...passing, filesystem: "unknown" }],
+    ["a row of another route", { ...passing, route: "deviceHttp" }],
+    ["a row without a build", without("build")],
+    ["a row without a system", without("system")],
+    ["a row without a filesystem", without("filesystem")],
+    ["a row without a route", without("route")],
+    ["a row without a scope", without("scope")],
+  ])("%s qualifies nothing", (_, row) => {
+    expect(qualifiedIn({ rows: [row] })).toEqual([]);
+  });
+
+  test("a qualified operation gives its build only for its own program, system, filesystem and operation", () => {
+    const wanted = { client: "codex-cli", system: "linux", filesystem: "ext4", route: "localStdio", scope: "personal", operation: "creation" } as const;
+    const cases = [wanted, { ...wanted, client: "codex-desktop" }, { ...wanted, system: "darwin" }, { ...wanted, filesystem: "btrfs" }, { ...wanted, operation: "removal" }] as const;
+    expect(cases.map((each) => qualifiedBuilds(qualifiedIn({ rows: [passing] }), each))).toEqual([["0.172.0"], [], [], [], []]);
+  });
+
+  test("a synthetic row is refused until it names the run that recorded it", () => {
+    const accepts = Schema.is(Evidence);
+    const synthetic: EvidenceRow = { ...passing, class: "synthetic" };
+    expect([accepts({ rows: [synthetic] }), accepts({ rows: [{ ...synthetic, run: "https://github.com/ownmcp/ownmcp/actions/runs/1" }] })]).toEqual([false, true]);
+  });
+
   test("each program has its own id", () => {
     expect(new Set(clients.map(({ id }) => id)).size).toBe(clients.length);
   });
 
-  test("every local stdio entry holds the absolute command with spaces as one value and stdio with --client-profile as its arguments", () => {
-    const launch = launchOf("/opt/Own MCP/bin/ownmcp", "work");
+  test("every local stdio entry holds the absolute command with spaces as one value and stdio with --client-profile and --installation as its arguments", () => {
+    const launch = launchOf("/opt/Own MCP/bin/ownmcp", "work", "abcdefghijklmnopqrstuvwxyz");
     const stdio = ({ id, entries }: LocalClient) => {
       const entry = entries.stdio(launch);
       return [id, entry["command"], entry["args"]];
     };
     expect(localClients.map(stdio)).toEqual(
-      localClients.map(({ id }) => [id, "/opt/Own MCP/bin/ownmcp", ["stdio", "--client-profile", "work"]]),
+      localClients.map(({ id }) => [id, "/opt/Own MCP/bin/ownmcp", ["stdio", "--client-profile", "work", "--installation", "abcdefghijklmnopqrstuvwxyz"]]),
     );
   });
 });

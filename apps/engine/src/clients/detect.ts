@@ -5,7 +5,7 @@ import { Effect, FileSystem, Option } from "effect";
 import { system } from "../system.ts";
 import { type Surroundings, surroundingsOf } from "./places.ts";
 
-const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
+export const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
   const paths = on === "win32" ? path.win32 : path.posix;
   if (signal.kind === "loginPath") return surroundings.loginPath.filter((directory) => paths.isAbsolute(directory)).map((directory) => paths.join(directory, signal.name));
   const [base, ...segments] = signal.at;
