@@ -1,4 +1,5 @@
 import { desktopCopy } from "../src/effect/access/copy.ts";
+import { storageCopy } from "../src/effect/storage.ts";
 import { expect, running, test } from "./fixture.ts";
 
 test.use({ timezoneId: "UTC" });
@@ -21,6 +22,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
         [desktopCopy.title, desktopCopy.subtitle],
+        [storageCopy.title, storageCopy.subtitle],
         ["OwnMCP 0.1.0"],
       ],
     },
@@ -33,6 +35,7 @@ test("Settings shows its rows in order with their text, running and stopped", as
       rows: [
         ["Open at login", "OwnMCP starts with your Mac and waits in the menu bar", ""],
         [desktopCopy.title, desktopCopy.subtitle],
+        [storageCopy.title, storageCopy.subtitle],
         ["OwnMCP 0.1.0", "The engine stopped at 14:10", "Restart engine"],
       ],
     },
