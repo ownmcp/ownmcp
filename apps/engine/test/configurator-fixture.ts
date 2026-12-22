@@ -87,7 +87,7 @@ export const connectIn = async (where: Root, id: LocalClient["id"], options: Opt
 
 export const undoIn = async (where: Root, id: LocalClient["id"], options: Options = {}) => outcomeOf(await using(where, (configurator) => configurator.undo({ client: definition(id) }), options));
 
-export const reconcileIn = (where: Root) => using(where, (configurator) => configurator.reconcile);
+export const reconcileIn = (where: Root, options: Options = {}) => using(where, (configurator) => configurator.reconcile, options);
 
 export const installationOf = (where: Root) => Effect.runSync(installationIn(where.data));
 

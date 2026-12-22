@@ -476,7 +476,7 @@ describe("serialization per registration target", () => {
   });
 });
 
-const cutAt = async (where: Root, client: LocalClient["id"], kind: "connect" | "undo", point: Point) => {
+const cutAt = async (where: Root, client: LocalClient["id"], kind: "connect" | "undo" | "start", point: Point) => {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "configurator-cut.ts"), JSON.stringify({ root: where.root, moved: where.moved, client, kind, point })], { stdout: "pipe", stderr: "pipe" });
   const [stdout, code] = await Promise.all([child.stdout.text(), child.exited]);
   return { stdout, killed: child.signalCode === "SIGKILL" || (process.platform === "win32" && code !== 0) };
@@ -517,6 +517,18 @@ describe("process cuts on each side of each phase", () => {
       leftovers: [],
       receipt: true,
     });
+  });
+
+  test("a connect stopped after connect:linked and stopped again at start once its stage is gone keeps its receipt at the next start", async () => {
+    const where = rootIn("cut-twice", moved);
+    const client = definition("codex-cli");
+    prepareDirectory(where, client);
+    const first = await cutAt(where, "codex-cli", "connect", "connect:linked");
+    const second = await cutAt(where, "codex-cli", "start", "recover:unstaged");
+    const staged = leftovers(destinationIn(where, client));
+    await reconcileIn(where);
+    const retried = await connectIn(where, "codex-cli");
+    expect({ killed: [first.killed, second.killed], staged, state: stateOf(retried), receipt: typeof field(retried, "receipt") }).toEqual({ killed: [true, true], staged: [], state: "already_registered", receipt: "string" });
   });
 
   test.skipIf(!posix)("a start with a closed settings folder keeps the stopped connect open and serves the other programs, and the next start with the open folder settles it", async () => {

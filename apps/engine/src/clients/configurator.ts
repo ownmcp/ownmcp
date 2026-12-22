@@ -6,7 +6,7 @@ import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type 
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
 
-export type Point = "connect:intent" | "connect:staged" | "connect:linked" | "connect:published" | "connect:observed" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
+export type Point = "connect:intent" | "connect:staged" | "connect:linked" | "connect:published" | "connect:observed" | "recover:unstaged" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
 
 export type Settings = {
   readonly journal: Journal;
@@ -215,8 +215,12 @@ export const makeConfigurator = (settings: Settings): Configurator => {
   const reconcileConnect = (operation: Operation, client: LocalClient) =>
     Effect.gen(function* () {
       const staged = stageOf(operation.path, operation.id);
-      const published = operation.generation ?? ((yield* inodeOf(staged)) !== undefined && (yield* inodeOf(staged)) === (yield* inodeOf(operation.path)) ? yield* generationAt(staged) : undefined);
+      const inode = yield* inodeOf(staged);
+      const linked = operation.generation === undefined && inode !== undefined && inode === (yield* inodeOf(operation.path)) ? yield* generationAt(staged) : undefined;
+      if (linked !== undefined) yield* journal.advance(operation.id, "published", linked);
+      const published = operation.generation ?? linked;
       yield* removeFile(staged);
+      yield* reached("recover:unstaged");
       const { kind } = yield* lookOrForeign(client, operation.path, operation.fingerprint);
       const attributable = published !== undefined && (yield* inodeOf(operation.path)) === identityOf(published) && kind === "own_fingerprint";
       if (attributable) return yield* journal.finish(operation.id, { phase: "applied", outcome: kind, receipt: { ...operation, generation: published, state: "applied" } });
