@@ -423,6 +423,8 @@ describe("the start of a browser that keeps a sign-in", () => {
     return folder;
   };
 
+  const namesIn = (folder: string) => (existsSync(folder) ? readdirSync(folder) : "gone");
+
   const linked = (target: string, link: string) => symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
 
   const startOn = (data: string, layout: Layout) =>
@@ -443,7 +445,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       tabsIn(path.join(layout.profile, "Default", "Sessions"));
       linked(outside, path.join(layout.profile, "Profile 1"));
       const outcome = await startOn(data, layout);
-      expect({ outcome, kept: readdirSync(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+      expect({ outcome, kept: namesIn(kept), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
     });
   }, 40_000);
 
@@ -453,7 +455,7 @@ describe("the start of a browser that keeps a sign-in", () => {
       mkdirSync(path.join(layout.profile, "Default"), { recursive: true });
       linked(outside, path.join(layout.profile, "Default", "Sessions"));
       const outcome = await startOn(data, layout);
-      expect({ outcome, kept: readdirSync(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
+      expect({ outcome, kept: namesIn(outside), old: readdirSync(path.join(layout.profile, "Default")) }).toEqual({ outcome: "started", kept: ["Tabs_1"], old: [] });
     });
   }, 40_000);
 
