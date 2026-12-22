@@ -85,7 +85,10 @@ describe("client detect on this system", () => {
       fs.writeFileSync(path.join(bin, "claude"), "", { mode: 0o755 });
       const relative = path.relative(process.cwd(), bin);
       const clients = everyChecked.filter(({ id }) => id === "claude-code");
-      const check = (env: { readonly HOME?: string; readonly PATH?: string }) => detected(clients, surroundingsOf(system, env));
+      const check = (env: { readonly HOME?: string; readonly PATH?: string }) => {
+        const surroundings = surroundingsOf(system, env);
+        return detected(clients, { ...surroundings, roots: { ...surroundings.roots, root: path.join(home, "root") } });
+      };
       expect(await Promise.all([check({ HOME: home }), check({ HOME: path.relative(process.cwd(), home) }), check({ PATH: bin }), check({ PATH: relative })])).toEqual([
         [{ client: "claude-code", status: "found", signal: "executable" }],
         [{ client: "claude-code", status: "unknown" }],
@@ -149,8 +152,9 @@ describe("client detect on this system", () => {
   });
 
   test("answers not found only when every signal of the program is checked and absent, and unknown while one is unchecked, even with its file present", async () => {
-    const [client] = localClients.filter(({ id }) => id === "claude-code");
-    if (client === undefined) throw new Error("The definitions hold no Claude Code.");
+    const [shipped] = localClients.filter(({ id }) => id === "claude-code");
+    if (shipped === undefined) throw new Error("The definitions hold no Claude Code.");
+    const client: LocalClient = { ...shipped, systems: { ...shipped.systems, [system]: { ...shipped.systems[system], signals: signalsHere(shipped).slice(0, 2) } } };
     const [, second] = signalsHere(client);
     if (second === undefined) throw new Error("Claude Code has one signal on this system.");
     const empty = fixture("detect-empty");
@@ -158,6 +162,32 @@ describe("client detect on this system", () => {
     install(holding, second);
     const statusOf = async (count: number, surroundings: Surroundings) => (await detected([checkedHere(client, count)], surroundings)).map(({ status }) => status);
     expect(await Promise.all([statusOf(0, empty), statusOf(1, empty), statusOf(1, holding), statusOf(2, empty), statusOf(2, holding)])).toEqual([["unknown"], ["unknown"], ["unknown"], ["not found"], ["found"]]);
+  });
+
+  describe.skipIf(system === "win32")("a program outside the PATH of the engine", () => {
+    test.each(["darwin", "linux"] as const)("reads unknown on %s in an nvm folder, also with every documented place checked and empty, and found at its first documented place", async (on) => {
+      const programs = { "claude-code": "claude", "codex-cli": "codex", "grok-terminal": "grok" };
+      const definitions = localClients
+        .filter(({ id }) => id in programs)
+        .map((client: LocalClient): LocalClient => {
+          const checked = { date: "2026-12-01", program: client.name, versions: ["9.9.9"] } as const;
+          const { darwin, linux } = client.systems;
+          return {
+            ...client,
+            systems: {
+              ...client.systems,
+              darwin: { ...darwin, signals: darwin.signals.map((signal) => (signal.kind === "loginPath" ? signal : { ...signal, checked: { ...checked, system: "darwin" } })) },
+              linux: { ...linux, signals: linux.signals.map((signal) => (signal.kind === "loginPath" ? signal : { ...signal, checked: { ...checked, system: "linux" } })) },
+            },
+          };
+        });
+      const elsewhere = fixture(`detect-elsewhere-${on}`);
+      for (const name of Object.values(programs)) install(elsewhere, { kind: "executable", at: ["home", ".nvm", "versions", "node", "v26.13.0", "bin", name] });
+      const documented = fixture(`detect-documented-${on}`);
+      for (const { systems } of definitions) for (const signal of systems[on].signals.slice(0, 1)) install(documented, signal);
+      const statuses = async (surroundings: Surroundings) => (await Effect.runPromise(detect(definitions, on, surroundings).pipe(Effect.provide(BunFileSystem.layer)))).map(({ status }) => status);
+      expect({ elsewhere: await statuses(elsewhere), documented: await statuses(documented) }).toEqual({ elsewhere: ["unknown", "unknown", "unknown"], documented: ["found", "found", "found"] });
+    });
   });
 
   test("finds the three programs whose signal is checked on Linux, and answers unknown for every other program and system", async () => {

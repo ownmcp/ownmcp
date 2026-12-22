@@ -320,6 +320,58 @@ describe("the build behind a vacant creation", () => {
   });
 });
 
+describe.skipIf(!posix)("the documented places of a program", () => {
+  const connectAt = async (label: string, builds: { readonly [place: string]: string }, on: "darwin" | "linux" = "darwin") => {
+    const where = rootIn(label, moved);
+    const started = path.join(where.root, "started");
+    for (const [place, build] of Object.entries(builds)) {
+      const program = path.join(where.root, place);
+      fs.mkdirSync(path.dirname(program), { recursive: true });
+      fs.writeFileSync(program, `#!/bin/sh\necho "${place}" >> "${started}"\necho "codex-cli ${build}"\n`, { mode: 0o755 });
+    }
+    const observed: ReadonlyArray<QualifiedOperation> = [
+      { client: "codex-cli", build: "0.172.0", system: on, filesystem: filesystemOf(on, prepareDirectory(where, definition("codex-cli"))), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
+    ];
+    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildOf(on, where.surroundings)) });
+    return { where, outcome, started: bytesOf(started)?.trimEnd().split("\n") ?? [] };
+  };
+
+  test.each([
+    ["darwin", "home/.local/bin/codex"],
+    ["darwin", "root/opt/homebrew/bin/codex"],
+    ["darwin", "root/usr/local/bin/codex"],
+    ["linux", "home/.local/bin/codex"],
+  ] as const)("on %s Codex at %s is read with an empty login path, and its qualified build gets the entry", async (on, place) => {
+    const { outcome, started } = await connectAt("place-alone", { [place]: "0.172.0" }, on);
+    expect({ state: stateOf(outcome), started }).toEqual({ state: "applied", started: [place] });
+  });
+
+  test("of two installed Codex programs on macOS the first documented place alone is started and decides", async () => {
+    const newerFirst = await connectAt("place-newer-first", { "home/.local/bin/codex": "0.173.0", "root/opt/homebrew/bin/codex": "0.172.0" });
+    const olderFirst = await connectAt("place-older-first", { "root/opt/homebrew/bin/codex": "0.172.0", "root/usr/local/bin/codex": "0.173.0" });
+    expect([newerFirst, olderFirst].map(({ outcome, started }) => ({ state: stateOf(outcome), started }))).toEqual([
+      { state: "client_managed", started: ["home/.local/bin/codex"] },
+      { state: "applied", started: ["root/opt/homebrew/bin/codex"] },
+    ]);
+  });
+
+  test("on macOS a Codex program in an nvm folder is not started, and the answer has the command and the entry to add by hand", async () => {
+    const { where, outcome, started } = await connectAt("place-nvm", { "home/.nvm/versions/node/v26.13.0/bin/codex": "0.172.0" });
+    const { args } = expectedEntry(where, definition("codex-cli")) as { readonly args: ReadonlyArray<string> };
+    expect({ outcome, started }).toEqual({
+      outcome: {
+        ok: {
+          state: "client_managed",
+          destination: destinationIn(where, definition("codex-cli")),
+          reason: "no_qualified_operation",
+          step: { kind: "add", key: "mcp_servers.ownmcp", entry: expect.stringContaining(where.command), command: ["codex", "mcp", "add", "ownmcp", "--", where.command, ...args], after: "Start a new Codex session." },
+        },
+      },
+      started: [],
+    });
+  });
+});
+
 test("a program without a qualified creation on this system and filesystem is not started for its version", async () => {
   const started: string[] = [];
   const builds = (client: LocalClient) =>

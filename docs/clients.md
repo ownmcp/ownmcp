@@ -66,7 +66,7 @@ The entry is `mcpServers.ownmcp` in JSON.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude`, not checked<br>Executable on the login path `claude`, not checked |
+| macOS | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable `/opt/homebrew/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable `/usr/local/bin/claude` ([install page](https://code.claude.com/docs/en/setup)), not checked<br>Executable on the login path `claude`, not checked |
 | Linux | `$CLAUDE_CONFIG_DIR/.claude.json`, otherwise `~/.claude.json` | Executable `~/.local/bin/claude`, checked 2026-12-09 on Linux with Claude Code 2.1.332 and 2.1.326<br>Executable on the login path `claude`, not checked |
 | Windows | `%CLAUDE_CONFIG_DIR%\.claude.json`, otherwise `%USERPROFILE%\.claude.json` | Executable `%USERPROFILE%\.local\bin\claude.exe`, not checked<br>Executable on the login path `claude.exe`, not checked |
 
@@ -123,6 +123,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 | Observed | Class | Build | System | Filesystem | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-11-27 | observed | 2026.11.19-f005e9d | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-11-25<br>list, failed, zero tools on a server that speaks only 2026-07-28 | none |
+| 2026-12-22 | [vendor-declared](https://github.com/stickerdaniel/probes-tmp/actions/runs/51072414685) | not recorded | not recorded | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | `https://x.ai/cli/unified/install.sh`, line 614, links Grok's program under this name where the name is free: `ln -s agent-host "$LINK_DIR/cursor-agent"`. `~/.local/bin/cursor-agent` is therefore no signal | none | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 
@@ -188,8 +189,8 @@ The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `codex`, not checked |
-| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable on the login path `codex`, not checked |
+| macOS | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable `/opt/homebrew/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable `/usr/local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable on the login path `codex`, not checked |
+| Linux | `$CODEX_HOME/config.toml`, otherwise `~/.codex/config.toml` | Executable `~/.local/bin/codex` ([install page](https://github.com/openai/codex/blob/main/README.md)), not checked<br>Executable on the login path `codex`, not checked |
 | Windows | `%CODEX_HOME%\config.toml`, otherwise `%USERPROFILE%\.codex\config.toml` | Executable `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, not checked<br>Executable on the login path `codex.exe`, not checked |
 
 Local stdio entry:
@@ -260,8 +261,8 @@ The entry is `mcp_servers.ownmcp` in TOML.
 
 | System | Personal destination | Installation signals |
 | --- | --- | --- |
-| macOS | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable on the login path `grok`, not checked |
-| Linux | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable on the login path `grok`, not checked |
+| macOS | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable on the login path `grok`, not checked |
+| Linux | `$GROK_HOME/config.toml`, otherwise `~/.grok/config.toml` | Executable `~/.grok/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable `~/.local/bin/grok` ([install page](https://docs.grok.com/build/overview)), not checked<br>Executable on the login path `grok`, not checked |
 | Windows | `%GROK_HOME%\config.toml`, otherwise `%USERPROFILE%\.grok\config.toml` | Executable on the login path `grok.exe`, not checked |
 
 Local stdio entry:

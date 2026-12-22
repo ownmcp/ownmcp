@@ -34,7 +34,8 @@ const checkedText = ({ date, system, program, versions }: Checked) => `checked $
 
 const signalText = (system: System, signal: Signal) => {
   const where = signal.kind === "loginPath" ? `\`${signal.name}\`` : `\`${shown(system, signal.at)}\``;
-  return `${signalNames[signal.kind]} ${where}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
+  const page = signal.installPage === undefined ? "" : ` ([install page](${signal.installPage}))`;
+  return `${signalNames[signal.kind]} ${where}${page}, ${signal.checked === undefined ? "not checked" : checkedText(signal.checked)}`;
 };
 
 const example = launchOf("<ownmcp>", "<profile>", "<installation>");
