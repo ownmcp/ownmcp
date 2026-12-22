@@ -42,6 +42,14 @@ const open = async (page: Page, path: string, { accounts = 8, newTools = "level"
 
 const chip = (page: Page, name: string) => page.locator("[data-slot=account-chip]").getByText(name, { exact: true }).locator("xpath=..");
 
+const tabTo = async (page: Page, name: string) => {
+  const target = chip(page, name);
+  await chip(page, "All").focus();
+  for (let step = 0; step < 12 && !(await target.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press("Tab");
+  await expect(target).toBeFocused();
+  await settle(page);
+};
+
 const chips = (page: Page) => page.locator("[aria-labelledby=settings-for] [data-slot=scroll-area-viewport]");
 
 const row = (page: Page, name: string) => page.locator(`[data-action="${name}"]`);
@@ -98,6 +106,21 @@ for (const width of [820, 390]) {
         expect(all.bottom).toBeCloseTo(first.bottom, 0);
       });
     }
+
+    for (const name of ["alex-morgan", "alex-recruiting", "morgan-media"]) {
+      test(`the scroll area leaves room for the whole focus ring of ${name}`, async ({ page }) => {
+        await open(page, "/assistant/claude-desktop/linkedin");
+        await tabTo(page, name);
+        const ring = await chip(page, name).evaluate((element) => Math.max(...[...getComputedStyle(element).boxShadow.matchAll(/ 0px 0px 0px ([\d.]+)px/g)].map(([, spread]) => Number(spread))));
+        const [area, box] = await Promise.all([chips(page).boundingBox(), chip(page, name).boundingBox()]);
+        if (area === null || box === null) throw new Error("The chip row has no box.");
+        expect(ring).toBeGreaterThan(0);
+        expect(box.y - area.y).toBeGreaterThanOrEqual(ring);
+        expect(area.y + area.height - box.y - box.height).toBeGreaterThanOrEqual(ring);
+        expect(box.x - area.x).toBeGreaterThanOrEqual(ring);
+        expect(area.x + area.width - box.x - box.width).toBeGreaterThanOrEqual(ring);
+      });
+    }
   });
 }
 
@@ -119,10 +142,7 @@ for (const width of [1120, 390]) {
       await expect(page.locator("#settings-for")).toHaveText("Settings for 3 of 8 accounts");
       await expect(page.locator("[data-slot=chips-count]")).toBeVisible();
       const last = chip(page, "morgan-media");
-      await chip(page, "All").focus();
-      for (let step = 0; step < 12 && !(await last.evaluate((element) => element === document.activeElement)); step += 1) await page.keyboard.press("Tab");
-      await expect(last).toBeFocused();
-      await settle(page);
+      await tabTo(page, "morgan-media");
       const [area, box] = await Promise.all([chips(page).boundingBox(), last.boundingBox()]);
       expect(box?.x ?? -1).toBeGreaterThanOrEqual(area?.x ?? 0);
       expect((box?.x ?? 0) + (box?.width ?? Infinity)).toBeLessThanOrEqual((area?.x ?? 0) + (area?.width ?? 0) + 0.5);
