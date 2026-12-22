@@ -519,6 +519,21 @@ describe("process cuts on each side of each phase", () => {
     });
   });
 
+  test.skipIf(!posix)("a start with a closed settings folder keeps the stopped connect open and serves the other programs, and the next start with the open folder settles it", async () => {
+    const where = rootIn("cut-closed", moved);
+    const folder = prepareDirectory(where, definition("codex-cli"));
+    prepareDirectory(where, definition("grok-terminal"));
+    await cutAt(where, "codex-cli", "connect", "connect:linked");
+    fs.chmodSync(folder, 0o000);
+    const closed = await reconcileIn(where).then(async () => [stateOf(await connectIn(where, "codex-cli")), stateOf(await connectIn(where, "grok-terminal"))]).finally(() => fs.chmodSync(folder, 0o700));
+    await reconcileIn(where);
+    expect({ closed, open: stateOf(await connectIn(where, "codex-cli")), leftovers: leftovers(destinationIn(where, definition("codex-cli"))) }).toEqual({
+      closed: ["ClientRegistrationBusy", "applied"],
+      open: "already_registered",
+      leftovers: [],
+    });
+  });
+
   const undoCases: ReadonlyArray<readonly [Point, ReadonlyArray<string>]> = [
     ["undo:intent", ["unresolved own_fingerprint", "removed"]],
     ["undo:moved", ["removed"]],

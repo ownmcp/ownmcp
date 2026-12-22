@@ -45,13 +45,15 @@ export type Staged = { readonly _tag: "Staged" } | { readonly _tag: "Refused" } 
 
 const refusals = new Set(["EACCES", "EPERM", "EROFS"]);
 
+export const isRefusal = (error: unknown) => refusals.has(codeOf(error) ?? "");
+
 export const stage = (file: string, bytes: Uint8Array) =>
   Effect.sync((): Staged => {
     let descriptor: number;
     try {
       descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
     } catch (error) {
-      return refusals.has(codeOf(error) ?? "") ? { _tag: "Refused" } : { _tag: "Failed" };
+      return isRefusal(error) ? { _tag: "Refused" } : { _tag: "Failed" };
     }
     try {
       fs.writeSync(descriptor, bytes);

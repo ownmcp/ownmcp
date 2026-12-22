@@ -2,7 +2,7 @@ import { alias, type Connected, type FileOperation, type Launch, launchOf, type 
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Effect, Option, type Schema } from "effect";
 import { decodeDocument, entryText, fingerprintOf } from "./document.ts";
-import { asideOf, generationAt, identityOf, inodeOf, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
+import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type Observed, observe, publishVacant, removeFile, stage, stageOf } from "./files.ts";
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
 
@@ -233,14 +233,16 @@ export const makeConfigurator = (settings: Settings): Configurator => {
       yield* journal.finish(operation.id, { phase: "unresolved", outcome: kind });
     });
 
-  const reconcile = Effect.gen(function* () {
-    for (const operation of yield* journal.open) {
-      const client = localClients.find(({ id }) => id === operation.program);
-      if (client === undefined) yield* journal.finish(operation.id, { phase: "unresolved", outcome: "foreign_entry" });
-      else if (operation.kind === "connect") yield* reconcileConnect(operation, client);
-      else yield* reconcileUndo(operation, client);
-    }
-  });
+  const reconcileOne = (operation: Operation) => {
+    const client = localClients.find(({ id }) => id === operation.program);
+    if (client === undefined) return journal.finish(operation.id, { phase: "unresolved", outcome: "foreign_entry" });
+    return operation.kind === "connect" ? reconcileConnect(operation, client) : reconcileUndo(operation, client);
+  };
+
+  const leftOpen = (operation: Operation) => (defect: unknown) =>
+    isRefusal(defect) ? Effect.logWarning(`client operation ${operation.id} stays open: the system refused access to its folder`) : Effect.die(defect);
+
+  const reconcile = Effect.flatMap(journal.open, (operations) => Effect.forEach(operations, (operation) => Effect.catchDefect(reconcileOne(operation), leftOpen(operation)), { discard: true }));
 
   return { connect, undo, reconcile };
 };
