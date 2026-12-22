@@ -1,6 +1,6 @@
 import type { Level } from "@ownmcp/contracts/grant";
 import type { CurrentTool } from "@ownmcp/core/grant";
-import { type Account, type Action, allows, type Draft, levelOf, setLevel, stateOf } from "./draft.ts";
+import { type Account, type Action, allows, type Draft, levelOf, setLevels, stateOf } from "./draft.ts";
 
 type Effect = CurrentTool["effect"];
 
@@ -36,7 +36,10 @@ const nextLevel = (level: Level, effect: Effect, allowed: boolean): Level => {
 };
 
 export const setSection = (draft: Draft, effect: Effect, allowed: boolean): Draft =>
-  draft.checked.reduce((next, account: Account) => setLevel(next, account, nextLevel(levelOf(next.grant, account), effect, allowed)), draft);
+  setLevels(
+    draft,
+    draft.checked.map((account) => [account, nextLevel(levelOf(draft.grant, account), effect, allowed)]),
+  );
 
 export const collectiveState = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>): Collective => {
   const states = actions.map((action) => stateOf(draft, accounts, action)._tag);

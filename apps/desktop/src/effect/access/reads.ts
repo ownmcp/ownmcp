@@ -5,7 +5,7 @@ import { rereads } from "$lib/current.ts";
 import { enginePhases } from "$lib/shell.ts";
 import { inTurnResult } from "../pages/reads.ts";
 import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
-import { type Account, type Draft, levelOf, rebase, start } from "./draft.ts";
+import { type Account, type Draft, dirty, levelOf, rebase, start } from "./draft.ts";
 
 const Names = Schema.ReadonlySet(Schema.String);
 
@@ -14,7 +14,7 @@ export const DraftModel = Schema.Struct({
   revision: Schema.String,
   grant: Grant,
   checked: Schema.Array(Schema.Struct({ kind: Schema.Literal("account"), account: Schema.String, integration: Schema.String })),
-  accepted: Schema.ReadonlyMap(Schema.String, Names),
+  choices: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Schema.Struct({ on: Schema.Boolean, effect: IntegrationAction.fields.effect }))),
   cycles: Schema.ReadonlyMap(Schema.String, Schema.ReadonlyMap(Schema.String, Names)),
 });
 
@@ -40,10 +40,6 @@ const snapshotOf = (principal: Principal): Effect.Effect<Snapshot, CatalogError>
   Effect.flatMap(Effect.all({ access: readAccess(principal), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
 
 export const accessReads = (principal: Principal) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(principal)));
-
-const sameGrant = Schema.toEquivalence(Grant);
-
-export const dirty = (draft: Draft) => !sameGrant(draft.grant, draft.saved) || [...draft.accepted.values()].some((names) => names.size > 0);
 
 const hasEntry = (grant: Draft["grant"], account: Account) =>
   grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);
