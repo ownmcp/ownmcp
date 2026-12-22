@@ -4,6 +4,7 @@ import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts
 
 const [expected] = ci.shapes;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
+const browserApart = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
 
@@ -27,7 +28,18 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
+  test("passes a run with a Windows browser job of its own", () => {
+    expect(verdict(ci, succeeded(browserApart))).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
+  });
+
+  test.each(["check windows-latest", "browser windows-latest"])("fails when %s is missing or red", (name) => {
+    const jobs = succeeded(browserApart);
+    expect(verdict(ci, jobs.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
+    expect(verdict(ci, jobs.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
+  });
+
   test.each([
+    ["the browser job beside a Windows job of the old name", [...passing, { name: "browser windows-latest", conclusion: "success" }], "browser windows-latest"],
     ["the split check and desktop jobs", succeeded(split), "platform ubuntu-latest did not run. platform macos-latest did not run."],
     ["a split desktop job beside the platform jobs", [...passing, { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
     ["a split check job in place of a platform job", succeeded(expected.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "platform macos-latest did not run."],
