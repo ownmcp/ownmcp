@@ -269,6 +269,37 @@ describe("the core replay of the fixture site recipe", () => {
     });
   });
 
+  test("5,000 messages in one conversation or over two details pass, and 5,001 give ResultTooLarge", async () => {
+    const conversation = (id: string, count: number) => ({
+      status: 200,
+      json: { account: "a", conversation: { id, title: "Long", messages: Array.from({ length: count }, (_, index) => ({ id: `${id}-m${index}`, text: "", sentAt: "", direction: null })) } },
+    });
+    const rowsIn = ({ outcome }: { readonly outcome: Called }) => {
+      if ("error" in outcome) return outcome.error;
+      const items = isRecord(outcome.result) && Array.isArray(outcome.result["items"]) ? outcome.result["items"] : [outcome.result];
+      return items.flatMap((item) => (isRecord(item) && Array.isArray(item["messages"]) ? item["messages"] : [])).length;
+    };
+    const single = async (count: number) => rowsIn(await replayed(withReply(caseOf("read_conversation", "pat"), 1, conversation("c-1", count))));
+    const details = async (count: number) => rowsIn(await replayed(withReply(withReply(caseOf("list_conversation_details", "two-details"), 1, conversation("c-1", 2_500)), 2, conversation("c-2", count - 2_500))));
+    expect({ exact: [await single(5_000), await details(5_000)], above: [await single(5_001), await details(5_001)] }).toEqual({ exact: [5_000, 5_000], above: ["ResultTooLarge", "ResultTooLarge"] });
+  });
+
+  test("a list with details names the author of each message in each detail", async () => {
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const dispatcher = yield* dispatcherOf(journal, recorded(caseOf("list_conversation_details", "two-details")).executor);
+        const { observation } = yield* dispatcher.dispatch({ tool: "list_conversation_details", input: {} });
+        return (observation?.rows ?? []).map(({ key, attribution }) => [key, attribution.author]);
+      }),
+    );
+    const authorsOf = (conversation: string, id: string, name: string) => [
+      [`${conversation}-m1`, { id, name }],
+      [`${conversation}-m2`, { id: "a", name: "Ada" }],
+      [`${conversation}-m3`, { id, name: null }],
+    ];
+    expect(observed).toEqual([...authorsOf("c-1", "p-1", "Pat"), ...authorsOf("c-2", "p-2", "Lee")]);
+  });
+
   test("a missing reply leaves a read rejected and a write maybe committed, and both answer OutcomeUnknown", async () => {
     const pat = caseOf("read_conversation", "pat");
     const committed = caseOf("send_message", "committed");

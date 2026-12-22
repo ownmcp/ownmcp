@@ -221,14 +221,13 @@ const bytesOf = (text: string) => utf8.encode(text).length;
 
 const isObject = (value: Json): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 
-const rowsOf = (value: Json) => {
-  if (Array.isArray(value)) return value.length;
-  const items = isObject(value) ? value["items"] : undefined;
+const listedIn = (value: Json) => {
+  const items = isObject(value) ? value["items"] : value;
   return items !== undefined && Array.isArray(items) ? items.length : 0;
 };
 
-const fitted = (value: Json): Effect.Effect<Json, ToolResultError> =>
-  rowsOf(value) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
+const fitted = (value: Json, declared: ReadBinding["rows"] = () => []): Effect.Effect<Json, ToolResultError> =>
+  Math.max(listedIn(value), declared(value).length) > ceilings.rows || bytesOf(JSON.stringify(value)) > ceilings.resultBytes ? Effect.fail(resultTooLarge) : Effect.succeed(value);
 
 export const cooldownUntil = (reply: SessionReply) =>
   Effect.map(Clock.currentTimeMillis, (receipt) => {
@@ -510,7 +509,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
         const answer = fresh ? Option.none<Answer>() : yield* answered(binding, cached);
         if (Option.isSome(answer)) {
           const { body, readAt, attribution } = answer.value;
-          const value = yield* fitted(body);
+          const value = yield* fitted(body, binding.rows);
           return { value, observation: { source: "mirror", readAt, attribution, ...observedRows(binding, value) } } satisfies Dispatched;
         }
         if (binding.signedOut === true) return yield* Effect.fail(signedOut);
@@ -534,7 +533,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             const end = yield* Clock.currentTimeMillis;
             if (Result.isSuccess(ran)) {
               yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");
-              const value = yield* fitted(ran.success.value);
+              const value = yield* fitted(ran.success.value, binding.rows);
               const fits = Result.isSuccess(outputOf(binding)(value));
               const attribution = Option.match(cached, { onNone: () => unattributed, onSome: ({ rule }) => rule.attribution(value) });
               if (Option.isSome(cached) && fits && cached.value.rule.owns(value, cached.value.key)) {
