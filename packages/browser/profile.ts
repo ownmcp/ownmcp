@@ -65,7 +65,7 @@ export const writeRecord = (layout: Layout, recorded: Recorded) =>
     catch: (cause) => new SetupFailed({ setup: "the process record", detail: cause instanceof Error ? cause.message : String(cause) }),
   });
 
-export const removeRecord = (layout: Layout) => Effect.sync(() => rmSync(layout.record, { force: true }));
+export const removeRecord = (layout: Layout) => Effect.ignore(Effect.try(() => rmSync(layout.record, { force: true })));
 
 const settleWithin = Duration.seconds(25);
 

@@ -126,6 +126,8 @@ const creationOf = (pid: number, table: Effect.Effect<ReadonlyArray<Row>, SetupF
     return yield* new SetupFailed({ setup: "the process record", detail: `no creation time for process ${pid}` });
   });
 
+const removeIfFree = (directory: string) => Effect.ignore(Effect.try(() => rmSync(directory, { recursive: true, force: true })));
+
 const removeDumps = (crashDumps: string) =>
   Effect.gen(function* () {
     const names = yield* Effect.orElseSucceed(Effect.try(() => readdirSync(crashDumps, { recursive: true, encoding: "utf8" })), () => []);
@@ -150,16 +152,16 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
     yield* clearLeftovers(layout, process.platform, table);
     const directory = path.join(layout.generations, crypto.randomUUID());
     const crashDumps = path.join(directory, "crash-dumps");
+    yield* removeIfFree(layout.generations);
     yield* Effect.acquireRelease(
       Effect.try({
         try: () => {
-          rmSync(layout.generations, { recursive: true, force: true });
           mkdirSync(crashDumps, { recursive: true });
           mkdirSync(layout.profile, { recursive: true });
         },
         catch: (cause) => new SetupFailed({ setup: "the generation directory", detail: cause instanceof Error ? cause.message : String(cause) }),
       }),
-      () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
+      () => removeIfFree(directory),
     );
     const launched = yield* launch(options.executable, layout, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");
     yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile });
