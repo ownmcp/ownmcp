@@ -77,6 +77,22 @@ describe("fixture site routes", () => {
     expect((await fixture.run(fixture.site.count("redirect"))).requests).toBe(6);
   });
 
+  test("sends a signed-out visitor of the start page to the second origin once asked to, and keeps a signed-in one", async () => {
+    const { origin, secondOrigin } = fixture.site;
+    const { cookie } = await signIn(origin, "a");
+    const visit = async (headers: Record<string, string> = {}) => {
+      const response = await fetch(`${origin}/`, { headers, redirect: "manual" });
+      return [response.status, response.headers.get("location")];
+    };
+
+    expect(await visit()).toEqual([200, null]);
+    await fixture.run(fixture.site.sendSignedOutAway);
+    expect([await visit(), await visit({ cookie })]).toEqual([
+      [302, `${secondOrigin}/landing`],
+      [200, null],
+    ]);
+  });
+
   test("redirects the probe routes to a checkpoint path, a login path, a checkpoint path on the second origin and both in turn", async () => {
     const { origin, secondOrigin } = fixture.site;
     const located = async (path: string) => {

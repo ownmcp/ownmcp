@@ -76,6 +76,7 @@ export class FixtureSite extends Context.Service<
     readonly reply: (operation: WriteOperation, replies: readonly Reply[]) => Effect.Effect<void>;
     readonly misdirect: (requests: number) => Effect.Effect<void>;
     readonly dropReply: Effect.Effect<void>;
+    readonly sendSignedOutAway: Effect.Effect<void>;
     readonly messages: (account: AccountId, conversationId: string) => Effect.Effect<readonly Message[]>;
   }
 >()("@ownmcp/fixture-site/FixtureSite") {}
@@ -313,9 +314,13 @@ const streamed = (state: State) =>
 
 const bodyOf = (request: HttpServerRequest.HttpServerRequest) => Effect.orElseSucceed(request.text, () => "");
 
-const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
+const startPage = document("Fixture site", "<h1>Fixture site</h1>");
+
+const routes = (state: State, csrf: CsrfOptions, secondOrigin: string, signedOutLeaves: () => boolean) =>
   HttpRouter.addAll([
-    HttpRouter.route("GET", "/", counted(state, "page", () => Effect.succeed(document("Fixture site", "<h1>Fixture site</h1>")))),
+    HttpRouter.route("GET", "/", counted(state, "page", (request) =>
+      signedOutLeaves() ? Effect.map(state.session(request.cookies[sessionCookie]), (session) => (Option.isSome(session) ? startPage : HttpServerResponse.redirect(`${secondOrigin}/landing`, { status: 302 }))) : Effect.succeed(startPage),
+    )),
     HttpRouter.route(
       "POST",
       "/session",
@@ -608,8 +613,9 @@ export const make = (options: SiteOptions = {}) =>
       ...made,
       session: (id) => Effect.tap(made.session(id), (session) => Effect.sync(() => Option.isSome(session) && recognized.set(session.value.account, (recognized.get(session.value.account) ?? 0) + 1))),
     };
+    let signedOutLeaves = false;
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
-    const origin = yield* serveOn(routes(state, csrf, secondOrigin), bunServer(ports.origin));
+    const origin = yield* serveOn(routes(state, csrf, secondOrigin, () => signedOutLeaves), bunServer(ports.origin));
     const transportOrigin = yield* serveTransport(state, csrf, ports.transport);
     return FixtureSite.of({
       origin,
@@ -625,6 +631,9 @@ export const make = (options: SiteOptions = {}) =>
       reply: state.reply,
       misdirect: state.misdirect,
       dropReply: state.dropReply,
+      sendSignedOutAway: Effect.sync(() => {
+        signedOutLeaves = true;
+      }),
       messages: state.messages,
     });
   });

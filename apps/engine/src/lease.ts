@@ -328,7 +328,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               tabs.add(tab.targetId);
               if (identity === undefined) continue;
               if (identity._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
-              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof }), end));
+              executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof, moved: Effect.asVoid(Effect.forkIn(end, lifetime)) }), end));
             }
             if (!anonymous && tabPlace.place === "ownDesktop") yield* keepSignIn(chrome, account, own, true);
             live.set(account, chrome);
