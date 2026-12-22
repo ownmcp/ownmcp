@@ -220,6 +220,32 @@ describe("the outcomes of a connect", () => {
   });
 });
 
+describe("a settings path that is no plain file", () => {
+  test.skipIf(!posix)("a named pipe yields ConfigUnreadable at once and stays a named pipe", async () => {
+    const where = rootIn("outcome-pipe");
+    const pipe = destinationIn(where, definition("codex-cli"));
+    fs.mkdirSync(path.dirname(pipe), { recursive: true });
+    expect(Bun.spawnSync(["mkfifo", pipe]).exitCode).toBe(0);
+    const writer = Bun.spawn(["sh", "-c", 'sleep 5 && : > "$0"', pipe]);
+    const started = performance.now();
+    const outcome = stateOf(await connectIn(where, "codex-cli"));
+    const beforeWriter = performance.now() - started < 4000;
+    writer.kill();
+    expect({ outcome, beforeWriter, pipe: fs.lstatSync(pipe).isFIFO() }).toEqual({ outcome: "ConfigUnreadable", beforeWriter: true, pipe: true });
+  });
+
+  test.skipIf(!posix)("a link to a settings file in another folder is read through, and an entry of the user behind it is kept", async () => {
+    const where = rootIn("outcome-link");
+    const linked = destinationIn(where, definition("codex-cli"));
+    const kept = path.join(where.root, "dotfiles", "config.toml");
+    const text = '[mcp_servers.ownmcp]\ncommand = "/opt/other"\n';
+    write(kept, text);
+    fs.mkdirSync(path.dirname(linked), { recursive: true });
+    fs.symlinkSync(kept, linked);
+    expect({ outcome: stateOf(await connectIn(where, "codex-cli")), text: bytesOf(kept), link: fs.lstatSync(linked).isSymbolicLink() }).toEqual({ outcome: "NameInUse", text, link: true });
+  });
+});
+
 describe("a relative personal root", () => {
   const openClaims = (where: Root) => Effect.runPromise(Effect.scoped(Effect.flatMap(openJournal(journalIn(where.data), osUserOf(system)), (journal) => journal.open)));
 

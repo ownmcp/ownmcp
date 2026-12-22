@@ -20,7 +20,7 @@ const directoryExists = (file: string) => fs.statSync(path.dirname(file), { thro
 const read = (file: string): Observed => {
   let descriptor: number;
   try {
-    descriptor = fs.openSync(file, "r");
+    descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
   } catch (error) {
     return codeOf(error) === "ENOENT" ? { _tag: "Absent", directory: directoryExists(file) } : { _tag: "Unreadable" };
   }
