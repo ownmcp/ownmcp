@@ -22,7 +22,7 @@ defaults:
 
 jobs:
   check_windows:
-    name: windows-latest
+    name: check windows-latest
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -63,7 +63,8 @@ jobs:
             echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
             exit 1
           fi
-      - name: Keep temporary files on the workspace volume
+      - &temp
+        name: Keep temporary files on the workspace volume
         run: |
           echo "TEMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
           echo "TMP=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -195,16 +196,6 @@ jobs:
           cargo clippy --locked --all-targets
       - &bun-run-e2e-command
         run: bun run e2e:command
-      - &test-the-browser-supervisor-against-google
-        name: Test the browser supervisor against Google Chrome Stable
-        timeout-minutes: 10
-        run: |
-          bash .github/chrome-stable.sh
-          if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:browser"
-          else
-            bun run e2e:browser
-          fi
       - &compare-the-chrome-build
         name: Compare the Chrome build with the one at the job start
         if: ${{ !cancelled() && runner.os == 'macOS' }}
@@ -233,6 +224,56 @@ jobs:
         with:
           path: ${{ steps.keyring-debs.outputs.path }}
           key: ${{ steps.keyring-debs.outputs.key }}
+      - &save-bun
+        if: github.event_name == 'push'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
+      - &record
+        name: Record the tested candidate
+        if: always()
+        env:
+          STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "| Commit | Event | Result | System | Architecture | Image | Bun |"
+            echo "| --- | --- | --- | --- | --- | --- | --- |"
+            echo "| $(git rev-parse HEAD) | $GITHUB_EVENT_NAME | $STATUS | $RUNNER_OS | $RUNNER_ARCH | ${ImageOS:-none} ${ImageVersion:-none} | $(bun --version 2>/dev/null || echo none) |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  browser_windows:
+    name: browser windows-latest
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *temp
+      - *setup-bun
+      - *compare-bun
+      - *restore-bun
+      - *install
+      - *sqlcipher
+      - *sqlcipher-cache
+      - *build-or-verify-the-sqlcipher-addon
+      - *icu-assets
+      - *icu-assets-cache
+      - *fetch-the-icu4c-assets-and-check
+      - *icu
+      - *icu-cache
+      - *build-or-verify-the-icu-library
+      - &test-the-browser-supervisor-against-google
+        name: Test the browser supervisor against Google Chrome Stable
+        timeout-minutes: 10
+        run: |
+          bash .github/chrome-stable.sh
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1280x1024x24 -noreset" bash -c "openbox & until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q 'window id'; do sleep 0.1; done; bun run e2e:browser"
+          else
+            bun run e2e:browser
+          fi
       - &test-the-chrome-executor-against-the
         name: Test the Chrome executor against the fixture site
         timeout-minutes: 10
@@ -251,23 +292,7 @@ jobs:
           else
             bun run e2e:fixture
           fi
-      - &save-bun
-        if: github.event_name == 'push'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ runner.arch }}-${{ env.BUN_PIN }}-${{ hashFiles('bun.lock') }}
-      - &record
-        name: Record the tested candidate
-        if: always()
-        env:
-          STATUS: ${{ job.status }}
-        run: |
-          {
-            echo "| Commit | Event | Result | System | Architecture | Image | Bun |"
-            echo "| --- | --- | --- | --- | --- | --- | --- |"
-            echo "| $(git rev-parse HEAD) | $GITHUB_EVENT_NAME | $STATUS | $RUNNER_OS | $RUNNER_ARCH | ${ImageOS:-none} ${ImageVersion:-none} | $(bun --version 2>/dev/null || echo none) |"
-          } >> "$GITHUB_STEP_SUMMARY"
+      - *record
 
   desktop_windows:
     name: desktop windows-latest
