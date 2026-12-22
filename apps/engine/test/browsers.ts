@@ -1190,7 +1190,7 @@ describe("the sign-in window of an account", () => {
 
   test.skipIf(!readsBeside)("a send_message that the site holds while the window of a needs a new Chrome gets the answer of the site and stays committed in the journal, and the window opens after it", async () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
-      await otherProfileUsedLast(engine, site);
+      const reader = await otherProfileUsedLast(engine, site);
       const hold = await Effect.runPromise(site.hold("send", "before"));
       const sent = engine.send();
       await Effect.runPromise(hold.reached);
@@ -1203,11 +1203,12 @@ describe("the sign-in window of an account", () => {
       await Effect.runPromise(hold.release);
       const answer = await sent;
       const { refused, close } = await opening;
+      const successor = engine.signInPage().generation.pid !== reader.pid;
       await close();
       const claims = await withJournal(engine.root, "retained", (journal) => journal.claims);
-      return { early, answered: typeof answer === "object" && answer !== null && !("error" in answer), refused, requests: (await Effect.runPromise(site.count("send"))).requests, outcomes: claims.map(({ outcome }) => outcome) };
+      return { early, answered: typeof answer === "object" && answer !== null && !("error" in answer), refused, successor, requests: (await Effect.runPromise(site.count("send"))).requests, outcomes: claims.map(({ outcome }) => outcome) };
     });
-    expect(observed).toEqual({ early: false, answered: true, refused: undefined, requests: 1, outcomes: ["committed"] });
+    expect(observed).toEqual({ early: false, answered: true, refused: undefined, successor: true, requests: 1, outcomes: ["committed"] });
   }, 120_000);
 
   test.skipIf(!readsBeside)("a send_message still in preparation when the window of a needs a new Chrome does not delay the window, ends with SessionUnavailable, reaches the site 0 times and stays not_sent in the journal", async () => {
@@ -1218,16 +1219,18 @@ describe("the sign-in window of an account", () => {
       [enrolled("a")],
       async (made, site) => {
         const engine = { ...made, ...windowsOver(made) };
-        await otherProfileUsedLast(engine, site);
+        const reader = await otherProfileUsedLast(engine, site);
         const sent = engine.send();
         await reached.promise;
         const opening = engine.window("a", site.origin);
         const early = await Promise.race([opening.then(({ refused }) => refused ?? "open"), Bun.sleep(30_000).then(() => "waits")]);
         release.resolve();
         const answer = await sent;
-        await (await opening).close();
+        const { close } = await opening;
+        const successor = engine.signInPage().generation.pid !== reader.pid;
+        await close();
         const claims = await withJournal(engine.root, "retained", (journal) => journal.claims);
-        return { early, answer, requests: (await Effect.runPromise(site.count("send"))).requests, claims: claims.map(({ state, outcome }) => ({ state, outcome })) };
+        return { early, successor, answer, requests: (await Effect.runPromise(site.count("send"))).requests, claims: claims.map(({ state, outcome }) => ({ state, outcome })) };
       },
       signedInExceptA,
       (_, chrome) => (method, params, sessionId, within) =>
@@ -1241,7 +1244,7 @@ describe("the sign-in window of an account", () => {
             )
           : chrome.call(method, params, sessionId, within),
     );
-    expect(observed).toEqual({ early: "open", answer: { error: "SessionUnavailable" }, requests: 0, claims: [{ state: "released", outcome: "not_sent" }] });
+    expect(observed).toEqual({ early: "open", successor: true, answer: { error: "SessionUnavailable" }, requests: 0, claims: [{ state: "released", outcome: "not_sent" }] });
   }, 120_000);
 
   test("a held file among the old tabs of a stops the start of Chrome with SessionUnavailable, a release 0.3 s after the start began lets the same whoami return a, and the old page never loads again", async () => {
