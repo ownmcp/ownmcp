@@ -115,7 +115,7 @@ Evidence from `docs/clients/evidence.json`. A synthetic or vendor-declared row e
 
 | Observed | Class | Build | System | Surface | Channel | Route | Tier | Runtime | Settings | Observations | Features |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-11-27 | observed | 2026.11.19 | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, earlier | none |
+| 2026-11-27 | observed | 2026.11.19-f005e9d | not recorded | Cursor CLI | not recorded | not recorded | not recorded | not recorded | not recorded | firstMethod, 2025-11-25<br>list, failed, zero tools on a server that speaks only 2026-07-28 | none |
 
 The entry is `mcpServers.ownmcp` in JSON.
 

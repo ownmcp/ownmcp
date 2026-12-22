@@ -17,11 +17,15 @@
       "client": "grok-build",
       "class": "observed",
       "observedOn": "2026-11-27",
-      "build": "2026.11.19",
+      "build": "2026.11.19-f005e9d",
       "surface": "Cursor CLI",
       "observations": {
         "firstMethod": {
-          "revision": "earlier"
+          "revision": "2025-11-25"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools on a server that speaks only 2026-07-28"
         }
       },
       "features": {}
