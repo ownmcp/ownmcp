@@ -434,7 +434,7 @@ describe("runCase with the format mechanisms", () => {
       { attempts: 3, calls: [{ result: { id: "m1" }, write: "committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "UpstreamChanged", write: "rejected" }] },
-      { attempts: 3, calls: [{ error: "RateLimited", write: "rejected" }] },
+      { attempts: 3, calls: [{ error: "Cooldown", write: "rejected" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
@@ -442,6 +442,17 @@ describe("runCase with the format mechanisms", () => {
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
     ]);
+  });
+
+  test("gives Redirected with an unknown write for a 302, also when the recipe declares that a 302 has no effect", async () => {
+    const declared = compiled((document) => {
+      declareMechanisms(document);
+      at(document, "operations", "sendMessage", "outcomes", 2).status = [302, 409];
+    });
+    const answered = async (status: number) => calls(await replayed(message({ status, headers: { location: "/landing" }, json: { applied: false, token: "t1" } }), declared));
+    const undeclared = calls(await replayed(message({ status: 302, headers: { location: "/landing" } })));
+    const redirected = [{ error: "Redirected", write: "maybe_committed" }];
+    expect({ undeclared, declared: await answered(302), refused: await answered(409) }).toEqual({ undeclared: redirected, declared: redirected, refused: [{ error: "UpstreamChanged", write: "rejected" }] });
   });
 
   test("fails an independent caller expectation when a refused write reads as submitted", async () => {
