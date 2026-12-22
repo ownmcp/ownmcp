@@ -514,6 +514,39 @@ describe("a signed-in account across engine starts", () => {
     const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0, foreign: [], unexplained: [] };
     expect(observed).toEqual({ first: answered, restarted: answered });
   }, 120_000);
+
+  test.skipIf(process.platform !== "darwin")("a answers whoami with no window on the screen of the user after its History database was damaged between two engine starts", async () => {
+    const root = temporary("ownmcp-browsers-");
+    await seedAccounts(root, ["a"]);
+    const read = async (signIn: SignIn) => {
+      const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+      const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceOf(["a"]), undefined, undefined, signIn).enrolment);
+      await daemon.announced;
+      try {
+        const client = await served(target);
+        try {
+          return await onScreen(async (windowsOf) => {
+            const answer = structured(await client.called("whoami", { account: "a" }));
+            const pid = pidOf(root, "a");
+            return { answer, windows: pid === undefined ? "no Chrome" : await windowsOf(pid) };
+          });
+        } finally {
+          client.close();
+        }
+      } finally {
+        await daemon.stop();
+      }
+    };
+    const observed = await withSite(
+      Effect.promise(async () => {
+        const first = await read((tab) => Effect.asVoid(tab.evaluate(`fetch("/open/sign-in").then((response) => response.status)`)));
+        writeFileSync(path.join(accountLayout(root, "a").profile, "Default", "History"), Buffer.alloc(4_096, "damaged "));
+        return { first, damaged: await read(() => Effect.void) };
+      }),
+    );
+    const answered = { answer: { id: "a" }, windows: 0 };
+    expect(observed).toEqual({ first: answered, damaged: answered });
+  }, 240_000);
 });
 
 describe.skipIf(process.platform !== "linux")("the private display of an account", () => {

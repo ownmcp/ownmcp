@@ -141,6 +141,7 @@ export const chromeArguments = (layout: Layout) => [
   "--no-default-browser-check",
   "--no-startup-window",
   "--disable-background-networking",
+  ...(process.platform === "darwin" ? ["--noerrdialogs"] : []),
 ];
 
 export const generation = <E>(options: Options<E>): Effect.Effect<Generation, BrowserFailure | E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
