@@ -175,7 +175,7 @@ jobs:
       - &bun-run-check-desktop
         run: bun run check:desktop
       - &bun-run-check-platform
-        run: bun run check:platform
+        run: bun run check:platform ${{ runner.os == 'macOS' && '--parallel=3' || '' }}
       - &compare-the-declaration-report-of-each
         name: Compare the declaration report of each packed author entry
         if: runner.os == 'Linux'
@@ -204,7 +204,7 @@ jobs:
         name: Describe the packages of the GNOME keyring
         id: keyring-debs
         if: runner.os == 'Linux'
-        run: bash .github/gnome-keyring.sh describe >> "$GITHUB_OUTPUT"
+        run: bash .github/apt-packages.sh describe gnome-keyring >> "$GITHUB_OUTPUT"
       - &keyring-debs-cache
         id: keyring-debs-cache
         if: runner.os == 'Linux'
@@ -307,10 +307,29 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - &webview-debs
+        name: Describe the packages of the WebView
+        id: webview-debs
+        if: runner.os == 'Linux'
+        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe platform >> "$GITHUB_OUTPUT"
+      - &webview-debs-cache
+        id: webview-debs-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.webview-debs.outputs.path }}
+          key: ${{ steps.webview-debs.outputs.key }}
+          restore-keys: ${{ steps.webview-debs.outputs.prefix }}
       - &install-the-system-libraries-of-the
         name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests at-spi2-core openbox weston x11-utils xauth xdotool imagemagick fonts-noto-cjk
+        run: bash .github/apt-packages.sh install platform
+      - &save-webview-debs
+        if: runner.os == 'Linux' && github.event_name == 'push' && steps.webview-debs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.webview-debs.outputs.path }}
+          key: ${{ steps.webview-debs.outputs.key }}
       - &install-the-pinned-rust-toolchain
         name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
@@ -337,7 +356,7 @@ jobs:
         timeout-minutes: 10
         working-directory: apps/desktop
         run: |
-          sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-wqy-microhei
           bunx playwright install webkit chromium
           bun run e2e
           test -f dist/index.html
@@ -355,8 +374,7 @@ jobs:
         name: Test the shell, the supervisor and the generated module
         working-directory: apps/desktop
         run: cargo test --locked --workspace
-      - &install-powershell-7-7-0-for
-        name: Install PowerShell 7.7.0 for the pipe fixture
+      - name: Install PowerShell 7.7.0 for the pipe fixture
         if: runner.os == 'Windows'
         env:
           PWSH_VERSION: 7.7.0
@@ -369,19 +387,16 @@ jobs:
           mkdir -p "$(cygpath -u "$PWSH_HOME")"
           /c/Windows/System32/tar.exe -xf "$(cygpath -w "$archive")" -C "$PWSH_HOME"
           echo "OWNMCP_PWSH=$(cygpath -u "$PWSH_HOME")/pwsh.exe" >> "$GITHUB_ENV"
-      - &serve-the-engine-s-pipe-as
-        name: Serve the engine's pipe as a second local user and a control pipe as the current user
+      - name: Serve the engine's pipe as a second local user and a control pipe as the current user
         if: runner.os == 'Windows'
         run: '"$OWNMCP_PWSH" -NoProfile -NonInteractive -File apps/desktop/src-tauri/tests/foreign-pipe.ps1 -Action Start'
-      - &send-no-byte-to-the-second
-        name: Send no byte to the second user's pipe and the preface to the control pipe
+      - name: Send no byte to the second user's pipe and the preface to the control pipe
         if: runner.os == 'Windows'
         working-directory: apps/desktop
         run: |
           cargo test --locked -p ownmcp --bin ownmcp -- --ignored --exact bridge::tests::a_pipe_that_another_user_serves_under_the_engines_name_gets_no_byte bridge::tests::a_pipe_that_the_current_user_serves_through_the_fixture_gets_the_preface 2>&1 | tee "$RUNNER_TEMP/pipe-fixture.log"
           grep -q "test result: ok. 2 passed" "$RUNNER_TEMP/pipe-fixture.log"
-      - &remove-the-pipe-fixture-s-user
-        name: Remove the pipe fixture's user, processes and directory
+      - name: Remove the pipe fixture's user, processes and directory
         if: always() && runner.os == 'Windows'
         run: |
           if [ -n "${OWNMCP_PWSH:-}" ]; then
@@ -482,19 +497,21 @@ jobs:
           key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/desktop/rust-toolchain.toml', 'apps/desktop/Cargo.lock') }}
       - *record
 
-  platform_linux:
-    name: platform ubuntu-latest
+  check_linux:
+    name: check ubuntu-latest
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env: *desktop-env
-    steps: &platform
+    steps:
       - *checkout
       - *verify
-      - *hold-the-chrome-build
       - *pin
       - *setup-bun
       - *compare-bun
+      - *webview-debs
+      - *webview-debs-cache
       - *install-the-system-libraries-of-the
+      - *save-webview-debs
       - *install-the-pinned-rust-toolchain
       - *restore-bun
       - *restore-cargo
@@ -523,21 +540,42 @@ jobs:
       - *check-the-format-and-the-lints
       - *bun-run-e2e-command
       - *test-the-browser-supervisor-against-google
-      - *compare-the-chrome-build
       - *keyring-debs
       - *keyring-debs-cache
       - *hold-chrome-back-while-the-gnome
       - *save-keyring-debs
       - *test-the-chrome-executor-against-the
-      - *compare-the-chrome-build
       - *test-one-chrome-per-account-against
+      - *save-bun
+      - *record
+
+  desktop_linux:
+    name: desktop ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env: *desktop-env
+    steps:
+      - *checkout
+      - *verify
+      - *pin
+      - *setup-bun
+      - *compare-bun
+      - *webview-debs
+      - *webview-debs-cache
+      - *install-the-system-libraries-of-the
+      - *install-the-pinned-rust-toolchain
+      - *restore-bun
+      - *restore-cargo
+      - *install
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
-      - name: Describe the inputs of the compiled debug dependencies
+      - &compiled
+        name: Describe the inputs of the compiled debug dependencies
         id: compiled
         run: bun scripts/cargo-inputs.ts
-      - name: Restore the compiled debug dependencies
+      - &compiled-cache
+        name: Restore the compiled debug dependencies
         id: compiled-cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -546,30 +584,24 @@ jobs:
       - *check-the-format
       - *lint-the-shell
       - *test-the-shell-the-supervisor-and
-      - *install-powershell-7-7-0-for
-      - *serve-the-engine-s-pipe-as
-      - *send-no-byte-to-the-second
-      - *remove-the-pipe-fixture-s-user
       - *build-the-shell-from-the-lockfile
       - *build-the-engine-for-the-shell
       - *run-the-shell-with-a-cold
       - *check-the-command-grants-and-a
-      - *switch-the-display-to-a-mode
       - *open-the-first-window-on-a
-      - *switch-the-display-to-its-largest
-      - *check-the-macos-title-bar-over
       - *check-the-windows-and-linux-window
       - *drive-the-tray-and-the-window
-      - *pause-the-engine-under-the-macos
       - *check-the-effect-ui-client-against
       - *upload-the-gate-captures
       - *save-bun
       - *save-cargo
-      - name: Remove the workspace crates from the compiled debug dependencies
+      - &drop-workspace-crates
+        name: Remove the workspace crates from the compiled debug dependencies
         if: github.event_name == 'push' && steps.compiled-cache.outputs.cache-hit != 'true'
         working-directory: apps/desktop
         run: cargo clean ${{ steps.compiled.outputs.packages }}
-      - name: Save the compiled debug dependencies
+      - &save-compiled
+        name: Save the compiled debug dependencies
         if: github.event_name == 'push' && steps.compiled-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -582,7 +614,64 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     env: *desktop-env
-    steps: *platform
+    steps:
+      - *checkout
+      - *verify
+      - *hold-the-chrome-build
+      - *pin
+      - *setup-bun
+      - *compare-bun
+      - *install-the-pinned-rust-toolchain
+      - *restore-bun
+      - *restore-cargo
+      - *install
+      - *sqlcipher
+      - *sqlcipher-cache
+      - *build-or-verify-the-sqlcipher-addon
+      - *save-sqlcipher
+      - *icu-assets
+      - *icu-assets-cache
+      - *fetch-the-icu4c-assets-and-check
+      - *save-icu-assets
+      - *icu
+      - *icu-cache
+      - *build-or-verify-the-icu-library
+      - *save-icu
+      - *bun-run-check-desktop
+      - *bun-run-check-platform
+      - *bun-run-e2e-skeleton
+      - *bun-run-e2e-front
+      - *bun-run-e2e-local-boundary
+      - *bun-run-e2e-development
+      - *check-the-format-and-the-lints
+      - *bun-run-e2e-command
+      - *test-the-browser-supervisor-against-google
+      - *compare-the-chrome-build
+      - *test-the-chrome-executor-against-the
+      - *compare-the-chrome-build
+      - *test-one-chrome-per-account-against
+      - *build-the-interface
+      - *test-the-interface
+      - *compiled
+      - *compiled-cache
+      - *lint-the-shell
+      - *test-the-shell-the-supervisor-and
+      - *build-the-shell-from-the-lockfile
+      - *build-the-engine-for-the-shell
+      - *run-the-shell-with-a-cold
+      - *check-the-command-grants-and-a
+      - *switch-the-display-to-a-mode
+      - *open-the-first-window-on-a
+      - *switch-the-display-to-its-largest
+      - *check-the-macos-title-bar-over
+      - *pause-the-engine-under-the-macos
+      - *check-the-effect-ui-client-against
+      - *upload-the-gate-captures
+      - *save-bun
+      - *save-cargo
+      - *drop-workspace-crates
+      - *save-compiled
+      - *record
 
   desktop_sessions:
     name: desktop sessions ubuntu-24.04
@@ -595,8 +684,13 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - name: Describe the packages of the WebView and the GNOME window manager
+        id: webview-debs
+        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe sessions >> "$GITHUB_OUTPUT"
+      - *webview-debs-cache
       - name: Install the system libraries of the WebView and the GNOME window manager
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick
+        run: bash .github/apt-packages.sh install sessions
+      - *save-webview-debs
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - *restore-bun

@@ -638,10 +638,11 @@ describe.skipIf(process.platform !== "linux")("the private display of an account
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["a"]);
     const runtime = temporary("ownmcp-wayland-");
-    const session = { XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: "wayland-9", XDG_SESSION_TYPE: "wayland" };
-    children.push(Bun.spawn(["weston", "--backend=headless", "--width=1366", "--height=768", "--idle-time=0", `--socket=${session.WAYLAND_DISPLAY}`], { env: { ...process.env, XDG_RUNTIME_DIR: runtime }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
-    await until(() => existsSync(path.join(runtime, session.WAYLAND_DISPLAY)), 10_000);
-    const composing = existsSync(path.join(runtime, session.WAYLAND_DISPLAY));
+    children.push(Bun.spawn(["sway", "--config", "/dev/null"], { env: { ...process.env, XDG_RUNTIME_DIR: runtime, WLR_BACKENDS: "headless", WLR_RENDERER: "pixman" }, stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+    const socket = () => readdirSync(runtime).find((name) => /^wayland-\d+$/u.test(name));
+    await until(() => socket() !== undefined, 10_000);
+    const session = { XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: socket() ?? "", XDG_SESSION_TYPE: "wayland" };
+    const composing = session.WAYLAND_DISPLAY !== "";
     const observed = await withSite(
       Effect.promise(() =>
         withEnvironment(session, async () => {
