@@ -59,8 +59,6 @@ export const sidebarWidth = { initial: 288, min: 208, max: 384 } as const;
 
 const clampWidth = (width: number) => Math.min(sidebarWidth.max, Math.max(sidebarWidth.min, Math.round(width)));
 
-const shellMotion = "duration-(--sidebar-duration) ease-sidebar";
-
 const Heading = Html.ref("App.heading", "h1");
 
 class SaveView extends Command.Service<SaveView>()("ownmcp/SaveView", {
@@ -275,14 +273,13 @@ export const App = Html.component({
         const shown = sidebar.isMobile ? sidebar.openMobile : sidebar.open;
         const docked = sidebar.open && !sidebar.isMobile;
         return SidebarWrapper(h, sidebar, {
-          class: "relative h-svh min-h-0 overflow-hidden motion-reduce:[--sidebar-duration:0ms]! has-[[data-slot=sidebar-edge][data-resizing]]:[--sidebar-duration:0ms]!",
-          style: { "--sidebar-width": `${model.width}px`, "--sidebar-duration": "200ms" },
+          class: "relative h-svh min-h-0 overflow-hidden has-[[data-slot=sidebar-edge][data-resizing]]:[--sidebar-duration:0ms]!",
+          style: { "--sidebar-width": `${model.width}px` },
         }).children(
           Sidebar(h, sidebar, {
             variant: "inset",
             collapsible: "fade",
             id: "sidebar",
-            motion: shellMotion,
             backdrop: "supports-backdrop-filter:backdrop-blur-none",
           }).children(
             mac ? h.div.class(sidebar.isMobile ? "h-10 shrink-0" : "-mx-2 -mt-2 h-12 shrink-0").attrs({ "data-slot": "sidebar-titlebar", "data-tauri-drag-region": "" }) : null,
@@ -316,17 +313,13 @@ export const App = Html.component({
               })
             : null,
           SidebarInset(h, {
-            class: cn(
-              "z-20 min-h-0 overflow-hidden transition-[margin,border-radius,box-shadow] motion-reduce:transition-none",
-              shellMotion,
-              "md:peer-data-[variant=inset]:peer-data-[state=collapsed]:m-0 md:peer-data-[variant=inset]:peer-data-[state=collapsed]:rounded-none md:peer-data-[variant=inset]:peer-data-[state=collapsed]:shadow-none",
-            ),
+            class: "z-20 min-h-0 overflow-hidden",
           }).attr("inert", sidebar.isMobile && sidebar.openMobile ? "" : undefined).children(
             h.div.class("flex min-h-0 flex-1 flex-col").attr("data-slot", "sidebar-panel").children(
               h.header.class("flex h-12 shrink-0 items-center gap-2 pr-6 pl-[18px]").attrs({ "data-tauri-drag-region": mac ? "" : undefined }).children(
                 mac
                   ? h.div
-                      .class(cn("shrink-0 self-stretch transition-[width,margin] motion-reduce:transition-none", shellMotion, docked ? "-mr-2 w-0" : "w-[62px]"))
+                      .class(cn("shrink-0 self-stretch transition-[width,margin] duration-(--sidebar-duration) ease-(--sidebar-ease)", docked ? "-mr-2 w-0" : "w-[62px]"))
                       .attrs({ "data-slot": "sidebar-window-controls", "data-tauri-drag-region": "", "aria-hidden": "true" })
                   : null,
                 SidebarTrigger(h, sidebar, {
@@ -335,7 +328,7 @@ export const App = Html.component({
                     shown || model.signedOut === 0
                       ? null
                       : h.span
-                          .class("pointer-events-none absolute top-0 right-0 size-2 rounded-full bg-destructive ring-2 ring-background animate-in fade-in-0 delay-(--sidebar-duration) fill-mode-[backwards] motion-reduce:animate-none")
+                          .class(cn("pointer-events-none absolute top-0 right-0 size-2 rounded-full bg-destructive ring-2 ring-background animate-in fade-in-0 fill-mode-[backwards] motion-reduce:animate-none", sidebar.isMobile ? "delay-200" : "delay-(--sidebar-duration)"))
                           .attrs({ "data-slot": "sidebar-attention", "aria-hidden": "true" }),
                 }).attrs({ "aria-label": signedOutName(shown ? 0 : model.signedOut), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),

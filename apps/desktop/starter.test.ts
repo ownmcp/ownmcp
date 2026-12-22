@@ -7,13 +7,19 @@ const local = await readLocal();
 
 const changedFile = (changed: string): Local => ({ ...local, hash: (file) => (file === changed ? "0".repeat(64) : local.hash(file)) });
 
-test("the desktop matches the tokens, fonts, helpers and packages of the starter pin", () => {
+test("the desktop matches the tokens, fonts, helpers, packages and component classes of the starter pin", () => {
   expect(mismatches(pinned, local)).toEqual([]);
 });
 
 test.each(["src/effect/tokens.css", "src/effect/ui/utils.ts", "src/effect/fonts/geist-latin-wght.woff2"])("a changed %s fails the check", (file) => {
   const starter = pinned.files.find((entry) => entry.path === file)?.starter;
   expect(mismatches(pinned, changedFile(file))).toEqual([`${file} differs from ${starter} at ${pinned.pin.slice(0, 10)}`]);
+});
+
+test("a class that a component gains or loses fails the check", () => {
+  const inset = local.components["sidebar-inset"] ?? "";
+  const changed = { ...local, components: { ...local.components, "sidebar-inset": inset.replace("bg-background", "bg-card") } };
+  expect(mismatches(pinned, changed)).toEqual([`sidebar-inset differs from the starter at ${pinned.pin.slice(0, 10)}: +bg-card -bg-background`]);
 });
 
 test("a changed package declaration and its resolution fail the check", () => {

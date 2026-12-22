@@ -5,18 +5,15 @@ import { checkboxClass, checkboxIndicatorClass } from "../src/effect/ui/checkbox
 import { dropdownMenuContentClass, dropdownMenuItemClass } from "../src/effect/ui/dropdown-menu.ts";
 import { scrollAreaClass, scrollAreaScrollbarClass, scrollAreaThumbClass, scrollAreaViewportClass } from "../src/effect/ui/scroll-area.ts";
 import { selectContentClass, selectIconClass, selectItemClass, selectItemIndicatorClass, selectTriggerClass, selectViewportClass } from "../src/effect/ui/select.ts";
+import { sidebarContainerClass, sidebarGapClass, sidebarInnerClass, sidebarInsetClass, sidebarWrapperClass } from "../src/effect/ui/sidebar.ts";
 
-const pin = "2c50268a381f25cce7355bc6b837c513271faf46";
+export type Components = Readonly<Record<string, string>>;
+
+const directory = "packages/ui/src/components/ui";
 
 const effectOnly = new Set(["data-disabled:pointer-events-none", "data-disabled:opacity-50"]);
 
 type Recipe = { readonly base: string; readonly variants: Readonly<Record<string, Readonly<Record<string, string>>>> };
-
-const starterSource = async (path: string) => {
-  const response = await fetch(`https://raw.githubusercontent.com/stickerdaniel/saas-starter/${pin}/packages/ui/src/components/ui/${path}`);
-  if (!response.ok) throw new Error(`The starter pin has no ${path}: ${response.status}.`);
-  return response.text();
-};
 
 const text = (node: ts.Node | undefined): string => {
   if (node !== undefined && (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node))) return node.text;
@@ -45,33 +42,20 @@ const recipeOf = (svelte: string): Recipe => {
   };
 };
 
-const classes = (value: string, skip: ReadonlySet<string> = new Set()) => new Set(twMerge(value).split(/\s+/).filter((token) => token !== "" && !skip.has(token)));
+const classes = (value: string, skip: ReadonlySet<string> = new Set()) =>
+  [...new Set(twMerge(value).split(/\s+/))].filter((token) => token !== "" && !skip.has(token)).sort().join(" ");
 
-const differences = (ours: Set<string>, theirs: Set<string>) => [...[...ours].filter((token) => !theirs.has(token)).map((token) => `+${token}`), ...[...theirs].filter((token) => !ours.has(token)).map((token) => `-${token}`)];
+const chosen: Readonly<Record<string, string>> = { variant: "default", size: "default", shape: "default", justify: "center", affordance: "none" };
 
-const starter = recipeOf(await starterSource("button/button.svelte"));
-const axes = ["variant", "size", "shape", "justify", "affordance"] as const;
-const chosen = { variant: "default", size: "default", shape: "default", justify: "center", affordance: "none" } as const;
-const defaults = (axis: (typeof axes)[number]) =>
-  axes
-    .filter((other) => other !== axis)
-    .map((other) => starter.variants[other]?.[chosen[other]] ?? "")
-    .join(" ");
-const failures: string[] = [];
-
-for (const axis of axes) {
-  const values = starter.variants[axis];
-  if (values === undefined) {
-    failures.push(`The starter button has no ${axis} axis.`);
-    continue;
-  }
-  for (const [value, theirs] of Object.entries(values)) {
-    const ours = buttonVariants({ [axis]: value } as Parameters<typeof buttonVariants>[0]);
-    const delta = differences(classes(ours, effectOnly), classes(`${starter.base} ${defaults(axis)} ${theirs}`, effectOnly));
-    console.log(`${delta.length === 0 ? "same" : "DIFF"}  button ${axis}=${value}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
-    if (delta.length > 0) failures.push(`button ${axis}=${value}`);
-  }
-}
+const starterButton = (svelte: string): Components => {
+  const { base, variants } = recipeOf(svelte);
+  return Object.fromEntries(
+    Object.entries(variants).flatMap(([axis, values]) => {
+      const others = Object.entries(variants).filter(([other]) => other !== axis).map(([other, options]) => options[chosen[other] ?? ""] ?? "");
+      return Object.entries(values).map(([value, own]) => [`button ${axis}=${value}`, classes([base, ...others, own].join(" "), effectOnly)]);
+    }),
+  );
+};
 
 const kitNames: ReadonlyArray<readonly [string, string]> = [
   ["--bits-select-anchor-width", "--anchor-width"],
@@ -80,12 +64,33 @@ const kitNames: ReadonlyArray<readonly [string, string]> = [
 
 const bitsOnly = new Set(["h-(--bits-select-anchor-height)"]);
 
+const literals = (expression: string) => {
+  const file = ts.createSourceFile("class.ts", `(${expression})`, ts.ScriptTarget.Latest, true);
+  const found: string[] = [];
+  const visit = (node: ts.Node) => {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "cn") found.push(...node.arguments.filter(ts.isStringLiteral).map((argument) => argument.text));
+    else ts.forEachChild(node, visit);
+  };
+  visit(file);
+  return found;
+};
+
+const closingBrace = (source: string, open: number) => {
+  let depth = 0;
+  for (let at = open; at < source.length; at += 1) {
+    if (source[at] === "{") depth += 1;
+    if (source[at] === "}") depth -= 1;
+    if (depth === 0) return at;
+  }
+  throw new Error("The starter class has no closing brace.");
+};
+
 const slotClass = (svelte: string, file: string, marker: string) => {
   const start = svelte.indexOf(marker);
   if (start === -1) throw new Error(`The starter ${file} has no ${marker}.`);
-  const match = /class=(?:"([^"]*)"|\{cn\(\s*(?:'([^']*)'|"([^"]*)"))/.exec(svelte.slice(start));
-  const found = match?.[1] ?? match?.[2] ?? match?.[3];
-  if (found === undefined) throw new Error(`The starter ${file} has no class after ${marker}.`);
+  const at = svelte.indexOf("class=", start) + "class=".length;
+  const found = svelte[at] === "{" ? literals(svelte.slice(at + 1, closingBrace(svelte, at))).join(" ") : svelte.slice(at + 1, svelte.indexOf('"', at + 1));
+  if (at < "class=".length || found === "") throw new Error(`The starter ${file} has no class after ${marker}.`);
   return kitNames.reduce((value, [bits, kit]) => value.replaceAll(bits, kit), found);
 };
 
@@ -104,19 +109,28 @@ const slots: ReadonlyArray<readonly [name: string, file: string, marker: string,
   ["select-item indicator", "select/select-item.svelte", "<span", selectItemIndicatorClass],
   ["dropdown-menu-content", "dropdown-menu/dropdown-menu-content.svelte", 'data-slot="dropdown-menu-content"', dropdownMenuContentClass],
   ["dropdown-menu-item", "dropdown-menu/dropdown-menu-item.svelte", 'data-slot="dropdown-menu-item"', dropdownMenuItemClass],
+  ["sidebar-wrapper", "sidebar/sidebar-provider.svelte", 'data-slot="sidebar-wrapper"', sidebarWrapperClass],
+  ["sidebar-gap", "sidebar/sidebar.svelte", 'data-slot="sidebar-gap"', sidebarGapClass],
+  ["sidebar-container", "sidebar/sidebar.svelte", 'data-slot="sidebar-container"', sidebarContainerClass],
+  ["sidebar-inner", "sidebar/sidebar.svelte", 'data-slot="sidebar-inner"', sidebarInnerClass],
+  ["sidebar-inset", "sidebar/sidebar-inset.svelte", 'data-slot="sidebar-inset"', sidebarInsetClass],
 ];
 
-const sources = new Map(await Promise.all([...new Set(slots.map(([, file]) => file))].map(async (file) => [file, await starterSource(file)] as const)));
+export const starterComponents = async (read: (file: string) => Promise<string>): Promise<Components> => {
+  const files = [...new Set(["button/button.svelte", ...slots.map(([, file]) => file)])];
+  const sources = new Map(await Promise.all(files.map(async (file) => [file, await read(`${directory}/${file}`)] as const)));
+  return {
+    ...starterButton(sources.get("button/button.svelte") ?? ""),
+    ...Object.fromEntries(slots.map(([name, file, marker]) => [name, classes(slotClass(sources.get(file) ?? "", file, marker), bitsOnly)])),
+  };
+};
 
-for (const [name, file, marker, ours] of slots) {
-  const theirs = new Set([...classes(slotClass(sources.get(file) ?? "", file, marker))].filter((token) => !bitsOnly.has(token)));
-  const delta = differences(classes(ours), theirs);
-  console.log(`${delta.length === 0 ? "same" : "DIFF"}  ${name}${delta.length === 0 ? "" : `  ${delta.join(" ")}`}`);
-  if (delta.length > 0) failures.push(name);
-}
+const localButton = (name: string) => {
+  const [axis = "", value = ""] = name.slice("button ".length).split("=");
+  return classes(buttonVariants({ [axis]: value } as Parameters<typeof buttonVariants>[0]), effectOnly);
+};
 
-if (failures.length > 0) {
-  console.error(`${failures.length} recipes differ from the starter at ${pin.slice(0, 10)}.`);
-  process.exit(1);
-}
-console.log(`Every button recipe and the checkbox, scroll area, select and dropdown menu slots match the starter at ${pin.slice(0, 10)}.`);
+export const localComponents = (names: ReadonlyArray<string>): Components => {
+  const drawn = new Map(slots.map(([name, , , ours]) => [name, classes(ours)]));
+  return Object.fromEntries(names.map((name) => [name, name.startsWith("button ") ? localButton(name) : (drawn.get(name) ?? "")]));
+};

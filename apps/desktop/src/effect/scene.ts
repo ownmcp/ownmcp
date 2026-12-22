@@ -119,7 +119,7 @@ const Scene = Html.component({
         SidebarProvider(h, {
           props: { open: true },
           onEmit: { Changed: () => undefined, ChoseOpenLink: () => undefined },
-          view: (sidebar) => SidebarWrapper(h, sidebar, { style: { "--sidebar-width": "317px" } }).children(Sidebar(h, sidebar, { motion: "duration-500 ease-linear" }).children("Sidebar")),
+          view: (sidebar) => SidebarWrapper(h, sidebar, { style: { "--sidebar-width": "317px" } }).children(Sidebar(h, sidebar, { class: "duration-500 ease-linear" }).children("Sidebar")),
         }),
       ),
       h.section.attr("data-test", "dialog").children(

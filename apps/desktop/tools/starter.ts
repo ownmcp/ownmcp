@@ -1,16 +1,19 @@
 import path from "node:path";
+import { type Components, localComponents, starterComponents } from "./components.ts";
 
 export type Pinned = {
   readonly pin: string;
   readonly files: ReadonlyArray<{ readonly path: string; readonly starter: string; readonly sha256: string }>;
   readonly packages: Readonly<Record<string, { readonly declared: string; readonly locked: string }>>;
   readonly workspace: ReadonlyArray<string>;
+  readonly components: Components;
 };
 
 export type Local = {
   readonly hash: (file: string) => string;
   readonly declared: Readonly<Record<string, string>>;
   readonly lock: string;
+  readonly components: Components;
 };
 
 const desktop = path.join(import.meta.dir, "..");
@@ -23,6 +26,11 @@ const escaped = (name: string) => name.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 export const lockedVersion = (lock: string, name: string) => new RegExp(`^ {4}"${escaped(name)}": \\["${escaped(name)}@([^"]+)"`, "m").exec(lock)?.[1];
 
+const delta = (ours: string, theirs: string) => {
+  const [own, starter] = [ours.split(" "), theirs.split(" ")];
+  return [...own.filter((token) => !starter.includes(token)).map((token) => `+${token}`), ...starter.filter((token) => !own.includes(token)).map((token) => `-${token}`)];
+};
+
 export const mismatches = (pinned: Pinned, local: Local): ReadonlyArray<string> => [
   ...pinned.files.filter((file) => local.hash(file.path) !== file.sha256).map((file) => `${file.path} differs from ${file.starter} at ${pinned.pin.slice(0, 10)}`),
   ...Object.entries(local.declared).flatMap(([name, declared]) => {
@@ -34,6 +42,10 @@ export const mismatches = (pinned: Pinned, local: Local): ReadonlyArray<string> 
       ...(locked === starter.locked ? [] : [`${name} resolves to ${locked ?? "nothing"}, the starter resolves ${starter.locked}`]),
     ];
   }),
+  ...Object.entries(pinned.components).flatMap(([name, theirs]) => {
+    const changed = delta(local.components[name] ?? "", theirs);
+    return changed.length === 0 ? [] : [`${name} differs from the starter at ${pinned.pin.slice(0, 10)}: ${changed.join(" ")}`];
+  }),
 ];
 
 type Manifest = { readonly dependencies?: Record<string, string>; readonly devDependencies?: Record<string, string> };
@@ -44,8 +56,9 @@ export const readLocal = async (): Promise<Local> => {
   const manifest: Manifest = await Bun.file(path.join(desktop, "package.json")).json();
   const lock = await Bun.file(path.join(desktop, "..", "..", "bun.lock")).text();
   const hashes = new Map<string, string>();
-  for (const file of (await Bun.file(recordPath).json() as Pinned).files) hashes.set(file.path, sha256(await Bun.file(path.join(desktop, file.path)).bytes()));
-  return { hash: (file) => hashes.get(file) ?? "", declared: directOf(manifest), lock };
+  const pinned: Pinned = await Bun.file(recordPath).json();
+  for (const file of pinned.files) hashes.set(file.path, sha256(await Bun.file(path.join(desktop, file.path)).bytes()));
+  return { hash: (file) => hashes.get(file) ?? "", declared: directOf(manifest), lock, components: localComponents(Object.keys(pinned.components)) };
 };
 
 const fetchStarter = async (pin: string, file: string) => {
@@ -66,7 +79,7 @@ const refreshed = async (current: Pinned): Promise<Pinned> => {
       .map(([name, version]) => [name, { declared: version, locked: lockedVersion(lock, name) ?? "" }]),
   );
   const files = await Promise.all(current.files.map(async (file) => ({ ...file, sha256: sha256(await fetchStarter(current.pin, file.starter)) })));
-  return { pin: current.pin, files, packages, workspace: current.workspace };
+  return { pin: current.pin, files, packages, workspace: current.workspace, components: await starterComponents(text) };
 };
 
 if (import.meta.main) {
