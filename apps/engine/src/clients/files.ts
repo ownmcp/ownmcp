@@ -41,7 +41,7 @@ export const stageOf = (file: string, operation: string) => path.join(path.dirna
 
 export const asideOf = (file: string, operation: string) => path.join(path.dirname(file), `.${path.basename(file)}.${operation}.ownmcp-removed`);
 
-export type Staged = { readonly _tag: "Staged" } | { readonly _tag: "Refused" } | { readonly _tag: "Failed" };
+export type Staged = { readonly _tag: "Staged"; readonly generation: string } | { readonly _tag: "Refused" } | { readonly _tag: "Failed" };
 
 const refusals = new Set(["EACCES", "EPERM", "EROFS"]);
 
@@ -58,7 +58,7 @@ export const stage = (file: string, bytes: Uint8Array) =>
     try {
       fs.writeSync(descriptor, bytes);
       fs.fsyncSync(descriptor);
-      return { _tag: "Staged" };
+      return { _tag: "Staged", generation: generationOf(descriptor, bytes) };
     } catch {
       return { _tag: "Failed" };
     } finally {
@@ -66,16 +66,16 @@ export const stage = (file: string, bytes: Uint8Array) =>
     }
   });
 
-export type Linked = { readonly _tag: "Linked"; readonly generation: string } | { readonly _tag: "Occupied" } | { readonly _tag: "Failed" };
+export type Linked = { readonly _tag: "Linked" } | { readonly _tag: "Occupied" } | { readonly _tag: "Failed" };
 
-export const publishVacant = (staged: string, file: string, bytes: Uint8Array) =>
+export const publishVacant = (staged: string, file: string) =>
   Effect.sync((): Linked => {
     try {
       fs.linkSync(staged, file);
     } catch (error) {
       return codeOf(error) === "EEXIST" ? { _tag: "Occupied" } : { _tag: "Failed" };
     }
-    return { _tag: "Linked", generation: generationOf(staged, bytes) };
+    return { _tag: "Linked" };
   });
 
 export const identityOf = (generation: string) => generation.split(":").slice(0, 2).join(":");

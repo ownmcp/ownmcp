@@ -486,8 +486,8 @@ describe("process cuts on each side of each phase", () => {
   const connectCases: ReadonlyArray<readonly [Point, ReadonlyArray<string>]> = [
     ["connect:intent", ["unresolved absent", "applied"]],
     ["connect:staged", ["unresolved absent", "applied"]],
+    ["connect:recorded", ["unresolved absent", "applied"]],
     ["connect:linked", ["already_registered"]],
-    ["connect:published", ["already_registered"]],
     ["connect:observed", ["already_registered"]],
   ];
 
@@ -529,6 +529,25 @@ describe("process cuts on each side of each phase", () => {
     await reconcileIn(where);
     const retried = await connectIn(where, "codex-cli");
     expect({ killed: [first.killed, second.killed], staged, state: stateOf(retried), receipt: typeof field(retried, "receipt") }).toEqual({ killed: [true, true], staged: [], state: "already_registered", receipt: "string" });
+  });
+
+  test("a line that the user adds to the settings file after connect:linked and before the start stays, and the undo answers shared_file", async () => {
+    const where = rootIn("cut-edited", moved);
+    const client = definition("codex-cli");
+    prepareDirectory(where, client);
+    const cut = await cutAt(where, "codex-cli", "connect", "connect:linked");
+    const file = destinationIn(where, client);
+    const edited = `model = "gpt-5.2"\n${bytesOf(file) ?? ""}`;
+    fs.writeFileSync(file, edited);
+    await reconcileIn(where);
+    const retried = await connectIn(where, "codex-cli");
+    const undone = await undoIn(where, "codex-cli");
+    expect({ killed: cut.killed, retried: stateOf(retried), undone: [stateOf(undone), field(undone, "reason"), field(undone, "receipt")], bytes: bytesOf(file) }).toEqual({
+      killed: true,
+      retried: "already_registered",
+      undone: ["client_managed", "shared_file", field(retried, "receipt")],
+      bytes: edited,
+    });
   });
 
   test.skipIf(!posix)("a start with a closed settings folder keeps the stopped connect open and serves the other programs, and the next start with the open folder settles it", async () => {

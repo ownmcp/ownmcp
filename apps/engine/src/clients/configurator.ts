@@ -6,7 +6,7 @@ import { asideOf, generationAt, identityOf, inodeOf, isRefusal, moveAside, type 
 import type { Journal, Operation, Planned, Receipt, Target } from "./journal.ts";
 import { destinationOf, type Surroundings } from "./places.ts";
 
-export type Point = "connect:intent" | "connect:staged" | "connect:linked" | "connect:published" | "connect:observed" | "recover:unstaged" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
+export type Point = "connect:intent" | "connect:staged" | "connect:recorded" | "connect:linked" | "connect:observed" | "recover:unstaged" | "undo:intent" | "undo:moved" | "undo:removed" | "undo:verified";
 
 export type Settings = {
   readonly journal: Journal;
@@ -101,7 +101,10 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         return yield* settle(id, written._tag === "Refused" ? "read_only" : "stage_failed", Effect.fail<CatalogError>(written._tag === "Refused" ? { _tag: "ReadOnly" } : { _tag: "OutcomeUnknown" }));
       }
       yield* reached("connect:staged");
-      const linked = yield* publishVacant(staged, planned.path, bytes);
+      const { generation } = written;
+      yield* journal.advance(id, "staged", generation);
+      yield* reached("connect:recorded");
+      const linked = yield* publishVacant(staged, planned.path);
       yield* reached("connect:linked");
       if (linked._tag !== "Linked") {
         yield* removeFile(staged);
@@ -111,13 +114,11 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         if (kind === "foreign_entry") return yield* settle(id, "name_in_use", Effect.fail<CatalogError>({ _tag: "NameInUse" }));
         return yield* settle(id, "existing_file", Effect.succeed(managed(planned.path, "existing_file", addStep(client, wanted))));
       }
-      yield* journal.advance(id, "published", linked.generation);
-      yield* reached("connect:published");
       yield* removeFile(staged);
       const { kind } = yield* lookOrForeign(client, planned.path, wanted.fingerprint);
       yield* reached("connect:observed");
       if (kind === "own_fingerprint") {
-        yield* journal.finish(id, { phase: "applied", outcome: kind, receipt: { ...planned, id, generation: linked.generation, state: "applied" } });
+        yield* journal.finish(id, { phase: "applied", outcome: kind, receipt: { ...planned, id, generation, state: "applied" } });
         return { state: "applied", receipt: id, destination: planned.path, readiness: "unverified", next: client.after };
       }
       yield* journal.finish(id, { phase: "unresolved", outcome: kind });
@@ -163,7 +164,7 @@ export const makeConfigurator = (settings: Settings): Configurator => {
         yield* journal.finish(id, { phase: "undone", outcome: "removed", receiptState: { id: receipt.id, state: "removed" } });
         return { state: "removed", receipt: receipt.id, destination: file };
       }
-      const restored = yield* publishVacant(aside, file, new Uint8Array());
+      const restored = yield* publishVacant(aside, file);
       const back = restored._tag === "Linked" || (yield* inodeOf(aside)) === (yield* inodeOf(file));
       if (back) {
         yield* removeFile(aside);
@@ -214,16 +215,12 @@ export const makeConfigurator = (settings: Settings): Configurator => {
 
   const reconcileConnect = (operation: Operation, client: LocalClient) =>
     Effect.gen(function* () {
-      const staged = stageOf(operation.path, operation.id);
-      const inode = yield* inodeOf(staged);
-      const linked = operation.generation === undefined && inode !== undefined && inode === (yield* inodeOf(operation.path)) ? yield* generationAt(staged) : undefined;
-      if (linked !== undefined) yield* journal.advance(operation.id, "published", linked);
-      const published = operation.generation ?? linked;
-      yield* removeFile(staged);
+      const { generation } = operation;
+      yield* removeFile(stageOf(operation.path, operation.id));
       yield* reached("recover:unstaged");
       const { kind } = yield* lookOrForeign(client, operation.path, operation.fingerprint);
-      const attributable = published !== undefined && (yield* inodeOf(operation.path)) === identityOf(published) && kind === "own_fingerprint";
-      if (attributable) return yield* journal.finish(operation.id, { phase: "applied", outcome: kind, receipt: { ...operation, generation: published, state: "applied" } });
+      const attributable = generation !== undefined && (yield* inodeOf(operation.path)) === identityOf(generation) && kind === "own_fingerprint";
+      if (attributable) return yield* journal.finish(operation.id, { phase: "applied", outcome: kind, receipt: { ...operation, generation, state: "applied" } });
       yield* journal.finish(operation.id, { phase: "unresolved", outcome: kind });
     });
 

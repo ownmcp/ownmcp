@@ -10,7 +10,7 @@ export type Target = { readonly osUser: string; readonly scope: "personal"; read
 
 export type Kind = "connect" | "undo";
 
-export type Phase = "intent" | "published" | "removed" | "applied" | "undone" | "unresolved" | "settled";
+export type Phase = "intent" | "staged" | "removed" | "applied" | "undone" | "unresolved" | "settled";
 
 export type Terminal = Extract<Phase, "applied" | "undone" | "unresolved" | "settled">;
 
@@ -47,7 +47,7 @@ export type Finish = {
 
 export type Journal = {
   readonly claim: (planned: Planned) => Effect.Effect<string, CatalogError>;
-  readonly advance: (id: string, phase: "published" | "removed", generation: string) => Effect.Effect<void>;
+  readonly advance: (id: string, phase: "staged" | "removed", generation: string) => Effect.Effect<void>;
   readonly finish: (id: string, finish: Finish) => Effect.Effect<void>;
   readonly open: Effect.Effect<ReadonlyArray<Operation>>;
   readonly latestReceipt: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<Receipt | undefined>;
@@ -69,7 +69,7 @@ const schema = [
     fingerprint TEXT NOT NULL,
     target TEXT NOT NULL,
     receipt TEXT,
-    phase TEXT NOT NULL CHECK (phase IN ('intent', 'published', 'removed', 'applied', 'undone', 'unresolved', 'settled')),
+    phase TEXT NOT NULL CHECK (phase IN ('intent', 'staged', 'removed', 'applied', 'undone', 'unresolved', 'settled')),
     outcome TEXT,
     generation TEXT,
     reported INTEGER NOT NULL DEFAULT 0,
