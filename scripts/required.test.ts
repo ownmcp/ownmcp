@@ -5,6 +5,7 @@ import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts
 const [expected] = ci.shapes;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
+const linuxApart = ["check ubuntu-latest", "desktop ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
 
@@ -33,10 +34,21 @@ describe("the verdict of ci", () => {
     expect(verdict(ci, passing.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
   });
 
+  test("passes a run with two Linux jobs in place of the platform job", () => {
+    expect(verdict(ci, succeeded(linuxApart))).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
+  });
+
+  test.each(["check ubuntu-latest", "desktop ubuntu-latest"])("fails when %s is missing or red", (name) => {
+    const jobs = succeeded(linuxApart);
+    expect(verdict(ci, jobs.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
+    expect(verdict(ci, jobs.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
+  });
+
   test.each([
+    ["the Linux check job beside the platform job", [...passing, { name: "check ubuntu-latest", conclusion: "success" }], "check ubuntu-latest"],
     ["one Windows job in place of the check and browser jobs", succeeded(oneWindowsJob), "check windows-latest did not run. browser windows-latest did not run."],
     ["one Windows job beside the check and browser jobs", [...passing, { name: "windows-latest", conclusion: "success" }], "holds the job windows-latest, which the verdict does not expect."],
-    ["the split check and desktop jobs", succeeded(split), "platform ubuntu-latest did not run. platform macos-latest did not run."],
+    ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. platform macos-latest did not run."],
     ["a split desktop job beside the platform jobs", [...passing, { name: "desktop macos-latest", conclusion: "success" }], "holds the job desktop macos-latest, which the verdict does not expect."],
     ["a split check job in place of a platform job", succeeded(expected.map((name) => (name === "platform macos-latest" ? "macos-latest" : name))), "platform macos-latest did not run."],
   ])("fails %s", (_, jobs, message) => {
