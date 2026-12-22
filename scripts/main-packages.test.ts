@@ -209,6 +209,17 @@ describe("the report", () => {
     for (const part of ["**Red**", "package macos-latest", "actions/runs/2", "Last tested commit: [a]", `commit/${"b".repeat(40)}`, `commit/${"c".repeat(40)}`, "gh workflow run release.yml --repo ownmcp/ownmcp --ref main"]) expect(body).toContain(part);
   });
 
+  test("holds the PRs that change an input while main is red", async () => {
+    expect(JSON.stringify((await reported([green, redCommit])).written)).toContain("Hold every PR that changes an input of the macOS packages (`scripts/package-inputs.ts`), except the fix.");
+  });
+
+  test("lets a PR that changes an input merge on its own macOS jobs while main is untested", async () => {
+    const { state, written } = await reported([green, commit("b".repeat(40), 4 * hour, run(2, { age: 4 * hour, jobs: all("cancelled") }))]);
+    expect(state).toBe("untested");
+    expect(JSON.stringify(written)).toContain("Merge a PR that changes an input of the macOS packages (`scripts/package-inputs.ts`) only when its own three macOS jobs are green.");
+    expect(JSON.stringify(written)).not.toContain("Hold every PR");
+  });
+
   test("updates the open issue once and then leaves it alone", async () => {
     const first = await reported([green, redCommit], [{ number: 7, title: issueTitle, body: "old" }]);
     expect(first.written).toEqual([["PATCH", "repos/ownmcp/ownmcp/issues/7", { body: expect.any(String) }]]);
