@@ -365,7 +365,10 @@ export const seededSite = () => {
 
 export const scriptedLease = (acquire: (account: string) => ReturnType<ExecutorLease["Service"]["acquire"]>) => {
   const acquired: Array<string> = [];
-  const lease: AccountLease["Service"] = { leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }) };
+  const lease: AccountLease["Service"] = {
+    leaseOf: (account) => ({ acquire: () => Effect.andThen(Effect.sync(() => acquired.push(account)), acquire(account)) }),
+    window: (account) => Effect.fail(new SessionUnavailable({ account })),
+  };
   return { lease, acquired: () => [...acquired] };
 };
 
@@ -484,7 +487,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
   const counted = Layer.effect(AccountLease)(
     Effect.gen(function* () {
       const inner = yield* AccountLease;
-      return { leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
+      return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
   const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));

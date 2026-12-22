@@ -11,7 +11,7 @@ import { compileRecipe } from "@ownmcp/core/recipe";
 import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountSource, Recipes } from "./accounts.ts";
-import { AccountLease } from "./dispatch.ts";
+import { AccountLease, NoSignIn } from "./dispatch.ts";
 
 export type Tab = { readonly origin: string; readonly subject: string; readonly evaluate: (expression: string) => Effect.Effect<unknown, SessionUnavailable> };
 
@@ -274,6 +274,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
         leaseOf: (account) => ({
           acquire: (origin) => Effect.flatMap(openChromeOf(account), (chrome) => Option.match(Option.fromUndefinedOr(chrome.executors.get(origin)), { onNone: () => Effect.fail(new SessionUnavailable({ account })), onSome: Effect.succeed })),
         }),
+        window: (account) => Effect.flatMap(planOf(account), ({ anonymous }) => Effect.fail(anonymous ? new NoSignIn({ account }) : new SessionUnavailable({ account }))),
       };
     }),
   );
