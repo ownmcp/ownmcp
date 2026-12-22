@@ -215,6 +215,24 @@ const stationList = (state: State, cookies: CookieJar) =>
 const navigationSignIn = (state: State) =>
   Effect.map(state.signIn("a"), ({ id }) => withSetCookies(document("Signed in", `<h1>Signed in</h1><img src="/open/seen" alt="">`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]));
 
+const connectPage = document(
+  "Connect",
+  `<p id="viewer">public</p><button onclick="open('/open/connect/popup', 'sign-in', 'popup,width=480,height=640')">Continue in a popup</button><script>
+addEventListener("message", async ({ origin, data }) => {
+  if (origin !== location.origin || data !== "signed-in") return;
+  const { viewer } = await (await fetch("/open/stations")).json();
+  document.querySelector("#viewer").textContent = viewer;
+});
+</script>`,
+);
+
+const connectPopup = document("Sign in", `<form action="/open/connect/finish"><button>Sign in</button></form>`);
+
+const connectFinish = (state: State) =>
+  Effect.map(state.signIn("a"), ({ id }) =>
+    withSetCookies(document("Signed in", `<script>opener.postMessage("signed-in", location.origin); close();</script>`), [`${sessionCookie}=${id}; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax`]),
+  );
+
 const seen = (state: State, cookies: CookieJar) =>
   Effect.flatMap(state.session(cookies[sessionCookie]), (session) => Effect.as(Option.isSome(session) ? state.request("seen") : Effect.void, HttpServerResponse.empty({ status: 204 })));
 
@@ -429,6 +447,9 @@ const routes = (state: State, csrf: CsrfOptions, secondOrigin: string) =>
     HttpRouter.route("GET", "/open/consent", counted(state, "status", (request) => Effect.succeed(request.cookies["consent"] === "yes" ? openStatus() : failure(403, "consent")))),
     HttpRouter.route("GET", "/open/stations", counted(state, "stations", (request) => stationList(state, request.cookies))),
     HttpRouter.route("GET", "/open/sign-in", counted(state, "session", () => navigationSignIn(state))),
+    HttpRouter.route("GET", "/open/connect", counted(state, "page", () => Effect.succeed(connectPage))),
+    HttpRouter.route("GET", "/open/connect/popup", counted(state, "page", () => Effect.succeed(connectPopup))),
+    HttpRouter.route("GET", "/open/connect/finish", counted(state, "session", () => connectFinish(state))),
     HttpRouter.route("GET", "/open/seen", (request) => seen(state, request.cookies)),
     HttpRouter.route(
       "GET",

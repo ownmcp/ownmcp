@@ -10,14 +10,16 @@ function run(argv) {
   const deadline = Date.now() + Number(argv[1]);
   let samples = 0;
   while (!files.fileExistsAtPath(argv[0]) && Date.now() < deadline) {
+    const shown = {};
     const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID));
     for (let index = 0; index < list.count; index++) {
       const window = list.objectAtIndex(index);
       const bounds = window.objectForKey("kCGWindowBounds");
       if (window.objectForKey("kCGWindowLayer").intValue !== 0 || bounds.objectForKey("Width").doubleValue < 50 || bounds.objectForKey("Height").doubleValue < 50) continue;
       const pid = String(window.objectForKey("kCGWindowOwnerPID").intValue);
-      seen[pid] = (seen[pid] || 0) + 1;
+      shown[pid] = (shown[pid] || 0) + 1;
     }
+    for (const pid in shown) seen[pid] = Math.max(seen[pid] || 0, shown[pid]);
     samples++;
   }
   return JSON.stringify({ samples, seen });
