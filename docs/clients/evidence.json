@@ -1,0 +1,90 @@
+{
+  "rows": [
+    {
+      "client": "claude-code",
+      "class": "observed",
+      "observedOn": "2026-11-27",
+      "build": "2.1.331",
+      "runtime": "Agent SDK",
+      "observations": {
+        "firstMethod": {
+          "revision": "2026-07-28"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "grok-build",
+      "class": "observed",
+      "observedOn": "2026-11-27",
+      "build": "2026.11.19-f005e9d",
+      "surface": "Cursor CLI",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-11-25"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools on a server that speaks only 2026-07-28"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-11-28",
+      "build": "0.172.0",
+      "channel": "stable",
+      "route": "localStdio",
+      "settings": "stock",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-11-28",
+      "build": "0.172.0",
+      "channel": "stable",
+      "route": "deviceHttp",
+      "settings": "stock",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize"
+        },
+        "list": {
+          "outcome": "failed",
+          "detail": "zero tools"
+        }
+      },
+      "features": {}
+    },
+    {
+      "client": "codex-cli",
+      "class": "observed",
+      "observedOn": "2026-11-28",
+      "build": "0.172.0",
+      "channel": "stable",
+      "route": "relayHttp",
+      "settings": "stock",
+      "observations": {
+        "firstMethod": {
+          "revision": "2025-06-18",
+          "detail": "initialize"
+        }
+      },
+      "features": {}
+    }
+  ]
+}

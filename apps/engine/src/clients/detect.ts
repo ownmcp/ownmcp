@@ -1,0 +1,39 @@
+import path from "node:path";
+import * as BunServices from "@effect/platform-bun/BunServices";
+import { type LocalClient, localClients, type Signal, type SignalKind, type System } from "@ownmcp/actions/clients";
+import { Effect, FileSystem, Option } from "effect";
+import { system } from "../system.ts";
+import { type Surroundings, surroundingsOf } from "./places.ts";
+
+const placesOf = (on: System, surroundings: Surroundings, signal: Signal): ReadonlyArray<string> => {
+  const paths = on === "win32" ? path.win32 : path.posix;
+  if (signal.kind === "loginPath") return surroundings.loginPath.filter((directory) => paths.isAbsolute(directory)).map((directory) => paths.join(directory, signal.name));
+  const [base, ...segments] = signal.at;
+  const root = surroundings.roots[base];
+  return root !== undefined && paths.isAbsolute(root) ? [paths.join(root, ...segments)] : [];
+};
+
+const holds = (on: System, kind: SignalKind, info: FileSystem.File.Info) =>
+  kind === "bundle" || kind === "package" ? info.type === "Directory" : info.type === "File" && (on === "win32" || (info.mode & 0o111) !== 0);
+
+export const detect = <Id extends string>(definitions: ReadonlyArray<LocalClient & { readonly id: Id }>, on: System, surroundings: Surroundings) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    return yield* Effect.forEach(definitions, (client) =>
+      Effect.gen(function* () {
+        const signals: ReadonlyArray<Signal> = client.systems[on].signals;
+        let complete = signals.length > 0;
+        for (const signal of signals) {
+          const places = signal.checked === undefined ? [] : placesOf(on, surroundings, signal);
+          if (places.length === 0) complete = false;
+          for (const place of places) {
+            const info = yield* Effect.option(fs.stat(place));
+            if (Option.isSome(info) && holds(on, signal.kind, info.value)) return { client: client.id, status: "found", signal: signal.kind } as const;
+          }
+        }
+        return { client: client.id, status: complete ? "not found" : "unknown" } as const;
+      }),
+    );
+  });
+
+export const installedClients = Effect.suspend(() => Effect.map(detect(localClients, system, surroundingsOf(system, process.env)), (clients) => ({ clients }))).pipe(Effect.provide(BunServices.layer));

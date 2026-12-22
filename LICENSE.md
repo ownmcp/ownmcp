@@ -8,6 +8,7 @@ Each directory below holds its own `LICENSE` file with the stock text of its lic
 | `api/` | Apache-2.0 |
 | `apps/desktop/` | Elastic-2.0 |
 | `apps/engine/` | Elastic-2.0 |
+| `docs/` | Apache-2.0 |
 | `fixtures/` | Apache-2.0 |
 | `packages/actions/` | Elastic-2.0 |
 | `packages/browser/` | Elastic-2.0 |

@@ -1,14 +1,16 @@
 import { splitControls } from "@ownmcp/contracts/controls";
 import type { CatalogError, ToolResultError } from "@ownmcp/contracts/errors";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
-import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
+import { accountList, type ActionName, actions, admittedWrite, attemptList, attemptShow, catalogCall, catalogList, clientAccess, clientDetect, clientGrant, clientGroup, clientList, effectOf, type Input, integrationActions, layerRunningWrites, limitSet, limitShow, mcpNameOf, mcpOf, type Output, revisionReadOf, schema, scheduleOff, scheduleSet, scheduleShow, settingsSet, settingsShow, statusShow, storageReclaim, storageShow, toolCall } from "@ownmcp/actions/registry";
 import { Context, Effect, Fiber, Layer, Option, Result, Schema } from "effect";
 import { OpenRpc, type Rpc } from "effect/rpc";
 import { defaultProfile } from "@ownmcp/contracts/profile";
 import { listAttempts, readAttempt } from "@ownmcp/core/attempt";
+import { grantDenied } from "@ownmcp/core/grant";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { listAccounts, showIntegrationActions } from "./catalog-actions.ts";
 import { callTool, documentOf, listTools, runTool } from "./catalog-projection.ts";
+import { installedClients } from "./clients/detect.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
 import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
@@ -73,6 +75,7 @@ const handlers = {
       const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
       return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
     }),
+  "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "account list": () => listAccounts,
   "integration actions": showIntegrationActions,
   "attempt show": (request) =>
@@ -148,6 +151,7 @@ const toolsOf = (services: Context.Context<AdmissionServices>): { readonly [A in
   "client group": toolOf(clientGroup, handlers["client group"]),
   "client access": toolOf(clientAccess, handlers["client access"]),
   "client grant": toolOf(clientGrant, (request) => Effect.provideContext(handlers["client grant"](request), services)),
+  "client detect": toolOf(clientDetect, handlers["client detect"]),
   "account list": toolOf(accountList, handlers["account list"]),
   "integration actions": toolOf(integrationActions, handlers["integration actions"]),
   "attempt show": toolOf(attemptShow, (request) => Effect.provideContext(handlers["attempt show"](request), services)),
