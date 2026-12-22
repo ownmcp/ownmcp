@@ -7,7 +7,7 @@ import { checkGrant, type CurrentTool, listed, type Resource } from "@ownmcp/cor
 import { scratch } from "../test/harness.ts";
 import { Accounts } from "./admission.ts";
 import { accountsOf } from "../test/admission-seams.ts";
-import { regranted } from "../test/grants.ts";
+import { noEdit, regranted } from "../test/grants.ts";
 import { closedGrant, freshGrant, layerProfiles, Profiles, stdio } from "./profiles.ts";
 
 const withoutGrants = {
@@ -276,5 +276,45 @@ describe("the migration of a stored tool selection", () => {
       listener: [["list_messages", "send_message"]],
       onConnectionAlone: ["list_messages", "send_message"],
     });
+  });
+});
+
+describe("a stored grant with two entries for one account or connection", () => {
+  const onAccount = { ...account("a1"), level: "readWrite", exceptions: ["send_message"] } as const;
+  const onOtherSite = { ...onAccount, integration: "other" } as const;
+  const onConnection = { ...connection("a1"), level: "read", exceptions: [] } as const;
+  const entries = [onAccount, { ...onAccount, level: "none", exceptions: ["whoami"] }, onOtherSite, onConnection, { ...onConnection, level: "readWrite", exceptions: ["list_messages"] }] as const;
+  const current: Grant = { ...freshGrant(stdio("default")), entries };
+  const storedAs = (grant: object) => storeWith({ profiles: [{ id: "default", desktopControl: true }], grants: [grant] });
+  const answersOf = (grant: Grant) => [account("a1"), connection("a1")].map((held) => catalog.map(({ name }) => decided(grant, [held], name, "a1")));
+
+  test("loads with the first entry of each, answers every action as before and leaves the file as it is", async () => {
+    const file = storedAs(current);
+    const before = fs.readFileSync(file, "utf8");
+    const grant = await opened(file, defaultGrant);
+    expect({ entries: grant.entries, answers: answersOf(grant), file: fs.readFileSync(file, "utf8") }).toEqual({ entries: [onAccount, onOtherSite, onConnection], answers: answersOf(current), file: before });
+    expect(answersOf(current)).toEqual([
+      ["allowed", "Unlisted", "allowed"],
+      ["allowed", "GrantDenied", "allowed"],
+    ]);
+  });
+
+  test("loads with the first entry of each from a store of the previous release", async () => {
+    const grant = await opened(storedAs(legacy(current.selection, { kind: "all" }, entries)), defaultGrant);
+    expect(grant).toEqual({ ...current, entries: [onAccount, onOtherSite, onConnection] });
+  });
+
+  test("takes the next Save of the grant it loads, and the file then holds one entry for each", async () => {
+    const file = storedAs(current);
+    await opened(
+      file,
+      Effect.gen(function* () {
+        const profiles = yield* Profiles;
+        const { grant, revision } = yield* profiles.access(stdio("default"));
+        yield* profiles.save({ grant: { ...grant, selection: { kind: "allAccounts", defaultLevel: "read" } }, expectedRevision: revision, edit: noEdit }, Effect.succeed({ resources: [], tools: [] }));
+      }),
+    );
+    const [written] = (JSON.parse(fs.readFileSync(file, "utf8")) as { readonly grants: readonly Grant[] }).grants;
+    expect(written?.entries).toEqual([onAccount, onOtherSite, onConnection]);
   });
 });
