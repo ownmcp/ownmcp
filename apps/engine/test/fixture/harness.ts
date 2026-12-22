@@ -1,15 +1,19 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { Grant } from "@ownmcp/contracts/grant";
-import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Schema } from "effect";
+import type { Client } from "@modelcontextprotocol/client";
+import type { Grant, Level } from "@ownmcp/contracts/grant";
+import { type CompiledRecipe, validateRecipe } from "@ownmcp/format/document";
+import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Result, Schema, SubscriptionRef } from "effect";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, chromeEnrolment, type CommitFailure, enrolled, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, childEnvironment, childTarget, chromeEnrolment, cliChild, type CommitFailure, enrolled, entryProfiles, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, integration, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, stdioChild, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
-const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
+const levelled = (profile: string, defaultLevel: Level): Grant => ({ principal: { entry: "stdio", profile }, selection: { kind: "allAccounts", defaultLevel }, newTools: "level", known: [], entries: [] });
+
+const everyAccount = levelled("default", "readWrite");
 
 const temporary = (prefix: string) => mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", prefix));
 
@@ -19,16 +23,16 @@ const Observation = Schema.Struct({ source: Schema.String, readAt: Schema.Number
 
 const isObservation = Schema.is(Observation);
 
-export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly attempt: string | undefined; readonly text: string };
+export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly attempt: string | undefined; readonly text: string; readonly code: number | undefined };
 
 const answerOf = (reply: McpReply): Answer => {
   const meta = reply.result?.["_meta"];
   const observation = isObject(meta) ? meta["ownmcp/observation"] : undefined;
   const attempt = isObject(meta) ? field(meta["ownmcp/attempt"], "attemptId") : undefined;
-  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined, meta: isObject(meta) ? meta["ownmcp/error"] : undefined, attempt: typeof attempt === "string" ? attempt : undefined, text: JSON.stringify(reply.result?.["content"] ?? null) };
+  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined, meta: isObject(meta) ? meta["ownmcp/error"] : undefined, attempt: typeof attempt === "string" ? attempt : undefined, text: JSON.stringify(reply.result?.["content"] ?? null), code: reply.error?.code };
 };
 
-export const field = (value: Schema.Json | undefined, name: string) => (isObject(value) ? value[name] : undefined);
+export const field = (value: unknown, name: string) => (isObject(value) ? value[name] : undefined);
 
 export const listIn = (value: Schema.Json | undefined, name: string): ReadonlyArray<Schema.Json> => {
   const held = field(value, name);
@@ -137,6 +141,12 @@ export const withheldOnce = (matches: Rule["matches"]) => {
   return { rule, reachedBy: arrival(reached.promise), release: () => released.resolve() };
 };
 
+export const erasureKilledAfterIntent = async (root: string, account: string) => {
+  const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "..", "mirror-start-child.ts"), root, "erase", account, "intent"], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const [stdout] = await Promise.all([new Response(child.stdout).text(), child.exited]);
+  if (!stdout.includes("killed-after-intent")) throw new Error("The erasure ended before it was killed.");
+};
+
 export const failingMarker = () => {
   let armed: CommitFailure | undefined;
   let marking = false;
@@ -201,6 +211,7 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) =>
       target,
       client,
       watch: watching(),
+      source: undefined,
       stop: () => {
         client.close();
         return stop();
@@ -212,11 +223,22 @@ const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) =>
   }
 };
 
-const engineAt = async (root: string, { accounts, clock, intercept, stores }: { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined }) => {
+const recipeText = readFileSync(path.join(import.meta.dir, "..", "..", "..", "..", "fixtures", "site", "recipe", "recipe.json"), "utf8");
+
+export const changedRecipe = (change: (tools: Schema.JsonObject) => Schema.JsonObject): CompiledRecipe => {
+  const document: unknown = JSON.parse(recipeText);
+  if (!isObject(document) || !isObject(document["tools"])) throw new Error("The recipe holds no tools.");
+  return Result.getOrThrow(validateRecipe(new TextEncoder().encode(JSON.stringify({ ...document, tools: change(document["tools"]) }))));
+};
+
+type Started = { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined; readonly home: string | undefined; readonly recipe?: CompiledRecipe | undefined };
+
+const engineAt = async (root: string, { accounts, clock, intercept, stores, home, recipe }: Started) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const watch = watching(intercept);
-  const chrome = chromeEnrolment(root, sourceWith(accounts.map((account) => enrolled(account))), watch.instrument, fixtureRecipes);
-  const target = testEndpoint(directory);
+  const source = sourceWith(accounts.map((account) => enrolled(account)));
+  const chrome = chromeEnrolment(root, source, watch.instrument, recipe === undefined ? fixtureRecipes : new Map([...fixtureRecipes, [integration, recipe]]));
+  const target = home === undefined ? testEndpoint(directory) : await Effect.runPromise(childTarget(home));
   const daemon = runDaemon(platformAt(root, stores).place, target, undefined, chrome.enrolment, clock);
   let stopped = false;
   const stop = async () => {
@@ -233,6 +255,7 @@ const engineAt = async (root: string, { accounts, clock, intercept, stores }: { 
       target,
       client,
       watch,
+      source,
       stop: () => {
         client.close();
         return stop();
@@ -252,13 +275,24 @@ export interface Options {
   readonly clock?: Clock.Clock;
   readonly intercept?: Intercept;
   readonly killable?: boolean;
+  readonly entries?: boolean;
   readonly stores?: FixtureOptions;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false, entries = false }: Options, stopSite: () => Promise<void>) => {
   await seedAccounts(root, accounts);
-  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: ["default", "second"].map((id) => ({ id, desktopControl: false })) }));
-  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores });
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: [...entryProfiles, "second"].map((id) => ({ id, desktopControl: false })) }));
+  const home = entries ? path.join(root, "home") : undefined;
+  if (home !== undefined) mkdirSync(home);
+  const clients: Array<Client> = [];
+  const disconnect = async () => {
+    for (const client of clients.splice(0)) await client.close().catch(() => undefined);
+  };
+  const environment = () => {
+    if (home === undefined) throw new Error("The engine has no entries for a child process.");
+    return childEnvironment(home);
+  };
+  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores, home });
   const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
     const account = "a";
     const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
@@ -272,6 +306,19 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       root,
       stopSite,
       call: async (tool: string, input: { readonly [key: string]: Schema.Json }, account: string | null = "a") => answerOf(await running.client.called(tool, account === null ? input : { account, ...input })),
+      listed: () => running.client.listed(),
+      granted: (profile: string, level: Level, held: ReadonlyArray<{ readonly account: string; readonly level: Level; readonly exceptions: ReadonlyArray<string> }> = []) =>
+        grantOver(running.target, { ...levelled(profile, level), entries: held.map((entry) => ({ kind: "account", integration, ...entry })) }, accounts),
+      paused: async (account: string) => {
+        if (running.source === undefined) throw new Error("The accounts of an engine process are fixed.");
+        await Effect.runPromise(SubscriptionRef.update(running.source, (held) => held.map((entry) => (entry.account === account ? enrolled(account, true) : entry))));
+      },
+      stdio: async (profile: string) => {
+        const client = await stdioChild(environment(), profile);
+        clients.push(client);
+        return client;
+      },
+      cli: (args: ReadonlyArray<string>, input?: Schema.Json) => cliChild(environment(), args, input === undefined ? undefined : JSON.stringify(input)),
       connected: async <A>(profile: "default" | "second", use: (call: (tool: string, input: { readonly [key: string]: Schema.Json }) => Promise<Answer>) => Promise<A>) => {
         if (profile === "second") await grantOver(running.target, { ...everyAccount, principal: { entry: "stdio", profile } }, accounts);
         const client = await mcpAt(running.target, profile);
@@ -289,8 +336,8 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         return { value, requests, proved: after.session > before.session };
       },
       chromeStarts: () => running.watch.watched().length,
-      inTabs: async (expression: string) => {
-        const generation = running.watch.watched().at(-1);
+      inTabs: async (expression: string, account?: string) => {
+        const generation = running.watch.watched().findLast((started) => account === undefined || started.account === account);
         if (generation === undefined) throw new Error("The lease started no Chrome.");
         return evaluatedIn(generation, expression, Schema.Json);
       },
@@ -301,8 +348,8 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
         const ready = () => evaluatedIn(generation, `globalThis.replaced === undefined && document.readyState === "complete"`, Schema.Json).catch(() => [false]);
         while (!(await ready()).every((value) => value === true)) await Bun.sleep(50);
       },
-      killChrome: () => {
-        const generation = running.watch.watched().at(-1);
+      killChrome: (account?: string) => {
+        const generation = running.watch.watched().findLast((started) => account === undefined || started.account === account);
         if (generation === undefined) throw new Error("The lease started no Chrome.");
         process.kill(generation.pid, "SIGKILL");
       },
@@ -313,12 +360,17 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       },
       limited,
       limitReads: (limit: number) => limited("class", "read", limit),
-      restart: async (order = accounts) => {
+      restart: async (order = accounts, { recipe, stopped }: { readonly recipe?: CompiledRecipe; readonly stopped?: () => Promise<unknown> } = {}) => {
+        await disconnect();
         await running.stop();
-        running = await engineAt(root, { accounts: order, clock, intercept, stores });
+        await stopped?.();
+        running = await engineAt(root, { accounts: order, clock, intercept, stores, home, recipe });
       },
     },
-    stop: () => running.stop(),
+    stop: async () => {
+      await disconnect();
+      await running.stop();
+    },
   };
 };
 
