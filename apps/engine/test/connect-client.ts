@@ -8,7 +8,7 @@ import { evidenceFile, readEvidence, writeClientsDocuments } from "../../../pack
 import { Deferred, Effect, Fiber, Option } from "effect";
 import type { Configurator, Point } from "../src/clients/configurator.ts";
 import { journalFiles, openJournal } from "../src/clients/journal.ts";
-import { buildOf, filesystemOf, journalIn, osUserOf, qualifiedBy } from "../src/clients/layer.ts";
+import { buildsOf, filesystemOf, journalIn, osUserOf, qualifiedBy } from "../src/clients/layer.ts";
 import { system } from "../src/system.ts";
 import { daclOf, othersIn } from "../src/windows/acl.ts";
 import { currentUserSid } from "../src/windows/pipe.ts";
@@ -287,7 +287,7 @@ describe("the build behind a vacant creation", () => {
     const rows: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildOf(system, surroundings)) });
+    const outcome = await connectIn({ ...where, surroundings }, "codex-cli", { qualifies: qualifiedBy(rows, system, buildsOf(system, surroundings)) });
     return { state: stateOf(outcome), reason: field(outcome, "reason") ?? null, written: fs.existsSync(destination) };
   };
 
@@ -320,20 +320,26 @@ describe("the build behind a vacant creation", () => {
   });
 });
 
-describe.skipIf(!posix)("the documented places of a program", () => {
-  const connectAt = async (label: string, builds: { readonly [place: string]: string }, on: "darwin" | "linux" = "darwin") => {
-    const where = rootIn(label, moved);
-    const started = path.join(where.root, "started");
-    for (const [place, build] of Object.entries(builds)) {
+describe.skipIf(!posix)("the copies of a program", () => {
+  type Copies = { readonly builds: { readonly [place: string]: string }; readonly loginPath?: ReadonlyArray<string>; readonly links?: { readonly [place: string]: string }; readonly notExecutable?: string; readonly silent?: ReadonlyArray<string> };
+
+  const connectAt = async (label: string, { builds, loginPath = [], links = {}, notExecutable, silent = [] }: Copies, on: "darwin" | "linux" = "darwin") => {
+    const base = rootIn(label, moved);
+    const where = { ...base, surroundings: { ...base.surroundings, loginPath: loginPath.map((folder) => path.join(base.root, folder)) } };
+    const starts = path.join(where.root, "started");
+    const at = (place: string) => {
       const program = path.join(where.root, place);
       fs.mkdirSync(path.dirname(program), { recursive: true });
-      fs.writeFileSync(program, `#!/bin/sh\necho "${place}" >> "${started}"\necho "codex-cli ${build}"\n`, { mode: 0o755 });
-    }
+      return program;
+    };
+    for (const [place, build] of Object.entries(builds)) fs.writeFileSync(at(place), `#!/bin/sh\necho "${place}" >> "${starts}"\necho "codex-cli ${build}"\n`, { mode: place === notExecutable ? 0o644 : 0o755 });
+    for (const place of silent) fs.writeFileSync(at(place), "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+    for (const [place, target] of Object.entries(links)) fs.symlinkSync(path.join(where.root, target), at(place));
     const observed: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system: on, filesystem: filesystemOf(on, prepareDirectory(where, definition("codex-cli"))), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
     ];
-    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildOf(on, where.surroundings)) });
-    return { where, outcome, started: bytesOf(started)?.trimEnd().split("\n") ?? [] };
+    const outcome = await connectIn(where, "codex-cli", { on, qualifies: qualifiedBy(observed, on, buildsOf(on, where.surroundings)) });
+    return { where, outcome, written: bytesOf(destinationIn(where, definition("codex-cli"))) !== undefined, started: bytesOf(starts)?.trimEnd().split("\n").toSorted() ?? [] };
   };
 
   test.each([
@@ -342,21 +348,35 @@ describe.skipIf(!posix)("the documented places of a program", () => {
     ["darwin", "root/usr/local/bin/codex"],
     ["linux", "home/.local/bin/codex"],
   ] as const)("on %s Codex at %s is read with an empty login path, and its qualified build gets the entry", async (on, place) => {
-    const { outcome, started } = await connectAt("place-alone", { [place]: "0.172.0" }, on);
+    const { outcome, started } = await connectAt("place-alone", { builds: { [place]: "0.172.0" } }, on);
     expect({ state: stateOf(outcome), started }).toEqual({ state: "applied", started: [place] });
   });
 
-  test("of two installed Codex programs on macOS the first documented place alone is started and decides", async () => {
-    const newerFirst = await connectAt("place-newer-first", { "home/.local/bin/codex": "0.173.0", "root/opt/homebrew/bin/codex": "0.172.0" });
-    const olderFirst = await connectAt("place-older-first", { "root/opt/homebrew/bin/codex": "0.172.0", "root/usr/local/bin/codex": "0.173.0" });
-    expect([newerFirst, olderFirst].map(({ outcome, started }) => ({ state: stateOf(outcome), started }))).toEqual([
-      { state: "client_managed", started: ["home/.local/bin/codex"] },
-      { state: "applied", started: ["root/opt/homebrew/bin/codex"] },
-    ]);
+  const fixed = "home/.local/bin/codex";
+  const onPath = "other/bin/codex";
+  const applied = { state: "applied", written: true };
+  const byHand = { state: "client_managed", written: false };
+
+  test.each<readonly [string, Copies, { readonly state: string; readonly written: boolean; readonly started: string[] }]>([
+    ["a tested copy at its documented place and an untested one on the login path give the step by hand", { builds: { [fixed]: "0.172.0", [onPath]: "0.179.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
+    ["an untested copy at its documented place and a tested one on the login path give the step by hand", { builds: { [fixed]: "0.179.0", [onPath]: "0.172.0" }, loginPath: ["other/bin"] }, { ...byHand, started: [fixed, onPath] }],
+    ["two tested copies get the entry", { builds: { [fixed]: "0.172.0", [onPath]: "0.172.0" }, loginPath: ["other/bin"] }, { ...applied, started: [fixed, onPath] }],
+    ["a link and its target are started once", { builds: { [onPath]: "0.172.0" }, links: { [fixed]: onPath }, loginPath: ["other/bin"] }, { ...applied, started: [onPath] }],
+    ["a file without the execute bit is passed over, also on the login path", { builds: { [fixed]: "0.179.0", [onPath]: "0.172.0" }, notExecutable: fixed, loginPath: ["home/.local/bin", "other/bin"] }, { ...applied, started: [onPath] }],
+    ["the second program on the login path is not started", { builds: { [onPath]: "0.172.0", "later/bin/codex": "0.179.0" }, loginPath: ["other/bin", "later/bin"] }, { ...applied, started: [onPath] }],
+  ])("%s", async (_, copies, expected) => {
+    const { outcome, written, started } = await connectAt("copies", copies, "linux");
+    expect({ state: stateOf(outcome), written, started }).toEqual(expected);
+  });
+
+  test("a tested copy beside two copies that never answer gives the step by hand within one wait of 5 seconds", async () => {
+    const began = performance.now();
+    const { outcome, written } = await connectAt("copies-silent", { builds: { [fixed]: "0.172.0" }, silent: ["root/opt/homebrew/bin/codex", onPath], loginPath: ["other/bin"] });
+    expect({ state: stateOf(outcome), written, oneWait: performance.now() - began < 9000 }).toEqual({ ...byHand, oneWait: true });
   });
 
   test("on macOS a Codex program in an nvm folder is not started, and the answer has the command and the entry to add by hand", async () => {
-    const { where, outcome, started } = await connectAt("place-nvm", { "home/.nvm/versions/node/v26.13.0/bin/codex": "0.172.0" });
+    const { where, outcome, started } = await connectAt("place-nvm", { builds: { "home/.nvm/versions/node/v26.13.0/bin/codex": "0.172.0" } });
     const { args } = expectedEntry(where, definition("codex-cli")) as { readonly args: ReadonlyArray<string> };
     expect({ outcome, started }).toEqual({
       outcome: {
@@ -377,7 +397,7 @@ test("a program without a qualified creation on this system and filesystem is no
   const builds = (client: LocalClient) =>
     Effect.sync(() => {
       started.push(client.id);
-      return Option.some("0.172.0");
+      return [Option.some("0.172.0")];
     });
   const where = rootIn("build-unasked");
   const destination = destinationIn(where, definition("codex-cli"));
@@ -393,7 +413,7 @@ test("a dated creation of 0.172.0 qualifies that build alone", async () => {
   const destination = destinationIn(where, definition("codex-cli"));
   prepareDirectory(where, definition("codex-cli"));
   const row = { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" } as const;
-  const qualifiesAt = (build: Option.Option<string>) => Effect.runPromise(qualifiedBy([row], system, () => Effect.succeed(build))(definition("codex-cli"), "creation", destination));
+  const qualifiesAt = (build: Option.Option<string>) => Effect.runPromise(qualifiedBy([row], system, () => Effect.succeed([build]))(definition("codex-cli"), "creation", destination));
   expect({ same: await qualifiesAt(Option.some("0.172.0")), newer: await qualifiesAt(Option.some("0.173.0")), unreadable: await qualifiesAt(Option.none()) }).toEqual({ same: true, newer: false, unreadable: false });
 });
 

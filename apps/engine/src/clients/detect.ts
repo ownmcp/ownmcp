@@ -13,8 +13,10 @@ export const placesOf = (on: System, surroundings: Surroundings, signal: Signal)
   return root !== undefined && paths.isAbsolute(root) ? [paths.join(root, ...segments)] : [];
 };
 
+export const isExecutable = (on: System, mode: number) => on === "win32" || (mode & 0o111) !== 0;
+
 const holds = (on: System, kind: SignalKind, info: FileSystem.File.Info) =>
-  kind === "bundle" || kind === "package" ? info.type === "Directory" : info.type === "File" && (on === "win32" || (info.mode & 0o111) !== 0);
+  kind === "bundle" || kind === "package" ? info.type === "Directory" : info.type === "File" && isExecutable(on, info.mode);
 
 export const detect = <Id extends string>(definitions: ReadonlyArray<LocalClient & { readonly id: Id }>, on: System, surroundings: Surroundings) =>
   Effect.gen(function* () {
