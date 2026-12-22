@@ -4,6 +4,9 @@
 /scripts/guardrails-verify.ts @stickerdaniel
 /scripts/no-comments.ts @stickerdaniel
 /scripts/dependency-review.ts @stickerdaniel
+/scripts/package-inputs.ts @stickerdaniel
+/scripts/main-packages.ts @stickerdaniel
+/scripts/macos-jobs.test.ts @stickerdaniel
 /eslint.config.ts @stickerdaniel
 /apps/desktop/src-tauri/tauri.conf.json @stickerdaniel
 /apps/desktop/src-tauri/capabilities/ @stickerdaniel

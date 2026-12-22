@@ -2,11 +2,15 @@ name: release
 
 on:
   pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 11 * * *"
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  group: ${{ github.workflow }}-${{ github.run_attempt == 1 && github.event_name == 'push' && 'main' || github.run_attempt == 1 && github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 permissions:
   contents: read
@@ -21,8 +25,37 @@ defaults:
     shell: bash
 
 jobs:
+  inputs:
+    name: macOS package inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.classify.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: Decide whether the merge changes an input of the macOS packages
+        id: classify
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE: ${{ github.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            bun scripts/package-inputs.ts "$MERGE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo macos=true | tee -a "$GITHUB_OUTPUT"
+          fi
+
   package_macos:
     name: package macos-latest
+    needs: inputs
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
     runs-on: macos-latest
     timeout-minutes: 60
     env:
@@ -350,6 +383,7 @@ jobs:
 
   package_windows:
     name: package windows-latest
+    if: github.event_name != 'push'
     runs-on: windows-latest
     timeout-minutes: 60
     env:
@@ -359,6 +393,7 @@ jobs:
 
   package_linux:
     name: package ubuntu-latest
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -369,6 +404,7 @@ jobs:
   negative_macos:
     name: negative macos-latest
     needs: package_macos
+    if: ${{ !cancelled() && needs.package_macos.result == 'success' }}
     runs-on: macos-latest
     timeout-minutes: 20
     steps: &negative
@@ -407,3 +443,66 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps: *negative
+
+  drill:
+    name: update drill macos-latest
+    needs: inputs
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}
+    runs-on: macos-latest
+    timeout-minutes: 75
+    env:
+      DRILL_PORT: "47811"
+      DRILL_NEXT: 0.1.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - name: Install the pinned Rust toolchain
+        run: bun scripts/rust-toolchain.ts
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Build the engine and place it as the shell's sidecar
+        run: |
+          bun run build:engine
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp apps/engine/dist/ownmcp-engine apps/desktop/src-tauri/binaries/ownmcp-engine-aarch64-apple-darwin
+      - name: Turn the macOS app icon into icon.icns
+        working-directory: apps/desktop
+        run: |
+          bun run tauri icon src-tauri/icons/macos/app-icon.png --output "$RUNNER_TEMP/macos-icons"
+          cp "$RUNNER_TEMP/macos-icons/icon.icns" src-tauri/icons/macos/icon.icns
+      - name: Generate a trusted and a foreign test Minisign key
+        working-directory: apps/desktop
+        run: |
+          bun run tauri signer generate --ci -p '' -w "$RUNNER_TEMP/trusted.key"
+          bun run tauri signer generate --ci -p '' -w "$RUNNER_TEMP/foreign.key"
+      - name: Generate the drill's TUF keys and root
+        run: bun scripts/release/drill-tuf.ts root "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf"
+      - name: Build 0.1.0 and the update to the next version, ad hoc signed, with the trusted key and the drill's TUF root
+        working-directory: apps/desktop
+        run: |
+          export TAURI_SIGNING_PRIVATE_KEY="$RUNNER_TEMP/trusted.key"
+          export OWNMCP_DRILL_ROOT="$RUNNER_TEMP/tuf/metadata/root.json"
+          export OWNMCP_DRILL_METADATA="http://127.0.0.1:$DRILL_PORT/tuf/metadata/"
+          export OWNMCP_DRILL_TARGETS="http://127.0.0.1:$DRILL_PORT/tuf/targets/"
+          for version in 0.1.0 "$DRILL_NEXT"; do
+            jq -n --arg version "$version" --arg pubkey "$(cat "$RUNNER_TEMP/trusted.key.pub")" --arg endpoint "http://127.0.0.1:$DRILL_PORT/feed" \
+              '{version: $version, bundle: {createUpdaterArtifacts: true, macOS: {signingIdentity: "-"}}, plugins: {updater: {pubkey: $pubkey, endpoints: [$endpoint], dangerousInsecureTransportProtocol: true}}}' \
+              > "$RUNNER_TEMP/drill-$version.json"
+            bun run tauri build --ci --config src-tauri/tauri.release.json --config "$RUNNER_TEMP/drill-$version.json" --bundles app --features update-drill,fixture-root -- --locked
+            mkdir -p "$RUNNER_TEMP/$version"
+            ditto target/release/bundle/macos "$RUNNER_TEMP/$version"
+            codesign -d -r- "$RUNNER_TEMP/$version/OwnMCP.app"
+          done
+      - name: Sign the same update archive with the foreign key
+        working-directory: apps/desktop
+        run: |
+          mkdir -p "$RUNNER_TEMP/foreign"
+          cp "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
+          bun run tauri signer sign -f "$RUNNER_TEMP/foreign.key" -p '' --app-version "$DRILL_NEXT" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz"
+      - name: Sign the update archive as a TUF target under the trusted key
+        run: bun scripts/release/drill-tuf.ts targets "$RUNNER_TEMP/tuf-keys" "$RUNNER_TEMP/tuf" "$RUNNER_TEMP/trusted.key.pub" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$DRILL_NEXT"
+      - name: Update the installed 0.1.0 app through the stock updater
+        run: bun scripts/release/update-drill.ts "$RUNNER_TEMP/0.1.0/OwnMCP.app" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz" "$RUNNER_TEMP/$DRILL_NEXT/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/foreign/OwnMCP.app.tar.gz.sig" "$RUNNER_TEMP/tuf"
