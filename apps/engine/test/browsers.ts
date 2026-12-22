@@ -36,6 +36,7 @@ import {
   sourceWith,
   testEndpoint,
   unexplainedPages,
+  type Watched,
   watching,
   withJournal,
 } from "./platform-engine.ts";
@@ -547,6 +548,98 @@ describe("a signed-in account across engine starts", () => {
     const answered = { answer: { id: "a" }, windows: 0 };
     expect(observed).toEqual({ first: answered, damaged: answered });
   }, 240_000);
+});
+
+const lastOf = (generations: ReadonlyArray<Watched>) => {
+  const last = generations.at(-1);
+  if (last === undefined) throw new Error("The lease started no Chrome.");
+  return last;
+};
+
+const accountEngine = async (accounts: ReadonlyArray<Enrolled>) => {
+  const root = temporary("ownmcp-browsers-");
+  await seedAccounts(
+    root,
+    accounts.map(({ account }) => account),
+  );
+  const watch = watching();
+  const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith(accounts), watch.instrument).enrolment);
+  await daemon.announced;
+  const client = await served(target);
+  return {
+    root,
+    watch,
+    whoami: async () => structured(await client.called("whoami", { account: "a" })),
+    send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
+    stop: async () => {
+      client.close();
+      await daemon.stop();
+    },
+  };
+};
+
+type AccountEngine = Awaited<ReturnType<typeof accountEngine>>;
+
+const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>) =>
+  withSite(
+    Effect.gen(function* () {
+      const site = yield* FixtureSite;
+      return yield* Effect.promise(async () => {
+        const engine = await accountEngine(accounts);
+        try {
+          return await use(engine, site);
+        } finally {
+          await engine.stop();
+        }
+      });
+    }),
+  );
+
+const tabChanges = {
+  reloaded: async ({ chrome, made: [tab = ""] }: Watched) => {
+    const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId: tab, flatten: true })));
+    await Effect.runPromise(chrome.call("Page.reload", {}, sessionId));
+  },
+  closed: async ({ chrome, made: [tab = ""] }: Watched) => void (await Effect.runPromise(chrome.call("Target.closeTarget", { targetId: tab }))),
+};
+
+const sentAndLost = async ({ root, watch, whoami, send }: AccountEngine, site: FixtureSite["Service"]) => {
+  await whoami();
+  const hold = await Effect.runPromise(site.hold("send", "before"));
+  const sent = send();
+  await Effect.runPromise(hold.reached);
+  await tabChanges.closed(lastOf(watch.watched()));
+  const answer = await sent;
+  await Effect.runPromise(hold.release);
+  const claims = await withJournal(root, "retained", (journal) => journal.claims);
+  return { answer, uncertain: claims.filter(({ outcome }) => outcome === "maybe_committed").length };
+};
+
+describe("a signed-in account whose tab goes away", () => {
+  for (const [change, apply] of Object.entries(tabChanges)) {
+    test(`a tab of a that is ${change} between two reads costs at most one read, and the next whoami returns a from a new Chrome`, async () => {
+      const observed = await withEngine([enrolled("a")], async ({ watch, whoami }) => {
+        const first = await whoami();
+        const generation = lastOf(watch.watched());
+        await apply(generation);
+        await Bun.sleep(1_000);
+        await whoami();
+        const next = await whoami();
+        return { first, next, successor: lastOf(watch.watched()).pid !== generation.pid };
+      });
+      expect(observed).toEqual({ first: { id: "a" }, next: { id: "a" }, successor: true });
+    }, 120_000);
+  }
+
+  test("a send_message of a whose tab closes after the site counted the request ends with OutcomeUnknown and stays maybe_committed in the journal, and the next whoami returns a", async () => {
+    const observed = await withEngine([enrolled("a")], async (engine, site) => {
+      const lost = await sentAndLost(engine, site);
+      await engine.whoami();
+      return { ...lost, next: await engine.whoami() };
+    });
+    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, next: { id: "a" } });
+  }, 120_000);
 });
 
 describe.skipIf(process.platform !== "linux")("the private display of an account", () => {

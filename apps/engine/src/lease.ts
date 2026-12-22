@@ -28,6 +28,8 @@ const PageCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema
 
 const isPageCreated = Schema.is(PageCreated);
 
+const isDestroyed = Schema.is(Created);
+
 const loadWithin = Duration.seconds(10);
 
 const recoverWithin = Duration.seconds(1);
@@ -146,6 +148,20 @@ const foreignPages = (chrome: Generation, own: OwnPages, end: Effect.Effect<void
     );
   });
 
+const lostTab = (chrome: Generation, tabs: ReadonlySet<string>, end: Effect.Effect<void>, lifetime: Scope.Scope) =>
+  Effect.gen(function* () {
+    const events = yield* chrome.events;
+    yield* chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] });
+    yield* Effect.forkScoped(
+      Effect.gen(function* () {
+        for (;;) {
+          const event = yield* PubSub.take(events);
+          if (event.method === "Target.targetDestroyed" && isDestroyed(event.params) && tabs.has(event.params.targetId)) return yield* Effect.asVoid(Effect.forkIn(end, lifetime));
+        }
+      }),
+    );
+  });
+
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable(), instrument: Instrument = (_, chrome) => Effect.succeed(chrome)) =>
   Layer.effect(AccountLease)(
     Effect.gen(function* () {
@@ -235,9 +251,12 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const executors = new Map<string, Executor>();
             const own: OwnPages = { lock: yield* Semaphore.make(1), ids: new Set() };
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, own, end, lifetime), scope), () => unavailable);
+            const tabs = new Set<string>();
+            yield* Effect.mapError(Scope.provide(lostTab(chrome, tabs, end, lifetime), scope), () => unavailable);
             if (process.platform === "darwin") yield* loadExtension(chrome, layout, account);
             for (const { origin, identity, proof } of bindings) {
               const tab = yield* tabPlace.open(chrome, origin, unavailable, own);
+              tabs.add(tab.targetId);
               if (identity === undefined) continue;
               if (identity._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
               executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, targetType: tabPlace.targetType, account, identity, origin, proof }), end));
