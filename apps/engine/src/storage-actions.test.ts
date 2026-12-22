@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { StorageShown } from "@ownmcp/contracts/storage";
+import { accountLayout } from "@ownmcp/browser/profile";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { Effect, Layer, Option, Result, Schema } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
@@ -13,6 +14,7 @@ import { accountsOf, layerNoPlatform } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { markerBody, migrationCopy, servicesAt, storedMarker } from "../test/mirror-start.ts";
 import { actionTools, layerActionsFor } from "./actions.ts";
+import { Installed } from "./accounts.ts";
 import { Accounts, type AdmissionServices, PlatformTools, WriteJournal } from "./admission.ts";
 import { Mirror, type MirrorState, mirrorLayout, openFence, storageAt } from "./daemon.ts";
 import { type ActionCaller, actingAs, layerProfiles, owner, Principal, Profiles } from "./profiles.ts";
@@ -75,6 +77,8 @@ const heldAccounts = Layer.mergeAll(
   Layer.succeed(WriteJournal)({ resolve: () => Effect.succeed(Option.none()), find: () => Effect.succeed(Option.none()), list: () => Effect.succeed([]) }),
 );
 
+const installedAccounts = Layer.succeed(Installed)({ enrolled: Effect.succeed(["a", "b"].map((account) => ({ account, integration: "site", paused: false, bindings: [] }))), integrationOf: () => Option.none() });
+
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
 
 const writesOnA = grantOn({ kind: "namedAccounts" }, [{ kind: "account", account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
@@ -98,6 +102,11 @@ const leaves = (value: unknown): ReadonlyArray<string | number> => {
   if (Array.isArray(value)) return value.flatMap(leaves);
   if (typeof value === "object" && value !== null) return Object.entries(value).flatMap(([key, inner]) => [key, ...leaves(inner)]);
   return [];
+};
+
+const copiesOf = (root: string, account: string) => {
+  const copy = migrationCopy(root, account);
+  return [copy, `${copy}-wal`, `${copy}-shm`];
 };
 
 const selectionId = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{22}$/u;
@@ -134,14 +143,74 @@ describe("storage show", () => {
   });
 });
 
+describe("the bytes storage show gives per account", () => {
+  const written = (file: string, size: number) => {
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, "x".repeat(size));
+  };
+
+  const bytesIn = (target: string): number => (lstatSync(target).isDirectory() ? readdirSync(target).reduce((total, name) => total + bytesIn(path.join(target, name)), 0) : lstatSync(target).size);
+
+  const bytesOf = (targets: ReadonlyArray<string>) => targets.reduce((total, target) => total + bytesIn(target), 0);
+
+  const known = (bytes: StorageShown["other"]["apparent"]) => (typeof bytes === "number" ? bytes : Number.NaN);
+
+  const occupied = async () => {
+    const root = await withCopy("a");
+    for (const [account, size] of [["a", 11_000], ["b", 13_000], ["removed", 17_000]] as const) {
+      const layout = accountLayout(root, account);
+      written(path.join(layout.profile, "Default", "Cookies"), size);
+      written(path.join(layout.root, "g1", "mirror.db.migration"), 100);
+      written(path.join(layout.root, "selector.json.staged"), 10);
+    }
+    written(path.join(root, "mirror", "removed", "g1", "mirror.db"), 19_000);
+    for (const folder of ["profile", "staging", "media"]) written(path.join(root, folder, "file"), 23_000);
+    return root;
+  };
+
+  const shownTo = (root: string) =>
+    served(
+      root,
+      (client) =>
+        Effect.gen(function* () {
+          yield* regranted(writesOnA);
+          const opensTheStores = client["storage show"]({});
+          yield* opensTheStores;
+          const byOwner = yield* client["storage show"]({});
+          const tool = yield* mcp("ownmcp_storage_show", {});
+          const [copies, ofA, ofB] = [bytesOf(copiesOf(root, "a")), bytesOf([path.join(root, "mirror", "a"), accountLayout(root, "a").root]), bytesOf([path.join(root, "mirror", "b"), accountLayout(root, "b").root])];
+          return { byOwner, byClient: Schema.decodeUnknownSync(StorageShown)(Result.isSuccess(tool) ? tool.success : tool.failure), copies, ofA, ofB };
+        }),
+      owner,
+      Layer.merge(heldAccounts, installedAccounts),
+    );
+
+  test("puts each file in one of the selections, the accounts and the rest, so the three add up to the destinations", async () => {
+    const { byOwner, byClient, copies, ofA, ofB } = await shownTo(await occupied());
+    const total = (shown: StorageShown) => shown.destinations.reduce((sum, { apparent }) => sum + known(apparent), 0);
+    const parts = (shown: StorageShown) => [...shown.selections, ...shown.accounts, shown.other].reduce((sum, { apparent }) => sum + known(apparent), 0);
+    const rows = (shown: StorageShown) => shown.accounts.map(({ selector, apparent }) => [selector, apparent]);
+    expect({
+      selections: byOwner.selections.map(({ apparent }) => apparent),
+      owner: rows(byOwner),
+      client: rows(byClient),
+      ungranted: known(byClient.other.apparent) - known(byOwner.other.apparent),
+      sums: [parts(byOwner), parts(byClient)],
+    }).toEqual({ selections: [copies], owner: [["a", ofA - copies], ["b", ofB]], client: [["a", ofA - copies]], ungranted: ofB, sums: [total(byOwner), total(byClient)] });
+  });
+
+  test("offers no file of a browser profile for removal, also when its name is the name of a temporary copy", async () => {
+    const { byOwner, copies } = await shownTo(await occupied());
+    expect({
+      profile: byOwner.destinations.flatMap(({ categories }) => categories.filter(({ category }) => category === "profile").map(({ files }) => files)),
+      selections: byOwner.selections.map(({ apparent }) => apparent),
+    }).toEqual({ profile: [10], selections: [copies] });
+  });
+});
+
 const held = process.platform === "darwin";
 
 const shown = (root: string) => served(root, (client) => client["storage show"]({}));
-
-const copiesOf = (root: string, account: string) => {
-  const copy = migrationCopy(root, account);
-  return [copy, `${copy}-wal`, `${copy}-shm`];
-};
 
 describe("storage reclaim", () => {
   test.skipIf(held)("returns a receipt with the completed selection, the selection whose intent cannot be written as remaining, an unknown id as skipped, and the available bytes of the destination that storage show names", async () => {

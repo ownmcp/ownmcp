@@ -18,9 +18,18 @@ export const CategoryBytes = Schema.Struct({ category: StorageCategory, files: C
 
 export const DestinationBytes = Schema.Struct({ id: DestinationId, available: Bytes, quota: Bytes, apparent: Bytes, allocated: Bytes, categories: Schema.Array(CategoryBytes) });
 
-export const ReclaimSelection = Schema.Struct({ id: SelectionId, destination: DestinationId, releases: Bytes, exclusive: Schema.Literals(["known", "unknown"]) });
+export const ReclaimSelection = Schema.Struct({ id: SelectionId, destination: DestinationId, apparent: Bytes, releases: Bytes, exclusive: Schema.Literals(["known", "unknown"]) });
 
-export const StorageShown = Schema.Struct({ destinations: Schema.Array(DestinationBytes), selections: Schema.Array(ReclaimSelection) });
+export const ShareBytes = Schema.Struct({ apparent: Bytes, allocated: Bytes });
+
+export const AccountBytes = Schema.Struct({ selector: Schema.String, ...ShareBytes.fields });
+
+export const StorageShown = Schema.Struct({
+  destinations: Schema.Array(DestinationBytes),
+  selections: Schema.Array(ReclaimSelection),
+  accounts: Schema.Array(AccountBytes),
+  other: ShareBytes,
+});
 
 export type StorageShown = typeof StorageShown.Type;
 

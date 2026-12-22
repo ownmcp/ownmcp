@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs";
+import { lstatSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { selected } from "./rotation.ts";
@@ -8,14 +8,29 @@ export const storeName = "mirror.db";
 
 const plainKinds = ["profile", "staging", "media"] as const;
 
-export const installedRoots = (installation: string) =>
+export interface AccountProfile {
+  readonly account: string;
+  readonly root: string;
+}
+
+const isPresent = (root: string) => {
+  try {
+    return lstatSync(root, { throwIfNoEntry: false }) !== undefined;
+  } catch {
+    return true;
+  }
+};
+
+export const installedRoots = (installation: string, profiles: ReadonlyArray<AccountProfile> = []) =>
   Effect.sync(() => {
     const roots: Array<Root> = [];
     const mirror = path.join(installation, "mirror");
-    if (existsSync(mirror)) roots.push({ kind: "mirror", path: mirror, storeName });
+    const browser = path.join(installation, "browser");
+    if (isPresent(mirror)) roots.push({ kind: "mirror", path: mirror, storeName });
+    if (isPresent(browser)) roots.push({ kind: "profile", path: browser, accounts: new Map(profiles.map(({ account, root }) => [path.basename(root), account])) });
     for (const kind of plainKinds) {
       const root = path.join(installation, kind);
-      if (existsSync(root)) roots.push({ kind, path: root });
+      if (isPresent(root)) roots.push({ kind, path: root });
     }
     return roots;
   });
@@ -28,14 +43,14 @@ export interface StorageReport {
   readonly reclaim: Bytes;
 }
 
-export const storageReport = (installation: string) =>
+export const storageReport = (installation: string, profiles: ReadonlyArray<AccountProfile> = []) =>
   Effect.gen(function* () {
-    const roots = yield* installedRoots(installation);
+    const roots = yield* installedRoots(installation, profiles);
     const mirror = path.join(installation, "mirror");
     const found = yield* inventory({ roots, selected: (account) => Effect.map(selected(path.join(mirror, account)), (selector) => selector?.generation) });
     const engineStopped = unknownAs("engineStopped");
     return {
-      roots: roots.map(({ kind }) => kind),
+      roots: [...new Set(roots.map(({ kind }) => kind))],
       destinations: found.destinations.map((destination) => ({ ...destination, quota: engineStopped })),
       items: found.items.map(({ identity: _identity, ...item }) => ({ ...item, file: path.relative(installation, item.file) })),
       leases: engineStopped,

@@ -17,12 +17,12 @@ export type Bytes = number | Unknown;
 export const unknownAs = (reason: UnknownReason): Unknown => ({ unknown: reason });
 export const isKnown = (bytes: Bytes): bytes is number => typeof bytes === "number";
 
-const summed = (values: ReadonlyArray<Bytes>): Bytes => values.reduce<Bytes>((total, value) => (isKnown(total) ? (isKnown(value) ? total + value : value) : total), 0);
+export const summed = (values: ReadonlyArray<Bytes>): Bytes => values.reduce<Bytes>((total, value) => (isKnown(total) ? (isKnown(value) ? total + value : value) : total), 0);
 
 export type Category = "database" | "wal" | "shm" | "journal" | "migrationCopy" | "stagedGeneration" | "selector" | "temporary" | "tombstone" | "unattributed" | "profile" | "staging" | "media";
 
 export type MirrorRoot = { readonly kind: "mirror"; readonly path: string; readonly storeName: string };
-export type PlainRoot = { readonly kind: "profile" | "staging" | "media"; readonly path: string };
+export type PlainRoot = { readonly kind: "profile" | "staging" | "media"; readonly path: string; readonly accounts?: ReadonlyMap<string, string> };
 export type Root = MirrorRoot | PlainRoot;
 
 export interface Host {
@@ -134,6 +134,7 @@ export interface Inventory {
   readonly destinations: ReadonlyArray<Destination>;
   readonly selected: ReadonlyMap<string, string | undefined>;
   readonly copies: ReadonlyArray<Copy>;
+  readonly accountsListed: boolean;
 }
 
 export interface InventoryOptions {
@@ -162,9 +163,18 @@ export const availableAt = (directory: string, host: Host = nodeHost) =>
 interface Placed {
   readonly root: Root["kind"];
   readonly category: Category;
-  readonly account?: string;
+  readonly account?: string | undefined;
   readonly generation?: string;
 }
+
+interface Found {
+  readonly file: string;
+  readonly placed: Placed;
+  readonly stats: BigIntStats | undefined;
+  readonly listed: boolean;
+}
+
+const isAbsent = (error: unknown) => error instanceof Error && "code" in error && error.code === "ENOENT";
 
 const sidecars = (file: string) => ({ ...storeFiles(file), journal: `${file}-journal` });
 
@@ -247,23 +257,33 @@ export const inventory = (options: InventoryOptions) =>
     const host = options.host ?? nodeHost;
     const seenFiles = new Set<string>();
     const seenDirectories = new Set<string>();
-    const found: Array<{ readonly file: string; readonly placed: Placed; readonly stats: BigIntStats | undefined }> = [];
+    const found: Array<Found> = [];
     const selected = new Map<string, string | undefined>();
+    let accountsListed = true;
 
     const entries = (directory: string) => {
       try {
         return host.readdir(directory).toSorted();
-      } catch {
-        return [];
+      } catch (error) {
+        return isAbsent(error) ? [] : undefined;
       }
     };
 
-    const statOf = (file: string) => {
+    const isGone = (file: string) => {
       try {
-        const real = host.realpath(file);
+        host.lstat(file);
+        return false;
+      } catch (error) {
+        return isAbsent(error);
+      }
+    };
+
+    const statOf = (file: string, followsLinks = true) => {
+      try {
+        const real = followsLinks ? host.realpath(file) : file;
         return { real, stats: host.lstat(real) };
-      } catch {
-        return { real: file, stats: undefined };
+      } catch (error) {
+        return isAbsent(error) && isGone(file) ? undefined : { real: file, stats: undefined };
       }
     };
 
@@ -279,49 +299,72 @@ export const inventory = (options: InventoryOptions) =>
         if (seenFiles.has(key)) return;
         seenFiles.add(key);
       }
-      found.push({ file, placed, stats });
+      found.push({ file, placed, stats, listed: true });
     };
 
-    const walked = (directory: string, place: (file: string) => Placed): void => {
-      const { real, stats } = statOf(directory);
-      if (stats?.isDirectory() !== true || !firstVisit(real)) return;
-      for (const name of entries(real)) {
+    const namesIn = (directory: string, real: string, stats: BigIntStats, placed: Placed) => {
+      if (!firstVisit(real)) return [];
+      const names = entries(real);
+      if (names === undefined) found.push({ file: directory, placed, stats, listed: false });
+      return names;
+    };
+
+    const rootOf = (root: Root, placed: Placed) => {
+      const base = statOf(root.path);
+      if (base !== undefined && base.stats === undefined) recorded(root.path, undefined, placed);
+      if (base === undefined || base.stats?.isDirectory() === false) return { real: root.path, names: [] };
+      return { real: base.real, names: base.stats === undefined ? undefined : namesIn(root.path, base.real, base.stats, placed) };
+    };
+
+    const walked = (directory: string, real: string, names: ReadonlyArray<string>, place: (file: string) => Placed, followsLinks = true): void => {
+      for (const name of names) {
         const file = path.join(directory, name);
-        const entry = statOf(file);
-        if (entry.stats?.isDirectory() === true) walked(file, place);
-        else recorded(file, entry.stats, place(file));
+        const entry = statOf(path.join(real, name), followsLinks);
+        if (entry?.stats?.isDirectory() === true) walked(file, entry.real, namesIn(file, entry.real, entry.stats, place(file)) ?? [], place, followsLinks);
+        else if (entry !== undefined && (followsLinks || entry.stats?.isSymbolicLink() !== true)) recorded(file, entry.stats, place(file));
       }
     };
 
     const mirrorWalked = (root: MirrorRoot) =>
       Effect.gen(function* () {
-        const base = statOf(root.path);
-        if (base.stats?.isDirectory() !== true || !firstVisit(base.real)) return;
-        for (const account of entries(base.real)) {
+        const { real, names } = rootOf(root, { root: "mirror", category: "unattributed" });
+        if (names === undefined) accountsListed = false;
+        for (const account of names ?? []) {
           const accountDirectory = path.join(root.path, account);
-          const accountEntry = statOf(accountDirectory);
-          if (accountEntry.stats?.isDirectory() !== true || !firstVisit(accountEntry.real)) continue;
+          const placed: Placed = { root: "mirror", category: "unattributed", account };
+          const accountEntry = statOf(path.join(real, account));
+          if (accountEntry !== undefined && accountEntry.stats === undefined) recorded(accountDirectory, undefined, placed);
+          if (accountEntry?.stats?.isDirectory() !== true) continue;
+          const held = namesIn(accountDirectory, accountEntry.real, accountEntry.stats, placed) ?? [];
           const choice = yield* options.selected(account);
           selected.set(account, choice);
-          for (const name of entries(accountEntry.real)) {
-            const file = path.join(accountDirectory, name);
-            const entry = statOf(file);
-            if (entry.stats?.isDirectory() === true) walked(file, (inner) => (path.dirname(inner) === file ? placeInGeneration(root, account, name, inner, choice) : { root: "mirror", category: "unattributed", account }));
-            else recorded(file, entry.stats, placeInAccount(root, account, file));
-          }
+          const place = (file: string) => {
+            const [generation, ...inner] = path.relative(accountDirectory, file).split(path.sep);
+            if (generation === undefined || inner.length === 0) return placeInAccount(root, account, file);
+            return inner.length === 1 ? placeInGeneration(root, account, generation, file, choice) : placed;
+          };
+          walked(accountDirectory, accountEntry.real, held, place);
         }
       });
 
+    const plainWalked = (root: PlainRoot) => {
+      const place = (file: string): Placed => ({ root: root.kind, category: root.kind, account: root.accounts?.get(path.relative(root.path, file).split(path.sep)[0] ?? "") });
+      const { real, names } = rootOf(root, place(root.path));
+      if (names === undefined && root.accounts !== undefined) accountsListed = false;
+      walked(root.path, real, names ?? [], place, root.kind !== "profile");
+    };
+
     for (const root of options.roots) {
       if (root.kind === "mirror") yield* mirrorWalked(root);
-      else walked(root.path, () => ({ root: root.kind, category: root.kind }));
+      else plainWalked(root);
     }
 
     const items: Array<Item> = [];
-    for (const { file, placed, stats } of found) {
+    for (const { file, placed, stats, listed } of found) {
       const pages =
         placed.category === "database" && options.pages !== undefined && placed.account !== undefined && placed.generation !== undefined ? yield* options.pages(placed.account, placed.generation) : undefined;
       const unreadable = unknownAs("unreadable");
+      const read = listed ? stats : undefined;
       items.push({
         root: placed.root,
         category: placed.category,
@@ -329,12 +372,12 @@ export const inventory = (options: InventoryOptions) =>
         generation: placed.generation,
         file,
         destination: stats === undefined ? "unknown" : String(stats.dev),
-        identity: stats === undefined ? undefined : identityOf(stats),
-        apparent: stats === undefined ? unreadable : Number(stats.size),
-        allocated: stats === undefined ? unreadable : allocatedOf(stats),
-        payload: stats === undefined ? unreadable : payloadOf(placed.category, stats, pages),
-        reusable: stats === undefined ? unreadable : reusableOf(placed.category, pages),
-        shared: stats !== undefined && stats.nlink > 1n,
+        identity: read === undefined ? undefined : identityOf(read),
+        apparent: read === undefined ? unreadable : Number(read.size),
+        allocated: read === undefined ? unreadable : allocatedOf(read),
+        payload: read === undefined ? unreadable : payloadOf(placed.category, read, pages),
+        reusable: read === undefined ? unreadable : reusableOf(placed.category, pages),
+        shared: read !== undefined && read.nlink > 1n,
       });
     }
 
@@ -355,5 +398,19 @@ export const inventory = (options: InventoryOptions) =>
 
     const mirror = options.roots.find((root): root is MirrorRoot => root.kind === "mirror");
     const copies = mirror === undefined ? [] : copiesOf(mirror, items, destinations);
-    return { items, destinations, selected, copies } satisfies Inventory;
+    return { items, destinations, selected, copies, accountsListed } satisfies Inventory;
   });
+
+export type Share = Pick<Item, "apparent" | "allocated">;
+
+const shareOf = (items: ReadonlyArray<Item>): Share => ({ apparent: summed(items.map((item) => item.apparent)), allocated: summed(items.map((item) => item.allocated)) });
+
+export const sharesOf = ({ items, accountsListed }: Pick<Inventory, "items" | "accountsListed">, offered: ReadonlyArray<Copy>, accounts: ReadonlyArray<string>) => {
+  const inSelections = new Set(offered.flatMap((copy) => copy.items));
+  const rest = items.filter((item) => !inSelections.has(item));
+  const unreadable = { apparent: unknownAs("unreadable"), allocated: unknownAs("unreadable") };
+  return {
+    accounts: accounts.map((account) => ({ account, share: accountsListed ? shareOf(rest.filter((item) => item.account === account)) : unreadable })),
+    other: shareOf(rest.filter((item) => item.account === undefined || !accounts.includes(item.account))),
+  };
+};

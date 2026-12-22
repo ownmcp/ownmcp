@@ -18,6 +18,7 @@ const files = {
   "mirror/a/selector.json": JSON.stringify({ generation: "g1", file: path.join("g1", "mirror.db") }),
   "mirror/a/g1/mirror.db": "x".repeat(8192),
   "mirror/a/g1/mirror.db.migration": "y".repeat(4096),
+  "browser/61/profile/Default/Cookies": "v".repeat(700),
   "profile/Default/Preferences": "{}",
   "staging/download-1.part": "z".repeat(5000),
   "media/photo-1.jpg": "w".repeat(9000),
@@ -58,7 +59,7 @@ describe("ownmcp-engine doctor --storage", () => {
       const report = JSON.parse(json.stdout) as {
         readonly roots: ReadonlyArray<string>;
         readonly destinations: ReadonlyArray<{ readonly quota: unknown; readonly available: unknown }>;
-        readonly items: ReadonlyArray<{ readonly file: string; readonly category: string; readonly payload: unknown }>;
+        readonly items: ReadonlyArray<{ readonly file: string; readonly category: string; readonly account?: string; readonly apparent: unknown; readonly payload: unknown }>;
         readonly leases: unknown;
       };
       const categoryOf = (name: string) => report.items.find((item) => item.file === path.join(...name.split("/")))?.category;
@@ -66,6 +67,7 @@ describe("ownmcp-engine doctor --storage", () => {
         roots: report.roots,
         database: report.items.find((item) => item.file === path.join("mirror", "a", "g1", "mirror.db"))?.payload,
         copy: categoryOf("mirror/a/g1/mirror.db.migration"),
+        browser: report.items.flatMap(({ file, category, account, apparent }) => (file.startsWith("browser") ? [{ category, account, apparent }] : [])),
         media: categoryOf("media/photo-1.jpg"),
         quota: report.destinations.map(({ quota }) => quota),
         available: report.destinations.map(({ available }) => typeof available),
@@ -74,6 +76,7 @@ describe("ownmcp-engine doctor --storage", () => {
         roots: ["mirror", "profile", "staging", "media"],
         database: { unknown: "storeClosed" },
         copy: "migrationCopy",
+        browser: [{ category: "profile", account: "a", apparent: 700 }],
         media: "media",
         quota: [{ unknown: "engineStopped" }],
         available: ["number"],

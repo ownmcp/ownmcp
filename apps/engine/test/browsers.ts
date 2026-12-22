@@ -368,7 +368,7 @@ describe("one Chrome per account across engine starts", () => {
           acquired: [],
           chromes: [],
           directories: [],
-          inventory: { destinations: [], selections: [] },
+          inventory: { destinations: [], selections: [], accounts: [{ selector: "a", apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } }], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } },
         });
       } finally {
         await daemon.stop();

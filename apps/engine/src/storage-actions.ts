@@ -4,18 +4,22 @@ import { grantDenied, managesAccount } from "@ownmcp/core/grant";
 import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
+import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState } from "./daemon.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const storeLocked: CatalogError = { _tag: "StoreLocked" };
 
+const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
+
 const mirrorState = Effect.map(Effect.serviceOption(Mirror), Option.getOrElse((): MirrorState => ({ _tag: "Absent" })));
 
 export const showStorage = Effect.gen(function* () {
   const mirror = yield* mirrorState;
-  if (mirror._tag === "Absent") return { destinations: [], selections: [] } satisfies StorageShown;
   if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLocked);
-  return yield* mirror.storage.show;
+  const selectors = (yield* listAccounts).accounts.map(({ selector }) => selector);
+  if (mirror._tag === "Absent") return { destinations: [], selections: [], accounts: selectors.map((selector) => ({ selector, ...notReported })), other: notReported } satisfies StorageShown;
+  return yield* mirror.storage.show(selectors);
 });
 
 const admission = Effect.gen(function* () {

@@ -385,7 +385,7 @@ export const limitSet = action("limit set", {
 });
 
 export const storageShow = action("storage show", {
-  description: "Returns the bytes of local storage per destination and category, and each temporary copy that storage reclaim can remove under an opaque selection id.",
+  description: "Returns the bytes of local storage per destination and category, each temporary copy that storage reclaim can remove under an opaque selection id, the bytes of each account of account list without those copies, and the bytes of all other files.",
   effect: "read",
   audience: "owner",
   mcp: "desktopControl",

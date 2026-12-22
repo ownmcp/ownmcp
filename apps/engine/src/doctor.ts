@@ -109,7 +109,8 @@ const help = [`ownmcp-engine ${version} reports whether the engine of the OwnMCP
 
 const storage = (asJson: boolean) =>
   Effect.gen(function* () {
-    const report = yield* storageReport(yield* dataDirectory);
+    const data = yield* dataDirectory;
+    const report = yield* storageReport(data, yield* accountLayouts(data));
     yield* asJson ? Console.log(JSON.stringify(report)) : Effect.forEach(plainReport(report), (line) => Console.log(line), { discard: true });
   });
 

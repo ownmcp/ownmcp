@@ -101,10 +101,10 @@ export const makeReclaimer = (options: ReclaimOptions) => {
     return found.items.some((item) => item.category === "database" && item.account === copy.account && item.generation === selected);
   };
 
+  const offeredIn = (found: Inventory) => found.copies.filter((copy) => eligible(found, copy)).map((copy) => ({ id: idOf(copy), copy }));
+
   const selections = Effect.map(scanned, (found) =>
-    found.copies
-      .filter((copy) => eligible(found, copy))
-      .map((copy): Selection => ({ id: idOf(copy), kind: copy.kind, account: copy.account, destination: copy.destination, releases: copy.releases, exclusive: copy.exclusive })),
+    offeredIn(found).map(({ id, copy }): Selection => ({ id, kind: copy.kind, account: copy.account, destination: copy.destination, releases: copy.releases, exclusive: copy.exclusive })),
   );
 
   const directorySynced = (directory: string) => {
@@ -313,7 +313,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
   const reclaim = <E>(ids: ReadonlyArray<string>, admit: Admit<E>) =>
     Effect.gen(function* () {
       const found = yield* scanned;
-      const offered = new Map(found.copies.filter((copy) => eligible(found, copy)).map((copy) => [idOf(copy), copy]));
+      const offered = new Map(offeredIn(found).map(({ id, copy }) => [id, copy]));
       const bySlot = new Map(found.copies.map((copy) => [slotAt(copy.account, copy.primary), copy]));
       const slots = knownSlots(found);
       const outcomes: Array<Outcome> = [];
@@ -369,5 +369,5 @@ export const makeReclaimer = (options: ReclaimOptions) => {
 
   const recovered = Effect.flatMap(pendingIntents, (intents) => Effect.map(settled(intents.map((intent) => ({ id: intent.id, intent, recorded: true }))), grouped));
 
-  return { selections, reclaim, recovered };
+  return { offeredIn, selections, reclaim, recovered };
 };

@@ -7,7 +7,8 @@ import { Effect } from "effect";
 import { keyFor } from "./credential.ts";
 import { mirrorMigrations } from "./mirror.ts";
 import { published } from "./rotation.ts";
-import { borrowedPages, type Host, type Inventory, inventory, nodeHost, type Root, selectedFrom } from "./storage.ts";
+import { borrowedPages, type Host, type Inventory, inventory, nodeHost, type Root, selectedFrom, sharesOf } from "./storage.ts";
+import { installedRoots } from "./storage-doctor.ts";
 import { open } from "./store.ts";
 import { handlesAt, makeLog, openFence, runLifetime, storeFile, vaultOf } from "./test/lifetime-support.ts";
 import { installed, migrationCopyOf, pageReader, refs, rootsOf, selectedIn, treeHashes } from "./test/storage-support.ts";
@@ -127,6 +128,64 @@ describe("storage inventory", () => {
       const found = await Effect.runPromise(inventory({ roots: rootsOf(installation), selected: selectedIn(mirror), host: denied }));
       expect(itemAt(found, hidden)).toMatchObject({ category: "stagedGeneration", apparent: { unknown: "unreadable" }, allocated: { unknown: "unreadable" }, destination: "unknown" });
       expect(found.copies.find((entry) => entry.kind === "stagedGeneration")?.releases).toEqual({ unknown: "unreadable" });
+    }));
+
+  const placedFiles = (installation: string, files: Readonly<Record<string, number>>) => {
+    for (const [name, size] of Object.entries(files)) {
+      const file = path.join(installation, ...name.split("/"));
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "x".repeat(size));
+    }
+  };
+
+  const profiled = { "mirror/a/other": 1, "browser/61/profile/Default/Cookies": 20, "browser/62/profile/Default/Cookies": 300, "browser/chrome.json": 4000, "staging/part": 50_000 } as const;
+
+  const sharesAt = async (installation: string, host: Host = nodeHost) => {
+    const profiles = [{ account: "a", root: path.join(installation, "browser", "61") }, { account: "b", root: path.join(installation, "browser", "62") }];
+    const found = await Effect.runPromise(Effect.flatMap(installedRoots(installation, profiles), (roots) => inventory({ roots, selected: () => Effect.undefined, host })));
+    const { accounts, other } = sharesOf(found, [], ["a", "b", "c"]);
+    return { accounts: accounts.map(({ share }) => share.apparent), other: other.apparent, total: found.destinations.map(({ apparent }) => apparent) };
+  };
+
+  test("a browser profile counts for its account, and a dangling link, a link to a folder outside and the files behind it count nowhere", () =>
+    scratch(async (directory) => {
+      const installation = path.join(directory, "installation");
+      placedFiles(installation, profiled);
+      placedFiles(directory, { "outside/large": 600_000 });
+      const profile = path.join(installation, "browser", "61", "profile");
+      symlinkSync(path.join(directory, "missing"), path.join(profile, "SingletonLock"), "junction");
+      symlinkSync(path.join(directory, "outside"), path.join(profile, "Default", "outside"), "junction");
+      expect(await sharesAt(installation)).toEqual({ accounts: [21, 300, 0], other: 54_000, total: [54_321] });
+    }));
+
+  const refusing = (installation: string, folder: string, code: string): Host => ({
+    ...nodeHost,
+    readdir: (directory) => {
+      if (directory === realpathSync(path.join(installation, ...folder.split("/")))) throw Object.assign(new Error(`${code}: readdir '${directory}'`), { code });
+      return nodeHost.readdir(directory);
+    },
+  });
+
+  const unreadable = { unknown: "unreadable" } as const;
+
+  test.each([
+    ["browser/61/profile", { accounts: [unreadable, 300, 0], other: 54_000, total: [unreadable] }],
+    ["mirror/a", { accounts: [unreadable, 300, 0], other: 54_000, total: [unreadable] }],
+    ["staging", { accounts: [21, 300, 0], other: unreadable, total: [unreadable] }],
+    ["browser", { accounts: [unreadable, unreadable, unreadable], other: unreadable, total: [unreadable] }],
+    ["mirror", { accounts: [unreadable, unreadable, unreadable], other: unreadable, total: [unreadable] }],
+  ])("a refused listing of %s marks the bytes it hides and the total of the destination as unreadable", (folder, expected) =>
+    scratch(async (installation) => {
+      placedFiles(installation, profiled);
+      expect(await sharesAt(installation, refusing(installation, folder, "EACCES"))).toEqual(expected);
+    }));
+
+  test("a file and a folder that disappear between listing and reading count as nothing", () =>
+    scratch(async (installation) => {
+      placedFiles(installation, profiled);
+      const host: Host = { ...refusing(installation, "browser/62/profile", "ENOENT"), realpath: nodeHost.realpath };
+      const vanishing: Host = { ...host, readdir: (directory) => [...host.readdir(directory), "gone"] };
+      expect(await sharesAt(installation, vanishing)).toEqual({ accounts: [21, 0, 0], other: 54_000, total: [54_021] });
     }));
 
   test("the doctor reads three roots of a stopped installation, marks the live fields unknown and changes no byte", () =>

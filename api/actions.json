@@ -6769,6 +6769,33 @@
                 "destination": {
                   "$ref": "#/$defs/DestinationId"
                 },
+                "apparent": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
                 "releases": {
                   "anyOf": [
                     {
@@ -6807,16 +6834,154 @@
               "required": [
                 "id",
                 "destination",
+                "apparent",
                 "releases",
                 "exclusive"
               ],
               "additionalProperties": false
             }
+          },
+          "accounts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "selector": {
+                  "type": "string"
+                },
+                "apparent": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                },
+                "allocated": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "unknown": {
+                          "type": "string",
+                          "enum": [
+                            "unreadable",
+                            "notReported",
+                            "storeClosed",
+                            "engineStopped"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "unknown"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "selector",
+                "apparent",
+                "allocated"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "other": {
+            "type": "object",
+            "properties": {
+              "apparent": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "unknown": {
+                        "type": "string",
+                        "enum": [
+                          "unreadable",
+                          "notReported",
+                          "storeClosed",
+                          "engineStopped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "unknown"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "allocated": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "unknown": {
+                        "type": "string",
+                        "enum": [
+                          "unreadable",
+                          "notReported",
+                          "storeClosed",
+                          "engineStopped"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "unknown"
+                    ],
+                    "additionalProperties": false
+                  }
+                ]
+              }
+            },
+            "required": [
+              "apparent",
+              "allocated"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
           "destinations",
-          "selections"
+          "selections",
+          "accounts",
+          "other"
         ],
         "additionalProperties": false,
         "$defs": {
