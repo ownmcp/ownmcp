@@ -1,0 +1,87 @@
+name: coherence
+
+on:
+  pull_request:
+    paths:
+      - .github/chrome-stable.sh
+      - .github/workflows/coherence.yml
+      - apps/engine/src/lease.ts
+      - apps/engine/test/coherence/**
+      - packages/browser/**
+  schedule:
+    - cron: "41 4 * * 3"
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  BUN_PIN: 1.4.5
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  coherence_linux:
+    name: coherence ubuntu-latest
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Turn off the Google updater and record the Chrome build
+        if: runner.os == 'macOS'
+        run: bash .github/chrome-stable.sh hold
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_PIN }}
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.9
+          cache: false
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - name: Install the private display and the libpcap headers
+        if: runner.os == 'Linux'
+        run: |
+          bun scripts/apt-sources.ts
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb openbox xauth libpcap-dev
+      - name: Install Google Chrome Stable
+        run: bash .github/chrome-stable.sh
+      - name: Fetch the pinned tools and build TrackMe
+        run: bun apps/engine/test/coherence/tools.ts "$RUNNER_TEMP/coherence-tools"
+      - name: Allow user namespaces for the headless shell alone, which one planted fault starts
+        if: runner.os == 'Linux'
+        run: |
+          shell=$(jq -r .shell "$RUNNER_TEMP/coherence-tools/tools.json")
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile coherence-headless-shell "%s" flags=(unconfined) {\n  userns,\n}\n' "$shell" | sudo tee /etc/apparmor.d/coherence-headless-shell
+          sudo apparmor_parser -r /etc/apparmor.d/coherence-headless-shell
+      - name: Compare the read tab with an ordinary Chrome
+        timeout-minutes: 20
+        env:
+          COHERENCE_TOOLS: ${{ runner.temp }}/coherence-tools
+          COHERENCE_OUTPUT: ${{ runner.temp }}/coherence
+        run: bun test ./apps/engine/test/coherence/coherence.ts
+      - name: Compare the Chrome build with the one at the job start
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: bash .github/chrome-stable.sh unchanged
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: coherence-${{ runner.os }}
+          path: ${{ runner.temp }}/coherence
+          if-no-files-found: ignore
+          retention-days: 30
+
+  coherence_macos:
+    name: coherence macos-latest
+    if: github.event_name != 'pull_request'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps: *steps

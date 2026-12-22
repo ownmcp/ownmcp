@@ -26,6 +26,7 @@ const macosJobs = async () => {
 test("a pull request starts one macOS job, and three more only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
     { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: undefined },
+    { workflow: "coherence.yml", name: "coherence macos-latest", needs: undefined, if: "github.event_name != 'pull_request'" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "negative macos-latest", needs: "package_macos", if: "${{ !cancelled() && needs.package_macos.result == 'success' }}" },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
