@@ -10,7 +10,7 @@ permissions: {}
 jobs:
   rerun:
     name: rerun unacquired jobs
-    if: github.event.workflow_run.run_attempt == 1 && contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
+    if: contains(fromJSON('["failure", "cancelled"]'), github.event.workflow_run.conclusion)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

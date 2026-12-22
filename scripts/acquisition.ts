@@ -2,6 +2,8 @@ import { client, field, type Get, GitHubError, pages, type Post, readEvent, work
 
 export const acquisitionFailure = "The job was not acquired by Runner of type hosted even after multiple attempts";
 
+const attempts = 10;
+
 const passed = new Set(["success", "skipped"]);
 
 export type Run = { readonly id: number; readonly attempt: number };
@@ -22,7 +24,16 @@ const unacquired = async (get: Get, repo: string, job: unknown): Promise<boolean
   return annotations.some((annotation) => field(annotation, "message") === acquisitionFailure);
 };
 
-export type Verdict = "rerun" | "kept" | "rerun already";
+const wanted = (repo: string, run: unknown): boolean => {
+  const open = field(run, "pull_requests");
+  return (
+    field(run, "event") !== "pull_request" ||
+    field(field(run, "head_repository"), "full_name") !== repo ||
+    (Array.isArray(open) && open.some((pull) => field(field(pull, "head"), "sha") === field(run, "head_sha")))
+  );
+};
+
+export type Verdict = "rerun" | "kept" | "rerun already" | "replaced" | "given up";
 
 export const retry = async ({ get, post, repo, run }: { readonly get: Get; readonly post: Post; readonly repo: string; readonly run: Run }): Promise<Verdict> => {
   const jobs = await pages(get, `repos/${repo}/actions/runs/${run.id}/attempts/${run.attempt}/jobs?per_page=100`, (body) => field(body, "jobs"));
@@ -32,6 +43,8 @@ export const retry = async ({ get, post, repo, run }: { readonly get: Get; reado
   if (!verdicts.every(Boolean)) return "kept";
   const { body: current } = await get(`repos/${repo}/actions/runs/${run.id}`);
   if (field(current, "run_attempt") !== run.attempt) return "rerun already";
+  if (!wanted(repo, current)) return "replaced";
+  if (run.attempt >= attempts) return "given up";
   await post(`repos/${repo}/actions/runs/${run.id}/rerun-failed-jobs`, {});
   return "rerun";
 };
@@ -40,6 +53,8 @@ const outcome: Readonly<Record<Verdict, (id: number) => string>> = {
   rerun: (id) => `Run ${id} lost only jobs that no hosted runner acquired; its failed jobs run again.`,
   kept: (id) => `Run ${id} failed for another reason; it stays as it is.`,
   "rerun already": (id) => `Run ${id} lost only jobs that no hosted runner acquired, and a newer attempt already runs.`,
+  replaced: (id) => `Run ${id} lost only jobs that no hosted runner acquired, and its commit is no longer the head of an open pull request.`,
+  "given up": (id) => `Run ${id} lost only jobs that no hosted runner acquired, and it had ${attempts} attempts.`,
 };
 
 if (import.meta.main) {
