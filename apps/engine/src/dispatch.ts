@@ -24,7 +24,7 @@ export type WindowFailure = NoSignIn | WindowOpen | SessionUnavailable;
 
 export type WindowEnd = "personClosed" | "scopeClosed" | "chromeEnded";
 
-export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd> };
+export type SignInWindow = { readonly ended: Effect.Effect<WindowEnd>; readonly raise: Effect.Effect<void> };
 
 export class AccountLease extends Context.Service<
   AccountLease,
