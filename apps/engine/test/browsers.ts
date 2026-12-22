@@ -1390,7 +1390,7 @@ describe("the sign-in window of an account", () => {
     return { answer, returned };
   };
 
-  test.skipIf(readsBeside)("a scope that closes before the Chrome of the window of a starts leaves the Chrome of the next whoami alone, and a new window of a opens", async () => {
+  test.skipIf(readsBeside)("a scope that closes before the Chrome of the window of a starts leaves that Chrome unstarted, and a new window of a opens", async () => {
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     let holds = () => false;
@@ -1408,19 +1408,18 @@ describe("the sign-in window of an account", () => {
       async (engine, site) => {
         const { watch, whoami } = engine;
         holds = () => watch.watched()[0]?.stopped === true;
-        const cancelled = await closedWhileOpening(engine, site, { reached: reached.promise, release: release.resolve, meanwhile: () => whoami() });
-        const reader = lastOf(watch.watched()).pid;
+        const { answer: before, returned } = await closedWhileOpening(engine, site, { reached: reached.promise, release: release.resolve, meanwhile: async () => watch.watched().length });
+        const after = watch.watched().length;
         const next = await whoami();
-        const same = lastOf(watch.watched()).pid === reader;
         const { refused, close } = await windowsOver(engine).window("a", site.origin);
         await close();
-        return { ...cancelled, next, same, refused };
+        return { before, returned, after, next, refused };
       },
       signedInExceptA,
       undefined,
       table,
     );
-    expect(observed).toEqual({ answer: { error: "SignedOut" }, returned: true, next: { error: "SignedOut" }, same: true, refused: undefined });
+    expect(observed).toEqual({ before: 1, returned: true, after: 1, next: { error: "SignedOut" }, refused: undefined });
   }, 120_000);
 
   test.skipIf(!readsBeside)("a scope that closes before Chrome opens the page of the window of a leaves no page open, and a new window of a opens", async () => {
