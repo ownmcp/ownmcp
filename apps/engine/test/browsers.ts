@@ -779,6 +779,12 @@ describe("the sign-in window of an account", () => {
       return { answer, windows: await windowsOf(lastOf(watch.watched()).pid) };
     });
 
+  const stillOpen = ({ generation, page }: { readonly generation: Watched; readonly page: string }) =>
+    pagesIn(generation).then(
+      (pages) => pages.includes(page),
+      () => false,
+    );
+
   const oldPageIn = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
     await evaluateIn(generation, page, `open("/open/status") !== null`);
     await settles(async () => (await requestsAt(site, "status")) === 1, "The second tab");
@@ -913,10 +919,7 @@ describe("the sign-in window of an account", () => {
       const before = await requestsAt(site, "session");
       const during = await whoami();
       const requests = (await requestsAt(site, "session")) - before;
-      const open = await pagesIn(opened.generation).then(
-        (pages) => pages.includes(opened.page),
-        () => false,
-      );
+      const open = await stillOpen(opened);
       await close();
       return { during, asked: requests > 0, open, after: await whoami() };
     });
@@ -1282,7 +1285,7 @@ describe("the sign-in window of an account", () => {
         const during = [await whoami(), await whoami()];
         const other = await whoami("b");
         await Bun.sleep(1_000);
-        const open = (await pagesIn(generation)).includes(page);
+        const open = await stillOpen({ generation, page });
         await close();
         const ended = opened === undefined ? "refused" : await Effect.runPromise(opened.ended);
         return { answered: during.some(named), other, open, ended, after: await whoami(), successor: watch.watched().at(-1)?.pid !== generation.pid };
@@ -1382,10 +1385,7 @@ describe("the sign-in window of an account", () => {
       await sessionInWindow(site, { generation, page }, "b");
       const during = [await whoami(), await whoami()];
       await Bun.sleep(1_000);
-      const open = await pagesIn(generation).then(
-        (pages) => pages.includes(page),
-        () => false,
-      );
+      const open = await stillOpen({ generation, page });
       if (open) await signInAt(site, { generation, page });
       await close();
       const ended = opened === undefined ? "refused" : await Effect.runPromise(opened.ended);
@@ -1421,7 +1421,7 @@ describe("the sign-in window of an account", () => {
       await sessionInWindow(site, { generation, page });
       const lost = await sentAndLost(engine, site);
       await Bun.sleep(1_000);
-      const open = (await pagesIn(generation)).includes(page);
+      const open = await stillOpen({ generation, page });
       await close();
       return { ...lost, open };
     });
