@@ -1,10 +1,12 @@
-import type { Entry, Grant, GrantSave, Level } from "@ownmcp/contracts/grant";
+import { type Entry, Grant, type GrantSave, type Level } from "@ownmcp/contracts/grant";
 import { checkGrant, type CurrentTool, grants, type Resource } from "@ownmcp/core/grant";
-import { Result } from "effect";
+import { Result, Schema } from "effect";
 
 export type Account = Extract<Resource, { readonly kind: "account" }>;
 
 export type Action = CurrentTool & { readonly label: string; readonly group?: string | undefined };
+
+type Choice = { readonly on: boolean; readonly effect: CurrentTool["effect"] };
 
 type Masks = ReadonlyMap<string, ReadonlySet<string>>;
 
@@ -13,7 +15,7 @@ export type Draft = {
   readonly revision: string;
   readonly grant: Grant;
   readonly checked: ReadonlyArray<Account>;
-  readonly accepted: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly choices: ReadonlyMap<string, ReadonlyMap<string, Choice>>;
   readonly cycles: ReadonlyMap<string, Masks>;
 };
 
@@ -53,22 +55,52 @@ const upsert = (grant: Grant, account: Account, change: (entry: Entry) => Entry)
     : { ...grant, entries: grant.entries.map((entry) => (entryKey(entry) === accountKey(account) ? next : entry)) };
 };
 
-export const start = (saved: Grant, revision: string, checked: ReadonlyArray<Account>): Draft => ({ saved, revision, grant: saved, checked, accepted: new Map(), cycles: new Map() });
+export const start = (saved: Grant, revision: string, checked: ReadonlyArray<Account>): Draft => ({ saved, revision, grant: saved, checked, choices: new Map(), cycles: new Map() });
 
-const acceptedOn = (draft: Draft, account: Account) => draft.accepted.get(keyOf(account)) ?? new Set<string>();
+const isUnknown = (grant: Grant, name: string) => grant.newTools === "off" && !grant.known.includes(name);
 
-const pending = (draft: Draft) => (draft.grant.newTools === "off" ? without(draft.grant.known, draft.saved.known) : []);
+const isGiven = (grant: Grant, account: Account, name: string) => !isUnknown(grant, name) && !(entryOf(grant, account)?.exceptions ?? []).includes(name);
 
-export const shown = (draft: Draft, accounts: ReadonlyArray<Account>): Grant =>
-  accounts.reduce((grant, account) => {
-    const names = pending(draft).filter((name) => !acceptedOn(draft, account).has(name));
-    return names.length === 0 ? grant : upsert(grant, account, (entry) => ({ ...entry, exceptions: union(entry.exceptions, names) }));
+const chosenOn = (draft: Draft, account: Account) => {
+  const level = levelOf(draft.grant, account);
+  const choices = [...(draft.choices.get(keyOf(account)) ?? [])];
+  return {
+    on: choices.filter(([, { on, effect }]) => on && allows(level, effect)).map(([name]) => name),
+    off: choices.filter(([name, { on }]) => !on && !isUnknown(draft.saved, name)).map(([name]) => name),
+  };
+};
+
+const acceptedOf = (draft: Draft) =>
+  [...draft.choices.keys()].flatMap((key) => {
+    const resource = accountFromKey(key);
+    const names = chosenOn(draft, resource).on.filter((name) => isUnknown(draft.saved, name));
+    return names.length === 0 ? [] : [{ resource, names }];
+  });
+
+const applied = (draft: Draft): Grant => {
+  const grant = [...draft.choices.keys()].map(accountFromKey).reduce((current, account) => {
+    const { on, off } = chosenOn(draft, account);
+    const takesEffect = entryOf(current, account) === undefined ? off.length > 0 && current.selection.kind === "allAccounts" : on.length + off.length > 0;
+    return takesEffect ? upsert(current, account, (entry) => ({ ...entry, exceptions: union(without(entry.exceptions, on), off) })) : current;
   }, draft.grant);
+  return { ...grant, known: union(grant.known, acceptedOf(draft).flatMap(({ names }) => names)) };
+};
+
+const sameGrant = Schema.toEquivalence(Grant);
+
+export const dirty = (draft: Draft) => !sameGrant(applied(draft), draft.saved);
+
+export const shown = (draft: Draft, accounts: ReadonlyArray<Account>): Grant => {
+  const request = applied(draft);
+  const pending = without(request.known, draft.saved.known);
+  return accounts.reduce((grant, account) => {
+    const names = without(pending, chosenOn(draft, account).on);
+    return names.length === 0 ? grant : upsert(grant, account, (entry) => ({ ...entry, exceptions: union(entry.exceptions, names) }));
+  }, request);
+};
 
 const isOn = (grant: Grant, accounts: ReadonlyArray<Account>, action: Action, account: Account) =>
   Result.isSuccess(checkGrant(grant, accounts, [action], { tool: action.name, account: account.account }));
-
-const isUnknown = (draft: Draft, action: Action) => draft.grant.newTools === "off" && !draft.saved.known.includes(action.name);
 
 export const lockOf = (action: Action): Lock => (action.effect === "write" ? "Writes not allowed" : "Reads not allowed");
 
@@ -83,25 +115,16 @@ export const stateOf = (draft: Draft, accounts: ReadonlyArray<Account>, action: 
   const on = draft.checked.filter((account) => isOn(grant, accounts, action, account));
   if (on.length === draft.checked.length && on.length > 0) return { _tag: "on" };
   if (on.length > 0) return { _tag: "mixed", on };
-  return isUnknown(draft, action) && !draft.grant.known.includes(action.name) ? { _tag: "new" } : { _tag: "off" };
+  return isUnknown(grant, action.name) ? { _tag: "new" } : { _tag: "off" };
 };
 
 export const rows = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>) => actions.map((action) => ({ action, state: stateOf(draft, accounts, action) }));
 
 const setOn = (draft: Draft, account: Account, action: Action, on: boolean): Draft => {
-  if (isUnknown(draft, action)) {
-    const names = on ? new Set([...acceptedOn(draft, account), action.name]) : new Set([...acceptedOn(draft, account)].filter((name) => name !== action.name));
-    const accepted = new Map(draft.accepted).set(keyOf(account), names);
-    const stillAccepted = [...accepted.values()].some((set) => set.has(action.name));
-    const known = stillAccepted ? union(draft.grant.known, [action.name]) : without(draft.grant.known, [action.name]);
-    return { ...draft, accepted, grant: { ...draft.grant, known } };
-  }
-  const entry = entryOf(draft.grant, account);
-  if (on && entry === undefined) return draft;
-  return {
-    ...draft,
-    grant: upsert(draft.grant, account, (current) => ({ ...current, exceptions: on ? without(current.exceptions, [action.name]) : union(current.exceptions, [action.name]) })),
-  };
+  const names = new Map(draft.choices.get(keyOf(account)));
+  if (isGiven(draft.saved, account, action.name) === on) names.delete(action.name);
+  else names.set(action.name, { on, effect: action.effect });
+  return { ...draft, choices: new Map(draft.choices).set(keyOf(account), names) };
 };
 
 const masksOf = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>): Masks => {
@@ -112,11 +135,14 @@ const masksOf = (draft: Draft, accounts: ReadonlyArray<Account>, actions: Readon
 const applyMasks = (draft: Draft, actions: ReadonlyArray<Action>, masks: (action: Action, account: Account) => boolean) =>
   actions.reduce((next, action) => draft.checked.reduce((inner, account) => setOn(inner, account, action, masks(action, account)), next), draft);
 
-const settled = (draft: Draft): Draft => {
-  const entries = draft.grant.entries.map((entry) => draft.saved.entries.find((held) => entryKey(held) === entryKey(entry) && sameEntry(held, entry)) ?? entry);
-  const kept = JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection) ? entries.filter((entry) => !materialized(draft, entry)) : entries;
-  return { ...draft, grant: { ...draft.grant, entries: kept } };
-};
+const closed = (draft: Draft): Draft => (dirty(draft) ? draft : { ...draft, choices: new Map() });
+
+const settled = (draft: Draft): Draft =>
+  closed(
+    JSON.stringify(draft.grant.selection) === JSON.stringify(draft.saved.selection)
+      ? { ...draft, grant: { ...draft.grant, entries: draft.grant.entries.filter((entry) => !materialized(draft, entry)) } }
+      : draft,
+  );
 
 export const toggle = (draft: Draft, account: Account, action: Action, on: boolean): Draft => settled(setOn(draft, account, action, on));
 
@@ -138,7 +164,8 @@ export const cycle = (draft: Draft, accounts: ReadonlyArray<Account>, actions: R
   return settled({ ...applyMasks(draft, actions, () => true), cycles });
 };
 
-export const setLevel = (draft: Draft, account: Account, level: Level): Draft => settled({ ...draft, grant: upsert(draft.grant, account, (entry) => ({ ...entry, level })) });
+export const setLevels = (draft: Draft, levels: ReadonlyArray<readonly [Account, Level]>): Draft =>
+  settled({ ...draft, grant: levels.reduce((grant, [account, level]) => upsert(grant, account, (entry) => ({ ...entry, level })), draft.grant) });
 
 export const materialize = (draft: Draft, accounts: ReadonlyArray<Account>): Draft => ({
   ...draft,
@@ -147,14 +174,12 @@ export const materialize = (draft: Draft, accounts: ReadonlyArray<Account>): Dra
 
 const materialized = (draft: Draft, entry: Entry) =>
   entry.kind === "account" &&
-  entry.exceptions.length === 0 &&
   !draft.saved.entries.some((saved) => entryKey(saved) === entryKey(entry)) &&
   entry.level === levelOf(draft.saved, accountFromKey(`${entry.integration}/${entry.account}`));
 
 export const setNewAccounts = (draft: Draft, accounts: ReadonlyArray<Account>, level: Level): Draft => {
   const selection: Grant["selection"] = level === "none" ? { kind: "namedAccounts" } : { kind: "allAccounts", defaultLevel: level };
-  if (JSON.stringify(selection) === JSON.stringify(draft.saved.selection))
-    return { ...draft, grant: { ...draft.grant, selection: draft.saved.selection, entries: draft.grant.entries.filter((entry) => !materialized(draft, entry)) } };
+  if (JSON.stringify(selection) === JSON.stringify(draft.saved.selection)) return settled({ ...draft, grant: { ...draft.grant, selection: draft.saved.selection } });
   const next = materialize(draft, accounts);
   return { ...next, grant: { ...next.grant, selection } };
 };
@@ -174,34 +199,21 @@ export const levelLine = (draft: Draft, name: Name): string | null => {
   return `Levels differ: ${counts.join(", ")}.`;
 };
 
-export const payload = (draft: Draft): GrantSave => ({
-  grant: draft.grant,
-  expectedRevision: draft.revision,
-  edit: {
-    accepted: [...draft.accepted.entries()].flatMap(([key, names]) => {
-      const resource = draft.checked.find((account) => keyOf(account) === key) ?? accountFromKey(key);
-      return names.size === 0 ? [] : [{ resource, names: [...names] }];
-    }),
-    removed: [],
-  },
-});
+export const payload = (draft: Draft): GrantSave => ({ grant: applied(draft), expectedRevision: draft.revision, edit: { accepted: acceptedOf(draft), removed: [] } });
 
 const accountFromKey = (key: string): Account => {
   const [integration = "", ...rest] = key.split("/");
   return { kind: "account", integration, account: rest.join("/") };
 };
 
-type EntryEdit = { readonly key: string; readonly entry: Entry; readonly saved: boolean; readonly level: Level | undefined; readonly add: ReadonlyArray<string>; readonly remove: ReadonlyArray<string> };
+type LevelEdit = { readonly key: string; readonly entry: Entry; readonly saved: boolean };
 
-const editsOf = (draft: Draft): ReadonlyArray<EntryEdit> =>
+const editsOf = (draft: Draft): ReadonlyArray<LevelEdit> =>
   draft.grant.entries.flatMap((entry) => {
     const key = entryKey(entry);
     const before = draft.saved.entries.find((candidate) => entryKey(candidate) === key);
     const beforeLevel = before?.level ?? (entry.kind === "account" ? levelOf(draft.saved, accountFromKey(`${entry.integration}/${entry.account}`)) : "none");
-    const add = without(entry.exceptions, before?.exceptions ?? []);
-    const remove = without(before?.exceptions ?? [], entry.exceptions);
-    const level = entry.level === beforeLevel ? undefined : entry.level;
-    return level === undefined && add.length === 0 && remove.length === 0 ? [] : [{ key, entry, saved: before !== undefined, level, add, remove }];
+    return entry.level === beforeLevel ? [] : [{ key, entry, saved: before !== undefined }];
   });
 
 const sameEntry = (left: Entry | undefined, right: Entry | undefined) =>
@@ -212,21 +224,16 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const selectionChanged = JSON.stringify(draft.grant.selection) !== JSON.stringify(draft.saved.selection);
   const switching = selectionChanged && JSON.stringify(draft.grant.selection) !== JSON.stringify(fresh.grant.selection);
   const prepared = switching ? materialize(base, accounts) : base;
+  const opened = (key: string) => draft.saved.selection.kind === "namedAccounts" && accounts.some((account) => accountKey(account) === key);
   const entries = editsOf(draft).reduce<ReadonlyArray<Entry>>((current, edit) => {
     const found = current.find((entry) => entryKey(entry) === edit.key);
-    if (found === undefined) return edit.saved || prepared.grant.selection.kind !== "allAccounts" ? current : [...current, edit.entry];
-    const next = { ...found, level: edit.level ?? found.level, exceptions: without(union(found.exceptions, edit.add), edit.remove) };
-    return current.map((entry) => (entryKey(entry) === edit.key ? next : entry));
+    if (found === undefined) return !edit.saved && (prepared.grant.selection.kind === "allAccounts" || opened(edit.key)) ? [...current, edit.entry] : current;
+    return current.map((entry) => (entryKey(entry) === edit.key ? { ...found, level: edit.entry.level } : entry));
   }, prepared.grant.entries);
-  const open = (key: string, name: string) =>
-    fresh.grant.newTools === "off" && !fresh.grant.known.includes(name) && !(entryOf(fresh.grant, accountFromKey(key))?.exceptions ?? []).includes(name);
-  const accepted = new Map([...draft.accepted].map(([key, names]) => [key, new Set([...names].filter((name) => open(key, name)))] as const));
-  const grant: Grant = {
-    ...prepared.grant,
-    entries,
-    selection: selectionChanged ? draft.grant.selection : prepared.grant.selection,
-    known: union(prepared.grant.known, [...accepted.values()].flatMap((names) => [...names])),
-  };
+  const grant: Grant = { ...prepared.grant, entries, selection: selectionChanged ? draft.grant.selection : prepared.grant.selection };
+  const stays = (account: Account, name: string, { on, effect }: Choice) =>
+    isGiven(fresh.grant, account, name) !== on && (!on || [fresh.grant, grant].some((held) => allows(levelOf(held, account), effect)));
+  const choices = new Map(accounts.map((account) => [keyOf(account), new Map([...(draft.choices.get(keyOf(account)) ?? [])].filter(([name, choice]) => stays(account, name, choice)))]));
   const shifted = fresh.grant.newTools === "off" ? [...without(fresh.grant.known, draft.saved.known), ...without(draft.saved.known, fresh.grant.known)] : [];
   const switched = draft.saved.newTools !== fresh.grant.newTools;
   const reached = (account: Account) =>
@@ -236,7 +243,7 @@ export const rebase = (draft: Draft, fresh: { readonly grant: Grant; readonly re
   const samePolicy = fresh.grant.newTools === draft.saved.newTools && sameNames(fresh.grant.known, draft.saved.known) && JSON.stringify(fresh.grant.selection) === JSON.stringify(draft.saved.selection);
   const checkedChanged = draft.checked.some((held) => levelOf(draft.saved, held) !== levelOf(fresh.grant, held) || !sameEntry(entryOf(draft.saved, held), entryOf(fresh.grant, held)));
   const cycles = samePolicy && !checkedChanged ? draft.cycles : prepared.cycles;
-  return { draft: { ...prepared, grant, accepted, cycles }, changed: changed.map(keyOf) };
+  return { draft: closed({ ...prepared, grant, choices, cycles }), changed: changed.map(keyOf) };
 };
 
 export const changesOn = (draft: Draft, accounts: ReadonlyArray<Account>, actions: ReadonlyArray<Action>, account: Account) => {
