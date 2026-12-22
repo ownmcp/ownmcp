@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
-import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
+import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, LockHolders, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
 import { longRunning, run, withData } from "./test/support.ts";
 
 const hashes = (directory: string) => {
@@ -202,6 +202,129 @@ describe("the profile checks while a Chrome process exits", () => {
     });
   });
 });
+
+const windowsTime = (millis: number) => String((BigInt(millis) + 11_644_473_600_000n) * 10_000n);
+
+const windowsChrome = (pid: number, parent: number, bornAt: number | undefined, args?: ReadonlyArray<string>): Row => ({
+  pid,
+  name: "chrome.exe",
+  owner: undefined,
+  parent,
+  group: undefined,
+  created: bornAt === undefined ? undefined : windowsTime(bornAt),
+  zombie: false,
+  args,
+});
+
+const foreignChrome = [windowsChrome(5000, 1, -60_000), windowsChrome(5001, 5000, 0)];
+
+const lockedBy = (holders: (file: string) => ReadonlyArray<number>) => (file: string) => Effect.sync(() => holders(file));
+
+const nobody = lockedBy(() => []);
+
+describe("a Chrome on Windows whose command line is unreadable", () => {
+  const start = (layout: Layout, table: Effect.Effect<ReadonlyArray<Row>>, holders: typeof LockHolders.Service) => Effect.provideService(clearLeftovers(layout, "win32", table), LockHolders, holders);
+  const reset = (layouts: ReadonlyArray<Layout>, table: Effect.Effect<ReadonlyArray<Row>>, holders: typeof LockHolders.Service) =>
+    Effect.provideService(resetProfiles(layouts, "win32", table), LockHolders, holders);
+
+  test("L1: blocks neither a start nor a reset while the lock file of the profile has no holder, although a child process of that Chrome has just started", async () => {
+    await withData(async (_, layout) => {
+      const table = Effect.succeed(foreignChrome);
+      expect({ start: await observed(start(layout, table, nobody), [Duration.zero]), reset: await observed(reset([layout], table, nobody), [Duration.zero]) }).toEqual({
+        start: [0],
+        reset: [{ _tag: "Cleared", profiles: [layout.profile] }],
+      });
+    });
+  });
+
+  test("L2: leaves the recorded Chrome on the profile to be ended, although that Chrome holds the lock file", async () => {
+    await withData(async (_, layout) => {
+      await run(writeRecord(layout, { pid: 4000, created: windowsTime(-90_000), profile: layout.profile }));
+      const own = windowsChrome(4000, 1, -90_000, ["chrome.exe", `--user-data-dir=${layout.profile}`]);
+      const ended: Array<number> = [];
+      const table = Effect.sync(() => (ended.includes(own.pid) ? foreignChrome : [own, ...foreignChrome]));
+      const check = clearLeftovers(layout, "win32", table, Duration.seconds(25), Duration.seconds(25), table).pipe(
+        Effect.provideService(LockHolders, lockedBy(() => (ended.includes(own.pid) ? [] : [own.pid]))),
+        Effect.provideService(WindowsEnd, (pid) => Effect.sync(() => ended.push(pid))),
+      );
+      expect({ cleared: await observed(check, [Duration.zero]), ended }).toEqual({ cleared: [1], ended: [4000] });
+    });
+  });
+
+  test("L3: blocks the account whose lock file it holds and no other account", async () => {
+    await withData(async (data) => {
+      const [a, b] = [accountLayout(data, "a"), accountLayout(data, "b")];
+      const table = Effect.succeed(foreignChrome);
+      const holders = lockedBy((file) => (file === path.join(a.profile, "lockfile") ? [5000] : []));
+      const steps = [Duration.millis(24_950), Duration.millis(50)];
+      expect({
+        a: await observed(start(a, table, holders), steps),
+        b: await observed(start(b, table, holders), steps),
+        reset: await observed(reset([b, a], table, holders), steps),
+      }).toEqual({ a: ["waiting", "ProfileHeld unverifiable"], b: [0, 0], reset: ["waiting", { _tag: "Pending", profile: a.profile }] });
+    });
+  });
+
+  test("L4: blocks for the first 10 s of its browser process while the lock file has no holder yet, or until that process ends", async () => {
+    await withData(async (_, layout) => {
+      const young = [windowsChrome(5000, 1, -4_000)];
+      let reads = 0;
+      const ending = Effect.sync(() => (reads++ < 3 ? young : []));
+      expect({
+        aging: await observed(start(layout, Effect.succeed(young), nobody), [Duration.millis(5_950), Duration.millis(100)]),
+        ending: await observed(start(layout, ending, nobody), [Duration.millis(250), Duration.millis(100)]),
+      }).toEqual({ aging: ["waiting", 0], ending: ["waiting", 0] });
+    });
+  });
+
+  test.each<[string, ReadonlyArray<Row>, typeof LockHolders.Service]>([
+    ["the holders of the lock file cannot be read", foreignChrome, () => Effect.fail("RmGetList failed")],
+    ["the lock file is held by a process outside the list", foreignChrome, lockedBy(() => [7000])],
+    ["the start time of its browser process is unknown", [windowsChrome(5000, 1, undefined)], nobody],
+  ])("L5: blocks when %s", async (_, rows, holders) => {
+    await withData(async (__, layout) => {
+      expect(await observed(start(layout, Effect.succeed(rows), holders), [Duration.millis(24_950), Duration.millis(50)])).toEqual(["waiting", "ProfileHeld unverifiable"]);
+    });
+  });
+
+  test.each(["darwin", "linux"] as const)("L6: on %s an unreadable Chrome blocks as before, and no lock file is read", async (system) => {
+    await withData(async (_, layout) => {
+      let asked = 0;
+      const check = Effect.provideService(clearLeftovers(layout, system, Effect.succeed(foreignChrome)), LockHolders, lockedBy(() => ((asked += 1), [])));
+      expect({ seen: await observed(check, [Duration.millis(24_950), Duration.millis(50)]), asked }).toEqual({ seen: ["waiting", "ProfileHeld unverifiable"], asked: 0 });
+    });
+  });
+});
+
+const undeletable = async (file: string) => {
+  if (process.platform !== "win32") {
+    chmodSync(path.dirname(file), 0o500);
+    return async () => chmodSync(path.dirname(file), 0o700);
+  }
+  const script = "$ErrorActionPreference = 'Stop'; $held = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'None'); 'open'; Start-Sleep 60";
+  const holder = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", script], { env: { ...process.env, HELD_FILE: file }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  const { value } = await holder.stdout.getReader().read();
+  expect(new TextDecoder().decode(value).trim()).toBe("open");
+  return async () => {
+    holder.kill();
+    await holder.exited;
+  };
+};
+
+test.skipIf(process.getuid?.() === 0)("R8: a reset that cannot delete a file of the profile fails, and clears the profile once the file can be deleted", async () => {
+  await withData(async (_, layout) => {
+    filled(layout);
+    const cookies = path.join(layout.profile, "Default", "Cookies");
+    const release = await undeletable(cookies);
+    try {
+      const refused = outcomeOf(await run(Effect.exit(resetProfiles([layout]))));
+      expect({ refused, kept: existsSync(cookies) }).toEqual({ refused: "SetupFailed", kept: true });
+    } finally {
+      await release();
+    }
+    expect({ cleared: await run(resetProfiles([layout])), kept: existsSync(layout.profile) }).toEqual({ cleared: { _tag: "Cleared", profiles: [layout.profile] }, kept: false });
+  });
+}, 60_000);
 
 describe("a record without the creation time", () => {
   const leader = 99_000;
