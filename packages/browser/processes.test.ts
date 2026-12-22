@@ -139,18 +139,37 @@ describe("profile holders", () => {
     try {
       await Bun.sleep(300);
       const pids = new Set(children.map((child) => child.pid));
-      const entries = (JSON.parse(windowsListing()) as ReadonlyArray<{ readonly p: number; readonly c: string | null }>).filter((entry) => pids.has(entry.p));
-      const cut = entries.map((entry) => (entry.p === running.pid ? entry : { ...entry, n: "chrome.exe", l: null, c: entry.p === reused.pid ? String(BigInt(entry.c ?? "0") + 10_000_000n) : entry.c }));
+      const entries = windowsListing().filter((entry) => pids.has(entry.pid));
+      const cut = entries.map((entry) => (entry.pid === running.pid ? entry : { ...entry, name: "chrome.exe", line: undefined, created: entry.pid === reused.pid ? String(BigInt(entry.created) + 10_000_000n) : entry.created }));
       for (const child of [exited, ending]) {
         child.kill();
         await child.exited;
       }
-      const rows = windowsRows(JSON.stringify(cut));
+      const rows = windowsRows(cut);
       expect({ ...held("win32", rows, profile), listed: rows.map((row) => row.pid).toSorted((a, b) => a - b) }).toEqual({ holders: [running.pid], unreadable: [unreadable.pid], listed: [...pids].toSorted((a, b) => a - b) });
     } finally {
       if (handle) kernel.CloseHandle(handle);
       for (const child of children) child.kill();
       await Promise.all(children.map((child) => child.exited));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "win32")("on Windows a listing starts no process and holds a long command line in full", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    const profile = path.join(root, "Größe", "profile");
+    mkdirSync(profile, { recursive: true });
+    const args = [`--user-data-dir=${profile}`, `https://example.com/${"a".repeat(20_000)}`];
+    const holder = longRunning(args);
+    try {
+      await Bun.sleep(300);
+      const rows = await Effect.runPromise(processTable());
+      const listed = rows.find((row) => row.pid === holder.pid);
+      const started = rows.filter((row) => row.parent === process.pid && BigInt(row.created ?? 0) >= BigInt(listed?.created ?? 0));
+      expect({ started: started.map((row) => row.name), args: listed?.args?.slice(-2), holders: held("win32", rows, profile).holders }).toEqual({ started: [path.basename(process.execPath)], args, holders: [holder.pid] });
+    } finally {
+      holder.kill();
+      await holder.exited;
       await rm(root, { recursive: true, force: true });
     }
   });

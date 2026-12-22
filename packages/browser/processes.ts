@@ -1,5 +1,5 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
@@ -97,7 +97,7 @@ let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
 const listingBuffer = 64 * 1024 * 1024;
 
-const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv; readonly windowsHide?: boolean }, signal: AbortSignal) =>
+const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv }, signal: AbortSignal) =>
   new Promise<string>((resolve, reject) => {
     execFile(command, args, { ...options, encoding: "utf8", maxBuffer: listingBuffer, signal }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
   });
@@ -134,12 +134,7 @@ export const darwinRows = async (listing: string, signal: AbortSignal = new Abor
 const darwinTable = async (signal: AbortSignal) =>
   darwinRows(await listed("ps", ["-ww", "-axo", "pid=,uid=,ppid=,pgid=,stat=,lstart=,command="], { env: darwinEnvironment() }, signal), signal);
 
-const windowsScript = [
-  "[Console]::OutputEncoding = [Text.Encoding]::UTF8",
-  "Get-CimInstance Win32_Process | ForEach-Object { [pscustomobject]@{ p = $_.ProcessId; n = $_.Name; q = $_.ParentProcessId; c = $(if ($_.CreationDate) { [string]$_.CreationDate.ToFileTimeUtc() } else { $null }); l = $_.CommandLine } } | ConvertTo-Json -Compress",
-].join("; ");
-
-type WindowsEntry = { readonly p: number; readonly n: string | null; readonly q: number; readonly c: string | null; readonly l: string | null };
+type WindowsEntry = { readonly pid: number; readonly name: string | undefined; readonly parent: number; readonly created: string; readonly line: string | undefined };
 
 export const windowsArgs = (line: string) => {
   const args: Array<string> = [];
@@ -190,7 +185,10 @@ const queryLimited = 0x1000;
 const invalidParameter = 87;
 const stillActive = 259;
 
-const openWindowsEnded = () => {
+const processInformation = 5;
+const commandLineInformation = 60;
+
+const openWindows = () => {
   const kernel = dlopen("kernel32.dll", {
     CloseHandle: { args: [FFIType.ptr], returns: FFIType.i32 },
     GetExitCodeProcess: { args: [FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
@@ -198,43 +196,80 @@ const openWindowsEnded = () => {
     GetProcessTimes: { args: [FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
     OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.ptr },
   }).symbols;
-  return (pid: number, created: string | null) => {
+  const native = dlopen("ntdll.dll", {
+    NtQueryInformationProcess: { args: [FFIType.ptr, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.u32 },
+    NtQuerySystemInformation: { args: [FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.ptr], returns: FFIType.u32 },
+  }).symbols;
+  const queried = (initial: number, query: (buffer: Buffer, needed: Uint32Array) => number) => {
+    for (let size = initial; ; ) {
+      const buffer = Buffer.alloc(size);
+      const needed = new Uint32Array(1);
+      const status = query(buffer, needed);
+      if (status === 0) return buffer;
+      if ((needed[0] ?? 0) <= size) return status;
+      size = (needed[0] ?? 0) + 4096;
+    }
+  };
+  const textAt = (buffer: Buffer, offset: number) => {
+    const length = buffer.readUInt16LE(offset);
+    if (length === 0) return undefined;
+    const start = Number(buffer.readBigUInt64LE(offset + 8) - BigInt(ptr(buffer)));
+    return buffer.toString("utf16le", start, start + length);
+  };
+  const lineOf = (pid: number) => {
+    const handle = kernel.OpenProcess(queryLimited, 0, pid);
+    if (!handle) return undefined;
+    try {
+      const line = queried(4096, (buffer, needed) => native.NtQueryInformationProcess(handle, commandLineInformation, ptr(buffer), buffer.length, ptr(needed)));
+      return typeof line === "number" ? undefined : textAt(line, 0);
+    } finally {
+      kernel.CloseHandle(handle);
+    }
+  };
+  const listing = () => {
+    const table = queried(1024 * 1024, (buffer, needed) => native.NtQuerySystemInformation(processInformation, ptr(buffer), buffer.length, ptr(needed)));
+    if (typeof table === "number") throw new Error(`NtQuerySystemInformation failed with status 0x${table.toString(16)}`);
+    const entries: Array<WindowsEntry> = [];
+    for (let offset = 0; ; ) {
+      const pid = Number(table.readBigUInt64LE(offset + 80));
+      const created = table.readBigUInt64LE(offset + 32);
+      entries.push({ pid, name: textAt(table, offset + 56), parent: Number(table.readBigUInt64LE(offset + 88)), created: String(created - (created % 10n)), line: lineOf(pid) });
+      const next = table.readUInt32LE(offset);
+      if (next === 0) return entries;
+      offset += next;
+    }
+  };
+  const endedSince = (pid: number, created: string) => {
     const handle = kernel.OpenProcess(queryLimited, 0, pid);
     if (!handle) return kernel.GetLastError() === invalidParameter;
     try {
       const creation = new BigUint64Array(1);
       const unused = new BigUint64Array(1);
-      if (created !== null && kernel.GetProcessTimes(handle, ptr(creation), ptr(unused), ptr(unused), ptr(unused)) && (creation[0] ?? 0n) / 10n !== BigInt(created) / 10n) return true;
+      if (kernel.GetProcessTimes(handle, ptr(creation), ptr(unused), ptr(unused), ptr(unused)) && (creation[0] ?? 0n) / 10n !== BigInt(created) / 10n) return true;
       const code = Uint32Array.of(stillActive);
       return kernel.GetExitCodeProcess(handle, ptr(code)) !== 0 && code[0] !== stillActive;
     } finally {
       kernel.CloseHandle(handle);
     }
   };
+  return { listing, endedSince };
 };
 
-let windowsEnded: ReturnType<typeof openWindowsEnded> | undefined;
+let windows: ReturnType<typeof openWindows> | undefined;
 
-export const windowsRows = (listing: string) => {
-  const endedSince = (windowsEnded ??= openWindowsEnded());
-  const parsed: unknown = JSON.parse(listing);
-  const entries = (Array.isArray(parsed) ? parsed : [parsed]) as ReadonlyArray<WindowsEntry>;
-  return entries.map((entry): Row => {
-    const args = entry.l === null ? undefined : windowsArgs(entry.l);
-    const ended = args === undefined && endedSince(entry.p, entry.c);
-    return { pid: entry.p, name: entry.n ?? undefined, owner: undefined, parent: entry.q, group: undefined, created: entry.c ?? undefined, zombie: ended, args };
+export const windowsListing = () => (windows ??= openWindows()).listing();
+
+export const windowsRows = (entries: ReadonlyArray<WindowsEntry>) => {
+  const { endedSince } = (windows ??= openWindows());
+  return entries.map(({ pid, name, parent, created, line }): Row => {
+    const args = line === undefined ? undefined : windowsArgs(line);
+    return { pid, name, owner: undefined, parent, group: undefined, created, zombie: args === undefined && endedSince(pid, created), args };
   });
 };
 
-const windowsCommand = ["-NoProfile", "-NonInteractive", "-Command", windowsScript];
-
-export const windowsListing = () => execFileSync("powershell.exe", windowsCommand, { encoding: "utf8", maxBuffer: listingBuffer, windowsHide: true });
-
-const windowsTable = async (signal: AbortSignal) => windowsRows(await listed("powershell.exe", windowsCommand, { windowsHide: true }, signal));
-
 export const processTable = (system: NodeJS.Platform = process.platform) =>
   Effect.tryPromise({
-    try: async (signal): Promise<ReadonlyArray<Row>> => (system === "win32" ? windowsTable(signal) : system === "darwin" ? darwinTable(signal) : linuxTable()),
+    try: async (signal): Promise<ReadonlyArray<Row>> => (system === "win32" ? windowsRows(windowsListing()) : system === "darwin" ? darwinTable(signal) : linuxTable()),
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
   });
 
