@@ -86,7 +86,7 @@ const doubled = (answers: ReadonlyArray<Answer>) =>
     return { generation, sent, fetches: () => fetches, observing: () => observing, stalled: Deferred.await(stalled) };
   });
 
-const boundOn = (generation: Generation, proof: ProbeRole) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", account, identity: { _tag: "Subject", subject: "a" }, origin, proof });
+const boundOn = (generation: Generation, proof: ProbeRole) => bindAppChrome({ generation, current: Effect.succeed(Option.some(generation)), target: "t", targetType: "page", account, identity: { _tag: "Subject", subject: "a" }, origin, proof });
 
 const reply = (status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): PageOutcome => ({ kind: "reply", status, headers, body: typeof body === "string" ? body : JSON.stringify(body) });
 

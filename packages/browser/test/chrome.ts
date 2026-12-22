@@ -187,7 +187,7 @@ export const bound = (
 ) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
-    return yield* bindAppChrome({ generation: browser, current, target, account, identity: { _tag: "Subject", subject: "a" }, origin, proof: proof(origin, { origin: site.origin, transport: site.transportOrigin }), ...extra });
+    return yield* bindAppChrome({ generation: browser, current, target, targetType: "page", account, identity: { _tag: "Subject", subject: "a" }, origin, proof: proof(origin, { origin: site.origin, transport: site.transportOrigin }), ...extra });
   });
 
 export const signedInAt = (start: string, inFlight?: number, extra: Overrides = {}) =>
@@ -206,7 +206,7 @@ export const signedInAt = (start: string, inFlight?: number, extra: Overrides = 
 
 export const signedIn = signedInAt("/");
 
-export const anonymously = (proof: (origin: string) => Binding["proof"] = (origin) => openProbeAt(origin)): Overrides => ({ identity: { _tag: "Anonymous" }, proof });
+export const anonymously = (proof: (origin: string) => Binding["proof"] = (origin) => openProbeAt(origin)): Overrides => ({ identity: { _tag: "Anonymous" }, targetType: "other", proof });
 
 export const anonymousAt = (extra: Overrides = anonymously()) =>
   Effect.gen(function* () {
