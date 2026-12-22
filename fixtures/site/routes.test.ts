@@ -437,6 +437,14 @@ describe("fixture site open routes", () => {
     }).toEqual({ status: 200, attributes: ["HttpOnly", "Max-Age=3600", "Path=/", "SameSite=Lax"], stations: { status: 200, body: { viewer: "Ada", stations } } });
   });
 
+  test("counts a page request with the cookie of a for a, and no request for b", async () => {
+    const { cookie } = await signIn(fixture.site.origin, "a");
+    const requestsOf = () => fixture.run(Effect.all([fixture.site.requestsOf("a"), fixture.site.requestsOf("b")]));
+    const before = await requestsOf();
+    await fetch(`${fixture.site.origin}/`, { headers: { cookie } });
+    expect({ before, after: await requestsOf() }).toEqual({ before: [0, 0], after: [1, 0] });
+  });
+
   test("holds an open status request before its answer until the hold is released", async () => {
     const hold = await fixture.run(fixture.site.hold("status", "before"));
     const answered = fetch(`${fixture.site.origin}/open/status`).then((response) => response.status);

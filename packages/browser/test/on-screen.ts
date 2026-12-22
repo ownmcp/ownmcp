@@ -44,14 +44,16 @@ export const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<numb
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-windows-"));
   const stop = path.join(directory, "stop");
   const sampling = Bun.spawn([...sampler, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
+  let sampled: Promise<Readonly<Record<string, number>>> | undefined;
+  const sample = async () => {
+    writeFileSync(stop, "");
+    const [text] = await Promise.all([new Response(sampling.stdout).text(), sampling.exited]);
+    const { samples, seen }: { readonly samples: number; readonly seen: Readonly<Record<string, number>> } = JSON.parse(text);
+    if (samples === 0) throw new Error("The window sampler took no sample.");
+    return seen;
+  };
   try {
-    return await use(async (pid) => {
-      writeFileSync(stop, "");
-      const [text] = await Promise.all([new Response(sampling.stdout).text(), sampling.exited]);
-      const { samples, seen }: { readonly samples: number; readonly seen: Readonly<Record<string, number>> } = JSON.parse(text);
-      if (samples === 0) throw new Error("The window sampler took no sample.");
-      return seen[String(pid)] ?? 0;
-    });
+    return await use(async (pid) => (await (sampled ??= sample()))[String(pid)] ?? 0);
   } finally {
     sampling.kill();
     await sampling.exited;

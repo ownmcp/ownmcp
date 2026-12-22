@@ -469,12 +469,14 @@ export const drawn = (origin: string): typeof Drawn.Type => ({ origin, visibilit
 
 export const evaluatedIn = <A>({ chrome, made }: Watched, expression: string, value: Schema.Codec<A>) =>
   Effect.runPromise(
-    Effect.forEach(made, (targetId) =>
-      Effect.gen(function* () {
-        const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
-        const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
-        return result.value;
-      }),
+    Effect.flatMap(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) =>
+      Effect.forEach(made.filter((id) => targetInfos.some(({ targetId }) => targetId === id)), (targetId) =>
+        Effect.gen(function* () {
+          const { sessionId } = yield* Effect.flatMap(chrome.call("Target.attachToTarget", { targetId, flatten: true }), Schema.decodeUnknownEffect(Attached));
+          const { result } = yield* Effect.flatMap(chrome.call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId), Schema.decodeUnknownEffect(Schema.Struct({ result: Schema.Struct({ value }) })));
+          return result.value;
+        }),
+      ),
     ),
   );
 

@@ -68,6 +68,7 @@ export class FixtureSite extends Context.Service<
     readonly transportOrigin: string;
     readonly count: (operation: Operation) => Effect.Effect<Counts>;
     readonly requestsAt: (server: OriginName, operation: Operation) => Effect.Effect<number>;
+    readonly requestsOf: (account: AccountId) => Effect.Effect<number>;
     readonly secondOriginRequests: Effect.Effect<number>;
     readonly secondOriginPaths: Effect.Effect<readonly string[]>;
     readonly streamEnds: Effect.Effect<StreamEnds>;
@@ -298,7 +299,7 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
   });
 
 const counted = <E, R>(state: State, operation: Operation, handler: (request: HttpServerRequest.HttpServerRequest) => Effect.Effect<Answer, E, R>) => (request: HttpServerRequest.HttpServerRequest) =>
-  Effect.andThen(state.request(operation), handler(request));
+  Effect.andThen(Effect.andThen(state.request(operation), state.session(request.cookies[sessionCookie])), handler(request));
 
 const pathParam = (name: string) => Effect.map(HttpRouter.params, (params) => params[name] ?? "");
 
@@ -601,7 +602,12 @@ export const make = (options: SiteOptions = {}) =>
     const csrf = options.csrf ?? {};
     yield* preflight(ports.origin);
     yield* preflight(ports.transport);
-    const state = yield* makeState;
+    const made = yield* makeState;
+    const recognized = new Map<AccountId, number>();
+    const state: State = {
+      ...made,
+      session: (id) => Effect.tap(made.session(id), (session) => Effect.sync(() => Option.isSome(session) && recognized.set(session.value.account, (recognized.get(session.value.account) ?? 0) + 1))),
+    };
     const secondOrigin = yield* serveOn(secondOriginRoutes(state), bunServer(0));
     const origin = yield* serveOn(routes(state, csrf, secondOrigin), bunServer(ports.origin));
     const transportOrigin = yield* serveTransport(state, csrf, ports.transport);
@@ -611,6 +617,7 @@ export const make = (options: SiteOptions = {}) =>
       transportOrigin,
       count: state.count,
       requestsAt: state.requestsAt,
+      requestsOf: (account) => Effect.sync(() => recognized.get(account) ?? 0),
       secondOriginRequests: state.secondOriginRequests,
       secondOriginPaths: state.secondOriginPaths,
       streamEnds: state.streamEnds,
