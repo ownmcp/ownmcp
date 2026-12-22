@@ -396,10 +396,9 @@ export type Watched = {
   readonly chrome: Generation;
   readonly created: ReadonlyArray<Created>;
   readonly made: ReadonlyArray<string>;
-  readonly final: ReadonlyArray<string> | undefined;
 };
 
-const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ type: Schema.String })) });
+const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) });
 
 const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String }) });
 
@@ -408,20 +407,13 @@ const isTargetCreated = Schema.is(TargetCreated);
 const isMade = Schema.is(Schema.Struct({ targetId: Schema.String }));
 
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "made" | "final"> & { readonly created: Array<Created>; readonly made: Array<string>; final: ReadonlyArray<string> | undefined };
+  type Entry = Omit<Watched, "created" | "made"> & { readonly created: Array<Created>; readonly made: Array<string> };
   const watched: Array<Entry> = [];
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
-      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], final: undefined };
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [] };
       watched.push(entry);
-      yield* Effect.addFinalizer(() =>
-        Effect.ignore(
-          Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) => {
-            entry.final = targetInfos.map(({ type }) => type);
-          }),
-        ),
-      );
       yield* Effect.forkScoped(
         Effect.forever(
           Effect.map(PubSub.take(events), (event) => {
@@ -447,15 +439,22 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
   generations.flatMap(({ created, made }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !test.includes(targetId)));
 
+export const pagesIn = ({ chrome }: Watched) =>
+  Effect.runPromise(
+    Effect.map(Effect.flatMap(chrome.call("Target.getTargets", { filter: [{}] }), Schema.decodeUnknownEffect(Targets)), ({ targetInfos }) => targetInfos.flatMap(({ type, targetId }) => (type === "page" ? [targetId] : []))),
+  );
+
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
 const Drawn = Schema.Struct({ result: Schema.Struct({ value: Schema.Struct({ origin: Schema.String, visibility: Schema.String, focus: Schema.Boolean, sized: Schema.Boolean, frame: Schema.Boolean }) }) });
+
+const windowed = process.platform === "darwin" ? "true" : "outerHeight > innerHeight";
 
 const drawing = `(async () => ({
   origin: location.origin,
   visibility: document.visibilityState,
   focus: document.hasFocus(),
-  sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0),
+  sized: [innerWidth, innerHeight, outerWidth, outerHeight].every((size) => size > 0) && ${windowed},
   frame: await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); }),
 }))()`;
 

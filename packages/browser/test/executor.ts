@@ -32,6 +32,7 @@ import {
   stations,
   targetRecord,
   subjectInReply,
+  tabOpened,
   tagOf,
   tokenIn,
   waitFor,
@@ -621,10 +622,10 @@ const openProbedAt = (path: string, change?: (recipe: Recipe) => Recipe) =>
     return { ...probe, request: () => ({ ...probe.request(), url: `${origin}${path}` }) };
   });
 
-const onMacOS = test.skipIf(process.platform !== "darwin");
+const exceptOnLinux = test.skipIf(process.platform === "linux");
 
 describe("the Chrome executor on an anonymous binding", () => {
-  onMacOS("B3: an anonymous binding in a hidden tab on a profile with no sign-in reads the public stations after one status and one stations request", async () => {
+  exceptOnLinux("B3: an anonymous binding in the tab of its system on a profile with no sign-in reads the public stations after one status and one stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const { site, executor } = yield* anonymousAt();
@@ -634,21 +635,21 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ read: { status: 200, viewer: "public" }, counts: [1, 1, 1, 0] });
   }, 60_000);
 
-  onMacOS("B4: another generation or none after the bind, a navigated document and a probe redirected to the login checkpoint each end before the stations request", async () => {
+  exceptOnLinux("B4: another generation or none after the bind, a navigated document and a probe redirected to the login checkpoint each end before the stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const before = yield* started(yield* data);
-        const page = yield* hiddenOpened(before, site.origin);
+        const page = yield* tabOpened(before, site.origin);
         const current = yield* Ref.make(Option.some(before));
         const fenced = yield* bound(before, page.targetId, site.origin, Ref.get(current), anonymously());
         yield* Ref.set(current, Option.some(yield* started(yield* data)));
         const replaced = yield* outcome(fenced.read(stations()));
         yield* Ref.set(current, Option.none());
         const gone = yield* outcome(fenced.read(stations()));
-        const { page: hidden, executor } = yield* anonymousAt();
-        yield* hidden.evaluate(`location.href = "/next"`);
-        yield* hidden.until(`location.pathname === "/next" && document.readyState === "complete"`);
+        const { page: bare, executor } = yield* anonymousAt();
+        yield* bare.evaluate(`location.href = "/next"`);
+        yield* bare.until(`location.pathname === "/next" && document.readyState === "complete"`);
         const navigated = yield* outcome(executor.read(stations()));
         const checkpoint = yield* anonymousAt(openProbedAt("/probe/login", checkpointAtLogin));
         const login = yield* proven(checkpoint.executor.read(stations()));
@@ -658,7 +659,7 @@ describe("the Chrome executor on an anonymous binding", () => {
     expect(observed).toEqual({ replaced: { failure: "SessionChanged" }, gone: { failure: "SessionUnavailable" }, navigated: { failure: "SessionChanged" }, login: { proof: "Rejected", error: "AccountCheckpoint" }, stations: 0 });
   }, 120_000);
 
-  onMacOS("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
+  exceptOnLinux("B5: an anonymous binding refuses a subject proof, a reply-checked read, a write and a prepare, and a subject binding refuses a read without subject check, each with no stations request", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const crossed = yield* anonymousAt(anonymously((origin) => probeOn(origin, "/next")));
@@ -684,13 +685,13 @@ describe("the Chrome executor on an anonymous binding", () => {
     });
   }, 90_000);
 
-  onMacOS("D1: an anonymous binding sends the profile's own cookies, so a probe that needs the consent cookie passes and the stations read returns public", async () => {
+  exceptOnLinux("D1: an anonymous binding sends the profile's own cookies, so a probe that needs the consent cookie passes and the stations read returns public", async () => {
     const observed = await run(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
         const browser = yield* started(yield* data);
         yield* browser.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: `${site.origin}/` }] });
-        const page = yield* hiddenOpened(browser, site.origin);
+        const page = yield* tabOpened(browser, site.origin);
         const executor = yield* bound(browser, page.targetId, site.origin, undefined, openProbedAt("/open/consent"));
         return { read: yield* viewerOf(executor.read(stations())), stations: (yield* site.count("stations")).requests };
       }),

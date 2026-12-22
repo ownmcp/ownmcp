@@ -15,6 +15,8 @@ export type Launched = {
   readonly kill: Effect.Effect<void>;
 };
 
+export type Place = "userDesktop" | "ownDesktop";
+
 const detail = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 
 const ended = (reason: string) => new PipeEnded({ detail: reason });
@@ -83,12 +85,12 @@ const posix = (executable: string, args: ReadonlyArray<string>, environment: Rea
     return launched;
   });
 
-const native = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>) =>
+const native = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>, place: Place) =>
   Effect.gen(function* () {
     const { launchNative } = yield* Effect.promise(() => import("./windows.ts"));
     const merged = Object.fromEntries(Object.entries({ ...process.env, ...environment }).flatMap(([key, value]) => (value === undefined ? [] : [[key, value]])));
     const chrome = yield* Effect.acquireRelease(
-      Effect.try({ try: () => launchNative(executable, args, merged), catch: (cause) => new SetupFailed({ setup: "the Chrome process and its job", detail: detail(cause) }) }),
+      Effect.try({ try: () => launchNative(executable, args, merged, place), catch: (cause) => new SetupFailed({ setup: "the Chrome process and its job", detail: detail(cause) }) }),
       (opened) => Effect.sync(opened.dispose),
     );
     const writeOne = (frame: Uint8Array) =>
@@ -125,5 +127,5 @@ const native = (executable: string, args: ReadonlyArray<string>, environment: Re
     return launched;
   });
 
-export const launch = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>): Effect.Effect<Launched, SetupFailed, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
-  process.platform === "win32" ? native(executable, args, environment) : posix(executable, args, environment);
+export const launch = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>, place: Place): Effect.Effect<Launched, SetupFailed, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
+  process.platform === "win32" ? native(executable, args, environment, place) : posix(executable, args, environment);

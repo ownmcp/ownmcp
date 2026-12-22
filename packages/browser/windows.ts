@@ -1,4 +1,5 @@
 import { dlopen, FFIType as T, ptr } from "bun:ffi";
+import type { Place } from "./launch.ts";
 
 const kernel = dlopen("kernel32.dll", {
   CancelIoEx: { args: [T.u64, T.ptr], returns: T.i32 },
@@ -36,6 +37,11 @@ const advapi = dlopen("advapi32.dll", {
   ConvertStringSecurityDescriptorToSecurityDescriptorW: { args: [T.ptr, T.u32, T.ptr, T.ptr], returns: T.i32 },
 }).symbols;
 
+const user = dlopen("user32.dll", {
+  CloseDesktop: { args: [T.u64], returns: T.i32 },
+  CreateDesktopW: { args: [T.ptr, T.ptr, T.ptr, T.u32, T.u32, T.ptr], returns: T.u64 },
+}).symbols;
+
 const manager = dlopen("rstrtmgr.dll", {
   RmEndSession: { args: [T.u32], returns: T.u32 },
   RmGetList: { args: [T.u32, T.ptr, T.ptr, T.ptr, T.ptr], returns: T.u32 },
@@ -60,6 +66,7 @@ const overlappedIo = 0x40000000;
 const firstPipeInstance = 0x00080000;
 const rejectRemoteClients = 0x00000008;
 const genericRead = 0x80000000;
+const genericAll = 0x10000000;
 const openExisting = 3;
 const pipeBuffer = 65536;
 const ioPending = 997;
@@ -191,6 +198,12 @@ const makeJob = () => {
   return job;
 };
 
+const makeDesktop = () => {
+  const name = wide(`ownmcp-${crypto.randomUUID()}`);
+  const handle = check(user.CreateDesktopW(ptr(name), null, null, 0, genericAll, null), "CreateDesktopW");
+  return { name, close: () => user.CloseDesktop(handle) };
+};
+
 export type NativeChrome = {
   readonly pid: number;
   readonly alive: () => boolean;
@@ -202,7 +215,8 @@ export type NativeChrome = {
   readonly dispose: () => void;
 };
 
-export const launchNative = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>): NativeChrome => {
+export const launchNative = (executable: string, args: ReadonlyArray<string>, environment: Readonly<Record<string, string>>, place: Place): NativeChrome => {
+  const desktop = place === "ownDesktop" ? makeDesktop() : undefined;
   const owned = new Set<bigint>();
   const own = (value: bigint) => {
     owned.add(value);
@@ -229,6 +243,7 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
     const info = view(24);
     const startup = view(112);
     startup.setUint32(0, 112, true);
+    if (desktop !== undefined) startup.setBigUint64(16, BigInt(ptr(desktop.name)), true);
     startup.setBigUint64(104, BigInt(ptr(attributes)), true);
     const application = wide(executable);
     const command = wide([executable, ...args, `--remote-debugging-io-pipes=${readRequest},${writeReply}`].map(quote).join(" "));
@@ -367,10 +382,12 @@ export const launchNative = (executable: string, args: ReadonlyArray<string>, en
         for (const handle of members.values()) kernel.CloseHandle(handle);
         members.clear();
         for (const value of owned) release(value);
+        desktop?.close();
       },
     };
   } catch (error) {
     for (const value of owned) release(value);
+    desktop?.close();
     throw error;
   }
 };

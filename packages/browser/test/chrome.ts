@@ -175,6 +175,13 @@ export const hiddenOpened = (browser: Generation, origin: string) =>
     );
   });
 
+const focusedOpened = (browser: Generation, origin: string) =>
+  Effect.tap(opened(browser, origin), ({ sessionId }) => Effect.orDie(browser.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId)));
+
+const systemTab = process.platform === "darwin" ? ({ open: hiddenOpened, targetType: "other" } as const) : ({ open: focusedOpened, targetType: "page" } as const);
+
+export const tabOpened = systemTab.open;
+
 export const signIn = (page: Effect.Success<ReturnType<typeof opened>>, who: "a" | "b") =>
   page.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: "${who}" }) }).then((response) => response.status)`);
 
@@ -206,13 +213,13 @@ export const signedInAt = (start: string, inFlight?: number, extra: Overrides = 
 
 export const signedIn = signedInAt("/");
 
-export const anonymously = (proof: (origin: string) => Binding["proof"] = (origin) => openProbeAt(origin)): Overrides => ({ identity: { _tag: "Anonymous" }, targetType: "other", proof });
+export const anonymously = (proof: (origin: string) => Binding["proof"] = (origin) => openProbeAt(origin)): Overrides => ({ identity: { _tag: "Anonymous" }, targetType: systemTab.targetType, proof });
 
 export const anonymousAt = (extra: Overrides = anonymously()) =>
   Effect.gen(function* () {
     const site = yield* FixtureSite;
     const browser = yield* started(yield* data);
-    const page = yield* hiddenOpened(browser, site.origin);
+    const page = yield* tabOpened(browser, site.origin);
     const executor = yield* bound(browser, page.targetId, site.origin, undefined, extra);
     return { site, browser, page, executor };
   });
