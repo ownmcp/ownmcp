@@ -1118,24 +1118,100 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ moved: read, unexplained: [], next: { read, unexplained: [] }, loads: 1 });
   }, 120_000);
 
+  const otherProfileUsedLast = async (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+    const { close } = await engine.window("a", site.origin);
+    const signedIn = engine.signInPage();
+    await sessionInWindow(site, signedIn);
+    const { executable } = await Effect.runPromise(locate);
+    const known = await pagesIn(signedIn.generation);
+    children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+    const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
+    await settles(async () => (await added()) !== undefined, "The window of the second profile");
+    await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
+    await close();
+    return signedIn.generation;
+  };
+
   test("a second Chrome profile that the person added in the window of a, signed in as b and used last leaves the reads with a, also after a restart of the engine", async () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
-      const { close } = await engine.window("a", site.origin);
-      const signedIn = engine.signInPage();
-      await sessionInWindow(site, signedIn);
-      const { executable } = await Effect.runPromise(locate);
-      const known = await pagesIn(signedIn.generation);
-      children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
-      const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
-      await settles(async () => (await added()) !== undefined, "The window of the second profile");
-      await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
-      await close();
+      await otherProfileUsedLast(engine, site);
       const before = await Effect.runPromise(site.requestsOf("b"));
       const moved = await engine.whoami();
       const next = await restarted(engine, ({ whoami }) => whoami());
       return { moved, next, asB: (await Effect.runPromise(site.requestsOf("b"))) - before };
     });
     expect(observed).toEqual({ moved: { id: "a" }, next: { id: "a" }, asB: 0 });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("after a second Chrome profile was used last, the next window of a comes from a new Chrome, and a sign-in as a there reaches the next whoami", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const reader = await otherProfileUsedLast(engine, site);
+      await evaluateIn(reader, reader.made[0] ?? "", `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+      const ended = await engine.whoami();
+      const { refused, close } = await engine.window("a", site.origin);
+      if (refused !== undefined) return { ended, refused };
+      const signedIn = engine.signInPage();
+      await sessionInWindow(site, signedIn);
+      await close();
+      return { ended, successor: signedIn.generation.pid !== reader.pid, answer: await engine.whoami(), alone: engine.watch.watched().every(({ alone }) => alone) };
+    });
+    expect(observed).toEqual({ ended: { error: "SignedOut" }, successor: true, answer: { id: "a" }, alone: true });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a send_message that the site holds while the window of a needs a new Chrome gets the answer of the site and stays committed in the journal, and the window opens after it", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      await otherProfileUsedLast(engine, site);
+      const hold = await Effect.runPromise(site.hold("send", "before"));
+      const sent = engine.send();
+      await Effect.runPromise(hold.reached);
+      let open = false;
+      const opening = engine.window("a", site.origin).finally(() => {
+        open = true;
+      });
+      await Bun.sleep(5_000);
+      const early = open;
+      await Effect.runPromise(hold.release);
+      const answer = await sent;
+      const { refused, close } = await opening;
+      await close();
+      const claims = await withJournal(engine.root, "retained", (journal) => journal.claims);
+      return { early, answered: typeof answer === "object" && answer !== null && !("error" in answer), refused, requests: (await Effect.runPromise(site.count("send"))).requests, outcomes: claims.map(({ outcome }) => outcome) };
+    });
+    expect(observed).toEqual({ early: false, answered: true, refused: undefined, requests: 1, outcomes: ["committed"] });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a send_message still in preparation when the window of a needs a new Chrome does not delay the window, ends with SessionUnavailable, reaches the site 0 times and stays not_sent in the journal", async () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const preparing = (method: string, params: object | undefined) => method === "Runtime.evaluate" && String(Reflect.get(params ?? {}, "expression")).includes('"send":false');
+    const observed = await withEngine(
+      [enrolled("a")],
+      async (made, site) => {
+        const engine = { ...made, ...windowsOver(made) };
+        await otherProfileUsedLast(engine, site);
+        const sent = engine.send();
+        await reached.promise;
+        const opening = engine.window("a", site.origin);
+        const early = await Promise.race([opening.then(({ refused }) => refused ?? "open"), Bun.sleep(30_000).then(() => "waits")]);
+        release.resolve();
+        const answer = await sent;
+        await (await opening).close();
+        const claims = await withJournal(engine.root, "retained", (journal) => journal.claims);
+        return { early, answer, requests: (await Effect.runPromise(site.count("send"))).requests, claims: claims.map(({ state, outcome }) => ({ state, outcome })) };
+      },
+      signedInExceptA,
+      (_, chrome) => (method, params, sessionId, within) =>
+        preparing(method, params)
+          ? Effect.andThen(
+              Effect.promise(() => {
+                reached.resolve();
+                return release.promise;
+              }),
+              chrome.call(method, params, sessionId, within),
+            )
+          : chrome.call(method, params, sessionId, within),
+    );
+    expect(observed).toEqual({ early: "open", answer: { error: "SessionUnavailable" }, requests: 0, claims: [{ state: "released", outcome: "not_sent" }] });
   }, 120_000);
 
   test("a held file among the old tabs of a stops the start of Chrome with SessionUnavailable, a release 0.3 s after the start began lets the same whoami return a, and the old page never loads again", async () => {
