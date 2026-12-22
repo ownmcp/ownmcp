@@ -417,15 +417,14 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const end = (why: WindowEnd) => Effect.asVoid(Effect.forkIn(close(why), lifetime));
           const raise = yield* Effect.gen(function* () {
             if (read !== undefined) {
-              const { generation: reader, context, idle } = read;
+              const { generation: reader, context } = read;
               const shown = yield* Effect.asSome(Scope.provide(signInPage(reader, origin, end, context), scope)).pipe(Effect.catchTag("Refused", () => Effect.succeedNone));
               if (Option.isSome(shown)) return shown.value;
               windows.set(account, undefined);
-              yield* idle;
             }
             const reading = chromes.get(account);
             const invisible = reading === undefined ? Option.none() : yield* Effect.option(Deferred.await(reading));
-            yield* Option.match(invisible, { onSome: (chrome) => chrome.end, onNone: () => (tabPlace.place === "ownDesktop" ? prepared(account, tabPlace.place) : Effect.void) });
+            yield* Option.match(invisible, { onSome: (chrome) => Effect.andThen(chrome.idle, chrome.end), onNone: () => (tabPlace.place === "ownDesktop" ? prepared(account, tabPlace.place) : Effect.void) });
             read = undefined;
             const chrome = yield* launchedIn(scope, account, "userDesktop", false);
             return yield* Scope.provide(signInPage(chrome, origin, end), scope);
