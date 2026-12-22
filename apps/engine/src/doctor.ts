@@ -109,7 +109,8 @@ const help = [`ownmcp-engine ${version} reports whether the engine of the OwnMCP
 
 const storage = (asJson: boolean) =>
   Effect.gen(function* () {
-    const report = yield* storageReport(yield* dataDirectory);
+    const data = yield* dataDirectory;
+    const report = yield* storageReport(data, yield* accountLayouts(data));
     yield* asJson ? Console.log(JSON.stringify(report)) : Effect.forEach(plainReport(report), (line) => Console.log(line), { discard: true });
   });
 
@@ -133,7 +134,7 @@ const browserProfile = Effect.scoped(Effect.gen(function* () {
 export const doctor = Command.make(
   "doctor",
   {
-    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with one record per file.")),
+    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with the size per account and one record per file.")),
     reset: Flag.Literals("reset", ["browser-profile"]).pipe(
       Flag.optional,
       Flag.withDescription("browser-profile deletes the Chrome profiles that OwnMCP starts, one per account and the legacy profile, with every sign-in held there, once the engine and every Chrome on them have stopped."),

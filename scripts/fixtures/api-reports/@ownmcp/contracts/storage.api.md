@@ -7,6 +7,17 @@
 import { Schema } from 'effect';
 
 // @public (undocumented)
+export const AccountBytes: Schema.Struct<{
+    readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+        readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+    }>]>;
+    readonly allocated: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+        readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+    }>]>;
+    readonly selector: Schema.String;
+}>;
+
+// @public (undocumented)
 export const Bytes: Schema.Union<readonly [Schema.Int, Schema.Struct<{
     readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
 }>]>;
@@ -91,6 +102,9 @@ export type ReclaimReceipt = typeof ReclaimReceipt.Type;
 export const ReclaimSelection: Schema.Struct<{
     readonly id: Schema.String;
     readonly destination: Schema.String;
+    readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+        readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+    }>]>;
     readonly releases: Schema.Union<readonly [Schema.Int, Schema.Struct<{
         readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
     }>]>;
@@ -99,6 +113,16 @@ export const ReclaimSelection: Schema.Struct<{
 
 // @public (undocumented)
 export const SelectionId: Schema.String;
+
+// @public (undocumented)
+export const ShareBytes: Schema.Struct<{
+    readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+        readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+    }>]>;
+    readonly allocated: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+        readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+    }>]>;
+}>;
 
 // @public (undocumented)
 export const StorageCategory: Schema.Literals<readonly ["database", "wal", "shm", "journal", "migrationCopy", "stagedGeneration", "selector", "temporary", "tombstone", "unattributed", "profile", "staging", "media"]>;
@@ -147,11 +171,31 @@ export const StorageShown: Schema.Struct<{
     readonly selections: Schema.$Array<Schema.Struct<{
         readonly id: Schema.String;
         readonly destination: Schema.String;
+        readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+            readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+        }>]>;
         readonly releases: Schema.Union<readonly [Schema.Int, Schema.Struct<{
             readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
         }>]>;
         readonly exclusive: Schema.Literals<readonly ["known", "unknown"]>;
     }>>;
+    readonly accounts: Schema.$Array<Schema.Struct<{
+        readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+            readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+        }>]>;
+        readonly allocated: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+            readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+        }>]>;
+        readonly selector: Schema.String;
+    }>>;
+    readonly other: Schema.Struct<{
+        readonly apparent: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+            readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+        }>]>;
+        readonly allocated: Schema.Union<readonly [Schema.Int, Schema.Struct<{
+            readonly unknown: Schema.Literals<readonly ["unreadable", "notReported", "storeClosed", "engineStopped"]>;
+        }>]>;
+    }>;
 }>;
 
 // @public (undocumented)

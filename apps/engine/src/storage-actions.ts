@@ -4,18 +4,30 @@ import { grantDenied, managesAccount } from "@ownmcp/core/grant";
 import { type Admit, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { Effect, Option } from "effect";
 import { Accounts } from "./admission.ts";
+import { listAccounts } from "./catalog-actions.ts";
 import { Mirror, type MirrorState } from "./daemon.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 
 const storeLocked: CatalogError = { _tag: "StoreLocked" };
 
+const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
+
 const mirrorState = Effect.map(Effect.serviceOption(Mirror), Option.getOrElse((): MirrorState => ({ _tag: "Absent" })));
+
+const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
+  Effect.gen(function* () {
+    const grant = yield* profiles.grant(stdio(profile));
+    const held = yield* accounts.current;
+    return (owner: string | undefined) => owner !== undefined && managesAccount(grant, held, owner);
+  });
 
 export const showStorage = Effect.gen(function* () {
   const mirror = yield* mirrorState;
-  if (mirror._tag === "Absent") return { destinations: [], selections: [] } satisfies StorageShown;
   if (mirror._tag === "Unavailable") return yield* Effect.fail(storeLocked);
-  return yield* mirror.storage.show;
+  const selectors = (yield* listAccounts).accounts.map(({ selector }) => selector);
+  if (mirror._tag === "Absent") return { destinations: [], selections: [], accounts: selectors.map((selector) => ({ selector, ...notReported })), other: notReported } satisfies StorageShown;
+  const principal = yield* Principal;
+  return yield* mirror.storage.show(selectors, principal._tag === "Owner" ? () => true : yield* managedBy(yield* Profiles, yield* Accounts, principal.profile));
 });
 
 const admission = Effect.gen(function* () {
@@ -26,11 +38,7 @@ const admission = Effect.gen(function* () {
   if (Option.isNone(profile) || !profile.value.desktopControl) return yield* Effect.fail(grantDenied);
   const accounts = yield* Accounts;
   const admit: Admit<CatalogError> = (owners) =>
-    Effect.gen(function* () {
-      const grant = yield* profiles.grant(stdio(principal.profile));
-      const held = yield* accounts.current;
-      if (!owners.every((owner) => owner !== undefined && managesAccount(grant, held, owner))) return yield* Effect.fail(grantDenied);
-    });
+    Effect.flatMap(managedBy(profiles, accounts, principal.profile), (manages) => (owners.every(manages) ? Effect.void : Effect.fail(grantDenied)));
   return admit;
 });
 

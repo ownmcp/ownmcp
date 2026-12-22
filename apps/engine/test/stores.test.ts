@@ -244,7 +244,7 @@ describe("the engine opens its stores behind the fence", () => {
     const storage = await callAction(target, "storage show", {});
     const listed = readdirSync(root);
     await daemonRun.stop();
-    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["engine.fence"], storage: { destinations: [], selections: [] }, keyCreations: 0 });
+    expect({ listed, storage, keyCreations: fixture.keyCreations() }).toEqual({ listed: ["engine.fence"], storage: { destinations: [], selections: [], accounts: [], other: { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } }, keyCreations: 0 });
   });
 
   test("S4a: an absent journal is created for an account and reopened", async () => {
