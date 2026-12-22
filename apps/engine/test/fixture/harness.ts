@@ -1,11 +1,11 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { Cause, type Clock, Effect, Exit, Layer, Logger, ManagedRuntime, Schema } from "effect";
 import { type CsrfOptions, FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, evaluatedIn, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
+import { callAction, chromeEnrolment, type CommitFailure, enrolled, errorClassOf, evaluatedIn, type FixtureOptions, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -19,12 +19,13 @@ const Observation = Schema.Struct({ source: Schema.String, readAt: Schema.Number
 
 const isObservation = Schema.is(Observation);
 
-export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly text: string };
+export type Answer = { readonly result: Schema.Json | undefined; readonly error: Schema.Json | undefined; readonly observation: typeof Observation.Type | undefined; readonly meta: Schema.Json | undefined; readonly attempt: string | undefined; readonly text: string };
 
 const answerOf = (reply: McpReply): Answer => {
   const meta = reply.result?.["_meta"];
   const observation = isObject(meta) ? meta["ownmcp/observation"] : undefined;
-  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined, meta: isObject(meta) ? meta["ownmcp/error"] : undefined, text: JSON.stringify(reply.result?.["content"] ?? null) };
+  const attempt = isObject(meta) ? field(meta["ownmcp/attempt"], "attemptId") : undefined;
+  return { result: reply.result?.["structuredContent"], error: errorClassOf(reply), observation: isObservation(observation) ? observation : undefined, meta: isObject(meta) ? meta["ownmcp/error"] : undefined, attempt: typeof attempt === "string" ? attempt : undefined, text: JSON.stringify(reply.result?.["content"] ?? null) };
 };
 
 export const field = (value: Schema.Json | undefined, name: string) => (isObject(value) ? value[name] : undefined);
@@ -120,6 +121,39 @@ export const heldOnce = (matches: Rule["matches"], passing = 0) => {
 
 type Intercept = NonNullable<Parameters<typeof watching>[0]>;
 
+export const withheldOnce = (matches: Rule["matches"]) => {
+  const reached = Promise.withResolvers<void>();
+  const released = Promise.withResolvers<void>();
+  let taken = false;
+  const rule: Rule = {
+    matches: (method, url) => !taken && matches(method, url),
+    answer: async () => {
+      taken = true;
+      reached.resolve();
+      await released.promise;
+      return new Response(null, { status: 503 });
+    },
+  };
+  return { rule, reachedBy: arrival(reached.promise), release: () => released.resolve() };
+};
+
+export const failingMarker = () => {
+  let armed: CommitFailure | undefined;
+  let marking = false;
+  const stores: FixtureOptions = {
+    executed: (_, statement) => {
+      if (armed !== undefined && statement.includes("SET state = 'dispatched', dispatched_at")) marking = true;
+    },
+    commit: () => {
+      if (!marking) return undefined;
+      const failure = armed;
+      [armed, marking] = [undefined, false];
+      return failure;
+    },
+  };
+  return { stores, arm: (failure: CommitFailure) => void (armed = failure), fired: () => armed === undefined };
+};
+
 export const pausedCalls = () => {
   type Stop = { readonly side: "before" | "after"; readonly matches: (expression: string) => boolean; readonly reached: PromiseWithResolvers<void>; readonly released: PromiseWithResolvers<void> };
   let next: Stop | undefined;
@@ -147,12 +181,43 @@ export const pausedCalls = () => {
   return { intercept, before: (matches: Stop["matches"]) => pause("before", matches), after: (matches: Stop["matches"]) => pause("after", matches) };
 };
 
-const engineAt = async (root: string, { accounts, clock, intercept }: { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined }) => {
+const platformEntry = path.join(import.meta.dir, "..", "platform-engine.ts");
+
+const engineProcessAt = async (root: string, accounts: ReadonlyArray<string>) => {
+  const directory = temporary("ownmcp-fixture-endpoint-");
+  const target = testEndpoint(directory);
+  const child = Bun.spawn([process.execPath, platformEntry, root, JSON.stringify(target), ...accounts], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  const stop = async () => {
+    child.kill("SIGKILL");
+    await child.exited;
+    rmSync(directory, { recursive: true, force: true });
+  };
+  try {
+    const first = await child.stdout.getReader().read();
+    if (first.done) throw new Error("The engine process ended before it listened.");
+    await grantOver(target, everyAccount, accounts);
+    const client = await mcpAt(target, "default");
+    return {
+      target,
+      client,
+      watch: watching(),
+      stop: () => {
+        client.close();
+        return stop();
+      },
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+};
+
+const engineAt = async (root: string, { accounts, clock, intercept, stores }: { readonly accounts: ReadonlyArray<string>; readonly clock: Clock.Clock | undefined; readonly intercept: Intercept | undefined; readonly stores: FixtureOptions | undefined }) => {
   const directory = temporary("ownmcp-fixture-endpoint-");
   const watch = watching(intercept);
   const chrome = chromeEnrolment(root, sourceWith(accounts.map((account) => enrolled(account))), watch.instrument, fixtureRecipes);
   const target = testEndpoint(directory);
-  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, clock);
+  const daemon = runDaemon(platformAt(root, stores).place, target, undefined, chrome.enrolment, clock);
   let stopped = false;
   const stop = async () => {
     if (stopped) return;
@@ -186,11 +251,14 @@ export interface Options {
   readonly csrf?: CsrfOptions;
   readonly clock?: Clock.Clock;
   readonly intercept?: Intercept;
+  readonly killable?: boolean;
+  readonly stores?: FixtureOptions;
 }
 
-const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept }: Options, stopSite: () => Promise<void>) => {
+const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, intercept, stores, killable = false }: Options, stopSite: () => Promise<void>) => {
   await seedAccounts(root, accounts);
-  let running = await engineAt(root, { accounts, clock, intercept });
+  writeFileSync(path.join(root, "profiles.json"), JSON.stringify({ profiles: ["default", "second"].map((id) => ({ id, desktopControl: false })) }));
+  let running = killable ? await engineProcessAt(root, accounts) : await engineAt(root, { accounts, clock, intercept, stores });
   const limited = async (key: "class" | "route" | "day", name: string | null, limit: number) => {
     const account = "a";
     const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
@@ -203,7 +271,16 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       site,
       root,
       stopSite,
-      call: async (tool: string, input: { readonly [key: string]: Schema.Json }, account = "a") => answerOf(await running.client.called(tool, { account, ...input })),
+      call: async (tool: string, input: { readonly [key: string]: Schema.Json }, account: string | null = "a") => answerOf(await running.client.called(tool, account === null ? input : { account, ...input })),
+      connected: async <A>(profile: "default" | "second", use: (call: (tool: string, input: { readonly [key: string]: Schema.Json }) => Promise<Answer>) => Promise<A>) => {
+        if (profile === "second") await grantOver(running.target, { ...everyAccount, principal: { entry: "stdio", profile } }, accounts);
+        const client = await mcpAt(running.target, profile);
+        try {
+          return await use(async (tool, input) => answerOf(await client.called(tool, { account: "a", ...input })));
+        } finally {
+          client.close();
+        }
+      },
       sent: async <A>(work: () => Promise<A>) => {
         const before = await countsAt(site);
         const value = await work();
@@ -236,9 +313,9 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"], clock, int
       },
       limited,
       limitReads: (limit: number) => limited("class", "read", limit),
-      restart: async () => {
+      restart: async (order = accounts) => {
         await running.stop();
-        running = await engineAt(root, { accounts, clock, intercept });
+        running = await engineAt(root, { accounts: order, clock, intercept, stores });
       },
     },
     stop: () => running.stop(),
