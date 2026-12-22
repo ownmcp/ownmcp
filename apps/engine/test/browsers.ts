@@ -1304,14 +1304,15 @@ describe("the sign-in window of an account", () => {
         yield* Deferred.await(ending);
         const closing = yield* Effect.forkChild(Scope.close(scope, Exit.void));
         const during = Option.getOrElse(yield* Effect.timeoutOption(read, "2 seconds"), () => "waits");
-        const startsWhileEnding = started.length;
+        yield* Effect.sleep("2 seconds");
+        const running = () => started[0] !== undefined && alive(started[0].pid);
+        const whileEnding = { running: running(), starts: started.length };
         yield* Deferred.succeed(released, undefined);
         yield* Fiber.join(closing);
-        const ended = started[0] !== undefined && !alive(started[0].pid);
-        return { first, during, startsWhileEnding, ended, next: yield* read, starts: started.length };
+        return { first, during, whileEnding, runningAfterwards: running(), next: yield* read, starts: started.length };
       }),
     );
-    expect(observed).toEqual({ first: 200, during: "SessionUnavailable", startsWhileEnding: 1, ended: true, next: 200, starts: 2 });
+    expect(observed).toEqual({ first: 200, during: "SessionUnavailable", whileEnding: { running: true, starts: 1 }, runningAfterwards: false, next: 200, starts: 2 });
   }, 120_000);
 
   test("a send_message still in preparation when the window of a needs a new Chrome does not delay the window, ends with SessionUnavailable, reaches the site 0 times and stays not_sent in the journal", async () => {
