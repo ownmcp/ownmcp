@@ -12,7 +12,11 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
-pub const REMOVED_VARIABLES: [&str; 2] = ["BUN_BE_BUN", "BUN_OPTIONS"];
+pub const REMOVED_VARIABLES: &[&str] = if cfg!(target_os = "linux") {
+    &["BUN_BE_BUN", "BUN_OPTIONS", "DBUS_SYSTEM_BUS_ADDRESS"]
+} else {
+    &["BUN_BE_BUN", "BUN_OPTIONS"]
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Phase {

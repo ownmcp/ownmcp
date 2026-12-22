@@ -424,12 +424,7 @@ fn a_launch_after_the_owner_was_killed_owns_one_answering_engine() {
     assert_ne!(after, before, "the engine of the killed shell still answers");
 }
 
-#[test]
-fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
-    use std::os::unix::process::ExitStatusExt;
-
-    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    let home = home("bus-lost");
+fn private_bus() -> (Running, String) {
     let mut daemon = Running(
         tool("dbus-daemon", &["--session", "--nofork", "--print-address=1"])
             .stdout(Stdio::piped())
@@ -444,6 +439,73 @@ fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
         .unwrap_or_else(|| panic!("dbus-daemon has no stdout"))
         .recv_timeout(WAIT)
         .unwrap_or_else(|error| panic!("dbus-daemon printed no address: {error}"));
+    (daemon, address)
+}
+
+fn real_time_requests(address: &str) -> Receiver<String> {
+    let bus = zbus::blocking::connection::Builder::address(address)
+        .and_then(|builder| builder.name("org.freedesktop.RealtimeKit1"))
+        .and_then(|builder| builder.name("org.freedesktop.portal.Desktop"))
+        .and_then(zbus::blocking::connection::Builder::build)
+        .unwrap_or_else(|error| panic!("the test owns no RealtimeKit name: {error}"));
+    let (asked, requests) = channel();
+    std::thread::spawn(move || {
+        for message in zbus::blocking::MessageIterator::from(&bus).flatten() {
+            if let Ok((service, property)) = message.body().deserialize::<(String, String)>()
+                && property == "RTTimeUSecMax"
+            {
+                let _ = asked.send(service);
+            }
+            if message.message_type() == zbus::message::Type::MethodCall {
+                let _ = bus.reply_error(&message.header(), "org.freedesktop.DBus.Error.UnknownMethod", &"");
+            }
+        }
+    });
+    requests
+}
+
+fn ask_for_the_real_time_limit(address: &str, service: &str) {
+    let answer = zbus::blocking::connection::Builder::address(address)
+        .and_then(zbus::blocking::connection::Builder::build)
+        .unwrap_or_else(|error| panic!("the test reaches no bus: {error}"))
+        .call_method(
+            Some("org.freedesktop.RealtimeKit1"),
+            "/org/freedesktop/RealtimeKit1",
+            Some("org.freedesktop.DBus.Properties"),
+            "Get",
+            &(service, "RTTimeUSecMax"),
+        );
+    assert!(
+        matches!(&answer, Err(zbus::Error::MethodError(name, ..)) if name.as_str().ends_with(".UnknownMethod")),
+        "the RealtimeKit of the test answered {answer:?}"
+    );
+}
+
+#[test]
+fn the_webview_asks_for_no_real_time_thread_also_when_a_snap_starts_the_app() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("real-time");
+    let (_daemon, address) = private_bus();
+    let requests = real_time_requests(&address);
+    let mut launch = shell(&home);
+    launch.env("DBUS_SYSTEM_BUS_ADDRESS", &address).env("DBUS_SESSION_BUS_ADDRESS", &address).envs([
+        ("SNAP", "/snap/code/1"),
+        ("SNAP_NAME", "code"),
+        ("SNAP_REVISION", "1"),
+    ]);
+    let (_shell, lines_of_shell) = launched(launch);
+    wait_for(&lines_of_shell, COLD_START, |line| line.starts_with("shown /"), "the first view");
+    ask_for_the_real_time_limit(&address, "the test");
+    assert_eq!(requests.try_iter().collect::<Vec<_>>(), ["the test"]);
+}
+
+#[test]
+fn losing_the_owners_session_bus_ends_it_and_leaves_one_owner_after_it() {
+    use std::os::unix::process::ExitStatusExt;
+
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("bus-lost");
+    let (daemon, address) = private_bus();
     let on_bus = |bus: Option<&str>| {
         let mut launch = shell(&home);
         if let Some(address) = bus {
