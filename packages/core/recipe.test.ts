@@ -27,7 +27,7 @@ import { periodWindow } from "./windows.ts";
 type Json = Schema.Json;
 const isRecord = (value: Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);
 type Operation = { readonly request?: { readonly headers?: object; readonly slots?: object }; readonly [name: string]: unknown };
-type Source = { readonly auth: object; readonly operations: { readonly [id: string]: Operation }; readonly tools: { readonly [name: string]: object } };
+type Source = { readonly auth: object; readonly limits: { readonly routes: object; readonly accountPerDay: number }; readonly operations: { readonly [id: string]: Operation }; readonly tools: { readonly [name: string]: object } };
 
 const site = new URL("../../fixtures/site/recipe/", import.meta.url);
 const source: Source = JSON.parse(readFileSync(new URL("recipe.json", site), "utf8"));
@@ -400,6 +400,18 @@ describe("a rate-limited write", () => {
   });
 });
 
+describe("a write that answers 409", () => {
+  test("is rejected for a token that the site never issued for it, and stays unknown for a token that is already used", async () => {
+    const committed = caseOf("send_message", "committed");
+    const unused = withReply(committed, 2, { status: 409, json: { error: "token", applied: false, token: "t-1" } });
+    const used = withReply(committed, 2, committed.exchanges[2]?.repeat);
+    expect([await replayed(unused), await replayed(used)]).toEqual([
+      { outcome: { error: "UpstreamChanged" }, sent: 3, claims: ["settled rejected"] },
+      { outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] },
+    ]);
+  });
+});
+
 describe("the write condition", () => {
   test("a write with a condition carries its provider and mismatch status, and the mismatch status rejects it as SessionChanged", async () => {
     const committed = caseOf("send_message", "committed");
@@ -712,9 +724,18 @@ describe("the compiled admission vector", () => {
     const observed = [await reserved(caseOf("send_message", "committed")), await reserved(caseOf("list_conversation_details", "two-details"))];
     expect(observed.map(({ spent }) => spent)).toEqual(observed.map(({ cost }) => cost));
     expect(observed.map(({ cost }) => cost)).toEqual([
-      { classes: { read: 2, message: 2 }, routes: { api: 2, send: 1 }, day: 3 },
+      { classes: { read: 2, message: 2 }, routes: { api: 2, send: 2 }, day: 4 },
       { classes: { read: 3 }, routes: { api: 3 }, day: 3 },
     ]);
+  });
+
+  test("a write with one free send slot or three free day units sends nothing, and with two slots and four day units it sends its three requests", async () => {
+    const limited = async (perMinute: number, accountPerDay: number) => {
+      const tools = Result.getOrThrow(compileRecipe(validated({ ...source, limits: { ...source.limits, routes: { ...source.limits.routes, send: { perMinute } }, accountPerDay } }), context));
+      return replayed(caseOf("send_message", "committed"), undefined, tools);
+    };
+    const refused = { outcome: { error: "RateLimited" }, sent: 0, claims: [] };
+    expect([await limited(1, 3), await limited(1, 4), await limited(2, 3), await limited(2, 4)]).toEqual([refused, refused, refused, { outcome: { result: { id: "c-1-m4" } }, sent: 3, claims: ["settled committed"] }]);
   });
 });
 

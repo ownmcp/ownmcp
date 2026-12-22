@@ -499,10 +499,16 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
     sql.withTransaction(
       Effect.gen(function* () {
         const now = yield* Clock.currentTimeMillis;
-        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, spent = spent + (CASE effect WHEN 'write' THEN 1 ELSE 0 END), attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
+        const [row] = yield* sql<{ readonly account: string; readonly effect: "read" | "write"; readonly operation: string }>`UPDATE claim SET state = 'dispatched', dispatched_at = ${now}, settled_at = NULL, attempt = ${encodeAttempt(pending)}, tool = COALESCE(${tool ?? null}, tool)
           WHERE id = ${claim} AND state = 'claimed' RETURNING account, effect, operation`;
         if (row === undefined) return yield* new NotDispatchable({ claim, state: yield* stateOf(claim) });
-        if (row.effect === "write") yield* sql`UPDATE claim_role SET used = used + 1 WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
+        if (row.effect === "write") {
+          const [reserved] = yield* sql<{ readonly role: string; readonly attempts: number; readonly handoffs: number }>`SELECT role, attempts, handoffs FROM claim_role WHERE claim = ${claim} AND role IN ('write', 'operation') AND operation = ${row.operation}`;
+          const units = reserved === undefined ? 0 : reserved.attempts / reserved.handoffs;
+          if (reserved === undefined || units < 1 || !Number.isSafeInteger(units)) return yield* Effect.die(new Error(`The write claim ${claim} reserves no whole number of requests per handoff.`));
+          yield* sql`UPDATE claim SET spent = spent + ${units} WHERE id = ${claim}`;
+          yield* sql`UPDATE claim_role SET used = used + ${units} WHERE claim = ${claim} AND role = ${reserved.role}`;
+        }
         yield* bumpFences(claim, row.account);
         if (occurrence !== undefined) {
           yield* sql`INSERT INTO occurrence (source, place, claim, disposition, consumed) VALUES (${occurrence.source}, ${occurrence.place}, ${claim}, 'dispatched', NULL)`;

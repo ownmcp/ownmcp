@@ -33,6 +33,13 @@ const replyHead = {
 export const RecordedReply = Schema.Union([Schema.Struct({ ...replyHead, json: Schema.Json }), Schema.Struct({ ...replyHead, text: Schema.String }), Schema.Struct(replyHead)]);
 export type RecordedReply = typeof RecordedReply.Type;
 
+const Exchange = Schema.Struct({
+  request: RecordedRequest,
+  reply: Schema.optionalKey(RecordedReply),
+  repeat: Schema.optionalKey(RecordedReply.annotate({ description: "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply." })),
+});
+export type Exchange = typeof Exchange.Type;
+
 export const ErrorClass = Schema.Literals(Record.keys(catalog));
 
 export const WriteState = Schema.Literals(["committed", "rejected", "not_sent", "maybe_committed"]);
@@ -85,7 +92,7 @@ export const ReplayCase = Schema.Struct({
   expect: Expectation,
   then: Schema.optionalKey(Schema.Array(Call)),
   coverage: Schema.optionalKey(Schema.Array(Coverage)),
-  exchanges: Schema.Array(Schema.Struct({ request: RecordedRequest, reply: Schema.optionalKey(RecordedReply) })),
+  exchanges: Schema.Array(Exchange),
 });
 export type ReplayCase = typeof ReplayCase.Type;
 

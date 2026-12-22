@@ -67,6 +67,9 @@ export type Coverage = typeof Coverage.Type;
 export const ErrorClass: Schema.Literals<("RateLimited" | "OutsideSchedule" | "SignedOut" | "InputInvalid" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "DesktopAppNotRunning" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable")[]>;
 
 // @public (undocumented)
+export type Exchange = typeof Exchange_2.Type;
+
+// @public (undocumented)
 export const Expectation: Schema.Union<readonly [Schema.Struct<{
     readonly result: Schema.Codec<Schema.Json, Schema.Json, never, never>;
     readonly write: Schema.optionalKey<Schema.Literals<readonly ["committed", "rejected", "not_sent", "maybe_committed"]>>;
@@ -215,6 +218,21 @@ export const ReplayCase: Schema.Struct<{
             headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
             redirect: Schema.optionalKey<Schema.String>;
         }>]>>;
+        readonly repeat: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
+            readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+            readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+            readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            readonly redirect: Schema.optionalKey<Schema.String>;
+        }>, Schema.Struct<{
+            readonly text: Schema.String;
+            readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+            readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            readonly redirect: Schema.optionalKey<Schema.String>;
+        }>, Schema.Struct<{
+            status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+            headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+            redirect: Schema.optionalKey<Schema.String>;
+        }>]>>;
     }>>;
 }>;
 
@@ -289,6 +307,21 @@ export const ReplayCases: Schema.Struct<{
                 }>]>>;
             }>;
             readonly reply: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
+                readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
+                readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+                readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly redirect: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                readonly text: Schema.String;
+                readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+                readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                readonly redirect: Schema.optionalKey<Schema.String>;
+            }>, Schema.Struct<{
+                status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
+                headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;
+                redirect: Schema.optionalKey<Schema.String>;
+            }>]>>;
+            readonly repeat: Schema.optionalKey<Schema.Union<readonly [Schema.Struct<{
                 readonly json: Schema.Codec<Schema.Json, Schema.Json, never, never>;
                 readonly status: Schema.Union<readonly [Schema.Int, Schema.Literal<999>]>;
                 readonly headers: Schema.optionalKey<Schema.$Record<Schema.String, Schema.String>>;

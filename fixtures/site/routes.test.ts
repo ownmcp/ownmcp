@@ -150,6 +150,7 @@ type Declared = {
 
 const recipe = JSON.parse(readFileSync(new URL("./recipe/recipe.json", import.meta.url), "utf8")) as { readonly operations: Readonly<Record<string, Declared>> };
 const openRecipe = JSON.parse(readFileSync(new URL("./open/recipe.json", import.meta.url), "utf8")) as { readonly operations: Readonly<Record<string, Declared>> };
+const recordedCases = (JSON.parse(readFileSync(new URL("./recipe/cases.json", import.meta.url), "utf8")) as { readonly cases: ReadonlyArray<{ readonly tool: string; readonly exchanges: ReadonlyArray<{ readonly repeat?: { readonly status: number; readonly json: object } }> }> }).cases;
 const recipeOrigins = { primary: "http://127.0.0.1:8787", transport: "http://127.0.0.1:8788" };
 
 const at = (body: unknown, fragment: string) =>
@@ -252,6 +253,26 @@ describe("fixture site route contract", () => {
     );
   });
 
+  test("answers a repeated write of each write operation with the reply that the recipe's cases record, and applies it once", async () => {
+    const ada = await signIn(fixture.site.origin, "a");
+    const observed = [];
+    for (const [operation, tool, origin, path] of [["sendMessage", "send_message", fixture.site.origin, "/api/compose"], ["transportWrite", "send_transport", fixture.site.transportOrigin, "/transport/compose"]] as const) {
+      const declared = recipe.operations[operation];
+      if (declared === undefined) throw new Error(`The recipe declares no operation ${operation}.`);
+      const token = await composeToken(origin, ada.cookie, "c-1", path);
+      const write = () => called(declared, { cookie: ada.cookie, csrf: ada.csrf, token, receipt: "" });
+      const [first, second] = [await write(), await write()];
+      const recorded = recordedCases.filter((replayCase) => replayCase.tool === tool).flatMap(({ exchanges }) => exchanges.flatMap(({ repeat }) => (repeat === undefined ? [] : [repeat])));
+      observed.push({ first: first.status, second: [{ status: second.status, json: second.body }], recorded: recorded.map(({ status, json }) => ({ status, json: Object.fromEntries(Object.entries(json).map(([name, value]) => [name, value === "t-1" ? token : value])) })) });
+    }
+    expect(observed.map(({ first }) => first)).toEqual([201, 201]);
+    expect(observed.map(({ second }) => second)).toEqual(observed.map(({ recorded }) => recorded));
+    expect(await fixture.run(Effect.all([fixture.site.count("send"), fixture.site.count("transport")]))).toEqual([
+      { requests: 2, effects: 1, misdirected: 0 },
+      { requests: 2, effects: 1, misdirected: 0 },
+    ]);
+  });
+
   test("names the fixed origins of the fixture recipe as the fixed ports of the site", () => {
     const origins = new Set(Object.values(recipe.operations).map(({ origin }) => origin));
     expect([...origins].toSorted()).toEqual([`http://127.0.0.1:${fixedPorts.origin}`, `http://127.0.0.1:${fixedPorts.transport}`]);
@@ -316,7 +337,7 @@ describe("fixture site route contract", () => {
     const otherConversation = await composeToken(origin, ada.cookie, "c-2");
     const otherAccount = await composeToken(origin, ben.cookie, "c-1");
     expect([await refusal(await post(ada.headers, spent)), await refusal(await post(ada.headers, otherConversation)), await refusal(await post(ada.headers, otherAccount))]).toEqual(
-      [spent, otherConversation, otherAccount].map((token) => ({ status: 409, body: { error: "token", applied: false, token } })),
+      [{ error: "token-used", token: spent }, ...[otherConversation, otherAccount].map((token) => ({ error: "token", applied: false, token }))].map((body) => ({ status: 409, body })),
     );
     expect(await fixture.run(fixture.site.count("send"))).toEqual({ requests: 4, effects: 1, misdirected: 0 });
   });
