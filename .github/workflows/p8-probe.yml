@@ -16,17 +16,17 @@ jobs:
     runs-on: macos-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: oven-sh/setup-bun@v2.2.0
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
       - run: bun install --frozen-lockfile --ignore-scripts
       - id: sqlcipher
         run: echo "key=sqlcipher-$(bun packages/sqlcipher/build.ts key)" >> "$GITHUB_OUTPUT"
       - id: sqlcipher-cache
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/sqlcipher/build
           key: ${{ steps.sqlcipher.outputs.key }}
@@ -36,7 +36,7 @@ jobs:
       - id: icu
         run: echo "key=icu-$(bun packages/icu/build.ts key)" >> "$GITHUB_OUTPUT"
       - id: icu-cache
-        uses: actions/cache/restore@v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: packages/icu/build/darwin-*
           key: ${{ steps.icu.outputs.key }}
@@ -59,7 +59,7 @@ jobs:
         run: |
           for run in 1 2; do packages/browser/test/p8/p8-rows.sh "p8-out/rows-$run" R0 P-O1s P-O1r; done
       - if: always()
-        uses: actions/upload-artifact@v7.0.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: p8-macos-latest-attempt${{ github.run_attempt }}
           path: p8-out
