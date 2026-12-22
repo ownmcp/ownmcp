@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Option, Result, Stream } from "effect";
 import { TestClock } from "effect/testing";
@@ -19,6 +19,21 @@ const stopsOf = (executable: string, layout: Layout) =>
   );
 
 const posixOnly = test.skipIf(process.platform === "win32");
+
+const held = (directory: string) => {
+  writeFileSync(path.join(directory, "held"), "");
+  if (process.platform !== "win32") {
+    chmodSync(directory, 0o500);
+    return async () => {
+      if (existsSync(directory)) chmodSync(directory, 0o700);
+    };
+  }
+  const holder = Bun.spawn([process.execPath, path.join(import.meta.dir, "test/idle.ts")], { cwd: directory, stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+  return async () => {
+    holder.kill();
+    await holder.exited;
+  };
+};
 
 const shape = (stopped: Stopped) => ({ step: stopped.step, helpersKilled: stopped.helpersKilled, zero: stopped.zeroMs !== undefined });
 
@@ -208,6 +223,43 @@ describe("ChromeSupervisor with a stand-in browser", () => {
       expect(observed).toEqual({ leftover: false, current: true });
     });
   }, 40_000);
+
+  test("a generation directory that cannot be removed fails neither the stop nor the next start, and a start after its release removes it", async () => {
+    await withData(async (data, layout) => {
+      const executable = standInExecutable(data, "obedient");
+      const start = <A>(use: (crashDumps: string) => A) => run(Effect.scoped(Effect.map(generation({ executable, layout, admission: Effect.void }), (opened) => use(opened.crashDumps))));
+      const names = () => readdirSync(layout.generations);
+      let release = async () => {};
+      try {
+        const directory = await start((crashDumps) => {
+          release = held(path.dirname(crashDumps));
+          return path.dirname(crashDumps);
+        });
+        const keptAfterStop = existsSync(directory);
+        const startedBesideIt = await start((crashDumps) => existsSync(crashDumps) && existsSync(directory));
+        await release();
+        const afterRelease = await start(() => names().length);
+        expect({ keptAfterStop, startedBesideIt, afterRelease, left: names() }).toEqual({ keptAfterStop: true, startedBesideIt: true, afterRelease: 1, left: [] });
+      } finally {
+        await release();
+      }
+    });
+  }, 60_000);
+
+  test("a process record that cannot be removed does not fail the stop, and a start after its release records the new browser", async () => {
+    await withData(async (data, layout) => {
+      const executable = standInExecutable(data, "obedient");
+      const start = <A>(use: (pid: number) => A) => run(Effect.scoped(Effect.map(generation({ executable, layout, admission: Effect.void }), (opened) => use(opened.pid))));
+      await start(() => {
+        rmSync(layout.record);
+        mkdirSync(layout.record);
+      });
+      const keptAfterStop = existsSync(layout.record);
+      rmdirSync(layout.record);
+      const recorded = await start((pid) => JSON.parse(readFileSync(layout.record, "utf8")).pid === pid);
+      expect({ keptAfterStop, recorded, left: existsSync(layout.record) }).toEqual({ keptAfterStop: true, recorded: true, left: false });
+    });
+  }, 60_000);
 
   test.skipIf(process.platform !== "win32")("a dump written into the generation's crash directory is removed while the generation runs, and the crash settings stay", async () => {
     await withData(async (data, layout) => {
