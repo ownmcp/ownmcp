@@ -1145,8 +1145,8 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ moved: { id: "a" }, next: { id: "a" }, asB: 0 });
   }, 120_000);
 
-  test.skipIf(!readsBeside)("after a second Chrome profile was used last, the next window of a comes from a new Chrome, and a sign-in as a there reaches the next whoami", async () => {
-    const observed = await using([enrolled("a")], async (engine, site) => {
+  test.skipIf(!readsBeside)("after a second Chrome profile was used last, the next window of a comes from a new Chrome, a whoami of a in it ends with SessionUnavailable and no request at the site, b answers, and a sign-in as a there reaches the next whoami", async () => {
+    const observed = await using([enrolled("a"), enrolled("b")], async (engine, site) => {
       const reader = await otherProfileUsedLast(engine, site);
       await evaluateIn(reader, reader.made[0] ?? "", `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
       const ended = await engine.whoami();
@@ -1154,10 +1154,14 @@ describe("the sign-in window of an account", () => {
       if (refused !== undefined) return { ended, refused };
       const signedIn = engine.signInPage();
       await sessionInWindow(site, signedIn);
+      const before = await requestsAt(site, "session");
+      const during = await engine.whoami();
+      const asked = (await requestsAt(site, "session")) - before;
+      const other = await engine.whoami("b");
       await close();
-      return { ended, successor: signedIn.generation.pid !== reader.pid, answer: await engine.whoami(), alone: engine.watch.watched().every(({ alone }) => alone) };
+      return { ended, successor: signedIn.generation.pid !== reader.pid, during, asked, other, answer: await engine.whoami(), alone: engine.watch.watched().every(({ alone }) => alone) };
     });
-    expect(observed).toEqual({ ended: { error: "SignedOut" }, successor: true, answer: { id: "a" }, alone: true });
+    expect(observed).toEqual({ ended: { error: "SignedOut" }, successor: true, during: { error: "SessionUnavailable" }, asked: 0, other: { id: "b" }, answer: { id: "a" }, alone: true });
   }, 120_000);
 
   test.skipIf(!readsBeside)("a send_message that the site holds while the window of a needs a new Chrome gets the answer of the site and stays committed in the journal, and the window opens after it", async () => {
