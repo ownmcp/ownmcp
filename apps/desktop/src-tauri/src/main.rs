@@ -770,7 +770,21 @@ fn bound(answered: Receiver<()>) {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn keep_webkit_from_realtimekit() {
+    const WITHOUT_REAL_TIME_THREADS: semver::Version = semver::Version::new(2, 54, 1);
+    let webkit = tauri::webview_version().ok().and_then(|version| semver::Version::parse(&version).ok());
+    if webkit.is_some_and(|webkit| webkit < WITHOUT_REAL_TIME_THREADS) {
+        unsafe {
+            std::env::set_var("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent");
+            std::env::remove_var("SNAP");
+        }
+    }
+}
+
 fn main() {
+    #[cfg(target_os = "linux")]
+    keep_webkit_from_realtimekit();
     let (answered, answer) = channel();
     let builder = tauri::Builder::default();
     #[cfg(feature = "webview-probe")]

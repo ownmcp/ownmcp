@@ -9,7 +9,7 @@ fn say(line: &str) {
 }
 
 fn record(state: &Path) {
-    let variables = ["BUN_BE_BUN", "BUN_OPTIONS", "OWNMCP_FIXTURE_MARK"]
+    let variables = ["BUN_BE_BUN", "BUN_OPTIONS", "DBUS_SYSTEM_BUS_ADDRESS", "OWNMCP_FIXTURE_MARK"]
         .map(|name| format!("{name}={}", std::env::var(name).unwrap_or_else(|_| "<unset>".into())))
         .join("\n");
     let _ = std::fs::write(state.join(format!("spawn-{}", std::process::id())), variables);

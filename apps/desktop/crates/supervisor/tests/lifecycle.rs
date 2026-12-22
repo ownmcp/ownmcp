@@ -171,17 +171,26 @@ fn a_started_engine_reports_its_endpoint() {
 }
 
 #[test]
-fn the_engine_starts_without_the_variables_that_open_the_bun_runtime() {
+fn the_engine_starts_without_the_bun_variables_and_the_bus_address_of_the_linux_shell() {
     let state = scratch("env");
     let supervisor = supervise(
         "normal",
         &state.0,
-        &[("BUN_BE_BUN", "1"), ("BUN_OPTIONS", "--preload ./pre.ts"), ("OWNMCP_FIXTURE_MARK", "kept")],
+        &[
+            ("BUN_BE_BUN", "1"),
+            ("BUN_OPTIONS", "--preload ./pre.ts"),
+            ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"),
+            ("OWNMCP_FIXTURE_MARK", "kept"),
+        ],
     );
     let pid = running(&supervisor).engine.expect("an engine pid");
     let recorded = std::fs::read_to_string(state.0.join(format!("spawn-{pid}"))).expect("the engine recorded its environment");
     supervisor.shutdown();
-    assert_eq!(recorded, "BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nOWNMCP_FIXTURE_MARK=kept");
+    let bus = if cfg!(target_os = "linux") { "<unset>" } else { "unix:path=/nonexistent" };
+    assert_eq!(
+        recorded,
+        format!("BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nDBUS_SYSTEM_BUS_ADDRESS={bus}\nOWNMCP_FIXTURE_MARK=kept")
+    );
 }
 
 #[test]
