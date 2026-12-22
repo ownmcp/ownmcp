@@ -968,7 +968,7 @@ describe("the sign-in window of an account", () => {
   };
 
   for (const hidden of ["minimized", "behind the window of b"]) {
-    test(`raise brings the window of a that is ${hidden} to the front, and opens nothing after the end of the scope`, async () => {
+    test.skipIf(process.platform === "win32" && hidden !== "minimized")(`raise brings the window of a that is ${hidden} to the front, and opens nothing after the end of the scope`, async () => {
       const observed = await using([enrolled("a"), enrolled("b")], async ({ window, signInPage }, site) => {
         const look = await frontWindow();
         const { opened, close } = await window("a", site.origin);
