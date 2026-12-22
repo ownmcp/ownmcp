@@ -27,13 +27,13 @@ import {
   testEndpoint,
   unexplainedPages,
   watching,
-  type Watched,
 } from "../../../apps/engine/test/platform-engine.ts";
 import { Refused } from "../errors.ts";
 import { holdersOf, processTable } from "../processes.ts";
 import { accountLayout } from "../profile.ts";
 import type { Generation } from "../supervisor.ts";
 import { onScreen } from "./on-screen.ts";
+import { withoutDesktops } from "./without-desktops.ts";
 
 const everyAccount: Grant = { principal: { entry: "stdio", profile: "default" }, selection: { kind: "allAccounts", defaultLevel: "readWrite" }, newTools: "level", known: [], entries: [] };
 
@@ -56,8 +56,8 @@ const leaders = async (root: string, account: string) => {
   const { profile, record } = accountLayout(root, account);
   const rows = (await Effect.runPromise(processTable())).filter((row) => row.args?.includes(`--user-data-dir=${profile}`) === true);
   const roots = rows.filter((row) => !rows.some((other) => other.pid === row.parent));
-  const recorded: { readonly pid: number } = JSON.parse(readFileSync(record, "utf8"));
-  return { count: roots.length, recorded: roots.map((row) => row.pid).includes(recorded.pid), pipe: roots.every((row) => row.args?.includes("--remote-debugging-pipe") === true) };
+  const recorded: { readonly pid?: number } = existsSync(record) ? JSON.parse(readFileSync(record, "utf8")) : {};
+  return { count: roots.length, recorded: roots.some((row) => row.pid === recorded.pid), pipe: roots.every((row) => row.args?.includes("--remote-debugging-pipe") === true) };
 };
 
 const holding = async (root: string, accounts: ReadonlyArray<string>) => {
@@ -178,12 +178,14 @@ const browserDirectories = (root: string) => (existsSync(path.join(root, "browse
 
 const hexOf = (account: string) => Buffer.from(account, "utf8").toString("hex");
 
-const pagesIn = (generations: ReadonlyArray<Watched>) => generations.flatMap(({ created }) => created.filter(({ type }) => type === "page"));
-
 const onMacOS = test.skipIf(process.platform !== "darwin");
 
+const onWindows = test.skipIf(process.platform !== "win32");
+
+const exceptOnLinux = test.skipIf(process.platform === "linux");
+
 describe("an anonymous account through the engine composition", () => {
-  onMacOS("B6, D6: list_stations on open-1 returns the public stations from one Chrome on the pipe after one status and one stations request with no sign-in, and whoami on a still answers a", async () => {
+  exceptOnLinux("B6, D6: list_stations on open-1 returns the public stations from one Chrome on the pipe after one status and one stations request with no sign-in, and whoami on a still answers a", async () => {
     const watch = watching();
     const { observed, stops, left } = await composedWith(
       [enrolled("a"), enrolledOpen("open-1")],
@@ -196,17 +198,16 @@ describe("an anonymous account through the engine composition", () => {
       watch.instrument,
     );
     const generations = watch.watched();
-    expect({ observed, stops, left, generations: generations.map(({ account }) => account).toSorted(), anonymousPages: pagesIn(generations.filter(({ account }) => account === "open-1")), unexplained: unexplainedPages(generations) }).toEqual({
+    expect({ observed, stops, left, generations: generations.map(({ account }) => account).toSorted(), unexplained: unexplainedPages(generations) }).toEqual({
       observed: { answer: { viewer: "public", stations: stationList }, signIns: [], requests: [1, 1, 1, 0], chromes: { count: 1, recorded: true, pipe: true }, whoami: { id: "a" } },
       stops: [expect.stringMatching(/^chrome of account a stopped at step [123]$/), expect.stringMatching(/^chrome of account open-1 stopped at step [123]$/)],
       left: [],
       generations: ["a", "open-1"],
-      anonymousPages: [],
       unexplained: [],
     });
   }, 120_000);
 
-  onMacOS("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
+  exceptOnLinux("D1, lease: the anonymous account's Chrome sends its own consent cookie, so a probe at /open/consent fails with UpstreamChanged and no stations request without the cookie and reads public after one stations request with it", async () => {
     const consented = new Map([...fixtureRecipes, [openIntegration, openRecipeProbedAt("/open/consent")]]);
     const read = async (prepare: (chrome: Generation) => Effect.Effect<void>) => {
       const watch = watching();
@@ -216,18 +217,17 @@ describe("an anonymous account through the engine composition", () => {
         (account, chrome) => Effect.tap(watch.instrument(account, chrome), prepare),
         consented,
       );
-      const generations = watch.watched();
-      return { ...observed, record: pagesIn(generations), unexplained: unexplainedPages(generations) };
+      return { ...observed, unexplained: unexplainedPages(watch.watched()) };
     };
     const without = await read(() => Effect.void);
     const consent = await read((chrome) => Effect.asVoid(Effect.orDie(chrome.call("Storage.setCookies", { cookies: [{ name: "consent", value: "yes", url: "http://127.0.0.1:8787/" }] }))));
     expect({ without, consent }).toEqual({
-      without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0], record: [], unexplained: [] },
-      consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0], record: [], unexplained: [] },
+      without: { answer: { error: "UpstreamChanged" }, requests: [1, 1, 0, 0], unexplained: [] },
+      consent: { answer: { viewer: "public", stations: stationList }, requests: [1, 1, 1, 0], unexplained: [] },
     });
   }, 120_000);
 
-  onMacOS("D2: with a signed in in its own profile, list_stations on open-1 returns the public stations and each account has its own profile directory", async () => {
+  exceptOnLinux("D2: with a signed in in its own profile, list_stations on open-1 returns the public stations and each account has its own profile directory", async () => {
     const { observed } = await composedWith([enrolled("a"), enrolledOpen("open-1")], async ({ root, client }) => ({
       whoami: structured(await client.called("whoami", { account: "a" })),
       answer: structured(await client.called("list_stations", { account: "open-1" })),
@@ -236,7 +236,7 @@ describe("an anonymous account through the engine composition", () => {
     expect(observed).toEqual({ whoami: { id: "a" }, answer: { viewer: "public", stations: stationList }, directories: [hexOf("a"), hexOf("open-1")].toSorted() });
   }, 120_000);
 
-  test.skipIf(process.platform === "darwin")("D7: on Linux and Windows list_stations on open-1 ends with SessionUnavailable before any Chrome start or request", async () => {
+  test.skipIf(process.platform !== "linux")("D7: on Linux list_stations on open-1 ends with SessionUnavailable before any Chrome start or request", async () => {
     const watch = watching();
     const { observed, stops } = await composedWith(
       [enrolledOpen("open-1")],
@@ -246,7 +246,7 @@ describe("an anonymous account through the engine composition", () => {
     expect({ observed, stops, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], directories: [] }, stops: [], generations: 0 });
   }, 120_000);
 
-  onMacOS("D7: on macOS open-1 and a each read with no on-screen window from the Chrome start, and every document they read from is visible, focused and sized and draws a frame", async () => {
+  exceptOnLinux("D7: on macOS and Windows open-1 and a each read with no window on the screen of the user from the Chrome start, and every document they read from is visible, focused and sized and draws a frame", async () => {
     const watch = watching();
     const { observed } = await composedWith(
       [enrolledOpen("open-1"), enrolled("a")],
@@ -277,7 +277,7 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 
-  onMacOS("D8: a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no page target or on-screen window exists at any time", async () => {
+  onMacOS("D8: on macOS a hidden target that Chrome refuses for the whole deadline ends list_stations with SessionUnavailable and no request, and no on-screen window exists at any time", async () => {
     const watch = watching((_, chrome) => (method, params, sessionId, within) =>
       method === "Target.createTarget" && params !== undefined && Reflect.get(params, "hidden") === true
         ? Effect.fail(new Refused({ method, detail: "Hidden target can be created only when remote debugging is enabled" }))
@@ -295,11 +295,24 @@ describe("an anonymous account through the engine composition", () => {
       watch.instrument,
     );
     const generations = watch.watched();
-    expect({ observed, generations: generations.length, record: pagesIn(generations), final: generations.map(({ final }) => final?.filter((type) => type === "page")) }).toEqual({
+    expect({ observed, generations: generations.length, unexplained: unexplainedPages(generations) }).toEqual({
       observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], windows: 0 },
       generations: 1,
-      record: [],
-      final: [[]],
+      unexplained: [],
     });
+  }, 120_000);
+
+  onWindows("D8: on Windows a second desktop that the system refuses ends list_stations with SessionUnavailable, no request, no Chrome process and no window on the screen of the user", async () => {
+    const watch = watching();
+    const { observed } = await composedWith(
+      [enrolledOpen("open-1")],
+      async ({ site, root, client }) =>
+        onScreen(async (windowsOf) => {
+          const answer = await withoutDesktops(async () => errorClassOf(await client.called("list_stations", { account: "open-1" })));
+          return { answer, requests: await openCounts(site), chromes: await holding(root, ["open-1"]), windows: await windowsOf(process.pid) };
+        }),
+      watch.instrument,
+    );
+    expect({ observed, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], chromes: [], windows: 0 }, generations: 0 });
   }, 120_000);
 });

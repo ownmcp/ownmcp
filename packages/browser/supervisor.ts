@@ -4,9 +4,11 @@ import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, 
 import type { ChildProcessSpawner } from "effect/process";
 import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
-import { launch, type Launched } from "./launch.ts";
+import { launch, type Launched, type Place } from "./launch.ts";
 import { clearLeftovers, type Layout, profileReleased, removeRecord, writeRecord } from "./profile.ts";
 import { processTable, type Row } from "./processes.ts";
+
+export type { Place };
 
 export type Stopped = {
   readonly step: 1 | 2 | 3;
@@ -35,6 +37,7 @@ export type Options<E> = {
   readonly executable: string;
   readonly layout: Layout;
   readonly admission: Effect.Effect<void, E>;
+  readonly place?: Place;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
@@ -158,7 +161,7 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
       }),
       () => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
     );
-    const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps });
+    const launched = yield* launch(options.executable, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");
     yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile });
     if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();

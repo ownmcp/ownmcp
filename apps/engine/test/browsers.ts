@@ -25,6 +25,7 @@ import {
   errorClassOf,
   grantOver,
   mcpAt,
+  pagesIn,
   platformAt,
   runDaemon,
   seedAccounts,
@@ -401,10 +402,10 @@ const marker = (root: string) => path.join(accountLayout(root, "open-1").profile
 
 const within = <A>(promise: Promise<A>, ms: number) => Promise.race([promise.then(() => true), Bun.sleep(ms).then(() => false)]);
 
-const onMacOS = test.skipIf(process.platform !== "darwin");
+const exceptOnLinux = test.skipIf(process.platform === "linux");
 
 describe("a signed-in account across engine starts", () => {
-  onMacOS("M1: a signed in once through a cookie with an expiry answers whoami again after an engine restart with no sign-in, both times with no on-screen window and from documents that are visible, focused and sized and draw a frame", async () => {
+  exceptOnLinux("M1: a signed in once through a cookie with an expiry answers whoami again after an engine restart with no sign-in, both times with no window on the screen of the user, no page the lease did not open, and from documents that are visible, focused and sized and draw a frame", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["a"]);
     const read = async (signIn: SignIn) => {
@@ -419,8 +420,8 @@ describe("a signed-in account across engine starts", () => {
             const reply = await client.called("whoami", { account: "a" });
             const [generation] = watch.watched();
             if (generation === undefined) throw new Error("The lease started no Chrome for a.");
-            const documents = errorClassOf(reply) === undefined ? await documentsIn(generation) : [];
-            return { answer: structured(reply), documents, windows: await windowsOf(generation.pid), unexplained: unexplainedPages(watch.watched()) };
+            const [documents, pages] = errorClassOf(reply) === undefined ? [await documentsIn(generation), await pagesIn(generation)] : [[], []];
+            return { answer: structured(reply), documents, windows: await windowsOf(generation.pid), foreign: pages.filter((targetId) => !generation.made.includes(targetId)), unexplained: unexplainedPages(watch.watched()) };
           });
         } finally {
           client.close();
@@ -442,13 +443,13 @@ describe("a signed-in account across engine starts", () => {
         return { first, restarted: await read(() => Effect.void) };
       }),
     );
-    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0, unexplained: [] };
+    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0, foreign: [], unexplained: [] };
     expect(observed).toEqual({ first: answered, restarted: answered });
   }, 120_000);
 });
 
 describe("an anonymous account across Chrome generations", () => {
-  onMacOS("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
+  exceptOnLinux("B7: open-1 at a class limit of 1 stays RateLimited after its Chrome is killed, passes on a new Chrome at a limit of 2 with 2 units spent, stays RateLimited after an engine restart, and keeps one browser directory", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const clock = harnessClock();
@@ -501,18 +502,15 @@ describe("an anonymous account across Chrome generations", () => {
     });
   }, 120_000);
 
-  onMacOS("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
+  exceptOnLinux("D4: a page target opened in the Chrome of open-1 at the sign-in URL is closed and ends the generation, the next Chrome starts on an emptied profile and reads public, and the limits and the journal count the reads alone", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const gate = Promise.withResolvers<void>();
-    const closed: Array<{ readonly targetId: unknown; readonly closed: boolean }> = [];
     const watch = watching((_, chrome) => (method, params, sessionId, within_) =>
-      method === "Target.closeTarget"
-        ? Effect.andThen(
-            Effect.promise(() => gate.promise),
-            Effect.onExit(chrome.call(method, params, sessionId, within_), (exit) => Effect.sync(() => closed.push({ targetId: Reflect.get(params ?? {}, "targetId"), closed: Exit.isSuccess(exit) }))),
-          )
-        : chrome.call(method, params, sessionId, within_),
+      Effect.andThen(
+        Effect.promise(async () => (method === "Target.closeTarget" ? gate.promise : undefined)),
+        chrome.call(method, params, sessionId, within_),
+      ),
     );
     const observed = await withSite(
       Effect.gen(function* () {
@@ -529,13 +527,17 @@ describe("an anonymous account across Chrome generations", () => {
             writeFileSync(marker(root), "");
             gate.resolve();
             const ended = await within(Effect.runPromise(generation.chrome.stopped), 15_000);
+            const listed = await pagesIn(generation).then(
+              (pages) => pages.includes(targetId),
+              () => false,
+            );
             const after = await counted(engine.target, root, "open-1");
             const next = await engine.read();
             const successor = pidOf(root, "open-1");
             return {
               first,
               confirmed,
-              closed: closed.map((entry) => ({ ...entry, targetId: entry.targetId === targetId })),
+              listed,
               ended,
               unchanged: JSON.stringify(after) === JSON.stringify(before),
               before,
@@ -555,7 +557,7 @@ describe("an anonymous account across Chrome generations", () => {
     expect(observed).toEqual({
       first: "public",
       confirmed: true,
-      closed: [{ targetId: true, closed: true }],
+      listed: false,
       ended: true,
       unchanged: true,
       before: { spent: 1, remaining: 499, claims: 1 },
@@ -567,7 +569,7 @@ describe("an anonymous account across Chrome generations", () => {
     });
   }, 120_000);
 
-  onMacOS("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
+  exceptOnLinux("D5: a navigation of the bound tab of open-1 during a held probe ends that read with SessionChanged and no stations request, and the next Chrome starts on an emptied profile and reads public", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const watch = watching();
@@ -605,7 +607,7 @@ describe("an anonymous account across Chrome generations", () => {
     expect(observed).toEqual({ first: "public", interrupted: "SessionChanged", stations: 1, ended: true, next: "public", successor: true, markerAfter: false, unexplained: [] });
   }, 120_000);
 
-  onMacOS("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
+  exceptOnLinux("D5, cross-origin: the bound tab of open-1 replaced by a document at the second fixture origin makes the next read SessionChanged with no stations request and ends the generation, and the read after it starts a new Chrome on an emptied profile and returns public", async () => {
     const root = temporary("ownmcp-browsers-");
     await seedAccounts(root, ["open-1"]);
     const watch = watching();

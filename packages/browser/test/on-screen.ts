@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 const samplerScript = `ObjC.import("CoreGraphics");
@@ -22,11 +23,17 @@ function run(argv) {
   return JSON.stringify({ samples, seen });
 }`;
 
+const samplers: { readonly [system in NodeJS.Platform]?: ReadonlyArray<string> } = {
+  darwin: ["osascript", "-l", "JavaScript", "-e", samplerScript],
+  win32: [process.execPath, path.join(import.meta.dir, "user-windows.ts")],
+};
+
 export const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) => Promise<A>) => {
-  if (process.platform !== "darwin") return use(async () => 0);
-  const directory = mkdtempSync("/tmp/ownmcp-windows-");
+  const command = samplers[process.platform];
+  if (command === undefined) return use(async () => 0);
+  const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-windows-"));
   const stop = path.join(directory, "stop");
-  const sampler = Bun.spawn(["osascript", "-l", "JavaScript", "-e", samplerScript, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
+  const sampler = Bun.spawn([...command, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
   try {
     return await use(async (pid) => {
       writeFileSync(stop, "");
