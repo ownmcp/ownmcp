@@ -7,6 +7,7 @@ import { LimitChange, LimitSet, LimitShow, LimitShown, ScheduleChange, ScheduleO
 import { ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Context, Effect, Layer, Schema, Stream, SubscriptionRef } from "effect";
 import { OpenRpc, Rpc, RpcGroup } from "effect/rpc";
+import { Detected } from "./clients.ts";
 
 export type EffectClass = "read" | "write";
 
@@ -246,6 +247,16 @@ export const clientGrant = action("client grant", {
   error: CatalogError,
 });
 
+export const clientDetect = action("client detect", {
+  description: "Says for each assistant program with local setup whether it is found on this device, with the kind of signal that found it, not found, or unknown because not every installation signal of the program could be checked on this system. It checks that files exist, reads no file content, starts no program and sends nothing.",
+  effect: "read",
+  audience: "owner",
+  mcp: "none",
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ clients: Schema.Array(Detected) }),
+  error: CatalogError,
+});
+
 export const accountList = action("account list", {
   description: "Lists the accounts on this device: every account for the owner, and for a client the accounts its grant opens at read or read and write. Each account has its selector, label, integration and state: active, paused or signed out. The list is sorted by integration, then selector.",
   effect: "read",
@@ -404,7 +415,7 @@ export const storageReclaim = action("storage reclaim", {
   error: CatalogError,
 });
 
-export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
+export const actions = group(schema, statusShow, settingsShow, settingsSet, clientList, clientGroup, clientAccess, clientGrant, clientDetect, accountList, integrationActions, attemptShow, attemptList, toolCall, catalogList, catalogCall, scheduleShow, scheduleSet, scheduleOff, limitShow, limitSet, storageShow, storageReclaim);
 
 export type Actions = RpcGroup.Rpcs<typeof actions>;
 

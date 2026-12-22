@@ -66,6 +66,7 @@ const engine = Effect.gen(function* () {
     "client group": ({ id, desktopControl }) => Effect.succeed({ id, desktopControl }),
     "client access": () => Effect.die(new Error("client access is not served here.")),
     "client grant": ({ grant, expectedRevision }) => Effect.succeed({ grant, revision: expectedRevision }),
+    "client detect": () => Effect.succeed({ clients: [] }),
     "account list": () => Effect.succeed({ accounts: [] }),
     "integration actions": ({ integration }) => Effect.succeed({ integration, label: integration, logo: "", actions: [] }),
     "attempt show": () => Effect.succeed({ state: "absent" as const }),
