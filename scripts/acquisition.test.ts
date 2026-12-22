@@ -23,17 +23,19 @@ const passing: readonly Job[] = [
   [147519095419, "desktop windows-latest", "success", 32],
 ];
 
-type Run = { readonly attempt?: number; readonly now?: number; readonly event?: string; readonly from?: string; readonly pulls?: readonly string[] };
+type Run = { readonly attempt?: number; readonly now?: number; readonly event?: string; readonly from?: string; readonly pulls?: readonly string[]; readonly main?: string };
 
 const head = "8c8a292025d55f04ba2a92afab3d586248102a52";
+const other = "b4889bbdf166e70040ebb7c6f5a76d5de75076f6";
 
-const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, event = "pull_request", from = "ownmcp/ownmcp", pulls = [head] }: Run = {}) => {
+const github = (id: number, jobs: readonly Job[], { attempt = 1, now = attempt, event = "pull_request", from = "ownmcp/ownmcp", pulls = [head], main = other }: Run = {}) => {
   const posted: string[] = [];
   const get: Get = async (url) => {
     if (url === `repos/ownmcp/ownmcp/actions/runs/${id}`) return { body: { id, name: "ci", status: now === attempt ? "completed" : "in_progress", run_attempt: now, event, head_sha: head, head_repository: { full_name: from }, pull_requests: pulls.map((sha) => ({ number: 118, head: { sha } })) }, next: undefined };
     if (url === `repos/ownmcp/ownmcp/actions/runs/${id}/attempts/${attempt}/jobs?per_page=100`) {
       return { body: { total_count: jobs.length, jobs: jobs.map(([job, name, conclusion, steps]) => ({ id: job, run_id: id, run_attempt: attempt, name, status: "completed", conclusion, steps: Array.from({ length: steps }, (_, number) => ({ name: `step ${number + 1}`, number: number + 1 })) })) }, next: undefined };
     }
+    if (url === "repos/ownmcp/ownmcp/git/ref/heads/main") return { body: { ref: "refs/heads/main", object: { type: "commit", sha: main } }, next: undefined };
     const check = Number(/^repos\/ownmcp\/ownmcp\/check-runs\/(\d+)\/annotations\?per_page=100$/u.exec(url)?.[1]);
     const list = annotations[check];
     if (list === undefined) throw new Error(`unexpected request ${url}`);
@@ -66,7 +68,9 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
   test.each<[string, Run]>([
     ["the ninth attempt", { attempt: 9 }],
     ["a pull request from a fork", { from: "contributor/ownmcp", pulls: [] }],
-    ["a push to main", { event: "push", pulls: [] }],
+    ["the newest commit of main", { event: "push", pulls: [], main: head }],
+    ["the nightly run on the newest commit of main", { event: "schedule", pulls: [], main: head }],
+    ["a run that a person started on an older commit", { event: "workflow_dispatch", pulls: [] }],
   ])("reruns %s", async (_, state) => {
     const { posted, run } = github(48078296798, lost, state);
     expect(await run()).toBe("rerun");
@@ -76,7 +80,9 @@ describe("the retry of a run that lost jobs before a runner took them", () => {
   test.each<[string, Run, Verdict]>([
     ["the tenth attempt", { attempt: 10 }, "given up"],
     ["a merged pull request", { pulls: [] }, "replaced"],
-    ["an older head of an open pull request", { pulls: ["b4889bbdf166e70040ebb7c6f5a76d5de75076f6"] }, "replaced"],
+    ["an older head of an open pull request", { pulls: [other] }, "replaced"],
+    ["an older commit of main", { event: "push", pulls: [] }, "replaced"],
+    ["the nightly run on an older commit of main", { event: "schedule", pulls: [] }, "replaced"],
   ])("leaves %s alone", async (_, state, verdict) => {
     const { posted, run } = github(48078296798, lost, state);
     expect(await run()).toBe(verdict);
