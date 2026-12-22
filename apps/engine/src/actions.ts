@@ -71,7 +71,7 @@ const handlers = {
     Effect.gen(function* () {
       const profiles = yield* Profiles;
       const inventory = Effect.all({ resources: (yield* Accounts).current, tools: (yield* PlatformTools).current });
-      return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { ...error, paths: ["/grant/principal/profile"] } : error)));
+      return yield* profiles.save(request, inventory).pipe(Effect.mapError((error): CatalogError => (error._tag === "InputInvalid" ? { paths: ["/grant/principal/profile"], ...error } : error)));
     }),
   "account list": () => listAccounts,
   "integration actions": showIntegrationActions,

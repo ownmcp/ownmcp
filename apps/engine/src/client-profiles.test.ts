@@ -596,6 +596,22 @@ describe("the platform tools of a client profile", () => {
     expect(refused).toMatchObject({ _tag: "InputInvalid", paths: ["/expectedRevision"], read: "client access" });
   });
 
+  test("K2: a Save with two entries for one account or one connection fails InputInvalid at the entries and leaves the grant as saved", async () => {
+    const { root, target } = await servedWith("two-entries", [enrolled("a")]);
+    const fresh = await accessAt(target);
+    const saved = await saveAt(target, { grant: { ...fresh.grant, entries: [entryOf("a", "read", ["send_message"])] }, expectedRevision: fresh.revision, edit: noEdit });
+    const file = path.join(root, "profiles.json");
+    const before = fs.readFileSync(file, "utf8");
+    const onConnection = { kind: "connection", connection: "c", integration, level: "read", exceptions: [] } as const;
+    const refused = async (entries: Grant["entries"]) => {
+      const answer = await actionOver(target, "client grant", { grant: { ...saved.grant, entries }, expectedRevision: saved.revision, edit: noEdit });
+      return Result.isFailure(answer) ? answer.failure : "saved";
+    };
+    const answers = [await refused([entryOf("a", "read"), entryOf("a", "readWrite")]), await refused([onConnection, { ...onConnection, level: "readWrite" }])];
+    const refusal = { _tag: "InputInvalid", paths: ["/grant/entries"] };
+    expect({ answers, access: await accessAt(target), file: fs.readFileSync(file, "utf8") }).toMatchObject({ answers: [refusal, refusal], access: saved, file: before });
+  });
+
   const removing = async (label: string, defaults: { readonly before: Level; readonly after: Level }) => {
     const { source, target, send } = await servedWith(label, [enrolled("a"), enrolled("b")]);
     const fresh = await accessAt(target);

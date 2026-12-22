@@ -36,12 +36,16 @@ const keyOf = (principal: GrantPrincipal) => (principal.entry === "desktop" ? "d
 
 const holds = (grant: Grant, principal: GrantPrincipal) => keyOf(grant.principal) === keyOf(principal);
 
+const sameResource = (one: Resource | Entry, other: Resource | Entry) => one.kind === other.kind && idOf(one) === idOf(other) && one.integration === other.integration;
+
+const firstOfEach = (entries: ReadonlyArray<Entry>) => entries.filter((entry, index) => entries.findIndex((other) => sameResource(other, entry)) === index);
+
 const settled = (profiles: readonly Profile[], grants: readonly Grant[]): Held => ({
   profiles,
   grants: [
     ...profiles.map((profile) => grants.find((grant) => holds(grant, stdio(profile.id))) ?? closedGrant(stdio(profile.id))),
     ...grants.filter((grant) => grant.principal.entry === "desktop").slice(0, 1),
-  ],
+  ].map((grant) => ({ ...grant, entries: firstOfEach(grant.entries) })),
 });
 
 const initial = settled([{ id: defaultProfile, desktopControl: true }], [freshGrant(stdio(defaultProfile))]);
@@ -89,8 +93,6 @@ export const migrated = (grant: Legacy, inventory: ReadonlyArray<Resource>): Gra
       };
   }
 };
-
-const sameResource = (one: Resource | Entry, other: Resource | Entry) => one.kind === other.kind && idOf(one) === idOf(other) && one.integration === other.integration;
 
 const levelUnder = (grant: Grant, account: Resource): Level => grant.entries.find((entry) => sameResource(entry, account))?.level ?? (grant.selection.kind === "allAccounts" ? grant.selection.defaultLevel : "none");
 
@@ -154,6 +156,8 @@ const conflict: CatalogError = { _tag: "SettingsConflict", read: "client access"
 
 const unknownProfile = (id: string): CatalogError => ({ _tag: "InputInvalid", details: [{ origin: "core", text: "No client profile has this name on this device." }, { origin: "caller", text: id }] });
 
+const twoEntries: CatalogError = { _tag: "InputInvalid", details: [{ origin: "core", text: "A grant holds one entry for each account or connection." }], paths: ["/grant/entries"] };
+
 const unsaved: CatalogError = { _tag: "OutcomeUnknown" };
 
 export type ActionCaller = { readonly _tag: "Owner" } | { readonly _tag: "Profile"; readonly profile: string };
@@ -214,7 +218,8 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
     save: (request, inventory) =>
       gate.changing(
         commit(idOfPrincipal(request.grant.principal), (state) => {
-          const { principal } = request.grant;
+          const { principal, entries } = request.grant;
+          if (firstOfEach(entries).length < entries.length) return Effect.fail(twoEntries);
           if (!admits(state, principal)) return Effect.succeed(undefined);
           const saved = grantOf(state, principal) ?? closedGrant(principal);
           if (revisionOf(saved) !== request.expectedRevision) return Effect.fail(conflict);
