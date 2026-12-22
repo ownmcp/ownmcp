@@ -256,6 +256,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
       const chromes = new Map<string, Deferred.Deferred<Chrome, LeaseFailure>>();
       const live = new Map<string, Generation>();
       const windows = new Map<string, Generation | undefined>();
+      const readable = (account: string) => (windows.has(account) && windows.get(account) !== live.get(account) ? undefined : live.get(account));
 
       const planOf = (account: string) =>
         Effect.gen(function* () {
@@ -326,7 +327,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               }),
               Effect.suspend(() => (windows.get(account) === chrome ? Effect.void : retired)),
             );
-            const current = Effect.sync(() => Option.fromUndefinedOr(live.get(account)));
+            const current = Effect.sync(() => Option.fromUndefinedOr(readable(account)));
             const executors = new Map<string, Executor>();
             const own = yield* ownPages;
             const tabs = new Set<string>();
@@ -359,7 +360,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
 
       const chromeOf = (account: string): Effect.Effect<Chrome, LeaseFailure> =>
         Effect.suspend(() => {
-          if (windows.has(account) && !live.has(account)) return Effect.fail(new SessionUnavailable({ account }));
+          if (windows.has(account) && readable(account) === undefined) return Effect.fail(new SessionUnavailable({ account }));
           const known = chromes.get(account);
           const ready = (made: Deferred.Deferred<Chrome, LeaseFailure>) =>
             Effect.flatMap(Deferred.await(made), (chrome) => (live.get(account) === chrome.generation ? Effect.succeed(chrome) : Effect.andThen(chrome.end, chromeOf(account))));
@@ -419,14 +420,13 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               const { generation: reader, context, idle } = read;
               const shown = yield* Effect.asSome(Scope.provide(signInPage(reader, origin, end, context), scope)).pipe(Effect.catchTag("Refused", () => Effect.succeedNone));
               if (Option.isSome(shown)) return shown.value;
-              read = undefined;
               windows.set(account, undefined);
-              live.delete(account);
               yield* idle;
             }
             const reading = chromes.get(account);
             const invisible = reading === undefined ? Option.none() : yield* Effect.option(Deferred.await(reading));
             yield* Option.match(invisible, { onSome: (chrome) => chrome.end, onNone: () => (tabPlace.place === "ownDesktop" ? prepared(account, tabPlace.place) : Effect.void) });
+            read = undefined;
             const chrome = yield* launchedIn(scope, account, "userDesktop", false);
             return yield* Scope.provide(signInPage(chrome, origin, end), scope);
           }).pipe(
