@@ -8,7 +8,7 @@ import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayou
 import { type Generation, generation, type Place } from "@ownmcp/browser/supervisor";
 import { type Executor, type ExecutorFailure, type Identity, type LeaseFailure, SessionUnavailable } from "@ownmcp/core/executor";
 import { compileRecipe } from "@ownmcp/core/recipe";
-import { Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
+import { Array as Arr, Clock, Deferred, Duration, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schedule, Schema, Scope, Semaphore } from "effect";
 import { ChildProcessSpawner } from "effect/process";
 import { AccountSource, Recipes } from "./accounts.ts";
 import { AccountLease, NoSignIn, type SignInWindow, type WindowEnd, type WindowFailure, WindowOpen } from "./dispatch.ts";
@@ -187,17 +187,22 @@ const signInPage = (chrome: Generation, origin: string, end: (why: WindowEnd) =>
     const events = yield* chrome.events;
     yield* chrome.call("Target.setDiscoverTargets", { discover: true, filter: [{}] });
     yield* Effect.forkScoped(Effect.andThen(chrome.ended, end("chromeEnded")));
-    yield* chrome.call("Target.createTarget", { url: `${origin}/`, newWindow: true });
+    const { targetId } = yield* Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, newWindow: true }), Schema.decodeUnknownEffect(Created));
+    const opened = new Set([targetId]);
     yield* Effect.forkScoped(
       Effect.gen(function* () {
         for (;;) {
           const event = yield* PubSub.take(events);
+          if (event.method === "Target.targetCreated" && isPageCreated(event.params)) opened.add(event.params.targetInfo.targetId);
           if (event.method !== "Target.targetDestroyed") continue;
+          if (isDestroyed(event.params)) opened.delete(event.params.targetId);
           const pages = yield* Effect.option(pagesOf(chrome));
           if (Option.isSome(pages) && pages.value.length === 0) return yield* end("personClosed");
         }
       }),
     );
+    const open = Effect.suspend(() => (opened.size === 0 ? pagesOf(chrome) : Effect.succeed([...opened])));
+    return Effect.ignore(Effect.flatMap(open, (pages) => Option.match(Arr.last(pages), { onNone: () => Effect.void, onSome: (latest) => chrome.call("Target.activateTarget", { targetId: latest }) })));
   });
 
 export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.void, table: ProcessTable = processTable(), instrument: Instrument = (_, chrome) => Effect.succeed(chrome)) =>
@@ -367,14 +372,14 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           });
           const { scope, close } = yield* Effect.acquireRelease(claimed, (held) => held.close("scopeClosed"));
           const end = (why: WindowEnd) => Effect.asVoid(Effect.forkIn(close(why), lifetime));
-          yield* Effect.gen(function* () {
+          const raise = yield* Effect.gen(function* () {
             if (read !== undefined) return yield* Effect.mapError(Scope.provide(signInPage(read.generation, origin, end), scope), () => unavailable);
             const reading = chromes.get(account);
             if (reading !== undefined) yield* Effect.matchEffect(Deferred.await(reading), { onFailure: () => Effect.void, onSuccess: (chrome) => chrome.end });
             const chrome = yield* launchedIn(scope, account, "userDesktop", false);
-            yield* Effect.mapError(Scope.provide(signInPage(chrome, origin, end), scope), () => unavailable);
+            return yield* Effect.mapError(Scope.provide(signInPage(chrome, origin, end), scope), () => unavailable);
           }).pipe(Effect.onError(() => close("chromeEnded")));
-          return { ended: Deferred.await(ended), raise: Effect.void };
+          return { ended: Deferred.await(ended), raise: Effect.flatMap(Deferred.isDone(ended), (done) => (done ? Effect.void : raise)) };
         });
 
       return {

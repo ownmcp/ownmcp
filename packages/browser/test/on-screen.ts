@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { foreground } from "./foreground.ts";
 
 const samplerScript = `ObjC.import("CoreGraphics");
 ObjC.import("Foundation");
@@ -24,6 +25,18 @@ function run(argv) {
   }
   return JSON.stringify({ samples, seen });
 }`;
+
+const frontScript = `ObjC.import("CoreGraphics");
+const list = ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, $.kCGNullWindowID));
+let front = "";
+for (let index = 0; index < list.count && front === ""; index++) {
+  const window = list.objectAtIndex(index);
+  if (window.objectForKey("kCGWindowLayer").intValue === 0) front = window.objectForKey("kCGWindowNumber").intValue + ":" + window.objectForKey("kCGWindowOwnerPID").intValue;
+}
+front`;
+
+export const frontWindow = async (): Promise<() => string> =>
+  process.platform === "darwin" ? () => Bun.spawnSync(["osascript", "-l", "JavaScript", "-e", frontScript], { stdout: "pipe", stderr: "ignore" }).stdout.toString().trim() : foreground();
 
 const sampler = process.platform === "darwin" ? ["osascript", "-l", "JavaScript", "-e", samplerScript] : [process.execPath, path.join(import.meta.dir, "user-windows.ts")];
 

@@ -9,7 +9,7 @@ import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, La
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
-import { onScreen } from "../../../packages/browser/test/on-screen.ts";
+import { frontWindow, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
 import type { Enrolled } from "../src/accounts.ts";
 import { AccountLease } from "../src/dispatch.ts";
@@ -419,6 +419,8 @@ const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ target
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
+const BrowserWindow = Schema.Struct({ windowId: Schema.Number, bounds: Schema.Struct({ windowState: Schema.optionalKey(Schema.String) }) });
+
 const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
 
 const Frame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ url: Schema.String }) }) });
@@ -713,6 +715,22 @@ describe("the sign-in window of an account", () => {
     await evaluateAt(generation, page, `fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(account)} }) }).then(({ status }) => status)`);
   };
 
+  const popupIn = async ({ generation, page }: { readonly generation: Watched; readonly page: string }) => {
+    const clickable = (targetId: string, path: string) => async () => (await evaluateAt(generation, targetId, `document.readyState === "complete" && location.pathname === ${JSON.stringify(path)}`)) === true;
+    await evaluateAt(generation, page, `void (location.href = "/open/connect")`);
+    await settles(clickable(page, "/open/connect"), "The page with the popup sign-in");
+    await evaluateAt(generation, page, `document.querySelector("button").click()`);
+    await settles(async () => (await pagesIn(generation)).length === 2, "The popup");
+    const popup = (await pagesIn(generation)).find((targetId) => targetId !== page) ?? "";
+    await settles(clickable(popup, "/open/connect/popup"), "The page in the popup");
+    return popup;
+  };
+
+  const finishIn = async (generation: Watched, popup: string) => {
+    await evaluateAt(generation, popup, `setTimeout(() => document.querySelector("button").click(), 0)`);
+    await settles(async () => !(await pagesIn(generation)).includes(popup), "The end of the popup");
+  };
+
   test("shows one window of a on the screen of the user, refuses a second one, and leaves no window after the end of the scope, with a second tab open in it", async () => {
     const observed = await using([enrolled("a")], async ({ watch, window, signInPage }, site) => {
       const { during, first, pid, page, second } = await onScreen(async (windowsOf) => {
@@ -790,16 +808,8 @@ describe("the sign-in window of an account", () => {
     const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
       const { close } = await window("a", site.origin);
       const { generation, page } = signInPage();
-      const clickable = (targetId: string, path: string) => async () => (await evaluateAt(generation, targetId, `document.readyState === "complete" && location.pathname === ${JSON.stringify(path)}`)) === true;
       await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
-      await evaluateAt(generation, page, `void (location.href = "/open/connect")`);
-      await settles(clickable(page, "/open/connect"), "The page with the popup sign-in");
-      await evaluateAt(generation, page, `document.querySelector("button").click()`);
-      await settles(async () => (await pagesIn(generation)).length === 2, "The popup");
-      const popup = (await pagesIn(generation)).find((targetId) => targetId !== page) ?? "";
-      await settles(clickable(popup, "/open/connect/popup"), "The page in the popup");
-      await evaluateAt(generation, popup, `setTimeout(() => document.querySelector("button").click(), 0)`);
-      await settles(async () => !(await pagesIn(generation)).includes(popup), "The end of the popup").catch(() => undefined);
+      await finishIn(generation, await popupIn({ generation, page })).catch(() => undefined);
       await Bun.sleep(1_000);
       const viewer = await evaluateAt(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
       await close();
@@ -820,6 +830,125 @@ describe("the sign-in window of an account", () => {
       return { ended, answer, after: await whoami() };
     });
     expect(observed).toEqual({ ended: Option.some("personClosed"), answer: { id: "a" }, after: { id: "a" } });
+  }, 120_000);
+
+  const windowOf = async ({ chrome }: Watched, targetId: string) => {
+    const { windowId, bounds } = Schema.decodeUnknownSync(BrowserWindow)(await Effect.runPromise(chrome.call("Browser.getWindowForTarget", { targetId })));
+    return { minimized: bounds.windowState === "minimized", minimize: () => Effect.runPromise(chrome.call("Browser.setWindowBounds", { windowId, bounds: { windowState: "minimized" } })) };
+  };
+
+  const inFront = async ({ generation, page }: { readonly generation: Watched; readonly page: string }, site: FixtureSite["Service"], look: () => string, besides = "") => {
+    await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+    await settles(async () => look() !== "" && look() !== besides, "The window in front");
+    await Bun.sleep(1_000);
+    return look();
+  };
+
+  for (const hidden of ["minimized", "behind the window of b"]) {
+    test(`raise brings the window of a that is ${hidden} to the front, and opens nothing after the end of the scope`, async () => {
+      const observed = await using([enrolled("a"), enrolled("b")], async ({ window, signInPage }, site) => {
+        const look = await frontWindow();
+        const { opened, close } = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        const front = await inFront({ generation, page }, site, look);
+        const state = async () => ({ minimized: (await windowOf(generation, page)).minimized, front: look() === front });
+        const raise = () => Effect.runPromise(opened?.raise ?? Effect.void);
+        let uncover = async () => {};
+        if (hidden === "minimized") await (await windowOf(generation, page)).minimize();
+        else {
+          uncover = (await window("b", site.origin)).close;
+          await inFront(signInPage(), site, look, front);
+        }
+        await Bun.sleep(1_000);
+        const before = await state();
+        await raise();
+        await Bun.sleep(1_500);
+        const after = await state();
+        await close();
+        await raise();
+        const left = await onScreen(async (windowsOf) => {
+          await Bun.sleep(1_000);
+          return windowsOf(generation.pid);
+        });
+        await uncover();
+        return { hidden: before.minimized || !before.front, after, left };
+      });
+      expect(observed).toEqual({ hidden: true, after: { minimized: false, front: true }, left: 0 });
+    }, 120_000);
+  }
+
+  test("raise brings the sign-in popup of the window of a to the front of its page, and the page itself after the popup has signed in and closed", async () => {
+    const observed = await using([enrolled("a")], async ({ window, signInPage }, site) => {
+      const look = await frontWindow();
+      const { opened, close } = await window("a", site.origin);
+      const { generation, page } = signInPage();
+      const main = await inFront({ generation, page }, site, look);
+      const raise = () => Effect.runPromise(opened?.raise ?? Effect.void);
+      const popup = await popupIn({ generation, page });
+      const signIn = await inFront({ generation, page: popup }, site, look, main);
+      await Effect.runPromise(generation.chrome.call("Target.activateTarget", { targetId: page }));
+      await Bun.sleep(1_500);
+      const behind = look() === main;
+      await raise();
+      await Bun.sleep(1_500);
+      const withPopup = look();
+      await finishIn(generation, popup);
+      await (await windowOf(generation, page)).minimize();
+      await Bun.sleep(1_000);
+      const minimized = look() !== main;
+      await raise();
+      await Bun.sleep(1_500);
+      const afterPopup = look();
+      await close();
+      const named = (front: string) => (front === signIn ? "popup" : front === main ? "page" : front);
+      return { behind, withPopup: named(withPopup), minimized, afterPopup: named(afterPopup) };
+    });
+    expect(observed).toEqual({ behind: true, withPopup: "popup", minimized: true, afterPopup: "page" });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("raise brings a page to the front that was open in the Chrome of a before the window, after the person closed the sign-in page", async () => {
+    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+      const look = await frontWindow();
+      await whoami();
+      const generation = lastOf(watch.watched());
+      const { targetId } = Schema.decodeUnknownSync(Schema.Struct({ targetId: Schema.String }))(await Effect.runPromise(generation.chrome.call("Target.createTarget", { url: `${site.origin}/`, newWindow: true })));
+      const earlier = await inFront({ generation, page: targetId }, site, look);
+      const { opened, close } = await window("a", site.origin);
+      const { page } = signInPage();
+      await inFront({ generation, page }, site, look, earlier);
+      await Effect.runPromise(generation.chrome.call("Target.closeTarget", { targetId: page }));
+      await settles(async () => !(await pagesIn(generation)).includes(page), "The end of the sign-in page");
+      const { minimize } = await windowOf(generation, targetId);
+      await minimize();
+      await Bun.sleep(1_000);
+      const hidden = look() !== earlier;
+      await Effect.runPromise(opened?.raise ?? Effect.void);
+      await Bun.sleep(1_500);
+      const front = look() === earlier;
+      await close();
+      return { hidden, front };
+    });
+    expect(observed).toEqual({ hidden: true, front: true });
+  }, 120_000);
+
+  test("a read of a and a read of b leave the window of b in front of the window of a", async () => {
+    const observed = await using([enrolled("a"), enrolled("b")], async ({ window, signInPage, whoami }, site) => {
+      const look = await frontWindow();
+      const first = await window("a", site.origin);
+      const front = await inFront(signInPage(), site, look);
+      const second = await window("b", site.origin);
+      const covering = await inFront(signInPage(), site, look, front);
+      const keptAfter = async (account: string) => {
+        await whoami(account);
+        await Bun.sleep(1_500);
+        return look() === covering;
+      };
+      const kept = { a: await keptAfter("a"), b: await keptAfter("b") };
+      await second.close();
+      await first.close();
+      return kept;
+    });
+    expect(observed).toEqual({ a: true, b: true });
   }, 120_000);
 
   test("a Chrome that dies with the window of a open ends it as chromeEnded, and the next whoami gets its answer from a new Chrome", async () => {
