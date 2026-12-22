@@ -1143,17 +1143,27 @@ describe("the sign-in window of an account", () => {
     return { close, signedIn };
   };
 
-  const otherProfileUsedLast = async (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"], opened = windowInReadChrome) => {
+  const closedPage = async (closing: { readonly generation: Watched; readonly page: string }) => {
+    await Effect.runPromise(closing.generation.chrome.call("Target.closeTarget", { targetId: closing.page }));
+    await settles(async () => !(await stillOpen(closing)), "The end of the page");
+    await Bun.sleep(1_000);
+  };
+
+  const otherProfileIn = async (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"], opened = windowInReadChrome) => {
     const { close, signedIn } = await opened(engine, site);
     const { executable } = await Effect.runPromise(locate);
     const known = await pagesIn(signedIn.generation);
     children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/next`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
     const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
     await settles(async () => (await added()) !== undefined, "The window of the second profile");
-    await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
-    await Effect.runPromise(signedIn.generation.chrome.call("Target.closeTarget", { targetId: signedIn.page }));
-    await settles(async () => !(await stillOpen(signedIn)), "The end of the sign-in page");
-    await Bun.sleep(1_000);
+    const other = { generation: signedIn.generation, page: (await added()) ?? "" };
+    await sessionInWindow(site, other, "b");
+    return { close, signedIn, other };
+  };
+
+  const otherProfileUsedLast = async (...opening: Parameters<typeof otherProfileIn>) => {
+    const { close, signedIn } = await otherProfileIn(...opening);
+    await closedPage(signedIn);
     await close();
     return signedIn.generation;
   };
@@ -1186,6 +1196,25 @@ describe("the sign-in window of an account", () => {
       return { ended, successor: signedIn.generation.pid !== reader.pid, during, asked, other, answer: await engine.whoami(), alone: engine.watch.watched().every(({ alone }) => alone) };
     });
     expect(observed).toEqual({ ended: { error: "SignedOut" }, successor: true, during: { error: "SessionUnavailable" }, asked: 0, other: { id: "b" }, answer: { id: "a" }, alone: true });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("after the page of a second Chrome profile closed before the sign-in page, the next window of a opens in the Chrome that reads, and a sign-in as a there reaches the next whoami", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const first = await otherProfileIn(engine, site);
+      await closedPage(first.other);
+      await closedPage(first.signedIn);
+      await first.close();
+      const reader = first.signedIn.generation;
+      await evaluateIn(reader, reader.made[0] ?? "", `fetch("/session", { method: "DELETE" }).then(({ status }) => status)`);
+      const ended = await engine.whoami();
+      const { refused, close } = await engine.window("a", site.origin);
+      if (refused !== undefined) return { ended, refused };
+      const signedIn = engine.signInPage();
+      await sessionInWindow(site, signedIn);
+      await close();
+      return { ended, successor: signedIn.generation.pid !== reader.pid, answer: await engine.whoami() };
+    });
+    expect(observed).toEqual({ ended: { error: "SignedOut" }, successor: false, answer: { id: "a" } });
   }, 120_000);
 
   test.skipIf(!readsBeside)("a send_message that the site holds while the window of a needs a new Chrome gets the answer of the site and stays committed in the journal, and the window opens after it", async () => {
