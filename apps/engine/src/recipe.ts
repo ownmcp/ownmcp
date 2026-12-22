@@ -1,6 +1,6 @@
 import { type Change, diffRecipes } from "@ownmcp/format/diff";
 import { casesFile, checkDirectory, type FileRefusal } from "@ownmcp/format/directory";
-import { type CaseFailure, type CaseVerdict, runCases } from "@ownmcp/format/replay";
+import { type CaseFailure, type CaseVerdict, runCases, writesWithoutRepeat } from "@ownmcp/format/replay";
 import { Console, Effect } from "effect";
 import { Argument, Command, Flag } from "effect/cli";
 import { CasesFailed, RecipeRefused } from "./errors.ts";
@@ -27,6 +27,12 @@ const failureLine = (failure: CaseFailure) => {
 
 const nameOf = ({ tool, id }: CaseVerdict) => `${tool}/${id}`;
 
+const refuse = (refusals: ReadonlyArray<FileRefusal>, asJson: boolean) =>
+  Effect.andThen(
+    asJson ? Console.log(JSON.stringify({ error: { _tag: "RecipeRefused", refusals } })) : Effect.forEach(refusals, (refusal) => Console.error(refusalLine(refusal)), { discard: true }),
+    Effect.fail(new RecipeRefused({ refusals: refusals.length })),
+  );
+
 const checked = (path: string, needsCases: boolean, asJson: boolean) =>
   Effect.gen(function* () {
     const result = yield* checkDirectory(path);
@@ -35,10 +41,7 @@ const checked = (path: string, needsCases: boolean, asJson: boolean) =>
         ? [{ file: casesFile, declaration: "", field: "", pointer: "", reason: "recipe test reads the replay cases from this file" }]
         : [];
     const refusals = [...result.refusals, ...missingCases];
-    if (result.recipe === undefined || refusals.length > 0) {
-      yield* asJson ? Console.log(JSON.stringify({ error: { _tag: "RecipeRefused", refusals } })) : Effect.forEach(refusals, (refusal) => Console.error(refusalLine(refusal)), { discard: true });
-      return yield* new RecipeRefused({ refusals: refusals.length });
-    }
+    if (result.recipe === undefined || refusals.length > 0) return yield* refuse(refusals, asJson);
     return { recipe: result.recipe, cases: result.cases?.cases ?? [] };
   });
 
@@ -55,6 +58,8 @@ const test = Command.make("test", { directory, json }, ({ directory, json }) =>
     const { recipe, cases } = yield* checked(directory, true, json);
     const verdicts = yield* runCases(recipe, cases);
     const failed = verdicts.filter(({ passed }) => !passed);
+    const unrepeated = writesWithoutRepeat(recipe, verdicts).map((id): FileRefusal => ({ file: casesFile, declaration: "cases", field: "repeat", pointer: "/cases", reason: `no case holds the reply of the site to a repeated ${id}` }));
+    if (failed.length === 0 && unrepeated.length > 0) return yield* refuse(unrepeated, json);
     if (json) {
       const cases = verdicts.map(({ tool, id, passed, attempts, claims, failures }) => ({ tool, id, passed, attempts, claims, failures }));
       const report = { passed: verdicts.length - failed.length, failed: failed.length, cases };

@@ -1,5 +1,5 @@
 import { Effect, Ref, Result, Schema } from "effect";
-import { type Binding, type Call, type Coverage, type ErrorClass, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
+import { type Binding, type Call, type Coverage, type ErrorClass, type Exchange, Generation, type RecordedReply, type ReplayCase, type WriteState } from "./cases.ts";
 import { type CompiledOperation, type CompiledRecipe, type Operand, type Paging, type RoleName, rolesOf, translateInput } from "./document.ts";
 import { advance, type PageBinding, pageOf, type Sequence } from "./evidence.ts";
 import { isObject, type JsonObject, toolInputOf } from "./input.ts";
@@ -33,6 +33,7 @@ export interface CaseVerdict {
   readonly outcome: Outcome | undefined;
   readonly calls: ReadonlyArray<CallVerdict>;
   readonly coverage: ReadonlyArray<Coverage>;
+  readonly repeated: ReadonlyArray<string>;
   readonly failures: ReadonlyArray<CaseFailure>;
 }
 
@@ -41,7 +42,7 @@ interface Ledger {
   readonly attempts: number;
 }
 
-type Claim = { readonly _tag: "Claimed"; readonly reply: RecordedReply | undefined } | { readonly _tag: "Missed"; readonly failure: CaseFailure };
+type Claim = { readonly _tag: "Claimed"; readonly exchange: Exchange } | { readonly _tag: "Missed"; readonly failure: CaseFailure };
 
 type Halt = { readonly _tag: "Refused"; readonly error: ErrorTag } | { readonly _tag: "Unsupported"; readonly reason: string } | Extract<Claim, { readonly _tag: "Missed" }>;
 
@@ -52,6 +53,8 @@ interface Called {
   readonly request: ConcreteRequest;
 }
 
+type WriteDecision = { readonly write: "committed" } | { readonly write: "rejected" | "maybe_committed"; readonly error: ErrorTag };
+
 type Values = NonNullable<PagePosition["values"]>;
 
 export const boundLength = 512;
@@ -60,6 +63,8 @@ const bounded = (value: unknown) => {
   const text = JSON.stringify(value) ?? "undefined";
   return text.length > boundLength ? `${text.slice(0, boundLength - 3)}...` : text;
 };
+
+const textOf = (reply: RecordedReply) => ("text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null));
 
 const own = <V>(record: { readonly [name: string]: V } | undefined, name: string): V | undefined => (record !== undefined && Object.hasOwn(record, name) ? record[name] : undefined);
 const refused = (error: ErrorTag) => Effect.fail<Halt>({ _tag: "Refused", error });
@@ -196,6 +201,8 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
     const document = recipe.document;
     const sequences = new Map<string, Sequence>();
     const coverage: Coverage[] = [];
+    const repeated = new Set<string>();
+    const failures: CaseFailure[] = [];
 
     const send = (request: ConcreteRequest) =>
       Effect.flatMap(
@@ -204,9 +211,9 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const attempts = state.attempts + 1;
           if (expected === undefined) return [{ _tag: "Missed", failure: { kind: "extraAttempt", occurrence: state.next, observed: bounded(request) } }, { ...state, attempts }];
           if (!matches(expected.request, request)) return [{ _tag: "Missed", failure: { kind: "mismatch", occurrence: state.next, expected: bounded(expected.request), observed: bounded(request) } }, { ...state, attempts }];
-          return [{ _tag: "Claimed", reply: expected.reply }, { next: state.next + 1, attempts }];
+          return [{ _tag: "Claimed", exchange: expected }, { next: state.next + 1, attempts }];
         }),
-        (claim) => (claim._tag === "Claimed" ? Effect.succeed(claim.reply) : Effect.fail<Halt>(claim)),
+        (claim) => (claim._tag === "Claimed" ? Effect.succeed(claim.exchange) : Effect.fail<Halt>(claim)),
       );
 
     const invokeCall = (step: Call, continuation: string | undefined) => {
@@ -232,8 +239,11 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         }
       };
 
-      const settleWrite = (operation: CompiledOperation, reply: RecordedReply, body: Body | undefined, roles: ReadonlyMap<RoleName, Json>) => {
-        const { outcomes } = operation.declaration;
+      const decideWrite = (operation: CompiledOperation, reply: RecordedReply | undefined, roles: ReadonlyMap<RoleName, Json>): WriteDecision => {
+        const { condition, outcomes } = operation.declaration;
+        if (reply === undefined) return { write: "maybe_committed", error: "OutcomeUnknown" };
+        if (reply.status === condition?.mismatch) return { write: "rejected", error: "SessionChanged" };
+        const body = readBody(textOf(reply));
         const matched = (outcomes ?? []).filter(({ status, equal = {} }) => {
           const statuses = typeof status === "number" ? [status] : status;
           return (
@@ -246,7 +256,18 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
         });
         const settled = new Set(matched.map(({ outcome }) => outcome));
         const [only] = settled;
-        return settled.size === 1 && only !== undefined ? only : "unknown";
+        if (settled.size !== 1 || only === undefined || only === "unknown") return { write: "maybe_committed", error: "OutcomeUnknown" };
+        if (only === "committed") return { write: "committed" };
+        return { write: "rejected", error: (document.auth.errors ?? []).find(({ status }) => status === reply.status)?.error ?? "UpstreamChanged" };
+      };
+
+      const checkRepeat = (id: string, operation: CompiledOperation, repeat: RecordedReply, roles: ReadonlyMap<RoleName, Json>) => {
+        if (write === "rejected" || operation.declaration.effect === "read") {
+          failures.push({ kind: "outcome", expected: "a repeat only on a write that the site may have applied", observed: `a repeat on ${id}` });
+          return;
+        }
+        repeated.add(id);
+        if (decideWrite(operation, repeat, roles).write === "rejected") failures.push({ kind: "outcome", expected: `a repeat of ${id} that is not rejected`, observed: `a repeat with status ${repeat.status}` });
       };
 
       const probes = new Set([...recipe.origins.values()].map(({ probe }) => probe));
@@ -298,25 +319,15 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           const url = appendPosition(built.success, paging);
           if (url.origin !== operation.origin) return yield* refused("OriginDenied");
           const request = { ...built.success, url: url.href };
-          const reply = yield* send(request);
-          const writing = declaration.effect === "write";
-          if (writing) write = "maybe_committed";
+          const { reply, repeat } = yield* send(request);
+          const decision = declaration.effect === "write" ? decideWrite(operation, reply, roles) : undefined;
+          if (decision !== undefined) write = decision.write;
+          if (repeat !== undefined) checkRepeat(id, operation, repeat, roles);
+          if (decision !== undefined && decision.write !== "committed") return yield* refused(decision.error);
           if (reply === undefined) return yield* refused("OutcomeUnknown");
-          const text = "text" in reply ? reply.text : JSON.stringify("json" in reply ? reply.json : null);
+          const text = textOf(reply);
           const body = readBody(text);
-          if (writing) {
-            if (reply.status === declaration.condition?.mismatch) {
-              write = "rejected";
-              return yield* refused("SessionChanged");
-            }
-            const settled = settleWrite(operation, reply, body, roles);
-            if (settled === "unknown") return yield* refused("OutcomeUnknown");
-            if (settled === "zeroEffect") {
-              write = "rejected";
-              return yield* refused((document.auth.errors ?? []).find(({ status }) => status === reply.status)?.error ?? "UpstreamChanged");
-            }
-            write = "committed";
-          } else {
+          if (decision === undefined) {
             if (probes.has(id) && checkpointed(url, reply, text, body)) return yield* refused("AccountCheckpoint");
             if (reply.status >= 300 && reply.status < 400) return yield* refused("Redirected");
             const mapped = (document.auth.errors ?? []).find(({ status }) => status === reply.status);
@@ -396,7 +407,6 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       { tool: replayCase.tool, input: replayCase.input, ...(replayCase.continuation === undefined ? {} : { continuation: replayCase.continuation }), ...(replayCase.binding === undefined ? {} : { binding: replayCase.binding }), expect: replayCase.expect },
       ...(replayCase.then ?? []),
     ];
-    const failures: CaseFailure[] = [];
     const verdicts: CallVerdict[] = [];
     let halted = false;
     for (const step of steps) {
@@ -426,7 +436,12 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
       if (replayCase.coverage !== undefined && !sameJson(replayCase.coverage, coverage)) failures.push({ kind: "outcome", expected: bounded({ coverage: replayCase.coverage }), observed: bounded({ coverage }) });
       exchanges.slice(state.next).forEach(({ request }, index) => failures.push({ kind: "unusedExchange", occurrence: state.next + index, expected: bounded(request) }));
     }
-    return { tool: replayCase.tool, id: replayCase.id, passed: failures.length === 0, attempts: state.attempts, claims: state.next, outcome: halted ? undefined : verdicts.at(-1)?.outcome, calls: verdicts, coverage, failures };
+    return { tool: replayCase.tool, id: replayCase.id, passed: failures.length === 0, attempts: state.attempts, claims: state.next, outcome: halted ? undefined : verdicts.at(-1)?.outcome, calls: verdicts, coverage, repeated: [...repeated], failures };
   });
 
 export const runCases = (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>) => Effect.forEach(cases, (replayCase) => runCase(recipe, replayCase));
+
+export const writesWithoutRepeat = (recipe: CompiledRecipe, verdicts: ReadonlyArray<CaseVerdict>): ReadonlyArray<string> => {
+  const writes = Object.values(recipe.document.tools).flatMap(({ task }) => rolesOf(task).flatMap(([, id]) => (recipe.operations.get(id)?.declaration.effect === "write" ? [id] : [])));
+  return [...new Set(writes)].filter((id) => !verdicts.some(({ repeated }) => repeated.includes(id)));
+};

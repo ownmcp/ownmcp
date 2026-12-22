@@ -511,6 +511,116 @@
                           "additionalProperties": false
                         }
                       ]
+                    },
+                    "repeat": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "redirect": {
+                              "type": "string"
+                            },
+                            "json": {}
+                          },
+                          "required": [
+                            "status",
+                            "json"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "redirect": {
+                              "type": "string"
+                            },
+                            "text": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status",
+                            "text"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "status": {
+                              "anyOf": [
+                                {
+                                  "type": "integer",
+                                  "minimum": 100,
+                                  "maximum": 599
+                                },
+                                {
+                                  "type": "number",
+                                  "enum": [
+                                    999
+                                  ]
+                                }
+                              ]
+                            },
+                            "headers": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "string"
+                              }
+                            },
+                            "redirect": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "status"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ],
+                      "description": "The reply of the site to the same write sent a second time after the site applied it. Chrome sends a write again when it loses the connection before the reply."
                     }
                   },
                   "required": [

@@ -734,6 +734,52 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
+  test("fails a case whose repeat a zeroEffect outcome or the mismatch status rejects, and a case with a repeat on a read or on a rejected write", async () => {
+    const repeated = (exchange: number, repeat: Node) => (replayCase: Node) => {
+      at(replayCase, "exchanges", exchange).repeat = repeat;
+    };
+    const used = { status: 409, json: { error: "token-used", token: "t-1" } };
+    const conflicting = compiled((document) => {
+      at(document, "operations", "sendMessage", "condition").mismatch = 409;
+    });
+    const seen = {
+      used: await run(caseOf("committed")),
+      zeroEffect: await run(caseOf("committed", repeated(2, { status: 409, json: { error: "token", applied: false, token: "t-1" } }))),
+      mismatch: await run(caseOf("committed"), conflicting),
+      read: await run(caseOf("committed", repeated(0, used))),
+      rejected: await run(caseOf("refusal", repeated(2, used))),
+    };
+    const failed = { passed: false, failures: ["outcome" as const] };
+    expect(Object.fromEntries(Object.entries(seen).map(([name, verdict]) => [name, { passed: verdict.passed, failures: summary(verdict).failures, repeated: verdict.repeated }]))).toEqual({
+      used: { passed: true, failures: [], repeated: ["sendMessage"] },
+      zeroEffect: { ...failed, repeated: ["sendMessage"] },
+      mismatch: { ...failed, repeated: ["sendMessage"] },
+      read: { ...failed, repeated: ["sendMessage"] },
+      rejected: { ...failed, repeated: [] },
+    });
+  });
+
+  test("decides the repeat of a write that declares no outcomes and of a write whose reply is lost", async () => {
+    const without = (mismatch: number) =>
+      compiled((document) => {
+        const operation = at(document, "operations", "sendMessage");
+        delete operation.outcomes;
+        at(operation, "condition").mismatch = mismatch;
+      });
+    const unknown = caseOf("committed", (replayCase) => {
+      replayCase.expect = { error: "OutcomeUnknown", write: "maybe_committed" };
+    });
+    const lost = caseOf("absent-reply", (replayCase) => {
+      at(replayCase, "exchanges", 2).repeat = { status: 409, json: { error: "token-used", token: "t-1" } };
+    });
+    const verdicts = [await run(unknown, without(412)), await run(unknown, without(409)), await run(lost)];
+    expect(verdicts.map(({ passed, repeated }) => ({ passed, repeated }))).toEqual([
+      { passed: true, repeated: ["sendMessage"] },
+      { passed: false, repeated: ["sendMessage"] },
+      { passed: true, repeated: ["sendMessage"] },
+    ]);
+  });
+
   test("binds a cursor continuation to account, device, generation and input, and sends nothing for a stale or changed one", async () => {
     const continued = (continuation: string, extra: Node = {}, url = "/api/conversations?limit=2&cursor=p2"): Node => ({
       id: "continued",

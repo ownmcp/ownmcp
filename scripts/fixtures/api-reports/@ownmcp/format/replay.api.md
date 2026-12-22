@@ -62,6 +62,8 @@ export interface CaseVerdict {
     // (undocumented)
     readonly passed: boolean;
     // (undocumented)
+    readonly repeated: ReadonlyArray<string>;
+    // (undocumented)
     readonly tool: string;
 }
 
@@ -119,6 +121,9 @@ export const runCase: (recipe: CompiledRecipe, replayCase: ReplayCase) => Effect
 
 // @public (undocumented)
 export const runCases: (recipe: CompiledRecipe, cases: ReadonlyArray<ReplayCase>) => Effect.Effect<CaseVerdict[], never, never>;
+
+// @public (undocumented)
+export const writesWithoutRepeat: (recipe: CompiledRecipe, verdicts: ReadonlyArray<CaseVerdict>) => ReadonlyArray<string>;
 
 // (No @packageDocumentation comment for this package)
 

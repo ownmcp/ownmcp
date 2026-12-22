@@ -298,7 +298,7 @@
       "exchanges": [
         { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/conversations/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
         { "request": { "method": "GET", "url": "http://127.0.0.1:8787/api/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
-        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8787/api/conversations/c-1/messages", "headers": { "x-csrf-token": "k1", "x-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } }, "repeat": { "status": 409, "json": { "error": "token-used", "token": "t-1" } } }
       ]
     },
     {
@@ -513,7 +513,7 @@
       "exchanges": [
         { "request": { "method": "GET", "url": "http://127.0.0.1:8788/transport/c-1" }, "reply": { "status": 200, "json": { "account": "a", "conversation": { "id": "c-1", "title": "Pat and Ada", "messages": [{ "id": "c-1-m1", "text": "Message 1", "sentAt": "2026-01-01T10:01:00.000Z", "author": { "id": "p-1", "name": "Pat" }, "direction": "in" }, { "id": "c-1-m2", "text": "Message 2", "sentAt": "2026-01-01T10:02:00.000Z", "author": { "id": "a", "name": "Ada" }, "direction": "out" }, { "id": "c-1-m3", "text": "Message 3", "sentAt": "2026-01-01T10:03:00.000Z", "author": { "id": "p-1", "name": null }, "direction": "in" }] } } } },
         { "request": { "method": "GET", "url": "http://127.0.0.1:8788/transport/compose?conversation=c-1" }, "reply": { "status": 200, "json": { "account": "a", "token": "t-1" } } },
-        { "request": { "method": "POST", "url": "http://127.0.0.1:8788/transport/c-1", "headers": { "x-csrf-token": "k1", "x-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } } }
+        { "request": { "method": "POST", "url": "http://127.0.0.1:8788/transport/c-1", "headers": { "x-csrf-token": "k1", "x-account": "a" }, "body": { "kind": "json", "value": { "text": "hello", "token": "t-1" } } }, "reply": { "status": 201, "json": { "account": "a", "conversationId": "c-1", "messageId": "c-1-m4", "token": "t-1" } }, "repeat": { "status": 409, "json": { "error": "token-used", "token": "t-1" } } }
       ]
     },
     {

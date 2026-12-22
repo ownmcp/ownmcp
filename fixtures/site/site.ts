@@ -271,9 +271,9 @@ const write = (state: State, csrf: CsrfOptions, operation: WriteOperation, input
     const { account } = session.value;
     const conversation = yield* state.conversation(account, input.conversationId);
     if (Option.isNone(conversation)) return { response: failure(404, "not-found"), applied: false };
-    if ((yield* state.spendToken(account, conversation.value.id, token)) === "invalid") {
-      return { response: HttpServerResponse.jsonUnsafe({ error: "token", applied: false, token }, { status: 409 }), applied: false };
-    }
+    const check = yield* state.spendToken(account, conversation.value.id, token);
+    if (check === "used") return { response: HttpServerResponse.jsonUnsafe({ error: "token-used", token }, { status: 409 }), applied: false };
+    if (check === "invalid") return { response: HttpServerResponse.jsonUnsafe({ error: "token", applied: false, token }, { status: 409 }), applied: false };
     const outcome = yield* state.write(operation, account, conversation.value, body.value.text, token);
     const rotated = csrf.rotating === true ? yield* state.rotate(sessionId) : undefined;
     return { response: withSetCookies(outcomeResponse(input.origin, outcome), rotated === undefined ? [] : [csrfSetCookie(csrf, rotated)]), applied: applies(outcome.reply) };

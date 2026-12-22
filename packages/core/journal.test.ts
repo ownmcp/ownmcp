@@ -989,9 +989,51 @@ describe("the reservation vector", () => {
     const observed = { again: await reopened(true), once: await reopened(false) };
     const resumed = { read: 1, message: 2, readRoute: 2, sendRoute: 2, day: 4 };
     expect(observed).toEqual({
-      again: { eligible: 1, entry: "Resumed", resumed, settled: { read: 1, message: 2, readRoute: 2, sendRoute: 1, day: 3 } },
-      once: { eligible: 1, entry: "Resumed", resumed, settled: { read: 1, message: 2, readRoute: 1, sendRoute: 1, day: 2 } },
+      again: { eligible: 1, entry: "Resumed", resumed, settled: { read: 1, message: 2, readRoute: 2, sendRoute: 2, day: 4 } },
+      once: { eligible: 1, entry: "Resumed", resumed, settled: { read: 1, message: 2, readRoute: 1, sendRoute: 2, day: 3 } },
     });
+  });
+});
+
+describe("the charge of a write that Chrome may send twice", () => {
+  const budgets = capped(roomy, { classWindow: periodWindow("utcWeek") });
+
+  test("both reserved requests stay charged after the handoff for each outcome and after a restart, and a release before the handoff charges none", async () => {
+    const charged = (end: (journal: Journal, claim: string) => Effect.Effect<void, unknown>) =>
+      scratch((file) =>
+        runAt(
+          Effect.gen(function* () {
+            yield* withJournal(file, (journal) => Effect.flatMap(journal.admit(budgets, vectorOf()), ({ claim }) => Effect.orDie(end(journal, claim.id))), fresh);
+            const { sendRoute, day: units } = yield* withJournal(file, (journal) => vectorSpent(journal, budgets));
+            return { sendRoute, units };
+          }),
+        ),
+      );
+    const settled = (outcome: "committed" | "rejected" | "maybe_committed") => charged((journal, claim) => Effect.andThen(sent(journal, claim), journal.settle(claim, { outcome }, "succeeded")));
+    const observed = { committed: await settled("committed"), rejected: await settled("rejected"), unknown: await settled("maybe_committed"), released: await charged((journal, claim) => journal.release(claim, "sessionLost")) };
+    const both = { sendRoute: 2, units: 2 };
+    expect(observed).toEqual({ committed: both, rejected: both, unknown: both, released: { sendRoute: 0, units: 0 } });
+  });
+
+  test("a write role that reserves no handoff fails before the send and leaves its claim and its charge unchanged", async () => {
+    const observed = await scratch((file) =>
+      runAt(
+        withJournal(
+          file,
+          (journal) =>
+            Effect.gen(function* () {
+              const { claim } = yield* journal.admit(budgets, vectorOf({ roles: [tokenRole, { ...writeRole, handoffs: 0 }] }));
+              const before = yield* vectorSpent(journal, budgets);
+              let sends = 0;
+              const exit = yield* Effect.exit(journal.handoff(claim.id, Effect.sync(() => (sends += 1))));
+              const after = yield* vectorSpent(journal, budgets);
+              return { died: Exit.isFailure(exit) && Cause.hasDies(exit.cause), sends, state: yield* journal.stateOf(claim.id), unchanged: Bun.deepEquals(before, after) };
+            }),
+          fresh,
+        ),
+      ),
+    );
+    expect(observed).toEqual({ died: true, sends: 0, state: "claimed", unchanged: true });
   });
 });
 

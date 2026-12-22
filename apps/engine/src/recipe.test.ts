@@ -37,6 +37,18 @@ const swapped = (files: Map<string, string>) => {
   files.set("cases.json", JSON.stringify(document));
 };
 
+type Cases = { cases: Array<{ tool: string; id: string; expect: Node; exchanges: Array<Node> }> };
+type Recipe = { operations: { transportWrite: Node }; tools: Node };
+
+const edited = (change: (cases: Cases, recipe: Recipe) => void) => (files: Map<string, string>) => {
+  const [cases, recipe] = [JSON.parse(files.get("cases.json") ?? "{}") as Cases, JSON.parse(files.get("recipe.json") ?? "{}") as Recipe];
+  change(cases, recipe);
+  files.set("cases.json", JSON.stringify(cases));
+  files.set("recipe.json", JSON.stringify(recipe));
+};
+
+const withoutRepeat = edited(({ cases }) => cases.forEach(({ exchanges }) => exchanges.forEach((exchange) => delete exchange.repeat)));
+
 describe("ownmcp-engine cli recipe", () => {
   test("validate accepts the fixture directory and prints one JSON line", async () => {
     const seen = await engine(["validate", await recipeDirectory(), "--json"]);
@@ -118,6 +130,50 @@ describe("ownmcp-engine cli recipe", () => {
   test("test refuses a directory without cases.json", async () => {
     const seen = await engine(["test", await recipeDirectory((files) => files.delete("cases.json"))]);
     expect({ exitCode: seen.exitCode, stdout: seen.stdout, file: seen.stderr.startsWith("cases.json: ") }).toEqual({ exitCode: 1, stdout: "", file: true });
+  });
+
+  test("test refuses a recipe without the recorded reply to a repeated write and names each operation, while validate and diff accept it", async () => {
+    const bare = await recipeDirectory(withoutRepeat);
+    const machine = await engine(["test", bare, "--json"]);
+    const { error } = JSON.parse(machine.stdout) as { error: { _tag: string; refusals: Array<{ file: string; reason: string }> } };
+    expect({ exitCode: machine.exitCode, tag: error._tag, files: error.refusals.map(({ file }) => file), named: ["sendMessage", "transportWrite"].map((id, index) => error.refusals[index]?.reason.includes(id)) }).toEqual({
+      exitCode: 1,
+      tag: "RecipeRefused",
+      files: ["cases.json", "cases.json"],
+      named: [true, true],
+    });
+    const diff = await engine(["diff", bare, await recipeDirectory(), "--json"]);
+    expect({ validate: (await engine(["validate", bare])).exitCode, diff: diff.exitCode, output: JSON.parse(diff.stdout) }).toEqual({ validate: 0, diff: 0, output: { level: "none", changes: [], notes: [], structure: [] } });
+  });
+
+  test("test names the status of a rejected repeat and prints no header and no body of it", async () => {
+    const directory = await recipeDirectory(
+      edited(({ cases }) => {
+        const exchange = cases.find(({ tool, id }) => tool === "send_message" && id === "committed")?.exchanges[2];
+        if (exchange === undefined) throw new Error("the fixture lacks the case committed");
+        exchange.repeat = { status: 409, headers: { "set-cookie": "session=header-7" }, json: { error: "token", applied: false, token: "t-1", note: "body-7" } };
+      }),
+    );
+    const outputs = [await engine(["test", directory]), await engine(["test", directory, "--json"])].map(({ exitCode, stdout, stderr }) => ({ exitCode, text: stdout + stderr }));
+    expect(outputs.map(({ exitCode, text }) => ({ exitCode, shown: ["send_message", "sendMessage", "status 409", "header-7", "body-7"].filter((part) => text.includes(part)) }))).toEqual(
+      ["plain", "json"].map(() => ({ exitCode: 1, shown: ["send_message", "sendMessage", "status 409"] })),
+    );
+  });
+
+  test("test passes a write without outcomes whose case holds the repeated reply, and asks for none for a write that no tool uses", async () => {
+    const unsettled = edited(({ cases }, { operations }) => {
+      delete operations.transportWrite.outcomes;
+      cases.filter(({ tool }) => tool === "send_transport").forEach((replayCase) => (replayCase.expect = { error: "OutcomeUnknown", write: "maybe_committed" }));
+    });
+    const unused = edited((file, { tools }) => {
+      delete tools.send_transport;
+      file.cases = file.cases.filter(({ tool }) => tool !== "send_transport");
+    });
+    const seen = [await engine(["test", await recipeDirectory(unsettled)]), await engine(["test", await recipeDirectory(unused)])];
+    expect(seen.map(({ exitCode, stdout, stderr }) => ({ exitCode, summary: stdout.trim().split("\n").at(-1), stderr }))).toEqual([
+      { exitCode: 0, summary: "44 passed, 0 failed", stderr: "" },
+      { exitCode: 0, summary: "43 passed, 0 failed", stderr: "" },
+    ]);
   });
 
   test("diff names a major for an optional input made required, with its path and witness", async () => {

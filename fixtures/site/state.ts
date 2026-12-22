@@ -61,7 +61,7 @@ export type Outcome = { readonly reply: ReceiptReply; readonly token: string; re
 
 export type Session = { readonly account: AccountId; readonly csrf: string };
 
-export type TokenCheck = "valid" | "invalid";
+export type TokenCheck = "valid" | "used" | "invalid";
 
 export interface Hold {
   readonly reached: Effect.Effect<void>;
@@ -110,7 +110,7 @@ export const makeState = Effect.sync(() => {
   const holds = new Map<`${HeldOperation}:${Side}`, { readonly reached: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }>();
   const scripted = new Map<WriteOperation, Reply[]>();
   const receipts = new Map<string, Receipt>();
-  const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string }>();
+  const tokens = new Map<string, { readonly account: AccountId; readonly conversationId: string; readonly spent: boolean }>();
   const connections = new WeakSet<object>();
   const armed = { misdirections: 0, drops: 0, secondOriginRequests: 0 };
   const secondOriginPaths: string[] = [];
@@ -197,14 +197,15 @@ export const makeState = Effect.sync(() => {
     issueToken: (account: AccountId, conversationId: string) =>
       Effect.sync(() => {
         const token = crypto.randomUUID();
-        tokens.set(token, { account, conversationId });
+        tokens.set(token, { account, conversationId, spent: false });
         return token;
       }),
     spendToken: (account: AccountId, conversationId: string, token: string) =>
       Effect.sync((): TokenCheck => {
         const bound = tokens.get(token);
         if (bound === undefined || bound.account !== account || bound.conversationId !== conversationId) return "invalid";
-        tokens.delete(token);
+        if (bound.spent) return "used";
+        tokens.set(token, { ...bound, spent: true });
         return "valid";
       }),
     write: (operation: WriteOperation, account: AccountId, conversation: Conversation, text: string, token: string) =>

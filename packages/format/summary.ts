@@ -110,7 +110,8 @@ export const summarizeTool = (recipe: CompiledRecipe, tool: string, input: unkno
       const { declaration } = operation;
       const multiplicity = task.kind === "listThenDetail" && role === "detail" ? task.cap : 1;
       const maxHandoffs = exact(multiplicity * (1 + (retries.get(role) ?? 0)), role);
-      const maxOriginRequests = exact(maxHandoffs * (1 + (transportRetries.get(declaration.route) ?? 0)), role);
+      const repeats = Math.max(transportRetries.get(declaration.route) ?? 0, declaration.effect === "write" ? 1 : 0);
+      const maxOriginRequests = exact(maxHandoffs * (1 + repeats), role);
       const classUnits = exact(declaration.weight * multiplicity, role);
       return {
         role,

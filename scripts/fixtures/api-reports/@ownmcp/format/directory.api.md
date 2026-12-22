@@ -50,6 +50,27 @@ export const checkDirectory: (directory: string) => Effect.Effect<{
                         }[];
                     };
                 };
+                readonly repeat?: {
+                    readonly json: Json_2;
+                    readonly status: number;
+                    readonly headers?: {
+                        readonly [x: string]: string;
+                    };
+                    readonly redirect?: string;
+                } | {
+                    readonly text: string;
+                    readonly status: number;
+                    readonly headers?: {
+                        readonly [x: string]: string;
+                    };
+                    readonly redirect?: string;
+                } | {
+                    readonly status: number;
+                    readonly headers?: {
+                        readonly [x: string]: string;
+                    };
+                    readonly redirect?: string;
+                };
                 readonly reply?: {
                     readonly json: Json_2;
                     readonly status: number;

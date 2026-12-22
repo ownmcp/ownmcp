@@ -40,7 +40,10 @@ export type WriteOutcome = typeof WriteOutcome.Type;
 const Predicate = Schema.Struct({
   status: Schema.Union([HttpStatus, Schema.NonEmptyArray(HttpStatus)]),
   equal: Schema.optionalKey(Schema.Record(Schema.String, Operand)),
-  outcome: WriteOutcome,
+  outcome: WriteOutcome.annotate({
+    description:
+      "zeroEffect states that the site never applied a write for this token. Chrome can send a write twice, so the reply to a used token must match no zeroEffect outcome and must not have the mismatch status of the condition. The two limits are a site that answers the second request with a rate limit before it checks the token, and a tab that signs in to another account between the two requests.",
+  }),
 });
 export type Predicate = typeof Predicate.Type;
 

@@ -57,10 +57,17 @@ describe("summarizeTool", () => {
     ]);
     expect({ effect: summary.effect, sends: summary.maxOriginRequests, mutations: summary.maxMutationHandoffs, cost: summary.cost }).toEqual({
       effect: "write",
-      sends: 3,
+      sends: 4,
       mutations: 1,
-      cost: { classes: { read: 2, message: 2 }, routes: { api: 2, send: 1 }, day: 3 },
+      cost: { classes: { read: 2, message: 2 }, routes: { api: 2, send: 2 }, day: 4 },
     });
+  });
+
+  test("reserves two requests for a write without a policy and under a policy of 0, three under a policy of 2, and one for a read on the same route", () => {
+    const shared = variant((document) => Object.assign(nodeAt(document, "operations", "composeToken"), { route: "send" }));
+    const reserved = [{}, { transportRetries: { send: 0 } }, { transportRetries: { send: 2 } }].map((policy) => Result.getOrThrow(summarizeTool(recipe, "send_message", policy)).roles.find(({ role }) => role === "write")?.maxOriginRequests);
+    const roles = Result.getOrThrow(summarizeTool(shared, "send_message")).roles.map(({ role, route, maxOriginRequests }) => [role, route, maxOriginRequests]);
+    expect({ reserved, roles }).toEqual({ reserved: [2, 2, 3], roles: [["live", "api", 1], ["token", "send", 1], ["write", "send", 2]] });
   });
 
   test("refuses a dispatcher retry of a mutation and multiplies its origin requests by transport retries alone", () => {
@@ -92,7 +99,7 @@ describe("summarizeTool", () => {
       }
     });
     const summary = Result.getOrThrow(summarizeTool(named, "send_message", { transportRetries: {} }));
-    expect(summary.cost).toEqual({ classes: { constructor: 2, toString: 2 }, routes: { constructor: 2, toString: 1 }, day: 3 });
+    expect(summary.cost).toEqual({ classes: { constructor: 2, toString: 2 }, routes: { constructor: 2, toString: 2 }, day: 4 });
     expect(Result.getOrThrow(summarizeTool(named, "whoami", { transportRetries: { toString: 1 } })).maxOriginRequests).toBe(1);
   });
 
@@ -107,9 +114,9 @@ describe("summarizeTool", () => {
     });
   });
 
-  test("reserves the class weight of every role, so the write costs message 2, read 2, three route units and three day units", () => {
+  test("reserves the class weight of every role, so the write costs message 2, read 2, four route units and four day units", () => {
     const { cost } = summaryOf("send_message");
-    expect({ message: cost.classes["message"], routes: cost.routes, day: cost.day, read: cost.classes["read"] }).toEqual({ message: 2, routes: { api: 2, send: 1 }, day: 3, read: 2 });
+    expect({ message: cost.classes["message"], routes: cost.routes, day: cost.day, read: cost.classes["read"] }).toEqual({ message: 2, routes: { api: 2, send: 2 }, day: 4, read: 2 });
   });
 
   test("reserves D detail weights for the cap D, for caps 1, 2 and 3, and refuses the cap 0", () => {

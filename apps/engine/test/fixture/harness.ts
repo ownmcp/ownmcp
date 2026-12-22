@@ -5,7 +5,7 @@ import type { Grant } from "@ownmcp/contracts/grant";
 import { Cause, Effect, Exit, Layer, Logger, ManagedRuntime, Schema } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
 import type { Operation } from "../../../../fixtures/site/state.ts";
-import { callAction, chromeEnrolment, enrolled, errorClassOf, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching } from "../platform-engine.ts";
+import { callAction, chromeEnrolment, enrolled, errorClassOf, fixtureRecipes, grantOver, mcpAt, type McpReply, platformAt, runDaemon, seedAccounts, sourceWith, testEndpoint, watching, withJournal } from "../platform-engine.ts";
 
 type Site = FixtureSite["Service"];
 
@@ -148,7 +148,7 @@ const engineAt = async (root: string, accounts: ReadonlyArray<string>) => {
   }
 };
 
-const LimitRows = Schema.Struct({ limits: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.NullOr(Schema.String), configured: Schema.Struct({ revision: Schema.String }) })) });
+const LimitRows = Schema.Struct({ limits: Schema.Array(Schema.Struct({ key: Schema.String, name: Schema.NullOr(Schema.String), spent: Schema.Number, configured: Schema.Struct({ revision: Schema.String }) })) });
 
 export interface Options {
   readonly accounts?: ReadonlyArray<string>;
@@ -171,6 +171,11 @@ const engineOn = async (site: Site, root: string, { accounts = ["a"] }: Options,
         return { value, requests, proved: after.session > before.session };
       },
       chromeStarts: () => running.watch.watched().length,
+      outcomes: () => withJournal(root, "retained", (journal) => Effect.map(journal.claims, (claims) => claims.flatMap(({ operation, outcome }) => (operation === "sendMessage" || operation === "transportWrite" ? [outcome] : [])))),
+      spent: async (account = "a") => {
+        const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
+        return Object.fromEntries(limits.map(({ key, name, spent }) => [name === null ? key : `${key} ${name}`, spent]));
+      },
       limitReads: async (limit: number, account = "a") => {
         const { limits } = Schema.decodeUnknownSync(LimitRows)(await callAction(running.target, "limit show", { account }));
         const row = limits.find(({ key, name }) => key === "class" && name === "read");
