@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { $ } from "bun";
+import { field, isObject } from "./github.ts";
 import { changedPaths, macosPackageChanged } from "./package-inputs.ts";
 
 const script = new URL("./package-inputs.ts", import.meta.url).pathname;
@@ -14,7 +15,7 @@ afterAll(async () => {
 });
 
 type Files = Readonly<Record<string, string | null>>;
-type Merge = { readonly repo: string; readonly merge: string; readonly base: string; readonly head: string };
+type Merge = { readonly repo: string; readonly merge: string; readonly head: string };
 
 const write = async (repo: string, files: Files) => {
   for (const [path, text] of Object.entries(files)) {
@@ -47,18 +48,52 @@ const merged = async (topic: Files, onBase: Files = {}, renames: readonly (reado
   for (const [from, to] of renames) await $`mkdir -p ${join(repo, to, "..")} && git mv ${from} ${to}`.cwd(repo);
   const head = await write(repo, topic);
   await $`git checkout -q main`.cwd(repo);
-  const base = await write(repo, onBase);
+  await write(repo, onBase);
   await $`git merge -q --no-ff --no-edit topic`.cwd(repo);
-  return { repo, merge: (await $`git rev-parse HEAD`.cwd(repo).text()).trim(), base, head };
+  return { repo, merge: (await $`git rev-parse HEAD`.cwd(repo).text()).trim(), head };
 };
 
-const classify = async ({ repo, merge, base, head }: Merge) => {
-  const result = await $`bun ${script} ${merge} ${base} ${head}`.cwd(repo).nothrow().quiet();
+const classify = async ({ repo, merge, head }: Merge) => {
+  const result = await $`bun ${script} ${merge} ${head}`.cwd(repo).nothrow().quiet();
   return { code: result.exitCode, out: result.stdout.toString() };
 };
 
 const expectMacos = async (change: Merge, expected: boolean) => {
   expect(await classify(change)).toEqual({ code: 0, out: `macos=${expected}\n` });
+};
+
+const root = join(import.meta.dir, "..");
+
+const releaseJobs = async () => field(Bun.YAML.parse(await Bun.file(join(root, ".github/workflows/release.yml")).text()), "jobs");
+
+const runInputsStep = async (repo: string, event: Readonly<Record<string, string>>) => {
+  const steps = field(field(await releaseJobs(), "inputs"), "steps");
+  const step = Array.isArray(steps) ? steps.find((entry) => String(field(entry, "run")).includes("package-inputs.ts")) : undefined;
+  const named = field(step, "env");
+  if (!isObject(named)) throw new Error("The job inputs has no step that runs package-inputs.ts.");
+  const env = Object.fromEntries(Object.entries(named).map(([name, value]) => [name, event[String(value).replace(/^\$\{\{ (.+) \}\}$/u, "$1")]]));
+  await Bun.write(join(repo, "scripts/package-inputs.ts"), Bun.file(script));
+  const result = await $`bash -eo pipefail -c ${String(field(step, "run"))}`.cwd(repo).env({ ...process.env, ...env, GITHUB_OUTPUT: "/dev/null" }).nothrow().quiet();
+  return { code: result.exitCode, out: result.stdout.toString() };
+};
+
+const pathsOfMacosSteps = async (): Promise<readonly string[]> => {
+  const jobs = await releaseJobs();
+  const scripts = field(await Bun.file(join(root, "package.json")).json(), "scripts");
+  const tracked = (await $`git ls-files -z`.cwd(root).text()).split("\0").filter(Boolean);
+  if (!isObject(jobs)) throw new Error("release.yml holds no jobs.");
+  const steps = Object.values(jobs).flatMap((job): readonly unknown[] => {
+    const found = field(job, "steps");
+    return String(field(job, "runs-on")).includes("macos") && Array.isArray(found) ? found : [];
+  });
+  const named = steps.flatMap((step) => {
+    if (/runner\.os == '(?:Linux|Windows)'/u.test(String(field(step, "if")))) return [];
+    const run = String(field(step, "run") ?? "").replaceAll(/\bcd \S+/gu, "");
+    const called = [...run.matchAll(/\bbun run ([\w:-]+)/gu)].map(([, name]) => String(field(scripts, name!) ?? ""));
+    const folder = String(field(step, "working-directory") ?? "");
+    return [run, ...called].flatMap((text) => text.match(/[\w.@-]+(?:\/[\w.@-]+)*/gu) ?? []).flatMap((path) => [join(path), join(folder, path)]);
+  });
+  return [...new Set(named)].flatMap((path) => tracked.filter((file) => file === path || (path.includes("/") && file.startsWith(`${path}/`))));
 };
 
 describe("a merge that changes an input of the macOS packages", () => {
@@ -95,11 +130,11 @@ describe("a merge that changes an input of the macOS packages", () => {
     await $`git checkout -q -b topic`.cwd(repo);
     const head = await write(repo, { "scripts/generate.ts": "export const generate = 2;\n" });
     await $`git checkout -q main && mkdir -p apps/desktop/crates && git mv scripts/generate.ts apps/desktop/crates/generate.ts`.cwd(repo);
-    const base = await write(repo, {});
+    await write(repo, {});
     await $`git merge -q --no-ff --no-edit topic`.cwd(repo);
     const merge = (await $`git rev-parse HEAD`.cwd(repo).text()).trim();
     expect(await Bun.file(join(repo, "apps/desktop/crates/generate.ts")).text()).toBe("export const generate = 2;\n");
-    await expectMacos({ repo, merge, base, head }, true);
+    await expectMacos({ repo, merge, head }, true);
   });
 });
 
@@ -125,6 +160,19 @@ describe("a merge outside the inputs of the macOS packages", () => {
   });
 });
 
+describe("the release workflow on a pull request", () => {
+  test("reads the changes of the merge when its first parent is newer than the base of the event", async () => {
+    const { repo, merge, head } = await merged({ "scripts/required.ts": "export const a = 1;\n" }, { "bun.lock": "{ }\n" });
+    const event = {
+      "github.event_name": "pull_request",
+      "github.sha": merge,
+      "github.event.pull_request.base.sha": (await $`git rev-parse ${head}^`.cwd(repo).text()).trim(),
+      "github.event.pull_request.head.sha": head,
+    };
+    expect(await runInputsStep(repo, event)).toEqual({ code: 0, out: "macos=false\n" });
+  });
+});
+
 describe("a merge the classifier cannot read", () => {
   test("packages on an empty merge", async () => {
     await expectMacos(await merged({}), true);
@@ -135,9 +183,9 @@ describe("a merge the classifier cannot read", () => {
     expect((await classify({ ...change, merge: change.head })).code).not.toBe(0);
   });
 
-  test("fails when the first parent is not the named base", async () => {
+  test("fails when the second parent is not the named head", async () => {
     const change = await merged({ "scripts/required.ts": "export const a = 1;\n" });
-    const result = await classify({ ...change, base: change.head });
+    const result = await classify({ ...change, head: change.merge });
     expect(result).toMatchObject({ out: "" });
     expect(result.code).not.toBe(0);
   });
@@ -145,7 +193,7 @@ describe("a merge the classifier cannot read", () => {
   test("fails when the commit has one parent", async () => {
     const change = await merged({ "scripts/required.ts": "export const a = 1;\n" });
     await $`git reset -q --hard ${change.head}`.cwd(change.repo);
-    const result = await classify({ ...change, merge: change.head, base: change.base });
+    const result = await classify({ ...change, merge: change.head });
     expect(result.code).not.toBe(0);
   });
 
@@ -165,11 +213,10 @@ describe("a merge the classifier cannot read", () => {
     expect(macosPackageChanged(nameStatus)).toBe(true);
   });
 
-  test("counts every script the release workflow runs on macOS as an input", async () => {
-    const release = await Bun.file(new URL("../.github/workflows/release.yml", import.meta.url)).text();
-    const scripts = [...new Set([...release.matchAll(/\bbun (scripts\/[^\s"']+)/gu)].map(([, path]) => path!))].filter((path) => path !== "scripts/apt-sources.ts");
-    expect(scripts.length).toBeGreaterThan(0);
-    expect(scripts.filter((path) => !macosPackageChanged(`M\0${path}\0`))).toEqual([]);
+  test("counts every repository path in a macOS step of the release workflow as an input", async () => {
+    const paths = await pathsOfMacosSteps();
+    expect(paths.length).toBeGreaterThan(0);
+    expect(paths.filter((path) => !macosPackageChanged(`M\0${path}\0`))).toEqual([]);
   });
 
   test("reads both paths of a rename and a copy", () => {

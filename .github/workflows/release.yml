@@ -44,11 +44,10 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           MERGE: ${{ github.sha }}
-          BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ "$EVENT" = pull_request ]; then
-            bun scripts/package-inputs.ts "$MERGE" "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+            bun scripts/package-inputs.ts "$MERGE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
           else
             echo macos=true | tee -a "$GITHUB_OUTPUT"
           fi

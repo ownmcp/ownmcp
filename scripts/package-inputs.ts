@@ -5,8 +5,8 @@ const macosPackage: readonly RegExp[] = [
   /^scripts\/(release\/|(rust-toolchain|package-inputs)\.ts$)/u,
   /^release\//u,
   /^apps\/desktop\/(src-tauri\/|crates\/|Cargo\.|rust-toolchain|package\.json$)/u,
-  /^apps\/engine\/(build\.ts$|launcher\/|package\.json$|src\/version\.ts$|test\/(installed|harness))/u,
-  /^packages\/(sqlcipher\/|icu\/|mirror\/selection\.ts$)/u,
+  /^apps\/engine\/(build\.ts$|launcher\/|package\.json$|src\/version\.ts$|test\/(installed|harness|cross-open-controls\.mjs$))/u,
+  /^packages\/(sqlcipher\/|icu\/|mirror\/(selection\.ts|test\/search-corpus\.json)$)/u,
   /^(bun\.lock|bunfig\.toml|package\.json)$/u,
   /^patches\//u,
   /(^|\/)\.cargo\//u,
@@ -40,12 +40,13 @@ const parents = async (commit: string): Promise<readonly string[]> =>
     .flatMap((line) => (line.startsWith("parent ") ? [line.slice("parent ".length)] : []));
 
 if (import.meta.main) {
-  const [merge, base, head] = Bun.argv.slice(2);
-  if (!merge || !base || !head) throw new Error("Usage: bun scripts/package-inputs.ts <merge commit> <base> <head>");
+  const [merge, head] = Bun.argv.slice(2);
+  if (!merge || !head) throw new Error("Usage: bun scripts/package-inputs.ts <merge commit> <head>");
   const checkedOut = (await $`git rev-parse HEAD`.text()).trim();
   const listed = await parents(merge);
-  if (checkedOut !== merge || listed.length !== 2 || listed[0] !== base || listed[1] !== head) {
-    throw new Error(`The checkout is ${checkedOut} with the parents '${listed.join(" ")}', and the event names the merge ${merge} of ${base} and ${head}.`);
+  const [base, topic] = listed;
+  if (checkedOut !== merge || listed.length !== 2 || base === undefined || topic !== head) {
+    throw new Error(`The checkout is ${checkedOut} with the parents '${listed.join(" ")}', and the event names the merge ${merge} with the head ${head}.`);
   }
   const nameStatus = await $`git diff --name-status -z -M ${base} ${merge}`.text();
   console.log(`macos=${macosPackageChanged(nameStatus)}`);
