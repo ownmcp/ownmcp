@@ -1100,6 +1100,7 @@ describe("the sign-in window of an account", () => {
           const { opened, close } = await engine.window("a", site.origin);
           const signedIn = engine.signInPage();
           await sessionInWindow(site, signedIn);
+          await Bun.sleep(1_000);
           const shown = [];
           for (const { pid } of engine.watch.watched()) shown.push(await windowsOf(pid));
           return { opened, close, shown, signedIn };
@@ -1150,6 +1151,9 @@ describe("the sign-in window of an account", () => {
     const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
     await settles(async () => (await added()) !== undefined, "The window of the second profile");
     await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
+    await Effect.runPromise(signedIn.generation.chrome.call("Target.closeTarget", { targetId: signedIn.page }));
+    await settles(async () => !(await stillOpen(signedIn)), "The end of the sign-in page");
+    await Bun.sleep(1_000);
     await close();
     return signedIn.generation;
   };
