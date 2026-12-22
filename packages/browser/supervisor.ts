@@ -1,6 +1,6 @@
 import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
-import { Clock, Deferred, Duration, Effect, Option, PubSub, Schema, type Scope, Stream } from "effect";
+import { Clock, Deferred, Duration, Effect, Option, PubSub, Schedule, Schema, type Scope, Stream } from "effect";
 import type { ChildProcessSpawner } from "effect/process";
 import { type BrowserFailure, FrameTooLarge, NoAnswer, PipeEnded, QueueOverflow, Refused, SetupFailed } from "./errors.ts";
 import { frameBudget, nulFrame, nulFrames } from "./framing.ts";
@@ -38,6 +38,7 @@ export type Options<E> = {
   readonly layout: Layout;
   readonly admission: Effect.Effect<void, E>;
   readonly place?: Place;
+  readonly keepsSignIn?: boolean;
   readonly budget?: number;
   readonly firstAnswer?: Duration.Duration;
   readonly inFlight?: number;
@@ -134,13 +135,36 @@ const removeDumps = (crashDumps: string) =>
     for (const name of names.filter((entry) => /\.dmp$/i.test(entry))) yield* Effect.ignore(Effect.try(() => rmSync(path.join(crashDumps, name))));
   });
 
-export const chromeArguments = (layout: Layout) => [
+const sessionFolders = ["Sessions", "Sessions_Encrypted"];
+
+const sessionsRemovedWithin = Duration.seconds(1);
+
+const setupFailed = (setup: string) => (cause: unknown) => new SetupFailed({ setup, detail: cause instanceof Error ? cause.message : String(cause) });
+
+const removeSessions = (layout: Layout) =>
+  Effect.gen(function* () {
+    const deadline = (yield* Clock.currentTimeMillis) + Duration.toMillis(sessionsRemovedWithin);
+    yield* Effect.try({
+      try: () => {
+        for (const entry of readdirSync(layout.profile, { withFileTypes: true })) {
+          if (!entry.isDirectory()) continue;
+          const profile = path.join(layout.profile, entry.name);
+          for (const name of readdirSync(profile)) if (sessionFolders.includes(name)) rmSync(path.join(profile, name), { recursive: true });
+        }
+      },
+      catch: setupFailed("the removal of old tabs"),
+    }).pipe(Effect.retry({ while: () => Effect.map(Clock.currentTimeMillis, (now) => now < deadline), schedule: Schedule.spaced(Duration.millis(50)) }));
+  });
+
+const chromeArguments = (layout: Layout, keepsSignIn: boolean) => [
   `--user-data-dir=${layout.profile}`,
+  "--profile-directory=Default",
   "--remote-debugging-pipe",
   "--no-first-run",
   "--no-default-browser-check",
   "--no-startup-window",
   "--disable-background-networking",
+  ...(keepsSignIn ? ["--restore-last-session"] : []),
 ];
 
 export const generation = <E>(options: Options<E>): Effect.Effect<Generation, BrowserFailure | E, Scope.Scope | ChildProcessSpawner.ChildProcessSpawner> =>
@@ -159,11 +183,13 @@ export const generation = <E>(options: Options<E>): Effect.Effect<Generation, Br
           mkdirSync(crashDumps, { recursive: true });
           mkdirSync(layout.profile, { recursive: true });
         },
-        catch: (cause) => new SetupFailed({ setup: "the generation directory", detail: cause instanceof Error ? cause.message : String(cause) }),
+        catch: setupFailed("the generation directory"),
       }),
       () => removeIfFree(directory),
     );
-    const launched = yield* launch(options.executable, layout, chromeArguments(layout), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");
+    const keepsSignIn = options.keepsSignIn ?? false;
+    if (keepsSignIn) yield* removeSessions(layout);
+    const launched = yield* launch(options.executable, layout, chromeArguments(layout, keepsSignIn), { BREAKPAD_DUMP_LOCATION: crashDumps }, options.place ?? "userDesktop");
     yield* writeRecord(layout, { pid: launched.pid, profile: layout.profile });
     if (process.platform === "win32") yield* Effect.forkScoped(Effect.forever(Effect.andThen(removeDumps(crashDumps), Effect.sleep(Duration.millis(500)))));
     const ended = yield* Deferred.make<never, BrowserFailure>();

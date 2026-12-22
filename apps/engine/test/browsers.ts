@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
 import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
+import { locate } from "../../../packages/browser/locator.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { foreground } from "../../../packages/browser/test/foreground.ts";
@@ -536,32 +537,40 @@ const lastOf = (generations: ReadonlyArray<Watched>) => {
   return last;
 };
 
-const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0]) => {
-  const root = temporary("ownmcp-browsers-");
-  await seedAccounts(
-    root,
-    accounts.map(({ account }) => account),
-  );
+const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0]) => {
   const watch = watching(intercept);
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
   const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook);
   const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
   await daemon.announced;
   const client = await served(target);
+  let stopped: Promise<unknown> | undefined;
   return {
     root,
     watch,
     lease: await chrome.lease,
     whoami: async (account = "a") => structured(await client.called("whoami", { account })),
     send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
-    stop: async () => {
-      client.close();
-      await daemon.stop();
+    stop: () => {
+      if (stopped === undefined) {
+        client.close();
+        stopped = daemon.stop();
+      }
+      return stopped;
     },
   };
 };
 
-type AccountEngine = Awaited<ReturnType<typeof accountEngine>>;
+type AccountEngine = Awaited<ReturnType<typeof engineOn>>;
+
+const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0]) => {
+  const root = temporary("ownmcp-browsers-");
+  await seedAccounts(
+    root,
+    accounts.map(({ account }) => account),
+  );
+  return engineOn(root, accounts, hook, intercept);
+};
 
 const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0]) =>
   withSite(
@@ -631,6 +640,31 @@ describe("a signed-in account whose tab goes away", () => {
   }, 120_000);
 });
 
+const heldIn = async (folder: string) => {
+  if (process.platform !== "win32") {
+    chmodSync(folder, 0o500);
+    return async () => chmodSync(folder, 0o700);
+  }
+  const { dlopen, FFIType, ptr } = await import("bun:ffi");
+  const { CloseHandle, CreateFileW } = dlopen("kernel32.dll", {
+    CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
+    CreateFileW: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.u64], returns: FFIType.u64 },
+  }).symbols;
+  const [file = ""] = readdirSync(folder);
+  const handle = CreateFileW(ptr(Buffer.from(`${path.join(folder, file)}\0`, "utf16le")), 0x80000000, 0, null, 3, 0, 0n);
+  if (handle === 0xffffffffffffffffn) throw new Error(`The test holds no file in ${folder}.`);
+  return async () => void CloseHandle(handle);
+};
+
+const continueWhereLeft = async ({ chrome }: Watched) => {
+  const { targetId } = Schema.decodeUnknownSync(Schema.Struct({ targetId: Schema.String }))(await Effect.runPromise(chrome.call("Target.createTarget", { url: "chrome://settings/", newWindow: true })));
+  const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId, flatten: true })));
+  await Bun.sleep(2_000);
+  await Effect.runPromise(chrome.call("Runtime.evaluate", { expression: `new Promise((resolve) => chrome.settingsPrivate.setPref("session.restore_on_startup", 1, "", resolve))`, awaitPromise: true }, sessionId));
+  await Effect.runPromise(chrome.call("Target.closeTarget", { targetId }));
+  return targetId;
+};
+
 describe("the sign-in window of an account", () => {
   const readsBeside = process.platform === "darwin";
 
@@ -638,8 +672,32 @@ describe("the sign-in window of an account", () => {
     withEngine(
       accounts,
       (engine, site) => use({ ...engine, ...windowsOver(engine) }, site),
-      (tab) => (tab.subject === "a" ? Effect.void : sessionOf(tab)),
+      signedInExceptA,
     );
+
+  const signedInExceptA: SignIn = (tab) => (tab.subject === "a" ? Effect.void : sessionOf(tab));
+
+  const restarted = async <A>({ root, stop }: AccountEngine, use: (engine: AccountEngine & ReturnType<typeof windowsOver>) => Promise<A>) => {
+    await stop();
+    const next = await engineOn(root, [enrolled("a")], signedInExceptA);
+    try {
+      return await use({ ...next, ...windowsOver(next) });
+    } finally {
+      await next.stop();
+    }
+  };
+
+  const readUnseen = ({ watch, whoami }: AccountEngine) =>
+    onScreen(async (windowsOf) => {
+      const answer = await whoami();
+      return { answer, windows: await windowsOf(lastOf(watch.watched()).pid) };
+    });
+
+  const oldPageIn = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
+    await evaluateAt(generation, page, `open("/open/status") !== null`);
+    await settles(async () => (await requestsAt(site, "status")) === 1, "The second tab");
+    await Bun.sleep(1_000);
+  };
 
   const windowsOver = ({ lease, watch }: AccountEngine) => ({
     window: async (account: string, origin: string) => {
@@ -868,6 +926,108 @@ describe("the sign-in window of an account", () => {
       return { ended, answer };
     });
     expect(observed).toEqual({ ended: Option.some("chromeEnded"), answer: { error: "SignedOut" } });
+  }, 120_000);
+
+  for (const [end, finish] of Object.entries({
+    "the end of the scope": async ({ close }: { readonly close: () => Promise<void> }) => close(),
+    "the person closes the last page": async ({ close, generation, page, ended }: { readonly close: () => Promise<void>; readonly generation: Watched; readonly page: string; readonly ended: Effect.Effect<unknown> }) => {
+      await closeByPerson(generation, page);
+      await Effect.runPromise(Effect.timeoutOption(ended, Duration.seconds(30)));
+      await close();
+    },
+  })) {
+    test(`a sign-in without expiry in the window of a lasts after ${end} and after a restart of the engine, and only the sign-in window shows on the screen of the user`, async () => {
+      const observed = await using([enrolled("a")], async (engine, site) => {
+        const { opened, close, shown, signedIn } = await onScreen(async (windowsOf) => {
+          const { opened, close } = await engine.window("a", site.origin);
+          const signedIn = engine.signInPage();
+          await sessionInWindow(site, signedIn);
+          const shown = [];
+          for (const { pid } of engine.watch.watched()) shown.push(await windowsOf(pid));
+          return { opened, close, shown, signedIn };
+        });
+        await finish({ close, ...signedIn, ended: opened?.ended ?? Effect.void });
+        const moved = await readUnseen(engine);
+        return { shown, moved, restarted: await restarted(engine, readUnseen) };
+      });
+      const read = { answer: { id: "a" }, windows: 0 };
+      expect(observed).toEqual({ shown: readsBeside ? [1] : [0, 1], moved: read, restarted: read });
+    }, 120_000);
+  }
+
+  test("a second tab that was open in the window of a loads again neither after the end of the scope nor after a restart of the engine", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { close } = await engine.window("a", site.origin);
+      const signedIn = engine.signInPage();
+      const settings = readsBeside ? [await continueWhereLeft(signedIn.generation)] : [];
+      await sessionInWindow(site, signedIn);
+      await oldPageIn(site, signedIn);
+      await close();
+      const moved = await readUnseen(engine);
+      const unexplained = unexplainedPages(engine.watch.watched(), [signedIn.page, ...settings]);
+      const next = await restarted(engine, async (successor) => {
+        const read = await readUnseen(successor);
+        const { close } = await successor.window("a", site.origin);
+        const { page } = successor.signInPage();
+        await Bun.sleep(2_000);
+        await close();
+        return { read, unexplained: unexplainedPages(successor.watch.watched(), [page]) };
+      });
+      return { moved, unexplained, next, loads: await requestsAt(site, "status") };
+    });
+    const read = { answer: { id: "a" }, windows: 0 };
+    expect(observed).toEqual({ moved: read, unexplained: [], next: { read, unexplained: [] }, loads: 1 });
+  }, 120_000);
+
+  test("a second Chrome profile that the person added in the window of a, signed in as b and used last leaves the reads with a, also after a restart of the engine", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { close } = await engine.window("a", site.origin);
+      const signedIn = engine.signInPage();
+      await sessionInWindow(site, signedIn);
+      const { executable } = await Effect.runPromise(locate);
+      const known = await pagesIn(signedIn.generation);
+      children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+      const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
+      await settles(async () => (await added()) !== undefined, "The window of the second profile");
+      await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
+      await close();
+      const before = await Effect.runPromise(site.requestsOf("b"));
+      const moved = await engine.whoami();
+      const next = await restarted(engine, ({ whoami }) => whoami());
+      return { moved, next, asB: (await Effect.runPromise(site.requestsOf("b"))) - before };
+    });
+    expect(observed).toEqual({ moved: { id: "a" }, next: { id: "a" }, asB: 0 });
+  }, 120_000);
+
+  test("a held file among the old tabs of a stops the start of Chrome with SessionUnavailable, a release 0.3 s after the start began lets the same whoami return a, and the old page never loads again", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      await engine.window("a", site.origin);
+      const signedIn = engine.signInPage();
+      await sessionInWindow(site, signedIn);
+      await oldPageIn(site, signedIn);
+      return restarted(engine, async (next) => {
+        const { profile, generations } = accountLayout(next.root, "a");
+        const startsOf = () => (existsSync(generations) ? readdirSync(generations) : []);
+        const sessions = path.join(profile, "Default", "Sessions");
+        const release = await heldIn(sessions);
+        const refused = await next.whoami();
+        const running = holdersOf(process.platform, await Effect.runPromise(processTable()), profile).holders.length;
+        await release();
+        const released = await next.whoami();
+        await next.stop();
+        const late = await restarted(next, async (last) => {
+          const releaseSoon = await heldIn(sessions);
+          const earlier = startsOf();
+          const answer = last.whoami();
+          await settles(async () => startsOf().some((name) => !earlier.includes(name)), "The start of Chrome");
+          await Bun.sleep(300);
+          await releaseSoon();
+          return answer;
+        });
+        return { refused, running, released, late, loads: await requestsAt(site, "status") };
+      });
+    });
+    expect(observed).toEqual({ refused: { error: "SessionUnavailable" }, running: 0, released: { id: "a" }, late: { id: "a" }, loads: 1 });
   }, 120_000);
 
   for (const [change, apply] of Object.entries(tabChanges)) {
