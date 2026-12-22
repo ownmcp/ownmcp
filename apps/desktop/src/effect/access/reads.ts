@@ -1,9 +1,7 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { AccountList, Grant, GrantAccess, IntegrationAction, type GrantSave, type Level, type Principal } from "@ownmcp/contracts/grant";
-import { Effect, Result, Schema, Stream } from "effect";
-import { rereads } from "$lib/current.ts";
-import { enginePhases } from "$lib/shell.ts";
-import { inTurnResult } from "../pages/reads.ts";
+import { Effect, Result, Schema } from "effect";
+import { inTurnResult, rereadingResult } from "../pages/reads.ts";
 import { listAccounts, readAccess, readOffering, saveGrant } from "./contract.ts";
 import { type Account, type Draft, dirty, levelOf, rebase, start, withoutGone } from "./draft.ts";
 
@@ -30,7 +28,7 @@ export const labelOf = (listed: ReadonlyArray<Listed>) => (key: string) => liste
 
 export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
 
-const offeredOn = (accounts: ReadonlyArray<Listed>) =>
+export const offeredOn = (accounts: ReadonlyArray<Listed>) =>
   Effect.map(
     Effect.forEach([...new Set(accounts.map((held) => held.integration))], (integration) => Effect.map(readOffering(integration), ({ label, logo, actions }) => [integration, { label, logo, actions }] as const)),
     (pairs) => Object.fromEntries(pairs),
@@ -39,7 +37,7 @@ const offeredOn = (accounts: ReadonlyArray<Listed>) =>
 const snapshotOf = (principal: Principal): Effect.Effect<Snapshot, CatalogError> =>
   Effect.flatMap(Effect.all({ access: readAccess(principal), accounts: listAccounts }), ({ access, accounts }) => Effect.map(offeredOn(accounts), (offered) => ({ access, accounts, offered })));
 
-export const accessReads = (principal: Principal) => Stream.mapEffect(rereads(enginePhases), () => inTurnResult(snapshotOf(principal)));
+export const accessReads = (principal: Principal) => rereadingResult(snapshotOf(principal));
 
 const hasEntry = (grant: Draft["grant"], account: Account) =>
   grant.entries.some((entry) => entry.kind === "account" && entry.account === account.account && entry.integration === account.integration);

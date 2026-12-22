@@ -9,6 +9,7 @@ import { integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
 import { accessReads, accountRows, accountsOf, DraftModel, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { Logo } from "../logo.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { DropdownMenu } from "../ui/dropdown-menu.ts";
@@ -78,10 +79,6 @@ class SaveAccess extends Command.Service<SaveAccess>()("ownmcp/SaveAccess", {
 export const nameOf = (profile: ClientProfile) => profile.label ?? profile.id;
 
 const levels = (["readWrite", "read", "none"] as const).map((value) => ({ value, label: levelWord[value] }));
-
-const logoClass = "bg-foreground size-5 [mask-image:var(--logo)] [mask-position:center] [mask-repeat:no-repeat] [mask-size:contain]";
-
-const logoImage = (svg: string) => `url("data:image/svg+xml,${encodeURIComponent(svg)}")`;
 
 const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
@@ -192,7 +189,7 @@ export const AssistantNoDeps = Html.component({
                       h.li.key(row.key).attr("data-account", row.key).children(
                         h.a.class("flex min-h-14 items-center gap-3 px-4 py-2").attr("href", integrationHref(principal, row)).children(
                         h.span.class("bg-muted flex size-10 shrink-0 items-center justify-center rounded-lg").children(
-                          row.logo === null ? null : h.span.attrs({ "data-slot": "integration-logo", "aria-hidden": "true" }).class(logoClass).style({ "--logo": logoImage(row.logo) }),
+                          row.logo === null ? null : Logo(h, row.logo, { class: "size-5" }),
                         ),
                         h.div.class("flex min-w-0 grow flex-col").children(
                           h.p.class("truncate text-sm leading-5 font-medium").children(row.integration),

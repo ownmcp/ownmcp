@@ -6,6 +6,7 @@ const pages = [
   { path: "/activity", name: "Activity" },
   { path: "/assistants", name: "Assistants" },
   { path: "/settings", name: "Settings" },
+  { path: "/settings/storage", name: "Storage" },
   { path: "/integration/linkedin", name: "linkedin" },
   { path: "/tool/linkedin/search_people", name: "search_people" },
 ] as const;

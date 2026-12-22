@@ -18,11 +18,13 @@ import { AssistantIntegration } from "./pages/AssistantIntegration.ts";
 import { Assistants } from "./pages/Assistants.ts";
 import { Inbox } from "./pages/Inbox.ts";
 import { Settings } from "./pages/Settings.ts";
+import { Storage } from "./pages/Storage.ts";
 import { Tool } from "./pages/Tool.ts";
 import { AppRoute, inputsOf, linkPath, type ListedTools, noListedTools, toolOf } from "./routes.ts";
 import { save, SavedView } from "./saved.ts";
+import { storageCopy } from "./storage.ts";
 import { Icon, type IconData } from "./ui/icon.ts";
-import { InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
+import { ChevronRightIcon, InboxIcon, LayoutGridIcon, SettingsIcon } from "./ui/icons.ts";
 import { cn } from "./ui/utils.ts";
 import { Separator } from "./ui/separator.ts";
 import {
@@ -165,6 +167,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
     Tool: ({ params }) => (inputsOf(location) === undefined ? "Inbox" : params.name),
     Settings: () => "Settings",
     Access: () => desktopCopy.title,
+    Storage: () => storageCopy.title,
     AccessIntegration: ({ params }) => assistant ?? params.integration,
     Apps: () => "Apps",
     OpenApp: ({ params }) => appById(params.id)?.name ?? "App not found",
@@ -172,7 +175,7 @@ const titleOf = (route: AppRoute, location: string, assistant: string | null): s
   });
 
 const sectionOf = (route: AppRoute) =>
-  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" ? "Settings" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
+  route._tag === "Message" ? "Inbox" : route._tag === "Access" || route._tag === "AccessIntegration" || route._tag === "Storage" ? "Settings" : named(route) ? "Assistants" : route._tag === "OpenApp" ? `app:${route.params.id}` : route._tag;
 
 const sidebarOpen = (model: { readonly route: AppRoute; readonly sidebar: boolean; readonly apps: Readonly<Record<string, boolean>> }) => {
   if (model.route._tag !== "OpenApp") return model.sidebar;
@@ -254,6 +257,7 @@ export const App = Html.component({
     const section = sectionOf(model.route);
     const { location } = model;
     const title = titleOf(model.route, location, model.assistant);
+    const nested = model.route._tag === "Storage";
     const entry = (item: Entry, link: SidebarParts["link"], openLink: SidebarParts["openLink"]) =>
       SidebarMenuItem(h)
         .key(item.tag)
@@ -332,7 +336,13 @@ export const App = Html.component({
                           .attrs({ "data-slot": "sidebar-attention", "aria-hidden": "true" }),
                 }).attrs({ "aria-label": signedOutName(shown ? 0 : model.signedOut), "aria-controls": "sidebar" }),
                 Separator(h, { orientation: "vertical", class: "data-[orientation=vertical]:h-4 self-center" }),
-                h.h1.ref(Heading).class("min-w-0 truncate pl-2 text-sm font-semibold outline-none").attrs({ tabindex: "-1", autofocus: "", "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                nested
+                  ? h.div.class("-mr-0.5 flex shrink-0 items-center gap-1.5 pl-2 text-sm").children(
+                      h.a.class("text-muted-foreground hover:text-foreground rounded-sm").attr("href", settings.href).children(settings.label),
+                      Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
+                    )
+                  : null,
+                h.h1.ref(Heading).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: "", "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
               h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
@@ -340,6 +350,7 @@ export const App = Html.component({
                   Inbox: () => Inbox(h, { key: "/inbox", props: { selected: null, visit: model.visit } }),
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
+                  Storage: () => Storage(h, { key: "/settings/storage" }),
                   Access: () => Assistant(h, { key: location, props: { principal: desktop } }),
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
