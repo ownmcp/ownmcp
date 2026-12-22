@@ -106,7 +106,7 @@ jobs:
           fi
       - name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bun scripts/apt-get.ts install --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus xdg-utils libglib2.0-bin desktop-file-utils
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - run: bun install --frozen-lockfile --ignore-scripts
@@ -355,7 +355,7 @@ jobs:
         run: bun apps/engine/test/installed-search.ts apps/desktop/target/release/bundle packages/mirror/test/search-corpus.json packages/icu/build/*-*/build-record.json
       - name: Install the Secret Service for the installed lifecycle
         if: runner.os == 'Linux'
-        run: sudo apt-get install -y --no-install-recommends gnome-keyring libsecret-1-0
+        run: bun scripts/apt-get.ts install --no-install-recommends gnome-keyring libsecret-1-0
       - name: Check mirror handle lifetimes on the installed engine
         timeout-minutes: 30
         run: ${{ runner.os == 'Linux' && 'dbus-run-session --' || '' }} bun apps/engine/test/installed-lifecycle.ts apps/desktop/target/release/bundle
@@ -425,7 +425,7 @@ jobs:
       - name: Download the dependencies of the DEB
         if: runner.os == 'Linux'
         timeout-minutes: 15
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends --download-only "$RUNNER_TEMP"/negative/deb/*.deb
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bun scripts/apt-get.ts download --no-install-recommends "$RUNNER_TEMP"/negative/deb/*.deb
       - name: Install the negative package on a fresh runner and check that the store refuses typed
         timeout-minutes: 10
         run: bun apps/engine/test/installed-store.ts negative "$RUNNER_TEMP/negative"

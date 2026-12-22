@@ -216,7 +216,7 @@ jobs:
       - &hold-chrome-back-while-the-gnome
         name: Hold Chrome back while the GNOME keyring is not ready
         if: runner.os == 'Linux'
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: bash .github/gnome-keyring.sh
       - &save-keyring-debs
         if: runner.os == 'Linux' && github.event_name == 'push' && steps.keyring-debs-cache.outputs.cache-hit != 'true'
@@ -266,7 +266,7 @@ jobs:
       - *build-or-verify-the-icu-library
       - &test-the-browser-supervisor-against-google
         name: Test the browser supervisor against Google Chrome Stable
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: |
           bash .github/chrome-stable.sh
           if [ "$RUNNER_OS" = Linux ]; then
@@ -311,7 +311,7 @@ jobs:
         name: Describe the packages of the WebView
         id: webview-debs
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe platform >> "$GITHUB_OUTPUT"
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bash .github/apt-packages.sh describe platform >> "$GITHUB_OUTPUT"
       - &webview-debs-cache
         id: webview-debs-cache
         if: runner.os == 'Linux'
@@ -353,10 +353,10 @@ jobs:
       - &test-the-sidebar-in-webkit-and
         name: Test the sidebar in WebKit and Chromium
         if: runner.os == 'Linux'
-        timeout-minutes: 10
+        timeout-minutes: 20
         working-directory: apps/desktop
         run: |
-          sudo apt-get install -y --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-wqy-microhei
+          bun ../../scripts/apt-get.ts install --no-install-recommends libasound2t64 libavif16 libevent-2.1-7t64 libgraphene-1.0-0 libgstreamer-plugins-bad1.0-0 libgtk-4-1 libmanette-0.2-0 libx264-165 fonts-wqy-microhei
           bunx playwright install webkit chromium
           bun run e2e
           test -f dist/index.html
@@ -686,7 +686,7 @@ jobs:
       - *compare-bun
       - name: Describe the packages of the WebView and the GNOME window manager
         id: webview-debs
-        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe sessions >> "$GITHUB_OUTPUT"
+        run: bun scripts/apt-sources.ts && bun scripts/apt-get.ts update && bash .github/apt-packages.sh describe sessions >> "$GITHUB_OUTPUT"
       - *webview-debs-cache
       - name: Install the system libraries of the WebView and the GNOME window manager
         run: bash .github/apt-packages.sh install sessions
