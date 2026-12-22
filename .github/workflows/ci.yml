@@ -485,7 +485,7 @@ jobs:
   platform_linux:
     name: platform ubuntu-latest
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env: *desktop-env
     steps: &platform
       - *checkout
@@ -534,6 +534,15 @@ jobs:
       - *build-the-interface
       - *test-the-interface
       - *test-the-sidebar-in-webkit-and
+      - name: Describe the inputs of the compiled debug dependencies
+        id: compiled
+        run: bun scripts/cargo-inputs.ts
+      - name: Restore the compiled debug dependencies
+        id: compiled-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/target/debug
+          key: ${{ steps.compiled.outputs.key }}
       - *check-the-format
       - *lint-the-shell
       - *test-the-shell-the-supervisor-and
@@ -556,12 +565,22 @@ jobs:
       - *upload-the-gate-captures
       - *save-bun
       - *save-cargo
+      - name: Remove the workspace crates from the compiled debug dependencies
+        if: github.event_name == 'push' && steps.compiled-cache.outputs.cache-hit != 'true'
+        working-directory: apps/desktop
+        run: cargo clean ${{ steps.compiled.outputs.packages }}
+      - name: Save the compiled debug dependencies
+        if: github.event_name == 'push' && steps.compiled-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: apps/desktop/target/debug
+          key: ${{ steps.compiled.outputs.key }}
       - *record
 
   platform_macos:
     name: platform macos-latest
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env: *desktop-env
     steps: *platform
 
