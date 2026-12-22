@@ -18,7 +18,13 @@ export const filesystemOf = (on: System, directory: string) => (on === "linux" ?
 
 const versionWait = Duration.seconds(5);
 
-const isProgram = (place: string) => fs.statSync(place, { throwIfNoEntry: false })?.isFile() === true;
+const isProgram = (place: string) => {
+  try {
+    return fs.statSync(place).isFile();
+  } catch {
+    return false;
+  }
+};
 
 const answerLimit = 64 * 1024;
 

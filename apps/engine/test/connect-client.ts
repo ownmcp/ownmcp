@@ -276,12 +276,12 @@ describe("a relative personal root", () => {
 });
 
 describe("the build behind a vacant creation", () => {
-  const connectWith = async (label: string, build: string | undefined) => {
+  const connectWith = async (label: string, build: string | undefined, before: ReadonlyArray<string> = []) => {
     const where = rootIn(label, moved);
     const vendor = path.join(where.root, "vendor bin");
     fs.mkdirSync(vendor);
     if (build !== undefined) fs.writeFileSync(path.join(vendor, "codex"), `#!/bin/sh\necho "codex-cli ${build}"\n`, { mode: 0o755 });
-    const surroundings = { ...where.surroundings, loginPath: [vendor] };
+    const surroundings = { ...where.surroundings, loginPath: [...before, vendor] };
     const destination = destinationIn(where, definition("codex-cli"));
     const rows: ReadonlyArray<QualifiedOperation> = [
       { client: "codex-cli", build: "0.172.0", system, filesystem: filesystemOf(system, path.dirname(destination)), route: "localStdio", scope: "personal", operation: "creation", date: "2026-12-09" },
@@ -294,6 +294,16 @@ describe("the build behind a vacant creation", () => {
     const seen = { observed: await connectWith("build-observed", "0.172.0"), newer: await connectWith("build-newer", "0.173.0"), unreadable: await connectWith("build-unreadable", undefined) };
     const step = { state: "client_managed", reason: "no_qualified_operation", written: false };
     expect(seen).toEqual({ observed: { state: "applied", reason: null, written: true }, newer: step, unreadable: step });
+  });
+
+  test.skipIf(!posix)("a folder on the login path that the user cannot open is passed over, and the program in the next folder is read", async () => {
+    const closed = path.join(rootIn("build-closed-folder").root, "closed");
+    fs.mkdirSync(closed, { mode: 0o000 });
+    try {
+      expect(await connectWith("build-behind-closed", "0.172.0", [closed])).toEqual({ state: "applied", reason: null, written: true });
+    } finally {
+      fs.chmodSync(closed, 0o700);
+    }
   });
 
   test.skipIf(!posix)("the version of a program that ends before Node reports its start is read", async () => {
