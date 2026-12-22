@@ -227,6 +227,67 @@ impl Shell {
     }
 }
 
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct NetworkProcess {
+    pid: u32,
+    start: u64,
+}
+
+#[cfg(target_os = "linux")]
+impl NetworkProcess {
+    fn read(pid: u32) -> Option<(NetworkProcess, u32)> {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        let (name, fields) = stat.rsplit_once(')')?;
+        let fields: Vec<&str> = fields.split_whitespace().collect();
+        let live = name.split_once('(')?.1.starts_with("WebKitNetwork") && fields.first() != Some(&"Z");
+        let start = fields.get(19)?.parse().ok()?;
+        live.then_some((NetworkProcess { pid, start }, fields.get(1)?.parse().ok()?))
+    }
+
+    fn of(shell: &Shell) -> NetworkProcess {
+        let found: Vec<NetworkProcess> = std::fs::read_dir("/proc")
+            .unwrap_or_else(|error| panic!("/proc is unreadable: {error}"))
+            .filter_map(|entry| NetworkProcess::read(entry.ok()?.file_name().to_str()?.parse().ok()?))
+            .filter_map(|(process, parent)| (parent == shell.pid()).then_some(process))
+            .collect();
+        match found.as_slice() {
+            [process] => *process,
+            _ => panic!("the shell {} has {found:?} in place of one WebKit network process", shell.pid()),
+        }
+    }
+
+    fn ended(self) {
+        let deadline = Instant::now() + WITHIN;
+        while NetworkProcess::read(self.pid).is_some_and(|(process, _)| process == self) {
+            assert!(
+                Instant::now() < deadline,
+                "the WebKit network process {self:?} of the closed shell still runs after {WITHIN:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn reopen(shell: Shell, home: &Path, location: &str) -> Shell {
+    let network = NetworkProcess::of(&shell);
+    drop(shell);
+    network.ended();
+    let shell = Shell::start(home, &[]);
+    let first = shell.line(COLD_START, 0, |line| line.starts_with("shown /"));
+    assert_eq!(first.split(' ').nth(1), Some(location), "the reopened shell first reports {first}");
+    shell
+}
+
+#[cfg(not(target_os = "linux"))]
+fn reopen(shell: Shell, home: &Path, location: &str) -> Shell {
+    drop(shell);
+    let shell = Shell::start(home, &[]);
+    shell.shown(0, location);
+    shell
+}
+
 fn capture(name: &str) {
     let Some(directory) = std::env::var_os("OWNMCP_GATE_SHOTS").map(PathBuf::from) else {
         return;
@@ -449,9 +510,7 @@ fn the_effect_ui_slice_passes_every_gate_criterion_in_the_system_webview() {
     capture("inbox");
     expect("prepare-reopen", &prepared, "/location", &"/inbox/m0003".into(), &mut failures);
     expect("prepare-reopen", &prepared, "/sidebar", &"expanded".into(), &mut failures);
-    drop(shell);
-    let mut shell = Shell::start(&home, &[]);
-    shell.shown(0, "/inbox/m0003");
+    let mut shell = reopen(shell, &home, "/inbox/m0003");
     let reopened = shell.gate("reopened");
     expect("reopened", &reopened, "/location", &"/inbox/m0003".into(), &mut failures);
     expect("reopened", &reopened, "/sidebar", &prepared["sidebar"], &mut failures);
