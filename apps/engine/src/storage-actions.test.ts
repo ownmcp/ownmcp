@@ -81,7 +81,9 @@ const installedAccounts = Layer.succeed(Installed)({ enrolled: Effect.succeed(["
 
 const grantOn = (selection: Grant["selection"], entries: Grant["entries"]): Grant => ({ principal: { entry: "stdio", profile: "default" }, selection, newTools: "level", known: [], entries });
 
-const writesOnA = grantOn({ kind: "namedAccounts" }, [{ kind: "account", account: "a", integration: "site", level: "readWrite", exceptions: [] }]);
+const onA = (level: "read" | "readWrite"): Grant["entries"][number] => ({ kind: "account", account: "a", integration: "site", level, exceptions: [] });
+
+const writesOnA = grantOn({ kind: "namedAccounts" }, [onA("readWrite")]);
 
 const served = <A, E>(root: string, program: (client: Client) => Effect.Effect<A, E, AdmissionServices | Mirror>, caller: ActionCaller = owner, seams: Layer.Layer<AdmissionServices> = layerNoPlatform) =>
   Effect.runPromise(
@@ -116,10 +118,13 @@ describe("storage show", () => {
     const root = await withCopy("a");
     const seen = await served(root, (client) =>
       Effect.gen(function* () {
+        yield* regranted(writesOnA);
         const command = yield* client["storage show"]({});
         const tool = yield* mcp("ownmcp_storage_show", {});
         return { command, tool: Result.isSuccess(tool) ? tool.success : tool.failure };
       }),
+      owner,
+      heldAccounts,
     );
     const [destination] = seen.command.destinations;
     const device = String(statSync(root).dev);
@@ -155,8 +160,8 @@ describe("the bytes storage show gives per account", () => {
 
   const known = (bytes: StorageShown["other"]["apparent"]) => (typeof bytes === "number" ? bytes : Number.NaN);
 
-  const occupied = async () => {
-    const root = await withCopy("a");
+  const occupied = async (...copied: ReadonlyArray<string>) => {
+    const root = await withCopy(...copied);
     for (const [account, size] of [["a", 11_000], ["b", 13_000], ["removed", 17_000]] as const) {
       const layout = accountLayout(root, account);
       written(path.join(layout.profile, "Default", "Cookies"), size);
@@ -168,12 +173,12 @@ describe("the bytes storage show gives per account", () => {
     return root;
   };
 
-  const shownTo = (root: string) =>
+  const shownTo = (root: string, grant = writesOnA) =>
     served(
       root,
       (client) =>
         Effect.gen(function* () {
-          yield* regranted(writesOnA);
+          yield* regranted(grant);
           const opensTheStores = client["storage show"]({});
           yield* opensTheStores;
           const byOwner = yield* client["storage show"]({});
@@ -186,7 +191,7 @@ describe("the bytes storage show gives per account", () => {
     );
 
   test("puts each file in one of the selections, the accounts and the rest, so the three add up to the destinations", async () => {
-    const { byOwner, byClient, copies, ofA, ofB } = await shownTo(await occupied());
+    const { byOwner, byClient, copies, ofA, ofB } = await shownTo(await occupied("a"));
     const total = (shown: StorageShown) => shown.destinations.reduce((sum, { apparent }) => sum + known(apparent), 0);
     const parts = (shown: StorageShown) => [...shown.selections, ...shown.accounts, shown.other].reduce((sum, { apparent }) => sum + known(apparent), 0);
     const rows = (shown: StorageShown) => shown.accounts.map(({ selector, apparent }) => [selector, apparent]);
@@ -199,8 +204,28 @@ describe("the bytes storage show gives per account", () => {
     }).toEqual({ selections: [copies], owner: [["a", ofA - copies], ["b", ofB]], client: [["a", ofA - copies]], ungranted: ofB, sums: [total(byOwner), total(byClient)] });
   });
 
+  test.each<readonly [string, Grant["entries"], { readonly offered: boolean; readonly listed: boolean }]>([
+    ["readWrite on a alone the copy of a", [onA("readWrite")], { offered: true, listed: true }],
+    ["read on a alone no copy", [onA("read")], { offered: false, listed: true }],
+    ["no account no copy", [], { offered: false, listed: false }],
+  ])("offers a client with %s, counts every other copy in the account row or the rest, and offers the owner both copies", async (_, entries, { offered, listed }) => {
+    const root = await occupied("a", "b");
+    written(`${migrationCopy(root, "b")}-journal`, 500);
+    const { byOwner, byClient, ofA } = await shownTo(root, grantOn({ kind: "namedAccounts" }, entries));
+    const [copyOfA, copyOfB] = [bytesOf(copiesOf(root, "a")), bytesOf([...copiesOf(root, "b"), `${migrationCopy(root, "b")}-journal`])];
+    const total = byOwner.destinations.reduce((sum, { apparent }) => sum + known(apparent), 0);
+    const [selected, inRow] = [offered ? copyOfA : 0, listed ? ofA - (offered ? copyOfA : 0) : 0];
+    expect({
+      owner: byOwner.selections.map(({ apparent }) => apparent),
+      selections: byClient.selections.map(({ apparent }) => apparent),
+      accounts: byClient.accounts.map(({ selector, apparent }) => [selector, apparent]),
+      other: byClient.other.apparent,
+      total: byClient.destinations.reduce((sum, { apparent }) => sum + known(apparent), 0),
+    }).toEqual({ owner: [copyOfA, copyOfB], selections: offered ? [copyOfA] : [], accounts: listed ? [["a", inRow]] : [], other: total - selected - inRow, total });
+  });
+
   test("offers no file of a browser profile for removal, also when its name is the name of a temporary copy", async () => {
-    const { byOwner, copies } = await shownTo(await occupied());
+    const { byOwner, copies } = await shownTo(await occupied("a"));
     expect({
       profile: byOwner.destinations.flatMap(({ categories }) => categories.filter(({ category }) => category === "profile").map(({ files }) => files)),
       selections: byOwner.selections.map(({ apparent }) => apparent),

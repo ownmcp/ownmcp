@@ -58,11 +58,11 @@ export const makeStorage = ({ handles, fence, installation, layout, secret }: St
   });
   const destinationOf = (device: string) => createHmac("sha256", secret).update(JSON.stringify(["destination", device])).digest("base64url").slice(0, 22);
 
-  const show = (accounts: ReadonlyArray<string>) =>
+  const show = (accounts: ReadonlyArray<string>, offers: (account: string) => boolean) =>
     Effect.gen(function* () {
       const profiles = accounts.map((account) => accountLayout(installation, account));
       const found = yield* inventory({ roots: yield* installedRoots(installation, profiles), selected, pages });
-      const offered = reclaimer.offeredIn(found);
+      const offered = reclaimer.offeredIn(found).filter(({ copy }) => offers(copy.account));
       const shares = sharesOf(found, offered.map(({ copy }) => copy), accounts);
       return {
         destinations: found.destinations.map((destination) => ({

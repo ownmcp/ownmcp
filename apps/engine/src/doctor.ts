@@ -134,7 +134,7 @@ const browserProfile = Effect.scoped(Effect.gen(function* () {
 export const doctor = Command.make(
   "doctor",
   {
-    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with one record per file.")),
+    json: Flag.Boolean("json").pipe(Flag.withDefault(false), Flag.withDescription("Prints the report as one line of JSON: the ownmcp-support@1 document, or with --storage the storage report with the size per account and one record per file.")),
     reset: Flag.Literals("reset", ["browser-profile"]).pipe(
       Flag.optional,
       Flag.withDescription("browser-profile deletes the Chrome profiles that OwnMCP starts, one per account and the legacy profile, with every sign-in held there, once the engine and every Chrome on them have stopped."),

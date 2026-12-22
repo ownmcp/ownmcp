@@ -2,7 +2,8 @@ import { lstatSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import { selected } from "./rotation.ts";
-import { type Bytes, type Category, type Destination, inventory, type Item, type Root, unknownAs } from "./storage.ts";
+import { type Bytes, type Category, type Copy, type Destination, inventory, type Item, type Root, type Share, sharesOf, summed, type Unknown, unknownAs } from "./storage.ts";
+import { reclaimableIn } from "./storage-reclaim.ts";
 
 export const storeName = "mirror.db";
 
@@ -35,13 +36,27 @@ export const installedRoots = (installation: string, profiles: ReadonlyArray<Acc
     return roots;
   });
 
+export interface CopyRow extends Pick<Copy, "account" | "destination" | "releases" | "exclusive"> {
+  readonly id: Unknown;
+  readonly apparent: Bytes;
+}
+
 export interface StorageReport {
   readonly roots: ReadonlyArray<Root["kind"]>;
   readonly destinations: ReadonlyArray<Destination>;
+  readonly accounts: ReadonlyArray<Share & { readonly selector: string }>;
+  readonly other: Share;
+  readonly selections: ReadonlyArray<CopyRow>;
+  readonly notes: ReadonlyArray<string>;
   readonly items: ReadonlyArray<Omit<Item, "identity">>;
   readonly leases: Bytes;
   readonly reclaim: Bytes;
 }
+
+const notes = [
+  "An account row covers each account with files on this device, also an account that was removed from OwnMCP.",
+  "A copy has a row of its own only for an account with a selector file. Every other copy counts in the row of its account.",
+];
 
 export const storageReport = (installation: string, profiles: ReadonlyArray<AccountProfile> = []) =>
   Effect.gen(function* () {
@@ -49,9 +64,15 @@ export const storageReport = (installation: string, profiles: ReadonlyArray<Acco
     const mirror = path.join(installation, "mirror");
     const found = yield* inventory({ roots, selected: (account) => Effect.map(selected(path.join(mirror, account)), (selector) => selector?.generation) });
     const engineStopped = unknownAs("engineStopped");
+    const copies = reclaimableIn(found);
+    const shares = sharesOf(found, copies, [...new Set(found.items.flatMap(({ account }) => (account === undefined ? [] : [account])))].toSorted());
     return {
       roots: [...new Set(roots.map(({ kind }) => kind))],
       destinations: found.destinations.map((destination) => ({ ...destination, quota: engineStopped })),
+      accounts: shares.accounts.map(({ account, share }) => ({ selector: account, ...share })),
+      other: shares.other,
+      selections: copies.map(({ account, destination, exclusive, items }) => ({ id: engineStopped, account, destination, apparent: summed(items.map((item) => item.apparent)), releases: engineStopped, exclusive })),
+      notes,
       items: found.items.map(({ identity: _identity, ...item }) => ({ ...item, file: path.relative(installation, item.file) })),
       leases: engineStopped,
       reclaim: engineStopped,
@@ -60,8 +81,10 @@ export const storageReport = (installation: string, profiles: ReadonlyArray<Acco
 
 const shownBytes = (bytes: Bytes) => (typeof bytes === "number" ? String(bytes) : `unknown (${bytes.unknown})`);
 
-export const plainReport = (report: StorageReport) =>
-  report.destinations.flatMap((destination) => {
+const shownShare = ({ apparent, allocated }: Share) => `apparent ${shownBytes(apparent)}, allocated ${shownBytes(allocated)}`;
+
+export const plainReport = (report: StorageReport) => [
+  ...report.destinations.flatMap((destination) => {
     const members = report.items.filter((item) => item.destination === destination.id);
     const categories = new Map<Category, number>();
     for (const item of members) categories.set(item.category, (categories.get(item.category) ?? 0) + 1);
@@ -69,4 +92,9 @@ export const plainReport = (report: StorageReport) =>
       `destination ${destination.id}: available ${shownBytes(destination.available)}, apparent ${shownBytes(destination.apparent)}, allocated ${shownBytes(destination.allocated)}, quota ${shownBytes(destination.quota)}`,
       ...[...categories].map(([category, files]) => `  ${category}: ${files} files`),
     ];
-  });
+  }),
+  ...report.accounts.map(({ selector, ...share }) => `account ${selector}: ${shownShare(share)}`),
+  `other files: ${shownShare(report.other)}`,
+  ...report.selections.map(({ account, apparent, releases }) => `copy to reclaim in account ${account}: apparent ${shownBytes(apparent)}, releases ${shownBytes(releases)}`),
+  ...report.notes,
+];

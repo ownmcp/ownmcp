@@ -83,6 +83,15 @@ const synced = (file: string, flags: string, write: (handle: number) => void = (
 
 const absent = (cause: unknown) => typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
 
+const eligible = (found: Inventory, copy: Copy) => {
+  const selected = found.selected.get(copy.account);
+  if (selected === undefined) return false;
+  if (copy.items.some((item) => item.identity === undefined)) return false;
+  return found.items.some((item) => item.category === "database" && item.account === copy.account && item.generation === selected);
+};
+
+export const reclaimableIn = (found: Inventory) => found.copies.filter((copy) => eligible(found, copy));
+
 export const makeReclaimer = (options: ReclaimOptions) => {
   const { root } = options;
   const host = options.host ?? nodeHost;
@@ -94,14 +103,7 @@ export const makeReclaimer = (options: ReclaimOptions) => {
 
   const scanned = inventory({ roots: [root], selected: options.selected, host });
 
-  const eligible = (found: Inventory, copy: Copy) => {
-    const selected = found.selected.get(copy.account);
-    if (selected === undefined) return false;
-    if (copy.items.some((item) => item.identity === undefined)) return false;
-    return found.items.some((item) => item.category === "database" && item.account === copy.account && item.generation === selected);
-  };
-
-  const offeredIn = (found: Inventory) => found.copies.filter((copy) => eligible(found, copy)).map((copy) => ({ id: idOf(copy), copy }));
+  const offeredIn = (found: Inventory) => reclaimableIn(found).map((copy) => ({ id: idOf(copy), copy }));
 
   const selections = Effect.map(scanned, (found) =>
     offeredIn(found).map(({ id, copy }): Selection => ({ id, kind: copy.kind, account: copy.account, destination: copy.destination, releases: copy.releases, exclusive: copy.exclusive })),
