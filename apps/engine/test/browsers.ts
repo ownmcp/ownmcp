@@ -820,6 +820,20 @@ describe("the sign-in window of an account", () => {
     await evaluateIn(generation, page, `fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(account)} }) }).then(({ status }) => status)`);
   };
 
+  const signInFromAway = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
+    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.secondOrigin, "The page on the other origin");
+    await evaluateIn(generation, page, `void (location.href = ${JSON.stringify(`${site.origin}/open/sign-in`)})`);
+    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
+  };
+
+  const windowInOwnChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+    if (readsBeside) await Effect.runPromise(site.sendSignedOutAway);
+    const { close } = await window("a", site.origin);
+    const signedIn = signInPage();
+    await (readsBeside ? signInFromAway : sessionInWindow)(site, signedIn);
+    return { close, signedIn };
+  };
+
   const popupIn = async ({ generation, page }: { readonly generation: Watched; readonly page: string }) => {
     const clickable = (targetId: string, path: string) => async () => (await evaluateIn(generation, targetId, `document.readyState === "complete" && location.pathname === ${JSON.stringify(path)}`)) === true;
     await evaluateIn(generation, page, `void (location.href = "/open/connect")`);
@@ -1098,35 +1112,38 @@ describe("the sign-in window of an account", () => {
 
   test("a second tab that was open in the window of a loads again neither after the end of the scope nor after a restart of the engine", async () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
-      const { close } = await engine.window("a", site.origin);
-      const signedIn = engine.signInPage();
-      const settings = readsBeside ? [await continueWhereLeft(signedIn.generation)] : [];
-      await sessionInWindow(site, signedIn);
-      await oldPageIn(site, signedIn);
-      await close();
-      const moved = await readUnseen(engine);
-      const unexplained = unexplainedPages(engine.watch.watched(), [signedIn.page, ...settings]);
-      const next = await restarted(engine, async (successor) => {
-        const read = await readUnseen(successor);
-        const { close } = await successor.window("a", site.origin);
-        const { page } = successor.signInPage();
+      const reopened = async (over: typeof engine, explained: ReadonlyArray<string>) => {
+        const read = await readUnseen(over);
+        const { close } = await over.window("a", site.origin);
+        const { page } = over.signInPage();
         await Bun.sleep(2_000);
         await close();
-        return { read, unexplained: unexplainedPages(successor.watch.watched(), [page]) };
-      });
-      return { moved, unexplained, next, loads: await requestsAt(site, "status") };
+        return { read, unexplained: unexplainedPages(over.watch.watched(), [...explained, page]) };
+      };
+      const { close, signedIn } = await windowInOwnChrome(engine, site);
+      const settings = readsBeside ? [await continueWhereLeft(signedIn.generation)] : [];
+      await oldPageIn(site, signedIn);
+      await close();
+      const moved = await reopened(engine, [signedIn.page, ...settings]);
+      const next = await restarted(engine, (successor) => reopened(successor, []));
+      return { moved, next, loads: await requestsAt(site, "status") };
     });
-    const read = { answer: { id: "a" }, windows: 0 };
-    expect(observed).toEqual({ moved: read, unexplained: [], next: { read, unexplained: [] }, loads: 1 });
+    const clean = { read: { answer: { id: "a" }, windows: 0 }, unexplained: [] };
+    expect(observed).toEqual({ moved: clean, next: clean, loads: 1 });
   }, 120_000);
 
-  const otherProfileUsedLast = async (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
-    const { close } = await engine.window("a", site.origin);
-    const signedIn = engine.signInPage();
+  const windowInReadChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+    const { close } = await window("a", site.origin);
+    const signedIn = signInPage();
     await sessionInWindow(site, signedIn);
+    return { close, signedIn };
+  };
+
+  const otherProfileUsedLast = async (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"], opened = windowInReadChrome) => {
+    const { close, signedIn } = await opened(engine, site);
     const { executable } = await Effect.runPromise(locate);
     const known = await pagesIn(signedIn.generation);
-    children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
+    children.push(Bun.spawn([executable, `--user-data-dir=${accountLayout(engine.root, "a").profile}`, "--profile-directory=Profile 1", "--no-first-run", "--no-default-browser-check", `${site.origin}/next`], { stdin: "ignore", stdout: "ignore", stderr: "ignore" }));
     const added = async () => (await pagesIn(signedIn.generation)).find((targetId) => !known.includes(targetId));
     await settles(async () => (await added()) !== undefined, "The window of the second profile");
     await sessionInWindow(site, { generation: signedIn.generation, page: (await added()) ?? "" }, "b");
@@ -1136,7 +1153,7 @@ describe("the sign-in window of an account", () => {
 
   test("a second Chrome profile that the person added in the window of a, signed in as b and used last leaves the reads with a, also after a restart of the engine", async () => {
     const observed = await using([enrolled("a")], async (engine, site) => {
-      await otherProfileUsedLast(engine, site);
+      await otherProfileUsedLast(engine, site, windowInOwnChrome);
       const before = await Effect.runPromise(site.requestsOf("b"));
       const moved = await engine.whoami();
       const next = await restarted(engine, ({ whoami }) => whoami());
@@ -1273,12 +1290,6 @@ describe("the sign-in window of an account", () => {
       expect(observed).toEqual({ answered: false, other: { id: "b" }, open: true, ended: "scopeClosed", after: { id: "a" }, successor: true });
     }, 120_000);
   }
-
-  const signInFromAway = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
-    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.secondOrigin, "The page on the other origin");
-    await evaluateIn(generation, page, `void (location.href = ${JSON.stringify(`${site.origin}/open/sign-in`)})`);
-    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
-  };
 
   const mainProcessesOf = (root: string) => {
     const { profile } = accountLayout(root, "a");
