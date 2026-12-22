@@ -13,8 +13,8 @@ const withLevel = (grant: Grant, account: Account, level: Level): Grant => ({ ..
 
 const after = (draft: Draft, grant: Grant, revision = "r2") => rebase(draft, { grant, revision }, accounts).draft;
 
-const reread = (draft: Draft, grant: Grant, revision: string): Draft => {
-  const listed = accounts.map((held) => ({ selector: held.account, label: label(held), integration: held.integration, state: "active" as const }));
+const reread = (draft: Draft, grant: Grant, revision: string, enrolled: ReadonlyArray<Account> = accounts): Draft => {
+  const listed = enrolled.map((held) => ({ selector: held.account, label: label(held), integration: held.integration, state: "active" as const }));
   return { ...received(draft, [], { access: { grant, revision }, accounts: listed, offered: {} }).draft, checked: draft.checked };
 };
 
@@ -450,13 +450,47 @@ describe("a refused Save on an account without an entry of its own", () => {
     expect(payload(rebased).grant).toEqual({ ...samChanged, known: [people.name], entries: [...samChanged.entries, entry(alex, "read")] });
   });
 
-  test.each([
-    ["the account is gone", named, samChanged, [consulting, sam]],
-    ["the owner switched to named accounts", blockedDefault, named, accounts],
-  ] as const)("leaves nothing to save when %s", (_, saved, fresh, enrolled) => {
-    const rebased = rebase(opened(saved), { grant: fresh, revision: "r2" }, enrolled).draft;
+  test("leaves nothing to save when the owner switched to named accounts", () => {
+    const rebased = after(opened(blockedDefault), named);
     expect(dirty(rebased)).toBe(false);
-    expect(payload(rebased).grant).toEqual(fresh);
+    expect(payload(rebased).grant).toEqual(named);
+  });
+});
+
+describe("a reread after an account with an unsaved edit was disconnected", () => {
+  const others = [entry(consulting, "readWrite"), entry(sam, "readWrite")];
+  const named = grantOf({ selection: { kind: "namedAccounts" }, newTools: "off", entries: others });
+  const blockedDefault = grantOf({ ...named, selection: { kind: "allAccounts", defaultLevel: "none" } });
+  const withEntry = grantOf({ ...named, entries: [entry(alex, "read"), ...others] });
+  const edited = (grant: Grant) => toggle(setLevel(start(grant, "r1", [alex]), alex, "readWrite"), alex, people, true);
+
+  test.each([
+    ["all accounts", "an owner change", blockedDefault, withLevel(blockedDefault, sam, "read"), "r2"],
+    ["all accounts", "no owner change", blockedDefault, blockedDefault, "r1"],
+    ["named accounts", "an owner change", named, withLevel(named, sam, "read"), "r2"],
+    ["named accounts", "no owner change", named, named, "r1"],
+    ["an entry of its own", "an owner change", withEntry, withLevel(withEntry, sam, "read"), "r2"],
+    ["an entry of its own", "no owner change", withEntry, withEntry, "r1"],
+  ] as const)("leaves nothing to save with %s and %s", (_, __, saved, fresh, revision) => {
+    const next = reread(edited(saved), fresh, revision, [consulting, sam]);
+    expect(dirty(next)).toBe(false);
+    expect(payload(next).grant).toEqual(fresh);
+  });
+
+  test("leaves nothing to save after an action was turned off there", () => {
+    const grant = grantOf({});
+    const next = reread(toggle(start(grant, "r1", [alex]), alex, send, false), grant, "r1", [consulting, sam]);
+    expect(dirty(next)).toBe(false);
+    expect(payload(next).grant).toEqual(grant);
+  });
+
+  test.each([
+    ["no owner change", blockedDefault, "r1"],
+    ["an owner change", withLevel(blockedDefault, consulting, "none"), "r2"],
+  ] as const)("keeps the unsaved edits of an account that is still connected, with %s", (_, fresh, revision) => {
+    const draft = toggle(setLevel(edited(blockedDefault), sam, "read"), sam, inbox, true);
+    const next = reread(draft, fresh, revision, [consulting, sam]);
+    expect(payload(next)).toEqual({ grant: { ...withLevel(fresh, sam, "read"), known: [inbox.name] }, expectedRevision: revision, edit: { accepted: [{ resource: sam, names: [inbox.name] }], removed: [] } });
   });
 });
 
