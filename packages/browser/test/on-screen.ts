@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { foreground } from "./foreground.ts";
@@ -22,6 +22,7 @@ function run(argv) {
     }
     for (const pid in shown) seen[pid] = Math.max(seen[pid] || 0, shown[pid]);
     samples++;
+    if (samples === 1) files.createFileAtPathContentsAttributes(argv[2], $(), $());
   }
   return JSON.stringify({ samples, seen });
 }`;
@@ -43,7 +44,8 @@ const sampler = process.platform === "darwin" ? ["osascript", "-l", "JavaScript"
 export const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<number>) => Promise<A>) => {
   const directory = mkdtempSync(path.join(process.platform === "win32" ? tmpdir() : "/tmp", "ownmcp-windows-"));
   const stop = path.join(directory, "stop");
-  const sampling = Bun.spawn([...sampler, stop, "60000"], { stdout: "pipe", stderr: "pipe" });
+  const started = path.join(directory, "started");
+  const sampling = Bun.spawn([...sampler, stop, "60000", started], { stdout: "pipe", stderr: "pipe" });
   let sampled: Promise<Readonly<Record<string, number>>> | undefined;
   const sample = async () => {
     writeFileSync(stop, "");
@@ -53,6 +55,7 @@ export const onScreen = async <A>(use: (windowsOf: (pid: number) => Promise<numb
     return seen;
   };
   try {
+    while (!existsSync(started) && sampling.exitCode === null) await Bun.sleep(10);
     return await use(async (pid) => (await (sampled ??= sample()))[String(pid)] ?? 0);
   } finally {
     sampling.kill();
