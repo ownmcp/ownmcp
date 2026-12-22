@@ -204,7 +204,7 @@ jobs:
         name: Describe the packages of the GNOME keyring
         id: keyring-debs
         if: runner.os == 'Linux'
-        run: bash .github/gnome-keyring.sh describe >> "$GITHUB_OUTPUT"
+        run: bash .github/apt-packages.sh describe gnome-keyring >> "$GITHUB_OUTPUT"
       - &keyring-debs-cache
         id: keyring-debs-cache
         if: runner.os == 'Linux'
@@ -307,10 +307,29 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - &webview-debs
+        name: Describe the packages of the WebView
+        id: webview-debs
+        if: runner.os == 'Linux'
+        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe platform >> "$GITHUB_OUTPUT"
+      - &webview-debs-cache
+        id: webview-debs-cache
+        if: runner.os == 'Linux'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.webview-debs.outputs.path }}
+          key: ${{ steps.webview-debs.outputs.key }}
+          restore-keys: ${{ steps.webview-debs.outputs.prefix }}
       - &install-the-system-libraries-of-the
         name: Install the system libraries of the WebView
         if: runner.os == 'Linux'
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus dbus-tests at-spi2-core openbox sway x11-utils xauth xdotool imagemagick fonts-wqy-microhei
+        run: bash .github/apt-packages.sh install platform
+      - &save-webview-debs
+        if: runner.os == 'Linux' && github.event_name == 'push' && steps.webview-debs-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.webview-debs.outputs.path }}
+          key: ${{ steps.webview-debs.outputs.key }}
       - &install-the-pinned-rust-toolchain
         name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
@@ -489,7 +508,10 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - *webview-debs
+      - *webview-debs-cache
       - *install-the-system-libraries-of-the
+      - *save-webview-debs
       - *install-the-pinned-rust-toolchain
       - *restore-bun
       - *restore-cargo
@@ -538,6 +560,8 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - *webview-debs
+      - *webview-debs-cache
       - *install-the-system-libraries-of-the
       - *install-the-pinned-rust-toolchain
       - *restore-bun
@@ -660,8 +684,13 @@ jobs:
       - *pin
       - *setup-bun
       - *compare-bun
+      - name: Describe the packages of the WebView and the GNOME window manager
+        id: webview-debs
+        run: bun scripts/apt-sources.ts && sudo apt-get update && bash .github/apt-packages.sh describe sessions >> "$GITHUB_OUTPUT"
+      - *webview-debs-cache
       - name: Install the system libraries of the WebView and the GNOME window manager
-        run: bun scripts/apt-sources.ts && sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev xvfb dbus x11-utils xauth xdotool mutter at-spi2-core imagemagick
+        run: bash .github/apt-packages.sh install sessions
+      - *save-webview-debs
       - name: Install the pinned Rust toolchain
         run: bun scripts/rust-toolchain.ts
       - *restore-bun
