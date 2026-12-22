@@ -74,6 +74,21 @@ test("a page chosen in the floating sidebar closes it and takes focus on its hea
   await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeFocused();
 });
 
+test("the heading of the first page leaves focus on a link that the user reaches before the first paint", async ({ page }) => {
+  await page.addInitScript(() => {
+    new MutationObserver((_, rendering) => {
+      const link = document.querySelector<HTMLElement>("a[href]");
+      if (link === null) return;
+      rendering.disconnect();
+      link.focus();
+    }).observe(document, { childList: true, subtree: true });
+  });
+  await page.goto("/settings");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+  await settle(page);
+  await expect(page.getByRole("link", { name: "Assistants" })).toBeFocused();
+});
+
 test("a page the shell opens at launch takes focus on its heading, as every launch does", async ({ page }) => {
   await page.addInitScript(() => {
     window.ownmcpShell.links = [[1, { place: "settings" }]];

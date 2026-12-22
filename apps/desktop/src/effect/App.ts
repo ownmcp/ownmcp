@@ -215,7 +215,8 @@ export const App = Html.component({
       signedOut: 0,
       device: "",
     };
-    return strays(model.route, model.location) ? $.set(model).run(home) : model;
+    const opened = $.set(model).run(HtmlCommand.focus(Heading, () => AppMessage.Focused()));
+    return strays(model.route, model.location) ? opened.run(home) : opened;
   },
   update: ($, message) => {
     const persist = (next: typeof $.model) => SaveView.make({ location: AppRoute.print(next.route), sidebar: next.sidebar, apps: next.apps, width: next.width }).pipe(Command.asNoop);
@@ -342,7 +343,7 @@ export const App = Html.component({
                       Icon(h, ChevronRightIcon, { class: "text-muted-foreground size-3.5 shrink-0" }),
                     )
                   : null,
-                h.h1.ref(Heading).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: "", "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
+                h.h1.ref(Heading).class(cn("min-w-0 truncate text-sm outline-none", nested ? "font-normal" : "pl-2 font-semibold")).attrs({ tabindex: "-1", autofocus: model.arrivals > 0 ? "" : undefined, "aria-busy": model.naming ? "true" : undefined, "data-tauri-drag-region": mac ? "" : undefined }).children(title),
               ),
               Separator(h),
               h.div.class("flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto p-6").attrs({ "data-location": location, "data-visit": String(model.visit), "data-arrivals": String(model.arrivals) }).children(
