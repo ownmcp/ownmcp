@@ -725,6 +725,9 @@ describe("a signed-in account whose tab goes away", () => {
 });
 
 const heldIn = async (folder: string) => {
+  const file = path.join(folder, "held");
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(file, "");
   if (process.platform !== "win32") {
     chmodSync(folder, 0o500);
     return async () => chmodSync(folder, 0o700);
@@ -734,8 +737,7 @@ const heldIn = async (folder: string) => {
     CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
     CreateFileW: { args: [FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.ptr, FFIType.u32, FFIType.u32, FFIType.u64], returns: FFIType.u64 },
   }).symbols;
-  const [file = ""] = readdirSync(folder);
-  const handle = CreateFileW(ptr(Buffer.from(`${path.join(folder, file)}\0`, "utf16le")), 0x80000000, 0, null, 3, 0, 0n);
+  const handle = CreateFileW(ptr(Buffer.from(`${file}\0`, "utf16le")), 0x80000000, 0, null, 3, 0, 0n);
   if (handle === 0xffffffffffffffffn) throw new Error(`The test holds no file in ${folder}.`);
   return async () => void CloseHandle(handle);
 };
