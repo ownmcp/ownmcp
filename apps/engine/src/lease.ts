@@ -393,9 +393,9 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           const claimed = Effect.gen(function* () {
             if (windows.has(account)) return yield* new WindowOpen({ account });
             windows.set(account, read?.generation);
-            const scope = yield* Scope.fork(lifetime, "sequential");
+            const held = yield* Scope.fork(lifetime, "sequential");
             yield* Scope.addFinalizer(
-              scope,
+              held,
               Effect.gen(function* () {
                 const closed = read === undefined || (yield* closedPages(read.generation));
                 windows.delete(account);
@@ -403,15 +403,16 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
                 yield* Deferred.succeed(ended, reason ?? "chromeEnded");
               }),
             );
-            const closed = yield* Effect.cached(Effect.uninterruptible(Scope.close(scope, Exit.void)));
+            const scope = yield* Scope.fork(held, "sequential");
+            const closed = yield* Effect.cached(Effect.uninterruptible(Scope.close(held, Exit.void)));
             const close = (why: WindowEnd) =>
               Effect.suspend(() => {
                 reason ??= why;
                 return closed;
               });
-            return { scope, close };
+            return { held, scope, close };
           });
-          const { scope, close } = yield* Effect.acquireRelease(claimed, (held) => held.close("scopeClosed"));
+          const { held, scope, close } = yield* Effect.acquireRelease(claimed, (claim) => claim.close("scopeClosed"));
           const end = (why: WindowEnd) => Effect.asVoid(Effect.forkIn(close(why), lifetime));
           const raise = yield* Effect.gen(function* () {
             if (read !== undefined) {
@@ -430,6 +431,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             return yield* Scope.provide(signInPage(chrome, origin, end), scope);
           }).pipe(
             Effect.mapError(() => unavailable),
+            Effect.forkIn(held),
+            Effect.flatMap(Fiber.join),
             Effect.onError(() => close("chromeEnded")),
           );
           return { ended: Deferred.await(ended), raise: Effect.flatMap(Deferred.isDone(ended), (done) => (done ? Effect.void : raise)) };

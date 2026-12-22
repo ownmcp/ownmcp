@@ -1378,6 +1378,82 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ refused: undefined, ended: "SessionUnavailable", answer: { error: "SessionUnavailable" }, alone: [true, true, true], most: 1 });
   }, 120_000);
 
+  const closedWhileOpening = async ({ lease }: AccountEngine, site: FixtureSite["Service"], { reached, release, meanwhile }: { readonly reached: Promise<void>; readonly release: () => void; readonly meanwhile: () => Promise<unknown> }) => {
+    const scope = Scope.makeUnsafe();
+    const opening = Effect.runPromiseExit(Scope.provide(lease.window("a", site.origin), scope));
+    await reached;
+    await Effect.runPromise(Scope.close(scope, Exit.void));
+    const answer = await meanwhile();
+    release();
+    const returned = await Promise.race([opening.then(() => true), Bun.sleep(5_000).then(() => false)]);
+    await Bun.sleep(2_000);
+    return { answer, returned };
+  };
+
+  test.skipIf(readsBeside)("a scope that closes before the Chrome of the window of a starts leaves the Chrome of the next whoami alone, and a new window of a opens", async () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holds = () => false;
+    const table = Effect.andThen(
+      Effect.promise(async () => {
+        if (!holds()) return;
+        holds = () => false;
+        reached.resolve();
+        await release.promise;
+      }),
+      processTable(),
+    );
+    const observed = await withEngine(
+      [enrolled("a")],
+      async (engine, site) => {
+        const { watch, whoami } = engine;
+        holds = () => watch.watched()[0]?.stopped === true;
+        const cancelled = await closedWhileOpening(engine, site, { reached: reached.promise, release: release.resolve, meanwhile: () => whoami() });
+        const reader = lastOf(watch.watched()).pid;
+        const next = await whoami();
+        const same = lastOf(watch.watched()).pid === reader;
+        const { refused, close } = await windowsOver(engine).window("a", site.origin);
+        await close();
+        return { ...cancelled, next, same, refused };
+      },
+      signedInExceptA,
+      undefined,
+      table,
+    );
+    expect(observed).toEqual({ answer: { error: "SignedOut" }, returned: true, next: { error: "SignedOut" }, same: true, refused: undefined });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a scope that closes before Chrome opens the page of the window of a leaves no page open, and a new window of a opens", async () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holds = true;
+    const observed = await withEngine(
+      [enrolled("a")],
+      async (engine, site) => {
+        const { watch, whoami } = engine;
+        const cancelled = await closedWhileOpening(engine, site, { reached: reached.promise, release: release.resolve, meanwhile: () => whoami() });
+        const pages = (await pagesIn(lastOf(watch.watched()))).length;
+        const { refused, close } = await windowsOver(engine).window("a", site.origin);
+        await close();
+        return { ...cancelled, pages, refused };
+      },
+      signedInExceptA,
+      (_, chrome) => (method, params, sessionId, within) => {
+        const call = chrome.call(method, params, sessionId, within);
+        if (!holds || method !== "Target.createTarget" || Reflect.get(params ?? {}, "hidden") === true) return call;
+        holds = false;
+        return Effect.andThen(
+          Effect.promise(() => {
+            reached.resolve();
+            return release.promise;
+          }),
+          call,
+        );
+      },
+    );
+    expect(observed).toEqual({ answer: { error: "SignedOut" }, returned: true, pages: 0, refused: undefined });
+  }, 120_000);
+
   test.skipIf(!readsBeside)("a whoami between the claim of the window of a and the start of its Chrome ends with SessionUnavailable and starts no Chrome", async () => {
     const reached = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
