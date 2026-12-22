@@ -485,7 +485,7 @@ jobs:
   platform_linux:
     name: platform ubuntu-latest
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env: *desktop-env
     steps: &platform
       - *checkout
@@ -580,7 +580,7 @@ jobs:
   platform_macos:
     name: platform macos-latest
     runs-on: macos-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     env: *desktop-env
     steps: *platform
 
