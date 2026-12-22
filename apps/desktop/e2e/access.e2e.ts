@@ -322,6 +322,26 @@ for (const width of [1120, 390]) {
       await expect(page.getByText("Alex Morgan Consulting changed outside this page.", { exact: true })).toBeVisible();
     });
 
+    test("the line of outside changes keeps the label of an account that is then disconnected", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan", { labelled: true });
+      await row(page, "view_profile").getByRole("checkbox").click();
+      await page.evaluate(() => {
+        const access = window.ownmcpShell.access;
+        const entries = access.grant.entries.map((held) => (held.kind === "account" && held.account === "alex-morgan-consulting" ? { ...held, level: "none" as const } : held));
+        window.ownmcpShell.access = { ...access, revision: "r2", grant: { ...access.grant, entries } };
+        window.dispatchEvent(new Event("focus"));
+      });
+      const line = page.getByText(/ changed outside this page\.$/);
+      await expect(line).toHaveText("Alex Morgan Consulting changed outside this page.");
+      await page.evaluate(() => {
+        const access = window.ownmcpShell.access;
+        window.ownmcpShell.access = { ...access, accounts: access.accounts.filter(({ selector }) => selector !== "alex-morgan-consulting") };
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(chip(page, "Alex Morgan Consulting")).toHaveCount(0);
+      await expect(line).toHaveText("Alex Morgan Consulting changed outside this page.");
+    });
+
     test("turning an action off and on again leaves nothing to save", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
       const box = row(page, "read_inbox").getByRole("checkbox");

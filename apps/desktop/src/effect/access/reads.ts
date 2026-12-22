@@ -24,6 +24,12 @@ export const Snapshot = Schema.Struct({ access: GrantAccess, accounts: AccountLi
 
 export type Snapshot = typeof Snapshot.Type;
 
+export const Changed = Schema.Array(Schema.Struct({ key: Schema.String, label: Schema.String }));
+
+export type Changed = typeof Changed.Type;
+
+export const changedLine = (changed: Changed) => `${changed.map(({ label }) => label).join(", ")} changed outside this page.`;
+
 export const labelOf = (listed: ReadonlyArray<Listed>) => (key: string) => listed.find((held) => `${held.integration}/${held.selector}` === key)?.label ?? key.slice(key.indexOf("/") + 1);
 
 export const accountsOf = (listed: ReadonlyArray<Listed>): ReadonlyArray<Account> => listed.map(({ selector, integration }) => ({ kind: "account", account: selector, integration }));
@@ -56,13 +62,21 @@ const keepSaved = (draft: Draft, accounts: ReadonlyArray<Account>): Draft =>
         ),
       };
 
-export const received = (previous: Draft | null, changed: ReadonlyArray<string>, snapshot: Snapshot): { readonly draft: Draft; readonly changed: ReadonlyArray<string> } => {
+const named = (changed: Changed, keys: ReadonlyArray<string>, listed: ReadonlyArray<Listed>): Changed => {
+  const labels = listed.map(({ integration, selector, label }) => ({ key: `${integration}/${selector}`, label }));
+  return [
+    ...changed.map((before) => labels.find(({ key }) => key === before.key) ?? before),
+    ...labels.filter(({ key }) => keys.includes(key) && !changed.some((before) => before.key === key)),
+  ];
+};
+
+export const received = (previous: Draft | null, changed: Changed, snapshot: Snapshot): { readonly draft: Draft; readonly changed: Changed } => {
   const accounts = accountsOf(snapshot.accounts);
   const draft = previous === null ? null : withoutGone(previous, accounts);
   if (draft === null || !dirty(draft)) return { draft: start(snapshot.access.grant, snapshot.access.revision, accounts), changed: [] };
-  if (draft.revision === snapshot.access.revision) return { draft: keepSaved(draft, accounts), changed };
+  if (draft.revision === snapshot.access.revision) return { draft: keepSaved(draft, accounts), changed: named(changed, [], snapshot.accounts) };
   const rebased = rebase(draft, snapshot.access, accounts);
-  return { draft: rebased.draft, changed: [...changed, ...rebased.changed.filter((name) => !changed.includes(name))] };
+  return { draft: rebased.draft, changed: named(changed, rebased.changed, snapshot.accounts) };
 };
 
 export type Saving = { readonly _tag: "Saved"; readonly access: GrantAccess } | { readonly _tag: "Refused"; readonly error: CatalogError; readonly snapshot: Snapshot | null };

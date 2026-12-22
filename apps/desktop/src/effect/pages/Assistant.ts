@@ -8,7 +8,7 @@ import { engine } from "$lib/shell.ts";
 import { integrationHref } from "../access/contract.ts";
 import { desktopCopy } from "../access/copy.ts";
 import { dirty, levelWord, payload, setNewAccounts, start } from "../access/draft.ts";
-import { accessReads, accountRows, accountsOf, DraftModel, labelOf, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
+import { accessReads, accountRows, accountsOf, Changed, changedLine, DraftModel, newAccountsLevel, received, save, Snapshot } from "../access/reads.ts";
 import { Logo } from "../logo.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
@@ -84,9 +84,7 @@ const stateWord = { paused: "Paused", signedOut: "Signed out" } as const;
 
 const actionsOff = (count: number) => (count === 1 ? "1 action off" : `${count} actions off`);
 
-const changedLine = (names: ReadonlyArray<string>) => `${names.join(", ")} changed outside this page.`;
-
-const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Schema.Array(Schema.String) });
+const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.accounts, offered: Snapshot.fields.offered, changed: Changed });
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
@@ -183,7 +181,7 @@ export const AssistantNoDeps = Html.component({
               ? null
               : h.section.key("accounts").class("flex flex-col gap-2").attr("aria-labelledby", "accounts-heading").children(
                   h.h2.attr("id", "accounts-heading").class("text-muted-foreground text-xs leading-4 font-medium").children(`Accounts ${name} can use`),
-                  access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed.map(labelOf(access.accounts)))),
+                  access.changed.length === 0 ? null : h.p.attr("role", "status").class("text-sm leading-5").children(changedLine(access.changed)),
                   h.ul.class("bg-background divide-y overflow-hidden rounded-[10px] border").children(
                     ...accountRows(access.draft, access.accounts, access.offered).map((row) =>
                       h.li.key(row.key).attr("data-account", row.key).children(
