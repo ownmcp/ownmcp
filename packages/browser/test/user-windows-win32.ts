@@ -1,9 +1,10 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
-const { FindWindowExW, GetWindowThreadProcessId, IsWindowVisible } = dlopen("user32.dll", {
+const { FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW } = dlopen("user32.dll", {
   FindWindowExW: { args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.ptr], returns: FFIType.u64 },
   GetWindowThreadProcessId: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.u32 },
   IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 },
+  PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
 }).symbols;
 
 const { CloseHandle, OpenProcess } = dlopen("kernel32.dll", {
@@ -17,6 +18,7 @@ const { NtQueryInformationProcess } = dlopen("ntdll.dll", {
 
 const queryLimited = 0x1000;
 const parentField = 5;
+const closeMessage = 0x0010;
 
 export const parentOf = (pid: number) => {
   const handle = OpenProcess(queryLimited, 0, pid);
@@ -27,13 +29,19 @@ export const parentOf = (pid: number) => {
   return status === 0 ? Number(basic[parentField]) : undefined;
 };
 
-export const owners = () => {
-  const found: Array<number> = [];
+const owned = () => {
+  const found: Array<{ readonly window: bigint; readonly owner: number }> = [];
   for (let window = FindWindowExW(0n, 0n, null, null); window !== 0n; window = FindWindowExW(0n, window, null, null)) {
     if (!IsWindowVisible(window)) continue;
     const owner = Uint32Array.of(0);
     GetWindowThreadProcessId(window, ptr(owner));
-    found.push(owner[0] ?? 0);
+    found.push({ window, owner: owner[0] ?? 0 });
   }
   return found;
+};
+
+export const owners = () => owned().map(({ owner }) => owner);
+
+export const closeWindowsOf = (pid: number) => {
+  for (const { window, owner } of owned()) if (owner === pid) PostMessageW(window, closeMessage, 0n, 0n);
 };

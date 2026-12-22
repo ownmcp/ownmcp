@@ -18,7 +18,9 @@ const deadline = Date.now() + Number(within);
 const seen: Record<number, number> = {};
 let samples = 0;
 while (!existsSync(stop) && Date.now() < deadline) {
-  for (const owner of owners()) for (const pid of lineageOf(owner)) seen[pid] = (seen[pid] ?? 0) + 1;
+  const shown = new Map<number, number>();
+  for (const owner of owners()) for (const pid of lineageOf(owner)) shown.set(pid, (shown.get(pid) ?? 0) + 1);
+  for (const [pid, count] of shown) seen[pid] = Math.max(seen[pid] ?? 0, count);
   samples++;
   Bun.sleepSync(20);
 }

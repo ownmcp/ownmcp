@@ -391,7 +391,7 @@ export const enrolmentOf = (accounts: Source, lease: AccountLease["Service"], re
 
 export type SignedIn = { readonly origin: string; readonly subject: string; readonly status: unknown };
 
-export type Created = { readonly targetId: string; readonly type: string; readonly url: string };
+export type Created = { readonly targetId: string; readonly type: string; readonly url: string; readonly openerId?: string };
 
 export type Watched = {
   readonly account: string;
@@ -403,7 +403,7 @@ export type Watched = {
 
 const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) });
 
-const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String }) });
+const TargetCreated = Schema.Struct({ targetInfo: Schema.Struct({ targetId: Schema.String, type: Schema.String, url: Schema.String, openerId: Schema.optionalKey(Schema.String) }) });
 
 const isTargetCreated = Schema.is(TargetCreated);
 
@@ -440,7 +440,11 @@ export const watching = (intercept: (account: string, chrome: Generation) => Gen
 };
 
 export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: ReadonlyArray<string> = []) =>
-  generations.flatMap(({ created, made }) => created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !test.includes(targetId)));
+  generations.flatMap(({ created, made }) => {
+    const opened = new Set(test);
+    for (const { targetId, openerId } of created) if (openerId !== undefined && opened.has(openerId)) opened.add(targetId);
+    return created.filter(({ type, targetId }) => type === "page" && !made.includes(targetId) && !opened.has(targetId));
+  });
 
 export const pagesIn = ({ chrome }: Watched) =>
   Effect.runPromise(
@@ -479,6 +483,7 @@ export const documentsIn = (watched: Watched) => evaluatedIn(watched, drawing, D
 export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
+  const leased = Promise.withResolvers<AccountLease["Service"]>();
   const sessionSignIn: SignIn = (tab) =>
     Effect.flatMap(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then((response) => response.status)`), (status) => {
       signedIn.push({ origin: tab.origin, subject: tab.subject, status });
@@ -487,11 +492,12 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
   const counted = Layer.effect(AccountLease)(
     Effect.gen(function* () {
       const inner = yield* AccountLease;
+      leased.resolve(inner);
       return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
   const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
-  return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn] };
+  return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn], lease: leased.promise };
 };
 
 const isObject = (value: Schema.Json | undefined): value is Schema.JsonObject => typeof value === "object" && value !== null && !Array.isArray(value);

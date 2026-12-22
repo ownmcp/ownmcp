@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, type Scope } from "effect";
+import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { accountLayout } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
@@ -419,9 +419,17 @@ const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ target
 
 const Attached = Schema.Struct({ sessionId: Schema.String });
 
+const Evaluated = Schema.Struct({ result: Schema.Struct({ value: Schema.optionalKey(Schema.Unknown) }) });
+
 const Frame = Schema.Struct({ frameTree: Schema.Struct({ frame: Schema.Struct({ url: Schema.String }) }) });
 
 const Created = Schema.Struct({ targetId: Schema.String });
+
+const closeByPerson = async ({ chrome, pid }: Watched, targetId: string) => {
+  if (process.platform === "darwin") return void (await Effect.runPromise(chrome.call("Target.closeTarget", { targetId })));
+  const { closeWindowsOf } = await (process.platform === "win32" ? import("../../../packages/browser/test/user-windows-win32.ts") : import("../../../packages/browser/test/user-windows-linux.ts"));
+  closeWindowsOf(pid);
+};
 
 const readClassOf = async (target: Endpoint, account: string) => {
   const row = Schema.decodeUnknownSync(LimitRows)(await callAction(target, "limit show", { account })).limits.find(({ key, name }) => key === "class" && name === "read");
@@ -550,27 +558,31 @@ describe("a signed-in account across engine starts", () => {
   }, 240_000);
 });
 
+const sessionOf: SignIn = (tab) => Effect.asVoid(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then(({ status }) => status)`));
+
 const lastOf = (generations: ReadonlyArray<Watched>) => {
   const last = generations.at(-1);
   if (last === undefined) throw new Error("The lease started no Chrome.");
   return last;
 };
 
-const accountEngine = async (accounts: ReadonlyArray<Enrolled>) => {
+const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0]) => {
   const root = temporary("ownmcp-browsers-");
   await seedAccounts(
     root,
     accounts.map(({ account }) => account),
   );
-  const watch = watching();
+  const watch = watching(intercept);
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
-  const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith(accounts), watch.instrument).enrolment);
+  const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook);
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
   await daemon.announced;
   const client = await served(target);
   return {
     root,
     watch,
-    whoami: async () => structured(await client.called("whoami", { account: "a" })),
+    lease: await chrome.lease,
+    whoami: async (account = "a") => structured(await client.called("whoami", { account })),
     send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
     stop: async () => {
       client.close();
@@ -581,12 +593,12 @@ const accountEngine = async (accounts: ReadonlyArray<Enrolled>) => {
 
 type AccountEngine = Awaited<ReturnType<typeof accountEngine>>;
 
-const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>) =>
+const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0]) =>
   withSite(
     Effect.gen(function* () {
       const site = yield* FixtureSite;
       return yield* Effect.promise(async () => {
-        const engine = await accountEngine(accounts);
+        const engine = await accountEngine(accounts, hook, intercept);
         try {
           return await use(engine, site);
         } finally {
@@ -596,6 +608,8 @@ const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountE
     }),
   );
 
+const named = (answer: unknown) => typeof answer === "object" && answer !== null && "id" in answer;
+
 const tabChanges = {
   reloaded: async ({ chrome, made: [tab = ""] }: Watched) => {
     const { sessionId } = Schema.decodeUnknownSync(Attached)(await Effect.runPromise(chrome.call("Target.attachToTarget", { targetId: tab, flatten: true })));
@@ -604,12 +618,17 @@ const tabChanges = {
   closed: async ({ chrome, made: [tab = ""] }: Watched) => void (await Effect.runPromise(chrome.call("Target.closeTarget", { targetId: tab }))),
 };
 
-const sentAndLost = async ({ root, watch, whoami, send }: AccountEngine, site: FixtureSite["Service"]) => {
+const sentAndLost = async ({ root, watch, whoami, send }: AccountEngine, site: FixtureSite["Service"], lose: () => Promise<void> = () => tabChanges.closed(lastOf(watch.watched()))) => {
   await whoami();
   const hold = await Effect.runPromise(site.hold("send", "before"));
   const sent = send();
-  await Effect.runPromise(hold.reached);
-  await tabChanges.closed(lastOf(watch.watched()));
+  await Promise.race([
+    Effect.runPromise(hold.reached),
+    sent.then((answer) => {
+      throw new Error(`The send ended before the site counted it: ${JSON.stringify(answer)}`);
+    }),
+  ]);
+  await lose();
   const answer = await sent;
   await Effect.runPromise(hold.release);
   const claims = await withJournal(root, "retained", (journal) => journal.claims);
@@ -639,6 +658,254 @@ describe("a signed-in account whose tab goes away", () => {
       return { ...lost, next: await engine.whoami() };
     });
     expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, next: { id: "a" } });
+  }, 120_000);
+});
+
+describe("the sign-in window of an account", () => {
+  const readsBeside = process.platform === "darwin";
+
+  const using = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => Promise<A>) =>
+    withEngine(
+      accounts,
+      (engine, site) => use({ ...engine, ...windowsOver(engine) }, site),
+      (tab) => (tab.subject === "a" ? Effect.void : sessionOf(tab)),
+    );
+
+  const windowsOver = ({ lease, watch }: AccountEngine) => ({
+    window: async (account: string, origin: string) => {
+      const scope = Scope.makeUnsafe();
+      const exit = await Effect.runPromiseExit(Scope.provide(lease.window(account, origin), scope));
+      return { opened: Exit.isSuccess(exit) ? exit.value : undefined, refused: Option.getOrUndefined(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag)), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+    },
+    signInPage: () => {
+      const generation = lastOf(watch.watched());
+      const page = generation.made.at(-1);
+      if (page === undefined) throw new Error("The lease opened no page.");
+      return { generation, page };
+    },
+  });
+
+  const evaluateAt = async ({ chrome }: Watched, targetId: string, expression: string) => {
+    const call = (method: string, params: object, sessionId?: string) => Effect.runPromise(chrome.call(method, params, sessionId));
+    const { sessionId } = Schema.decodeUnknownSync(Attached)(await call("Target.attachToTarget", { targetId, flatten: true }));
+    const { result } = Schema.decodeUnknownSync(Evaluated)(await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true, userGesture: true }, sessionId));
+    return result.value;
+  };
+
+  const settles = async (holds: () => Promise<boolean>, what: string) => {
+    const deadline = Date.now() + 15_000;
+    while (!(await holds().catch(() => false))) {
+      if (Date.now() > deadline) throw new Error(`${what} did not happen within 15 s.`);
+      await Bun.sleep(50);
+    }
+  };
+
+  const requestsAt = (site: FixtureSite["Service"], operation: "page" | "seen" | "session" | "status") => Effect.runPromise(Effect.map(site.count(operation), ({ requests }) => requests));
+
+  const signInAt = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
+    await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+    await evaluateAt(generation, page, `void (location.href = "/open/sign-in")`);
+    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
+  };
+
+  const sessionInWindow = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }, account = "a") => {
+    await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+    await evaluateAt(generation, page, `fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(account)} }) }).then(({ status }) => status)`);
+  };
+
+  test("shows one window of a on the screen of the user, refuses a second one, and leaves no window after the end of the scope, with a second tab open in it", async () => {
+    const observed = await using([enrolled("a")], async ({ watch, window, signInPage }, site) => {
+      const { during, first, pid, page, second } = await onScreen(async (windowsOf) => {
+        const first = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        await settles(async () => (await evaluateAt(generation, page, `document.readyState === "complete" && location.origin`)) === site.origin, "The page of the sign-in window");
+        await evaluateAt(generation, page, `open("/next") !== null`);
+        await settles(async () => (await pagesIn(generation)).length === 2, "The second tab");
+        await Bun.sleep(1_000);
+        const second = await window("a", site.origin);
+        await second.close();
+        return { during: await windowsOf(generation.pid), first, pid: generation.pid, page, second: second.refused };
+      });
+      await first.close();
+      const after = await onScreen(async (windowsOf) => {
+        await Bun.sleep(1_000);
+        return windowsOf(pid);
+      });
+      const ended = first.opened === undefined ? "refused" : await Effect.runPromise(Effect.timeoutOption(first.opened.ended, Duration.seconds(5)));
+      return { during, second, after, ended, unexplained: unexplainedPages(watch.watched(), [page]) };
+    });
+    expect(observed).toEqual({ during: 1, second: "WindowOpen", after: 0, ended: Option.some("scopeClosed"), unexplained: [] });
+  }, 120_000);
+
+  test("a sign-in in the window of a, which was signed out, reaches the next whoami, with no window on the screen of the user during that read", async () => {
+    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+      const before = await whoami();
+      const { close } = await window("a", site.origin);
+      const opened = signInPage();
+      await signInAt(site, opened);
+      await close();
+      const read = await onScreen(async (windowsOf) => {
+        const answer = await whoami();
+        const [generation] = watch.watched().slice(-1);
+        return { answer, windows: await windowsOf(generation?.pid ?? 0) };
+      });
+      return { before, read, unexplained: unexplainedPages(watch.watched(), [opened.page]) };
+    });
+    expect(observed).toEqual({ before: { error: "SignedOut" }, read: { answer: { id: "a" }, windows: 0 }, unexplained: [] });
+  }, 120_000);
+
+  test("refuses the window of the anonymous open-1 with NoSignIn, no window on the screen of the user and no request at the site", async () => {
+    const observed = await using([enrolledOpen("open-1")], async ({ watch, window }, site) =>
+      onScreen(async (windowsOf) => {
+        const { refused, close } = await window("open-1", site.origin);
+        await Bun.sleep(1_000);
+        const windows = await windowsOf(process.platform === "darwin" ? (watch.watched()[0]?.pid ?? 0) : process.pid);
+        const requests = [await requestsAt(site, "page"), await requestsAt(site, "status")];
+        await close();
+        return { refused, windows, requests };
+      }),
+    );
+    expect(observed).toEqual({ refused: "NoSignIn", windows: 0, requests: [0, 0] });
+  }, 120_000);
+
+  test(`a read of a during its sign-in window ${readsBeside ? "returns a" : "ends with SessionUnavailable and no request at the site"}, leaves the window open, and the first read after the end of the scope returns a`, async () => {
+    const observed = await using([enrolled("a")], async ({ window, signInPage, whoami }, site) => {
+      const { close } = await window("a", site.origin);
+      const opened = signInPage();
+      await signInAt(site, opened);
+      const before = await requestsAt(site, "session");
+      const during = await whoami();
+      const requests = (await requestsAt(site, "session")) - before;
+      const open = await pagesIn(opened.generation).then(
+        (pages) => pages.includes(opened.page),
+        () => false,
+      );
+      await close();
+      return { during, asked: requests > 0, open, after: await whoami() };
+    });
+    expect(observed).toEqual({ during: readsBeside ? { id: "a" } : { error: "SessionUnavailable" }, asked: readsBeside, open: true, after: { id: "a" } });
+  }, 120_000);
+
+  test("a page in the window of a opens its sign-in as a popup, the popup signs in and closes, the page shows Ada, and whoami returns a after the end of the scope", async () => {
+    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+      const { close } = await window("a", site.origin);
+      const { generation, page } = signInPage();
+      const clickable = (targetId: string, path: string) => async () => (await evaluateAt(generation, targetId, `document.readyState === "complete" && location.pathname === ${JSON.stringify(path)}`)) === true;
+      await settles(async () => (await evaluateAt(generation, page, "location.origin")) === site.origin, "The page of the sign-in window");
+      await evaluateAt(generation, page, `void (location.href = "/open/connect")`);
+      await settles(clickable(page, "/open/connect"), "The page with the popup sign-in");
+      await evaluateAt(generation, page, `document.querySelector("button").click()`);
+      await settles(async () => (await pagesIn(generation)).length === 2, "The popup");
+      const popup = (await pagesIn(generation)).find((targetId) => targetId !== page) ?? "";
+      await settles(clickable(popup, "/open/connect/popup"), "The page in the popup");
+      await evaluateAt(generation, popup, `setTimeout(() => document.querySelector("button").click(), 0)`);
+      await settles(async () => !(await pagesIn(generation)).includes(popup), "The end of the popup").catch(() => undefined);
+      await Bun.sleep(1_000);
+      const viewer = await evaluateAt(generation, page, `document.querySelector("#viewer").textContent`).catch(() => "no page");
+      await close();
+      return { viewer, answer: await whoami(), unexplained: unexplainedPages(watch.watched(), [page]) };
+    });
+    expect(observed).toEqual({ viewer: "Ada", answer: { id: "a" }, unexplained: [] });
+  }, 120_000);
+
+  test("a person who signs in and closes the window of a themselves ends it as personClosed, and whoami returns a while the caller still holds the scope", async () => {
+    const observed = await using([enrolled("a")], async ({ window, signInPage, whoami }, site) => {
+      const { opened, close } = await window("a", site.origin);
+      const { generation, page } = signInPage();
+      await signInAt(site, { generation, page });
+      await closeByPerson(generation, page);
+      const ended = opened === undefined ? "refused" : await Effect.runPromise(Effect.timeoutOption(opened.ended, Duration.seconds(30)));
+      const answer = await whoami();
+      await close();
+      return { ended, answer, after: await whoami() };
+    });
+    expect(observed).toEqual({ ended: Option.some("personClosed"), answer: { id: "a" }, after: { id: "a" } });
+  }, 120_000);
+
+  test("a Chrome that dies with the window of a open ends it as chromeEnded, and the next whoami gets its answer from a new Chrome", async () => {
+    const observed = await using([enrolled("a")], async ({ window, signInPage, whoami }, site) => {
+      const { opened, close } = await window("a", site.origin);
+      const { generation } = signInPage();
+      process.kill(process.platform === "win32" ? generation.pid : -generation.pid, "SIGKILL");
+      const ended = opened === undefined ? "refused" : await Effect.runPromise(Effect.timeoutOption(opened.ended, Duration.seconds(30)));
+      const answer = await whoami();
+      await close();
+      return { ended, answer };
+    });
+    expect(observed).toEqual({ ended: Option.some("chromeEnded"), answer: { error: "SignedOut" } });
+  }, 120_000);
+
+  for (const [change, apply] of Object.entries(tabChanges)) {
+    test.skipIf(!readsBeside)(`a tab of a that is ${change} while the window of a is open leaves the window open and b readable, and the first whoami after the end of the scope returns a from a new Chrome`, async () => {
+      const observed = await using([enrolled("a"), enrolled("b")], async ({ watch, window, signInPage, whoami }, site) => {
+        const { opened, close } = await window("a", site.origin);
+        const { generation, page } = signInPage();
+        await signInAt(site, { generation, page });
+        await apply(generation);
+        await Bun.sleep(1_000);
+        const during = [await whoami(), await whoami()];
+        const other = await whoami("b");
+        await Bun.sleep(1_000);
+        const open = (await pagesIn(generation)).includes(page);
+        await close();
+        const ended = opened === undefined ? "refused" : await Effect.runPromise(opened.ended);
+        return { answered: during.some(named), other, open, ended, after: await whoami(), successor: watch.watched().at(-1)?.pid !== generation.pid };
+      });
+      expect(observed).toEqual({ answered: false, other: { id: "b" }, open: true, ended: "scopeClosed", after: { id: "a" }, successor: true });
+    }, 120_000);
+  }
+
+  test.skipIf(!readsBeside)("a person who signs in as b in the window of a keeps the window during a read of a, which returns nothing of b, and whoami returns a after the sign-in as a and the end of the scope", async () => {
+    const observed = await using([enrolled("a")], async ({ window, signInPage, whoami }, site) => {
+      const { opened, close } = await window("a", site.origin);
+      const { generation, page } = signInPage();
+      await sessionInWindow(site, { generation, page }, "b");
+      const during = [await whoami(), await whoami()];
+      await Bun.sleep(1_000);
+      const open = await pagesIn(generation).then(
+        (pages) => pages.includes(page),
+        () => false,
+      );
+      if (open) await signInAt(site, { generation, page });
+      await close();
+      const ended = opened === undefined ? "refused" : await Effect.runPromise(opened.ended);
+      return { answered: during.some(named), open, ended, after: await whoami() };
+    });
+    expect(observed).toEqual({ answered: false, open: true, ended: "scopeClosed", after: { id: "a" } });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a window of a whose pages Chrome keeps open at the end of the scope goes from the screen of the user with its Chrome, a send_message counted by then stays maybe_committed, and the next whoami returns a from a new Chrome", async () => {
+    const observed = await withEngine(
+      [enrolled("a")],
+      async (engine, site) => {
+        const { window, signInPage } = windowsOver(engine);
+        const { close } = await window("a", site.origin);
+        const { generation } = signInPage();
+        const lost = await sentAndLost(engine, site, close);
+        const windows = await onScreen(async (windowsOf) => {
+          await Bun.sleep(1_000);
+          return windowsOf(generation.pid);
+        });
+        return { ...lost, windows, gone: !alive(generation.pid), next: await engine.whoami(), successor: lastOf(engine.watch.watched()).pid !== generation.pid };
+      },
+      sessionOf,
+      (_, chrome) => (method, params, sessionId, within) => (method === "Target.closeTarget" ? Effect.succeed({ success: false }) : chrome.call(method, params, sessionId, within)),
+    );
+    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, windows: 0, gone: true, next: { id: "a" }, successor: true });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a send_message of a whose tab closes after the site counted the request ends with OutcomeUnknown, stays maybe_committed in the journal and leaves the window of a open", async () => {
+    const observed = await using([enrolled("a")], async (engine, site) => {
+      const { close } = await engine.window("a", site.origin);
+      const { generation, page } = engine.signInPage();
+      await sessionInWindow(site, { generation, page });
+      const lost = await sentAndLost(engine, site);
+      await Bun.sleep(1_000);
+      const open = (await pagesIn(generation)).includes(page);
+      await close();
+      return { ...lost, open };
+    });
+    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, open: true });
   }, 120_000);
 });
 

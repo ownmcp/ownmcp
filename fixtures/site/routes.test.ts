@@ -427,6 +427,16 @@ describe("fixture site open routes", () => {
     }).toEqual({ asks: true, answers: [204, 204, 204], counted: 1 });
   });
 
+  test("the page after the popup sign-in carries a cookie that lasts 3600 seconds and signs the profile in as a", async () => {
+    const finished = await fetch(`${fixture.site.origin}/open/connect/finish`, { redirect: "manual" });
+    const [setCookie = ""] = finished.headers.getSetCookie();
+    expect({
+      status: finished.status,
+      attributes: setCookie.split("; ").slice(1).toSorted(),
+      stations: await json(await fetch(`${fixture.site.origin}/open/stations`, { headers: { cookie: setCookie.split(";")[0] ?? "" } })),
+    }).toEqual({ status: 200, attributes: ["HttpOnly", "Max-Age=3600", "Path=/", "SameSite=Lax"], stations: { status: 200, body: { viewer: "Ada", stations } } });
+  });
+
   test("holds an open status request before its answer until the hold is released", async () => {
     const hold = await fixture.run(fixture.site.hold("status", "before"));
     const answered = fetch(`${fixture.site.origin}/open/status`).then((response) => response.status);
