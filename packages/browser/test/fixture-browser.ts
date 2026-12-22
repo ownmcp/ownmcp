@@ -351,3 +351,67 @@ describe("an anonymous account through the engine composition", () => {
     });
   }, 120_000);
 });
+
+test.skipIf(process.env["PROBE_CASE"] === undefined)("P8 probe: a reads both origins from hidden targets before and after an engine restart", async () => {
+  const root = temporary("p8-probe-");
+  const directory = temporary("p8-probe-endpoint-");
+  const rows: Array<Record<string, unknown>> = [];
+  try {
+    await seedAccounts(root, ["a"]);
+    await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const site = yield* FixtureSite;
+          yield* Effect.promise(async () => {
+            for (const round of [1, 2]) {
+              process.env["PROBE_ROUND"] = String(round);
+              const target = testEndpoint(directory);
+              const watch = watching();
+              const daemon = runDaemon(platformAt(root).place, target, undefined, chromeEnrolment(root, sourceWith([enrolled("a")]), watch.instrument).enrolment);
+              await daemon.announced;
+              const row: Record<string, unknown> = { probe: process.env["PROBE_CASE"], round };
+              try {
+                if (round === 1) await grantOver(target, everyAccount, ["a"]);
+                const client = await mcpAt(target, "default");
+                try {
+                  await onScreen(async (windowsOf) => {
+                    row["answer"] = structured(await client.called("whoami", { account: "a" }));
+                    const [generation] = watch.watched();
+                    if (generation === undefined) return;
+                    row["pid"] = generation.pid;
+                    const call = (method: string, params: object, sessionId?: string) => Effect.runPromise(generation.chrome.call(method, params, sessionId));
+                    row["args"] = (await Effect.runPromise(processTable())).find(({ pid }) => pid === generation.pid)?.args?.filter((argument) => argument.startsWith("--enable"));
+                    const { product } = Schema.decodeUnknownSync(Schema.Struct({ product: Schema.String }))(await call("Browser.getVersion", {}));
+                    row["version"] = product;
+                    row["tabs"] = await Promise.all(
+                      generation.made.map(async (targetId) => {
+                        const { sessionId } = Schema.decodeUnknownSync(Attached)(await call("Target.attachToTarget", { targetId, flatten: true }));
+                        const expression = `(async () => [location.origin, document.visibilityState, document.hasFocus(), innerWidth, innerHeight, outerWidth, outerHeight, await new Promise((resolve) => { requestAnimationFrame(() => resolve(true)); setTimeout(() => resolve(false), 1500); })])()`;
+                        return Schema.decodeUnknownSync(Evaluated)(await call("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true }, sessionId)).result.value;
+                      }),
+                    );
+                    row["windows"] = await windowsOf(generation.pid);
+                    row["unexplained"] = unexplainedPages(watch.watched()).length;
+                    row["requests"] = await counts(site);
+                  });
+                } finally {
+                  client.close();
+                }
+              } finally {
+                await daemon.stop();
+                const [generation] = watch.watched();
+                if (generation !== undefined) row["stopped"] = await Effect.runPromise(generation.chrome.stopped);
+                rows.push(row);
+                console.info(`P8-LEASE ${JSON.stringify(row)}`);
+              }
+            }
+          });
+        }),
+      ).pipe(Effect.provide(layerWith({ ports: fixedPorts }))),
+    );
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(directory, { recursive: true, force: true });
+  }
+  expect(rows).toHaveLength(2);
+}, 300_000);

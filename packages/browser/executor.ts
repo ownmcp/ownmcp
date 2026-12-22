@@ -83,7 +83,7 @@ const subjectOf = (body: string, path: ReadonlyArray<string>) => Option.getOrUnd
 const qualified = (identity: Identity, request: SessionRequest, send: boolean, effect: "read" | "write") =>
   identity._tag === "Anonymous" ? send && effect === "read" && request.subject === undefined : request.subject !== undefined && ("provider" in request.subject || effect === "read");
 
-const targetType = (identity: Identity) => (identity._tag === "Anonymous" ? "other" : "page");
+const targetType = (identity: Identity) => (identity._tag === "Anonymous" || process.platform === "darwin" ? "other" : "page");
 
 const unanswered = (operation: string) => new ReplyLost({ operation });
 

@@ -1,0 +1,66 @@
+name: p8-probe
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  probe:
+    name: macos-latest
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.5
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - id: sqlcipher
+        run: echo "key=sqlcipher-$(bun packages/sqlcipher/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: sqlcipher-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: packages/sqlcipher/build
+          key: ${{ steps.sqlcipher.outputs.key }}
+      - if: steps.sqlcipher-cache.outputs.cache-hit != 'true'
+        run: bun packages/sqlcipher/build.ts build
+      - run: bun packages/icu/build.ts fetch
+      - id: icu
+        run: echo "key=icu-$(bun packages/icu/build.ts key)" >> "$GITHUB_OUTPUT"
+      - id: icu-cache
+        uses: actions/cache/restore@v6.1.0
+        with:
+          path: packages/icu/build/darwin-*
+          key: ${{ steps.icu.outputs.key }}
+      - if: steps.icu-cache.outputs.cache-hit != 'true'
+        run: bun packages/icu/build.ts build
+      - name: Prepare Chrome
+        run: |
+          echo "image: ${ImageOS:-} ${ImageVersion:-}, arch: $RUNNER_ARCH"
+          bash .github/chrome-stable.sh hold
+          bash .github/chrome-stable.sh
+      - name: Read account a through the lease before and after a restart
+        run: |
+          mkdir -p p8-out
+          for case in stub stub stub stub stub nometrics nostub nostub nostub nostub nostub; do
+            PROBE_CASE=$case bun test --timeout 300000 ./packages/browser/test/fixture-browser.ts -t "P8 probe" 2>&1 | tee -a p8-out/lease.log || true
+          done
+          python3 packages/browser/test/p8/gate.py p8-out/lease.log | tee p8-out/gate.log
+      - name: Run the rows of the hidden target on a reused profile
+        if: always()
+        run: |
+          for run in 1 2; do packages/browser/test/p8/p8-rows.sh "p8-out/rows-$run" R0 P-O1s P-O1r; done
+      - if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: p8-macos-latest-attempt${{ github.run_attempt }}
+          path: p8-out
+          if-no-files-found: warn

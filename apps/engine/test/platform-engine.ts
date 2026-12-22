@@ -450,7 +450,14 @@ export const unexplainedPages = (generations: ReadonlyArray<Watched>, test: Read
 export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
-  const signIn: SignIn = (tab) =>
+  let signs = process.env["PROBE_ROUND"] === "1";
+  const signIn: SignIn = (tab) => {
+    if (process.env["PROBE_CASE"] === undefined) return fixtureSignIn(tab);
+    if (!signs) return Effect.void;
+    signs = false;
+    return Effect.asVoid(tab.evaluate(`fetch("/open/sign-in").then((response) => response.status)`));
+  };
+  const fixtureSignIn: SignIn = (tab) =>
     Effect.flatMap(tab.evaluate(`fetch("/session", { method: "POST", body: JSON.stringify({ account: ${JSON.stringify(tab.subject)} }) }).then((response) => response.status)`), (status) => {
       signedIn.push({ origin: tab.origin, subject: tab.subject, status });
       return status === 200 ? Effect.void : Effect.fail(new SessionUnavailable({ account: tab.subject }));

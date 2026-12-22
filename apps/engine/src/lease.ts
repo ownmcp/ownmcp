@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { type AppChromeExecutor, bindAppChrome } from "@ownmcp/browser/executor";
 import { locate } from "@ownmcp/browser/locator";
 import { processTable } from "@ownmcp/browser/processes";
@@ -71,17 +72,37 @@ const tabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailab
 
 const hiddenTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
+    const listed = Effect.map(chrome.call("Target.getTargets", { filter: [{}] }), (reply) => JSON.stringify(reply).match(/"type":"[^"]*","title":"[^"]*","url":"[^"]*"/g));
+    const before = yield* listed;
+    const from = yield* Clock.currentTimeMillis;
+    let refused = 0;
     const created = yield* chrome.call("Target.createTarget", { url: `${origin}/`, background: true, hidden: true }).pipe(
+      Effect.tapError(() => Effect.sync(() => refused++)),
       Effect.retry({ while: (failure) => failure._tag === "Refused", schedule: hiddenRetry }),
       Effect.timeoutOption(hiddenWithin),
     );
+    const took = (yield* Clock.currentTimeMillis) - from;
+    const after = yield* listed;
+    yield* Effect.sync(() => console.info(`P8-CREATE ${JSON.stringify({ probe: process.env["PROBE_CASE"], round: process.env["PROBE_ROUND"], origin, accepted: Option.isSome(created), refused, took, before, after })}`));
     if (Option.isNone(created)) return yield* unavailable;
     const { targetId } = yield* Schema.decodeUnknownEffect(Created)(created.value);
     const { sessionId } = yield* attached(chrome, targetId);
     yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
-    yield* chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId);
+    if (process.env["PROBE_CASE"] !== "nometrics" || process.env["PROBE_ROUND"] !== "2" || !origin.endsWith("8788")) yield* chrome.call("Emulation.setDeviceMetricsOverride", hiddenViewport, sessionId);
     return yield* loadedTab(chrome, origin, targetId, sessionId, unavailable);
   }).pipe(Effect.mapError(() => unavailable));
+
+const loadStub = (chrome: Generation, layout: Layout, unavailable: SessionUnavailable) =>
+  Effect.gen(function* () {
+    if (process.env["PROBE_CASE"] === "nostub") return;
+    const directory = path.join(layout.root, "stub");
+    yield* Effect.sync(() => {
+      mkdirSync(directory, { recursive: true });
+      writeFileSync(path.join(directory, "manifest.json"), JSON.stringify({ manifest_version: 3, name: "OwnMCP", version: "1", background: { service_worker: "worker.js" } }));
+      writeFileSync(path.join(directory, "worker.js"), "");
+    });
+    yield* Effect.mapError(chrome.call("Extensions.loadUnpacked", { path: directory }), () => unavailable);
+  });
 
 const emptied = (layout: Layout, table: ProcessTable, unavailable: SessionUnavailable) =>
   Effect.gen(function* () {
@@ -188,8 +209,9 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             const current = Effect.sync(() => Option.fromUndefinedOr(live.get(account)));
             const executors = new Map<string, Executor>();
             if (anonymous) yield* Effect.mapError(Scope.provide(foreignPages(chrome, end, lifetime), scope), () => unavailable);
+            if (process.platform === "darwin") yield* loadStub(chrome, layout, unavailable);
             for (const { origin, identity, proof } of bindings) {
-              const tab = yield* (anonymous ? hiddenTabOn : tabOn)(chrome, origin, unavailable);
+              const tab = yield* (process.platform === "darwin" ? hiddenTabOn : tabOn)(chrome, origin, unavailable);
               if (identity === undefined) continue;
               if (identity._tag === "Subject") yield* signIn({ origin, subject: identity.subject, evaluate: tab.evaluate });
               executors.set(origin, watched(yield* bindAppChrome({ generation: chrome, current, target: tab.targetId, account, identity, origin, proof }), end));
