@@ -89,7 +89,7 @@ type OwnPages = { readonly lock: Semaphore.Semaphore; readonly ids: Set<string> 
 const desktopTabOn = (chrome: Generation, origin: string, unavailable: SessionUnavailable, own: OwnPages) =>
   Effect.gen(function* () {
     const { targetId } = yield* own.lock.withPermit(
-      Effect.tap(Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, background: true }), Schema.decodeUnknownEffect(Created)), (created) => Effect.sync(() => own.ids.add(created.targetId))),
+      Effect.tap(Effect.flatMap(chrome.call("Target.createTarget", { url: `${origin}/`, newWindow: true, background: true }), Schema.decodeUnknownEffect(Created)), (created) => Effect.sync(() => own.ids.add(created.targetId))),
     );
     const { sessionId } = yield* attached(chrome, targetId);
     yield* chrome.call("Emulation.setFocusEmulationEnabled", { enabled: true }, sessionId);
