@@ -21,6 +21,7 @@ import { AccountLease } from "../src/dispatch.ts";
 import { type Enrolment, fencedDaemon } from "../src/engine.ts";
 import { type Endpoint, endpoint, pipeOf, socketIn } from "../src/endpoint.ts";
 import { type Instrument, layerChromeLease, type SignIn } from "../src/lease.ts";
+import type { ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
 import { boundsIn, type Stores as SettingStores } from "../src/settings.ts";
@@ -399,6 +400,8 @@ export type Watched = {
   readonly chrome: Generation;
   readonly created: ReadonlyArray<Created>;
   readonly made: ReadonlyArray<string>;
+  readonly stopped: boolean;
+  readonly alone: boolean;
 };
 
 const Targets = Schema.Struct({ targetInfos: Schema.Array(Schema.Struct({ targetId: Schema.String, type: Schema.String })) });
@@ -410,13 +413,14 @@ const isTargetCreated = Schema.is(TargetCreated);
 const isMade = Schema.is(Schema.Struct({ targetId: Schema.String }));
 
 export const watching = (intercept: (account: string, chrome: Generation) => Generation["call"] = (_, chrome) => chrome.call) => {
-  type Entry = Omit<Watched, "created" | "made"> & { readonly created: Array<Created>; readonly made: Array<string> };
+  type Entry = Omit<Watched, "created" | "made" | "stopped"> & { readonly created: Array<Created>; readonly made: Array<string>; stopped: boolean };
   const watched: Array<Entry> = [];
   const instrument: Instrument = (account, chrome) =>
     Effect.gen(function* () {
       const events = yield* chrome.events;
-      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [] };
+      const entry: Entry = { account, pid: chrome.pid, chrome, created: [], made: [], stopped: false, alone: watched.every((earlier) => earlier.account !== account || earlier.stopped) };
       watched.push(entry);
+      yield* Effect.forkDetach(Effect.andThen(chrome.stopped, Effect.sync(() => (entry.stopped = true))));
       yield* Effect.forkScoped(
         Effect.forever(
           Effect.map(PubSub.take(events), (event) => {
@@ -482,7 +486,7 @@ export const evaluatedIn = <A>({ chrome, made }: Watched, expression: string, va
 
 export const documentsIn = (watched: Watched) => evaluatedIn(watched, drawing, Drawn);
 
-export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn) => {
+export const chromeEnrolment = (root: string, accounts: Source, instrument?: Instrument, recipes = fixtureRecipes, hook?: SignIn, table?: ProcessTable) => {
   const acquired: Array<string> = [];
   const signedIn: Array<SignedIn> = [];
   const leased = Promise.withResolvers<AccountLease["Service"]>();
@@ -498,7 +502,7 @@ export const chromeEnrolment = (root: string, accounts: Source, instrument?: Ins
       return { ...inner, leaseOf: (account: string) => ({ acquire: (origin: string) => Effect.andThen(Effect.sync(() => acquired.push(account)), inner.leaseOf(account).acquire(origin)) }) };
     }),
   );
-  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, undefined, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
+  const enrolment: Enrolment = counted.pipe(Layer.provide(layerChromeLease(root, hook ?? sessionSignIn, table, instrument)), Layer.provideMerge(sourceOf(accounts, recipes)), Layer.provide(BunServices.layer));
   return { enrolment, acquired: () => [...acquired], signedIn: () => [...signedIn], lease: leased.promise };
 };
 

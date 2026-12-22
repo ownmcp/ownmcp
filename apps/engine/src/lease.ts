@@ -285,7 +285,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
               launched === undefined ? Effect.void : Effect.flatMap(launched.stopped, ({ step, resolved }) => Effect.logInfo(`chrome of account ${account} stopped at step ${step}${resolved ? "" : ", processes left"}`)),
             ),
           );
-          launched = yield* generation({ executable, layout, admission: fresh ? emptied(layout, table, unavailable) : Effect.void, place, keepsSignIn: !fresh }).pipe(
+          launched = yield* generation({ executable, layout, table, admission: fresh ? emptied(layout, table, unavailable) : Effect.void, place, keepsSignIn: !fresh }).pipe(
             Effect.tapError((failure) => Effect.logWarning(`chrome of account ${account} not started: ${failure._tag === "SetupFailed" ? `${failure.setup}, ${failure.detail}` : failure._tag}`)),
             Effect.mapError(() => unavailable),
           );
@@ -374,8 +374,8 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
           if (anonymous) return yield* new NoSignIn({ account });
           if (tabPlace === undefined || !bindings.some((binding) => binding.origin === origin)) return yield* unavailable;
           if (windows.has(account)) return yield* new WindowOpen({ account });
-          const read = tabPlace.place === "userDesktop" ? yield* Effect.mapError(openChromeOf(account), () => unavailable) : undefined;
           const ended = yield* Deferred.make<WindowEnd>();
+          const read = tabPlace.place === "userDesktop" ? Option.getOrUndefined(yield* Effect.option(openChromeOf(account))) : undefined;
           let reason: WindowEnd | undefined;
           const claimed = Effect.gen(function* () {
             if (windows.has(account)) return yield* new WindowOpen({ account });
@@ -404,7 +404,7 @@ export const layerChromeLease = (data: string, signIn: SignIn = () => Effect.voi
             if (read !== undefined) return yield* Effect.mapError(Scope.provide(signInPage(read.generation, origin, end), scope), () => unavailable);
             const reading = chromes.get(account);
             const invisible = reading === undefined ? Option.none() : yield* Effect.option(Deferred.await(reading));
-            yield* Option.match(invisible, { onSome: (chrome) => chrome.end, onNone: () => prepared(account, tabPlace.place) });
+            yield* Option.match(invisible, { onSome: (chrome) => chrome.end, onNone: () => (tabPlace.place === "ownDesktop" ? prepared(account, tabPlace.place) : Effect.void) });
             const chrome = yield* launchedIn(scope, account, "userDesktop", false);
             return yield* Effect.mapError(Scope.provide(signInPage(chrome, origin, end), scope), () => unavailable);
           }).pipe(Effect.onError(() => close("chromeEnded")));

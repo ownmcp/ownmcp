@@ -8,7 +8,7 @@ import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.
 import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { locate } from "../../../packages/browser/locator.ts";
-import { accountLayout } from "../../../packages/browser/profile.ts";
+import { accountLayout, type ProcessTable } from "../../../packages/browser/profile.ts";
 import type { Generation } from "../../../packages/browser/supervisor.ts";
 import { frontWindow, onScreen } from "../../../packages/browser/test/on-screen.ts";
 import { longRunning, withEnvironment } from "../../../packages/browser/test/support.ts";
@@ -569,10 +569,10 @@ const lastOf = (generations: ReadonlyArray<Watched>) => {
   return last;
 };
 
-const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0]) => {
+const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const watch = watching(intercept);
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
-  const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook);
+  const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook, table);
   const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
   await daemon.announced;
   const client = await served(target);
@@ -595,21 +595,21 @@ const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: S
 
 type AccountEngine = Awaited<ReturnType<typeof engineOn>>;
 
-const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0]) => {
+const accountEngine = async (accounts: ReadonlyArray<Enrolled>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const root = temporary("ownmcp-browsers-");
   await seedAccounts(
     root,
     accounts.map(({ account }) => account),
   );
-  return engineOn(root, accounts, hook, intercept);
+  return engineOn(root, accounts, hook, intercept, table);
 };
 
-const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0]) =>
+const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountEngine, site: FixtureSite["Service"]) => Promise<A>, hook?: SignIn, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) =>
   withSite(
     Effect.gen(function* () {
       const site = yield* FixtureSite;
       return yield* Effect.promise(async () => {
-        const engine = await accountEngine(accounts, hook, intercept);
+        const engine = await accountEngine(accounts, hook, intercept, table);
         try {
           return await use(engine, site);
         } finally {
@@ -1191,6 +1191,96 @@ describe("the sign-in window of an account", () => {
       expect(observed).toEqual({ answered: false, other: { id: "b" }, open: true, ended: "scopeClosed", after: { id: "a" }, successor: true });
     }, 120_000);
   }
+
+  const signInFromAway = async (site: FixtureSite["Service"], { generation, page }: { readonly generation: Watched; readonly page: string }) => {
+    await settles(async () => (await evaluateIn(generation, page, "location.origin")) === site.secondOrigin, "The page on the other origin");
+    await evaluateIn(generation, page, `void (location.href = ${JSON.stringify(`${site.origin}/open/sign-in`)})`);
+    await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
+  };
+
+  const mainProcessesOf = (root: string) => {
+    const { profile } = accountLayout(root, "a");
+    const lists: Array<ReadonlyArray<number>> = [];
+    let listing = true;
+    const listed = (async () => {
+      while (listing) {
+        const { holders } = holdersOf(process.platform, await Effect.runPromise(processTable()), profile);
+        lists.push(holders.filter(({ args }) => !args?.some((arg) => arg.startsWith("--type="))).map(({ pid }) => pid));
+      }
+    })();
+    return async () => {
+      listing = false;
+      await listed;
+      return lists;
+    };
+  };
+
+  test.skipIf(!readsBeside)("the window of a opens while the site sends the signed-out a away from its start page, a whoami in it ends with SessionUnavailable, and whoami returns a after the sign-in and the end of the scope", async () => {
+    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+      await Effect.runPromise(site.sendSignedOutAway);
+      const before = await whoami();
+      const { refused, close } = await window("a", site.origin);
+      if (refused !== undefined) return { refused };
+      const during = await whoami();
+      await signInFromAway(site, signInPage());
+      await close();
+      return { before, during, after: await whoami(), alone: watch.watched().every(({ alone }) => alone) };
+    });
+    expect(observed).toEqual({ before: { error: "SessionUnavailable" }, during: { error: "SessionUnavailable" }, after: { id: "a" }, alone: true });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a call of a, a second one right after its failed start and the window of a at the same time never run two Chromes on the profile, and the window opens after the Chrome of the second call has stopped", async () => {
+    const observed = await using([enrolled("a")], async ({ root, lease, watch, window, whoami }, site) => {
+      await Effect.runPromise(site.sendSignedOutAway);
+      const listed = mainProcessesOf(root);
+      const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
+      const calls = Effect.runPromiseExit(Effect.catch(call, () => call));
+      const { refused, close } = await window("a", site.origin);
+      await Bun.sleep(1_000);
+      const lists = await listed();
+      const ended = Option.getOrUndefined(Option.map(Exit.findErrorOption(await calls), ({ _tag }) => _tag));
+      const answer = await whoami();
+      await close();
+      return { refused, ended, answer, alone: watch.watched().map(({ alone }) => alone), most: Math.max(...lists.map(({ length }) => length)) };
+    });
+    expect(observed).toEqual({ refused: undefined, ended: "SessionUnavailable", answer: { error: "SessionUnavailable" }, alone: [true, true, true], most: 1 });
+  }, 120_000);
+
+  test.skipIf(!readsBeside)("a whoami between the claim of the window of a and the start of its Chrome ends with SessionUnavailable and starts no Chrome", async () => {
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holds = () => false;
+    const table = Effect.andThen(
+      Effect.promise(async () => {
+        if (!holds()) return;
+        holds = () => false;
+        reached.resolve();
+        await release.promise;
+      }),
+      processTable(),
+    );
+    const observed = await withEngine(
+      [enrolled("a")],
+      async (engine, site) => {
+        const { watch, whoami } = engine;
+        await Effect.runPromise(site.sendSignedOutAway);
+        holds = () => watch.watched()[0]?.stopped === true;
+        const opening = windowsOver(engine).window("a", site.origin);
+        await reached.promise;
+        const before = watch.watched().length;
+        const answer = await whoami();
+        const started = watch.watched().length - before;
+        release.resolve();
+        const { refused, close } = await opening;
+        await close();
+        return { answer, started, refused };
+      },
+      signedInExceptA,
+      undefined,
+      table,
+    );
+    expect(observed).toEqual({ answer: { error: "SessionUnavailable" }, started: 0, refused: undefined });
+  }, 120_000);
 
   test.skipIf(!readsBeside)("a person who signs in as b in the window of a keeps the window during a read of a, which returns nothing of b, and whoami returns a after the sign-in as a and the end of the scope", async () => {
     const observed = await using([enrolled("a")], async ({ window, signInPage, whoami }, site) => {
