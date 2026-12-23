@@ -3,9 +3,9 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { type ToolResultError } from "@ownmcp/contracts/errors";
-import { ceilings, makeDispatcher, settingsOf, type WriteBinding } from "@ownmcp/core/dispatcher";
+import { ceilings, makeDispatcher, type ReadBinding, settingsOf, type ToolCall, type WriteBinding } from "@ownmcp/core/dispatcher";
 import { type ExecutorFailure, fixedLease, ExecutorLease, type ProbeRole, type SessionReply, type SessionRequest, UpstreamChanged } from "@ownmcp/core/executor";
-import type { WriteTool } from "@ownmcp/core/tool";
+import type { ReadTool, WriteTool } from "@ownmcp/core/tool";
 import { DateTime, Deferred, Effect, Exit, Fiber, Layer, Option, PubSub, Result, Schema } from "effect";
 import { Digest } from "effect/crypto";
 import { TestClock } from "effect/testing";
@@ -250,29 +250,48 @@ const sendBinding: WriteBinding = {
   },
 };
 
+const list = {
+  name: "conversation_read",
+  description: "Reads a conversation.",
+  input: Schema.Struct({}),
+  output: Schema.Struct({ status: Schema.Number }),
+  annotations: { readOnlyHint: true },
+} as const satisfies ReadTool;
+
+const listBinding: ReadBinding = {
+  output: list.output,
+  operation: conversation.operation,
+  origin,
+  class: "read",
+  route: "read",
+  weight: 1,
+  allowance: { invocation: 1, roles: { [conversation.operation]: 1 } },
+  task: { kind: "single", read: { request: () => conversation, decode: ({ status }) => Effect.succeed({ status }) } },
+};
+
 const beforeWrite: ReadonlyArray<Answer> = [signedInA, signedInA, signedInA, reply(200, { account: "a", token: "t-1" }), signedInA, { kind: "ready" }];
 
-const written = (proofInWrite: Answer, proof: ProbeRole = probeAt(origin), repeated = false) =>
+const dispatchedOver = (answers: ReadonlyArray<Answer>, called: ToolCall, proof: ProbeRole = probeAt(origin), repeated = false) =>
   Effect.gen(function* () {
     const directory = yield* Effect.acquireRelease(
       Effect.promise(() => mkdtemp(path.join(tmpdir(), "ownmcp-proof-"))),
       (made) => Effect.promise(() => rm(made, { recursive: true, force: true })),
     );
-    const double = yield* doubled([...beforeWrite, proofInWrite]);
+    const double = yield* doubled(answers);
     const executor = yield* boundOn(double.generation, proof);
     return yield* withJournal(
       path.join(directory, "journal.sqlite"),
       (journal) =>
         Effect.gen(function* () {
-          const dispatcher = yield* makeDispatcher<typeof send>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding }, session).pipe(
+          const dispatcher = yield* makeDispatcher<typeof send | typeof list>(journal, settingsOf(limitsOf(), always), { message_send: sendBinding, conversation_read: listBinding }, session).pipe(
             Effect.provideService(ExecutorLease, fixedLease(executor)),
             Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)),
           );
-          const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch({ tool: "message_send", input: { text: "hello" } }), ({ value }) => value)), (result): Schema.Json | ToolResultError =>
+          const call = Effect.map(Effect.result(Effect.map(dispatcher.dispatch(called), ({ value }) => value)), (result): Schema.Json | ToolResultError =>
             Result.isSuccess(result) ? result.success : result.failure,
           );
           const pending = yield* Effect.forkChild(call);
-          if (proofInWrite === "stalled") yield* Effect.andThen(double.stalled, TestClock.adjust(ceilings.timeMs + 1));
+          if (answers.includes("stalled")) yield* Effect.andThen(double.stalled, TestClock.adjust(ceilings.timeMs + 1));
           const first = yield* Fiber.join(pending);
           const again = repeated ? yield* call : undefined;
           const claims = (yield* Effect.orDie(journal.claims)).map(({ state, outcome }) => [state, outcome]);
@@ -283,6 +302,10 @@ const written = (proofInWrite: Answer, proof: ProbeRole = probeAt(origin), repea
       { generation: "fresh" },
     );
   }).pipe(Effect.scoped, runAt);
+
+const sending: ToolCall = { tool: "message_send", input: { text: "hello" } };
+
+const written = (proofInWrite: Answer, proof?: ProbeRole, repeated?: boolean) => dispatchedOver([...beforeWrite, proofInWrite], sending, proof, repeated);
 
 describe("the probe redirect observed through network events", () => {
   const observedRead = (answer: Answer, proof: ProbeRole) =>
@@ -342,5 +365,17 @@ describe("the dispatcher over the proof exchange", () => {
     const stalled = await written("stalled");
     const unknown: ToolResultError = { _tag: "OutcomeUnknown" };
     expect({ first: stalled.first, claims: stalled.claims, mutations: stalled.mutations }).toEqual({ first: unknown, claims: [["dispatched", "maybe_committed"]], mutations: 0 });
+  });
+
+  test("a proof that outlasts the time ceiling in a read or in the first read of a write has no answer from the site, with no mutation", async () => {
+    const outcomeOf = async (called: ToolCall) => {
+      const { first, claims, mutations } = await dispatchedOver(["stalled"], called);
+      return { first, claims, mutations };
+    };
+    const noAnswer: ToolResultError = { _tag: "NetworkUnavailable" };
+    expect({ read: await outcomeOf({ tool: "conversation_read", input: {} }), write: await outcomeOf(sending) }).toEqual({
+      read: { first: noAnswer, claims: [["settled", "rejected"]], mutations: 0 },
+      write: { first: noAnswer, claims: [["released", "not_sent"]], mutations: 0 },
+    });
   });
 });

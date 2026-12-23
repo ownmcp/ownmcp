@@ -210,6 +210,7 @@ const cooldown = (until: string) => ({ error: { class: "Cooldown", code: "cooldo
 const tooLarge = { error: { class: "ResultTooLarge", code: "result_too_large", nextAction: { kind: "correct_input" } } };
 const unknownOutcome = { error: { class: "OutcomeUnknown", code: "outcome_unknown", nextAction: { kind: "check_outcome" } } };
 const denied = { error: { class: "GrantDenied", code: "grant_denied", nextAction: { kind: "ask_the_user" } } };
+const noAnswer = { error: { class: "NetworkUnavailable", code: "network_unavailable", nextAction: { kind: "call_again" } } };
 
 const resumedUnder = (current: Authorities) => {
   let live: Authorities = granted;
@@ -1845,7 +1846,124 @@ describe("the role vector in the dispatcher", () => {
         return { outcome, settled: yield* vectorLedger(journal), sent: origin.sent().length };
       }),
     );
-    expect(observed).toEqual({ outcome: unknownOutcome, settled: { class: 2, read: 1, detail: 2, day: 3 }, sent: 2 });
+    expect(observed).toEqual({ outcome: noAnswer, settled: { class: 2, read: 1, detail: 2, day: 3 }, sent: 2 });
+  });
+});
+
+const failingAt = (operation: string) => site(({ request }) => (request.operation === operation ? "lost" : undefined));
+
+const silentAt = (inner: Executor, operation: string) =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const silent =
+      <R>(send: (request: SessionRequest) => Effect.Effect<SessionReply, ExecutorFailure, R>) =>
+      (request: SessionRequest) =>
+        request.operation === operation ? Effect.andThen(send(request), Effect.andThen(Deferred.succeed(reached, undefined), Effect.never)) : send(request);
+    const executor: Executor = { prepare: inner.prepare, read: silent(inner.read), write: silent(inner.write) };
+    return { executor, reached: Deferred.await(reached) };
+  });
+
+const claimed = (state: ClaimState, outcome: Outcome) => [[state, outcome]];
+
+const unanswered = (tool: Tools["name"], input: Json, operation: string) => {
+  const seen = (outcome: Called, origin: ReturnType<typeof makeOrigin>, journal: Journal) =>
+    Effect.map(claimsOf(journal), (claims) => ({ outcome, operations: origin.sent().map(({ request }) => request.operation), claims }));
+  const connection = fresh((journal) =>
+    Effect.gen(function* () {
+      const origin = makeOrigin(failingAt(operation));
+      return yield* seen(yield* callOf(yield* dispatcherOf(journal, origin.executor))(tool, input), origin, journal);
+    }),
+  );
+  const timeLimit = fresh((journal) =>
+    Effect.gen(function* () {
+      const origin = makeOrigin(site());
+      const { executor, reached } = yield* silentAt(origin.executor, operation);
+      const running = yield* Effect.forkChild(callOf(yield* dispatcherOf(journal, executor))(tool, input));
+      yield* reached;
+      for (let turn = 0; turn < 20; turn += 1) yield* Effect.yieldNow;
+      yield* advance(ceilings.timeMs + 1);
+      return yield* seen(yield* Fiber.join(running), origin, journal);
+    }),
+  );
+  return Promise.all([connection, timeLimit]);
+};
+
+describe("a reply that never comes", () => {
+  test("a read without a reply, by a failed connection or by the time limit, has no answer from the site and is sent once", async () => {
+    const expected = { outcome: noAnswer, operations: ["conversation.read"], claims: claimed("settled", "rejected") };
+    expect(await unanswered("conversation_read", {}, "conversation.read")).toEqual([expected, expected]);
+  });
+
+  test("a read without a reply counts in the history as one request of unknown outcome, because the site may have seen it", async () => {
+    const observed = await staged(failingAt("conversation.read"), ({ call, journal }) =>
+      Effect.gen(function* () {
+        const outcome = yield* call("conversation_read", {});
+        const history = yield* Effect.orDie(journal.extract(session.account));
+        return { outcome, history: history.map(({ operation, requests, result }) => ({ operation, requests, result })) };
+      }),
+    );
+    expect(observed).toEqual({ outcome: noAnswer, history: [{ operation: "conversation.read", requests: 1, result: "outcomeUnknown" }] });
+  });
+
+  test("a write whose live read or token read gets no reply has no answer from the site, sends no mutation and is not sent in the journal", async () => {
+    const claims = claimed("released", "not_sent");
+    const live = { outcome: noAnswer, operations: ["conversation.live"], claims };
+    const token = { outcome: noAnswer, operations: ["conversation.live", "csrf.token"], claims };
+    expect({ live: await unanswered("message_send", { text: "hello" }, "conversation.live"), token: await unanswered("message_send", { text: "hello" }, "csrf.token") }).toEqual({ live: [live, live], token: [token, token] });
+  });
+
+  test("a write that sent its mutation and gets no reply stays unknown", async () => {
+    const expected = { outcome: unknownOutcome, operations: ["conversation.live", "csrf.token", "message.send"], claims: claimed("dispatched", "maybe_committed") };
+    expect(await unanswered("message_send", { text: "hello" }, "message.send")).toEqual([expected, expected]);
+  });
+
+  test("a write whose live read gets no reply is unknown when the journal already holds it as handed over", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(failingAt("conversation.live"));
+        const paused = yield* pausing(origin.executor);
+        const call = callOf(yield* dispatcherOf(journal, paused.executor));
+        const running = yield* Effect.forkChild(call("message_send", { text: "hello" }));
+        yield* paused.reached;
+        const [claim] = yield* Effect.orDie(journal.claims);
+        yield* Effect.orDie(journal.handoff(claim?.id ?? "", Effect.void));
+        yield* paused.open;
+        return { outcome: yield* Fiber.join(running), claims: yield* claimsOf(journal) };
+      }),
+    );
+    expect(observed).toEqual({ outcome: unknownOutcome, claims: [["dispatched", null]] });
+  });
+
+  test("a read without a reply is refused when its grant is revoked meanwhile", async () => {
+    const { answer, bound } = revoking(({ request }) => request.operation === "conversation.read", failingAt("conversation.read"));
+    const observed = await staged(answer, ({ call, journal }) => Effect.gen(function* () {
+      const outcome = yield* call("conversation_read", {});
+      return { outcome, claims: yield* claimsOf(journal) };
+    }), {}, bound);
+    expect(observed).toEqual({ outcome: denied, claims: [["settled", "rejected"]] });
+  });
+
+  test("a stored answer returns with no request while the site gives no reply, and a forced live read has no answer from the site", async () => {
+    const observed = await fresh((journal) =>
+      Effect.gen(function* () {
+        const origin = makeOrigin(failingAt("conversation.read"));
+        const answers = MirrorAnswers.of({ get: () => Effect.succeedSome({ body: { id: "stored" }, readAt: start, epoch: 0, attribution: { author: null } }), update: () => Effect.void });
+        const dispatcher = yield* makeDispatcher<Tools>(
+          journal,
+          settingsOf(limitsOf(), always),
+          {
+            message_send: writeBinding,
+            conversation_read: { ...readBinding({ invocation: 1, roles: { "conversation.read": 1 } }), mirror: { entity: "conversation", key: () => "c", maxAgeMs: 60_000, owns: () => true, scope: "conversation", text: () => "", attribution: () => ({ author: null }) } },
+          },
+          session,
+        ).pipe(Effect.provideService(ExecutorLease, fixedLease(origin.executor)), Effect.provideService(MirrorAnswers, answers), Effect.provide(Layer.mergeAll(Digest.layerWebCrypto, layerZones)));
+        const call = callOf(dispatcher);
+        const stored = yield* call("conversation_read", {});
+        const requests = origin.sent().length;
+        return { stored, requests, live: yield* call("conversation_read", { fresh: true }) };
+      }),
+    );
+    expect(observed).toEqual({ stored: { result: { id: "stored" } }, requests: 0, live: noAnswer });
   });
 });
 
@@ -1869,7 +1987,7 @@ describe("the time ceiling", () => {
           return yield* Fiber.join(reading);
         }),
       );
-    expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: unknownOutcome });
+    expect({ exact: await replied(ceilings.timeMs), over: await replied(ceilings.timeMs + 1) }).toEqual({ exact: { result: { id: "c" } }, over: noAnswer });
   });
 });
 

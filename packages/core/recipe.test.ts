@@ -328,12 +328,12 @@ describe("the core replay of the fixture site recipe", () => {
     expect(observed).toEqual([...authorsOf("c-1", "p-1", "Pat"), ...authorsOf("c-2", "p-2", "Lee")]);
   });
 
-  test("a missing reply leaves a read rejected and a write maybe committed, and both answer OutcomeUnknown", async () => {
+  test("a missing reply leaves a read rejected with NetworkUnavailable and a write maybe committed with OutcomeUnknown", async () => {
     const pat = caseOf("read_conversation", "pat");
     const committed = caseOf("send_message", "committed");
     const observed = { read: await replayed(withReply(pat, 1, undefined)), write: await replayed(withReply(committed, 2, undefined)) };
     expect(observed).toEqual({
-      read: { outcome: { error: "OutcomeUnknown" }, sent: 2, claims: ["settled rejected"] },
+      read: { outcome: { error: "NetworkUnavailable" }, sent: 2, claims: ["settled rejected"] },
       write: { outcome: { error: "OutcomeUnknown" }, sent: 3, claims: ["dispatched maybe_committed"] },
     });
   });
