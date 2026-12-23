@@ -87,15 +87,15 @@ describe("storage limit diagnosis", () => {
     }).toEqual({ short: "volume", roomy: undefined, commitShort: "volume", commitRoomy: "cannotGrow", commitQuota: "quota", otherError: undefined });
   });
 
-  test("an error of bun:sqlite or of a file names the volume or the quota, and an I/O error on a disk with room names no limit", () =>
+  test("an error of bun:sqlite or of a file names the volume or the quota, and an I/O error or a store that does not open on a disk with room names no limit", () =>
     scratch(async (directory) => {
       const coded = (code: string) => codedLimitOf(Object.assign(new Error("a recorded error"), { code }), directory);
-      const seen = ["SQLITE_FULL", "ENOSPC", "EDQUOT", "SQLITE_IOERR_WRITE", "SQLITE_CORRUPT", "EACCES"].map(coded);
+      const seen = ["SQLITE_FULL", "ENOSPC", "EDQUOT", "SQLITE_IOERR_WRITE", "SQLITE_CANTOPEN", "SQLITE_CORRUPT", "EACCES"].map(coded);
       const atQuota = spyOn(fs, "writeFileSync").mockImplementation(() => {
         throw Object.assign(new Error("EDQUOT: disk quota exceeded, write"), { code: "EDQUOT", errno: -122, syscall: "write" });
       });
       try {
-        expect([...seen, coded("SQLITE_IOERR_WRITE")]).toEqual(["volume", "volume", "quota", undefined, undefined, undefined, "quota"]);
+        expect([...seen, coded("SQLITE_IOERR_WRITE"), coded("SQLITE_CANTOPEN")]).toEqual(["volume", "volume", "quota", undefined, undefined, undefined, undefined, "quota", "quota"]);
       } finally {
         atQuota.mockRestore();
       }

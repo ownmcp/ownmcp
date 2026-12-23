@@ -98,7 +98,7 @@ const writeLimitIn = (directory: string) => {
 export const codedLimitOf = (cause: unknown, directory: string): Limit | undefined => {
   if (!(cause instanceof Error && "code" in cause && typeof cause.code === "string")) return undefined;
   if (cause.code === "SQLITE_FULL") return "volume";
-  return cause.code.startsWith("SQLITE_IOERR") ? writeLimitIn(directory) : fileLimitOf(cause.code);
+  return /^SQLITE_(IOERR|CANTOPEN)/.test(cause.code) ? writeLimitIn(directory) : fileLimitOf(cause.code);
 };
 
 export const ceilingOf = (sql: SqlClient.SqlClient) =>

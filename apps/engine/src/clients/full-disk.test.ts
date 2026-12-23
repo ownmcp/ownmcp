@@ -2,9 +2,9 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { alias } from "@ownmcp/actions/clients";
-import { Context, Effect, Layer, Result } from "effect";
+import { Context, Effect, Layer, References, Result } from "effect";
 import { configuratorIn, definition, destinationIn, prepareDirectory, privateOnWindows, type Root, rootAt } from "../../test/configurator-fixture.ts";
-import { type Disk, onDisk } from "../../test/full-disk.ts";
+import { type Disk, onDisk, onVolume } from "../../test/full-disk.ts";
 import { scratch } from "../../test/harness.ts";
 import { system } from "../system.ts";
 import { ClientConfigurator, type Point } from "./configurator.ts";
@@ -29,11 +29,12 @@ const planned = (directory: string) =>
 const journal = (directory: string) => openJournal(journalIn(directory), osUserOf(system));
 
 describe("the setup of assistants on a full disk", () => {
-  test.each<readonly [string, "SQLITE_FULL" | "SQLITE_IOERR_SHMSIZE", (directory: string) => Effect.Effect<unknown, unknown>]>([
+  test.each<readonly [string, "SQLITE_FULL" | "SQLITE_IOERR_SHMSIZE" | "SQLITE_CANTOPEN", (directory: string) => Effect.Effect<unknown, unknown>]>([
     ["on an empty folder", "SQLITE_FULL", () => Effect.void],
     ["with an installation and no journal", "SQLITE_FULL", installationIn],
     ["with a journal that holds a stopped connect", "SQLITE_IOERR_SHMSIZE", (directory) => Effect.scoped(Effect.flatMap(Effect.andThen(installationIn(directory), journal(directory)), (held) => held.claim(planned(directory))))],
-  ])("starts %s, answers StorageFull with nothing left open or staged, and opens at the first call with room", (_, code, prepared) =>
+    ["with a journal and no file entry left", "SQLITE_CANTOPEN", (directory) => Effect.scoped(Effect.andThen(installationIn(directory), journal(directory)))],
+  ])("starts %s, answers StorageFull with nothing left open or staged, and opens one store for all calls once there is room", (_, code, prepared) =>
     onDisk("full-start", async (disk) => {
       const directory = privateRoot(disk);
       await Effect.runPromise(prepared(directory));
@@ -45,13 +46,14 @@ describe("the setup of assistants on a full disk", () => {
             const refused = yield* answerOf(configurator);
             const left = { open: holdsOpen(directory), staged: fs.readdirSync(directory).filter((name) => name.startsWith("installation.")) };
             yield* Effect.sync(disk.free);
-            const { profileIn } = yield* configurator;
-            return { refused, left, after: (yield* profileIn(definition("codex-cli"))) === undefined };
+            const together = yield* Effect.all([configurator, configurator], { concurrency: "unbounded" }).pipe(Effect.provideService(References.MaxOpsBeforeYield, 1));
+            const opened = yield* configurator;
+            return { refused, left, stores: new Set([...together, opened]).size, after: (yield* opened.profileIn(definition("codex-cli"))) === undefined };
           }),
         ),
       );
       const claims = await Effect.runPromise(Effect.scoped(Effect.flatMap(journal(directory), ({ open }) => open)));
-      expect({ ...seen, claims }).toEqual({ refused: full, left: { open: false, staged: [] }, after: true, claims: [] });
+      expect({ ...seen, claims }).toEqual({ refused: full, left: { open: false, staged: [] }, stores: 1, after: true, claims: [] });
     }),
   );
 });
@@ -64,13 +66,13 @@ type Prepared = (where: Root, connect: Effect.Effect<unknown>) => Effect.Effect<
 
 const connected: Prepared = (_, connect) => connect;
 
-const twice = (disk: Disk, operation: "connect" | "undo", at: Point | "before", prepared: Prepared) => {
+const twice = (disk: Disk, operation: "connect" | "undo", at: Point | "before", prepared: Prepared, refusal?: "entries") => {
   const where = rootAt(privateRoot(disk), {});
   prepareDirectory(where, codex);
   const file = destinationIn(where, codex);
   const run = Effect.gen(function* () {
     let filling = false;
-    const configurator = yield* configuratorIn(where, { reached: (point) => Effect.sync(() => void (filling && point === at && disk.fill())) });
+    const configurator = yield* configuratorIn(where, { reached: (point) => Effect.sync(() => void (filling && point === at && disk.fill(refusal))) });
     const connect = answerOf(configurator.connect({ client: codex, profile: "default" }));
     const asked = operation === "connect" ? connect : answerOf(configurator.undo({ client: codex }));
     yield* prepared(where, connect);
@@ -121,7 +123,17 @@ describe("a disk that gets full in the middle of", () => {
     }),
   );
 
-  test("the folder of an assistant names that folder, and the next connect works", () =>
+  test.skipIf(onVolume).each<readonly ["connect" | "undo", Point, Prepared, string, string]>([
+    ["connect", "connect:recorded", () => Effect.void, "applied", "already_registered"],
+    ["undo", "undo:intent", connected, "removed", "removed"],
+  ])("the %s of an assistant whose folder takes no further name answers StorageFull for that folder and leaves no copy, and the next call works", (operation, at, prepared, after, again) =>
+    onDisk("full-names", async (disk) => {
+      const store = path.dirname(destinationIn(rootAt(disk.root, {}), codex));
+      expect(await twice(disk, operation, at, prepared, "entries")).toEqual({ refused: { ...full, store }, left: [], after, again, entry: operation === "connect" });
+    }),
+  );
+
+  test.each(["files", "entries"] as const)("the folder of an assistant, with no room for %s, names that folder, and the next connect works", (refusal) =>
     onDisk("full-folder", async (disk) => {
       const home = path.join(disk.root, "codex");
       const root = scratch("full-folder-data");
@@ -131,7 +143,7 @@ describe("a disk that gets full in the middle of", () => {
         Effect.gen(function* () {
           const configurator = yield* configuratorIn(where);
           const connect = answerOf(configurator.connect({ client: codex, profile: "default" }));
-          yield* Effect.sync(() => disk.fill("files"));
+          yield* Effect.sync(() => disk.fill(refusal));
           const refused = yield* connect;
           yield* Effect.sync(disk.free);
           return { refused, left: fs.readdirSync(home), after: stateOf(yield* connect) };

@@ -164,10 +164,10 @@ fn a_background_start_in_a_read_only_home_leaves_one_line_and_exit_code_1() {
 }
 
 #[test]
-fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_and_frees_the_bus_name() {
+fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_frees_the_bus_name_and_ends_with_exit_code_1() {
     let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let home = read_only_home("message-box");
-    let (_shell, refused) = launched(shell(&home));
+    let (mut shell, refused) = launched(shell(&home));
     wait_for(&refused, COLD_START, |line| line == cannot_save(&home), "the line of the refused start");
     let deadline = Instant::now() + WAIT;
     let windows = || {
@@ -181,6 +181,39 @@ fn a_start_by_hand_in_a_read_only_home_shows_a_message_box_and_frees_the_bus_nam
         std::thread::sleep(Duration::from_millis(100));
     }
     assert!(!owned(), "the refused shell still owns {BUS_NAME}");
+    let status = loop {
+        let _ = tool(
+            "xdotool",
+            &["search", "--onlyvisible", "--name", "^OwnMCP cannot start$", "windowfocus", "key", "Escape"],
+        )
+        .stdout(Stdio::null())
+        .status();
+        if let Some(status) = shell.0.try_wait().unwrap_or_else(|error| panic!("the shell cannot be awaited: {error}")) {
+            break status;
+        }
+        assert!(Instant::now() < deadline, "the message box stayed open for {WAIT:?}");
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(status.code(), Some(1), "the closed message box ended the shell with {status:?}");
+}
+
+#[test]
+fn a_start_whose_tray_icon_cannot_be_saved_leaves_one_line_and_exit_code_1() {
+    let _bus = SESSION_BUS.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let home = home("tray-refused");
+    let refused = shell(&home)
+        .arg("--background")
+        .env("XDG_RUNTIME_DIR", read_only_home("tray-closed"))
+        .spawn()
+        .unwrap_or_else(|error| panic!("the shell does not start: {error}"));
+    let (status, stderr) = leave(refused);
+
+    assert_eq!(status.code(), Some(1), "the shell ended with {status:?}: {stderr}");
+    let refusals = stderr.lines().filter(|line| line.starts_with("OwnMCP cannot start: ")).collect::<Vec<_>>();
+    assert!(
+        matches!(refusals.as_slice(), [line] if line.ends_with(". Restart your device, then open OwnMCP again.")),
+        "the shell named no failed start: {stderr}"
+    );
 }
 
 #[test]
