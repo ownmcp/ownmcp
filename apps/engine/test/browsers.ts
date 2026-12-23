@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import type { Grant } from "@ownmcp/contracts/grant";
 import { FixtureSite, fixedPorts, layerWith } from "../../../fixtures/site/site.ts";
-import { Cause, type Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
+import { Cause, Clock, Context, Deferred, Duration, Effect, Exit, Fiber, Layer, Logger, Option, Schema, Scope } from "effect";
 import { holdersOf, processTable } from "../../../packages/browser/processes.ts";
 import { Refused } from "../../../packages/browser/errors.ts";
 import { locate } from "../../../packages/browser/locator.ts";
@@ -31,6 +31,7 @@ import {
   fixtureRecipes,
   mcpAt,
   pagesIn,
+  passing,
   platformAt,
   runDaemon,
   seedAccounts,
@@ -572,15 +573,17 @@ const lastOf = (generations: ReadonlyArray<Watched>) => {
 
 const engineOn = async (root: string, accounts: ReadonlyArray<Enrolled>, hook: SignIn = sessionOf, intercept?: Parameters<typeof watching>[0], table?: ProcessTable) => {
   const watch = watching(intercept);
+  const time = passing();
   const target = testEndpoint(temporary("ownmcp-browsers-endpoint-"));
   const chrome = chromeEnrolment(root, sourceWith(accounts), watch.instrument, undefined, hook, table);
-  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment);
+  const daemon = runDaemon(platformAt(root).place, target, undefined, chrome.enrolment, time.clock);
   await daemon.announced;
   const client = await served(target);
   let stopped: Promise<unknown> | undefined;
   return {
     root,
     watch,
+    time,
     lease: await chrome.lease,
     whoami: async (account = "a") => structured(await client.called("whoami", { account })),
     send: async () => structured(await client.called("send_message", { account: "a", conversation: "c-1", text: "Hello" })),
@@ -619,6 +622,17 @@ const withEngine = <A>(accounts: ReadonlyArray<Enrolled>, use: (engine: AccountE
       });
     }),
   );
+
+const sentAway = async <A>({ time }: Pick<AccountEngine, "time">, site: FixtureSite["Service"], call: () => Promise<A>, starts = 1) => {
+  const landed = async () => (await Effect.runPromise(site.secondOriginPaths)).filter((visited) => visited === "/landing").length;
+  const before = await landed();
+  const answer = call();
+  for (let start = 1; start <= starts; start += 1) {
+    await until(async () => (await landed()) >= before + start, 15_000);
+    await time.pass(10_000);
+  }
+  return answer;
+};
 
 const named = (answer: unknown) => typeof answer === "object" && answer !== null && "id" in answer;
 
@@ -703,11 +717,11 @@ describe("a signed-in account whose tab goes away", () => {
   }, 120_000);
 
   test("a site that sends the signed-out a away from its start page costs one start per whoami and none without one, and b keeps reading", async () => {
-    const observed = await withEngine([enrolled("a"), enrolled("b")], async ({ watch, whoami }, site) => {
+    const observed = await withEngine([enrolled("a"), enrolled("b")], async ({ time, watch, whoami }, site) => {
       await whoami("b");
       await Effect.runPromise(site.sendSignedOutAway);
       const starts = () => watch.watched().filter(({ account }) => account === "a").length;
-      const refused = [await whoami(), await whoami()];
+      const refused = [await sentAway({ time }, site, whoami), await sentAway({ time }, site, whoami)];
       const asked = starts();
       await Bun.sleep(5_000);
       return { refused, asked, later: starts(), other: await whoami("b") };
@@ -792,10 +806,10 @@ describe("the sign-in window of an account", () => {
     await Bun.sleep(1_000);
   };
 
-  const windowsOver = ({ lease, watch }: AccountEngine) => ({
+  const windowsOver = ({ lease, time, watch }: AccountEngine) => ({
     window: async (account: string, origin: string) => {
       const scope = Scope.makeUnsafe();
-      const exit = await Effect.runPromiseExit(Scope.provide(lease.window(account, origin), scope));
+      const exit = await Effect.runPromiseExit(Effect.provideService(Scope.provide(lease.window(account, origin), scope), Clock.Clock, time.clock));
       return { opened: Exit.isSuccess(exit) ? exit.value : undefined, refused: Option.getOrUndefined(Option.map(Exit.findErrorOption(exit), ({ _tag }) => _tag)), close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
     },
     signInPage: () => {
@@ -833,9 +847,10 @@ describe("the sign-in window of an account", () => {
     await settles(async () => (await requestsAt(site, "seen")) > 0, "The sign-in");
   };
 
-  const windowInOwnChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInOwnChrome = async ({ time, window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+    const opening = () => window("a", site.origin);
     if (readsBeside) await Effect.runPromise(site.sendSignedOutAway);
-    const { close } = await window("a", site.origin);
+    const { close } = await (readsBeside ? sentAway({ time }, site, opening) : opening());
     const signedIn = signInPage();
     await (readsBeside ? signInFromAway : sessionInWindow)(site, signedIn);
     return { close, signedIn };
@@ -1207,7 +1222,7 @@ describe("the sign-in window of an account", () => {
     expect(observed).toEqual({ moved: clean, next: clean, loads: 1 });
   }, 120_000);
 
-  const windowInReadChrome = async ({ window, signInPage }: ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
+  const windowInReadChrome = async ({ window, signInPage }: Pick<AccountEngine, "time"> & ReturnType<typeof windowsOver>, site: FixtureSite["Service"]) => {
     const { close } = await window("a", site.origin);
     const signedIn = signInPage();
     await sessionInWindow(site, signedIn);
@@ -1492,10 +1507,10 @@ describe("the sign-in window of an account", () => {
   };
 
   test.skipIf(!readsBeside)("the window of a opens while the site sends the signed-out a away from its start page, a whoami in it ends with SessionUnavailable, and whoami returns a after the sign-in and the end of the scope", async () => {
-    const observed = await using([enrolled("a")], async ({ watch, window, signInPage, whoami }, site) => {
+    const observed = await using([enrolled("a")], async ({ time, watch, window, signInPage, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
-      const before = await whoami();
-      const { refused, close } = await window("a", site.origin);
+      const before = await sentAway({ time }, site, whoami);
+      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin));
       if (refused !== undefined) return { refused };
       const during = await whoami();
       await signInFromAway(site, signInPage());
@@ -1506,12 +1521,12 @@ describe("the sign-in window of an account", () => {
   }, 120_000);
 
   test.skipIf(!readsBeside)("a call of a, a second one right after its failed start and the window of a at the same time never run two Chromes on the profile, and the window opens after the Chrome of the second call has stopped", async () => {
-    const observed = await using([enrolled("a")], async ({ root, lease, watch, window, whoami }, site) => {
+    const observed = await using([enrolled("a")], async ({ root, lease, time, watch, window, whoami }, site) => {
       await Effect.runPromise(site.sendSignedOutAway);
       const listed = mainProcessesOf(root);
       const call = Effect.scoped(lease.leaseOf("a").acquire(site.origin));
-      const calls = Effect.runPromiseExit(Effect.catch(call, () => call));
-      const { refused, close } = await window("a", site.origin);
+      const calls = Effect.runPromiseExit(Effect.provideService(Effect.catch(call, () => call), Clock.Clock, time.clock));
+      const { refused, close } = await sentAway({ time }, site, () => window("a", site.origin), 2);
       await Bun.sleep(1_000);
       const lists = await listed();
       const ended = Option.getOrUndefined(Option.map(Exit.findErrorOption(await calls), ({ _tag }) => _tag));
@@ -1616,7 +1631,7 @@ describe("the sign-in window of an account", () => {
         const { watch, whoami } = engine;
         await Effect.runPromise(site.sendSignedOutAway);
         holds = () => watch.watched()[0]?.stopped === true;
-        const opening = windowsOver(engine).window("a", site.origin);
+        const opening = sentAway(engine, site, () => windowsOver(engine).window("a", site.origin));
         await reached.promise;
         const before = watch.watched().length;
         const answer = await whoami();
@@ -1677,7 +1692,10 @@ describe("the sign-in window of an account", () => {
       const { close } = await engine.window("a", site.origin);
       const { generation, page } = engine.signInPage();
       await sessionInWindow(site, { generation, page });
-      const lost = await sentAndLost(engine, site);
+      const lost = await sentAndLost(engine, site, async () => {
+        await closeTab(lastOf(engine.watch.watched()));
+        await engine.time.pass(60_001, 2);
+      });
       await Bun.sleep(1_000);
       const open = await stillOpen({ generation, page });
       await close();
