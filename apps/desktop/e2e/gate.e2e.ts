@@ -269,9 +269,11 @@ const openSheet = async (page: Page, location: string) => {
 test("a shell link to the open message reports the window as shown once the row is in view", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/inbox/m0500");
-  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeInViewport();
-  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: 0 }));
-  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeInViewport();
+  const linked = page.locator('[role="option"][data-id="m0500"]');
+  await linked.focus();
+  await page.keyboard.press("Home");
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeFocused();
+  await expect(linked).toHaveCount(0);
   const shown = await deliver(page, "ownmcp://inbox/m0500", "/inbox/m0500");
   expect(shown?.scroll).toBeGreaterThan(0);
 });

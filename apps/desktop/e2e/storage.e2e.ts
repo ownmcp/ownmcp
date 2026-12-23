@@ -17,6 +17,7 @@ const view = (page: Page) => ({
 const open = async (page: Page, storage: Partial<MockedShell["storage"]>, enrolled = true) => {
   await page.goto("/settings/storage");
   await prepare(page, storage, enrolled);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(0);
   await running(page);
   return view(page);
 };
