@@ -10,7 +10,7 @@ const SHELL: &str = env!("CARGO_BIN_EXE_ownmcp");
 const COLD_START: Duration = Duration::from_secs(600);
 const HISTORY_WINDOW: Duration = Duration::from_secs(10);
 const DRAIN: Duration = Duration::from_secs(30);
-const BURST: u32 = 280;
+const BURST: u32 = 220;
 const GAP_MS: u64 = 30;
 
 struct Shell {

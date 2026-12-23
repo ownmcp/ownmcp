@@ -3,6 +3,7 @@ import path from "node:path";
 import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
 import { Effect, Exit, Result, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { Transport } from "./transport.ts";
@@ -39,8 +40,6 @@ const lines = (stream: ReadableStream<Uint8Array>) => {
   };
 };
 
-const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
-
 const endpointAt = (where: string): Endpoint => (process.platform === "win32" ? { kind: "pipe", path: where, owner: currentUserSid() } : socketIn(path.dirname(where)));
 
 const refusal = (id: unknown) => {
@@ -63,16 +62,18 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await child.exited;
   }
+  forget();
 });
 
 const ownData = (): Environment => ({ ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") });
 
 const desktopShell = async (initial: Shell, env = isolatedEnvironment()) => {
-  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
+  void hear("engine", child.stderr);
   const next = lines(child.stdout);
   const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
+  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
   let shell = initial;
   const received: string[] = [];
   const shown: unknown[] = [];

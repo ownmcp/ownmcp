@@ -8,12 +8,12 @@ export const frame = () => new Promise<number>((resolve) => requestAnimationFram
 
 export const until = async <A>(read: () => A | undefined | false | null, within = 10_000): Promise<A | undefined> => {
   const deadline = performance.now() + within;
-  while (performance.now() < deadline) {
+  for (;;) {
     const value = read();
     if (value !== undefined && value !== false && value !== null) return value;
+    if (performance.now() >= deadline) return undefined;
     await frame();
   }
-  return undefined;
 };
 
 export const report = (name: string, value: Report) => shown(`gate ${name} ${JSON.stringify(value)}`);
