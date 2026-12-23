@@ -59,6 +59,9 @@ export const catalog: {
         } | {
             readonly kind: "ask_the_user";
         } | {
+            readonly kind: "ask_before_new_attempt";
+            readonly after?: DateTime.Utc;
+        } | {
             readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
@@ -87,6 +90,9 @@ export const catalog: {
         } | {
             readonly kind: "ask_the_user";
         } | {
+            readonly kind: "ask_before_new_attempt";
+            readonly after?: DateTime.Utc;
+        } | {
             readonly read: "schedule show" | "limit show" | "client access";
             readonly kind: "read_current_settings";
         };
@@ -96,8 +102,32 @@ export const catalog: {
         readonly summary: "The site asked the device to slow down.";
         readonly next: (input: {
             readonly until: DateTime.Utc;
-            readonly untilOrigin: Origin;
-        }) => NextAction;
+            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly _tag: "Cooldown";
+            readonly attempted?: true;
+        }) => {
+            readonly kind: "sign_in_again";
+        } | {
+            readonly kind: "correct_input";
+        } | {
+            readonly until: DateTime.Utc;
+            readonly untilOrigin: "integration" | "core" | "provider" | "caller" | "unknown";
+            readonly kind: "wait_until";
+        } | {
+            readonly kind: "repair_integration";
+        } | {
+            readonly kind: "check_outcome";
+        } | {
+            readonly kind: "call_again";
+        } | {
+            readonly kind: "ask_the_user";
+        } | {
+            readonly kind: "ask_before_new_attempt";
+            readonly after?: DateTime.Utc;
+        } | {
+            readonly read: "schedule show" | "limit show" | "client access";
+            readonly kind: "read_current_settings";
+        };
     };
     readonly OriginDenied: {
         readonly code: "origin_denied";
@@ -120,6 +150,13 @@ export const catalog: {
         readonly code: "outcome_unknown";
         readonly summary: "The call may have taken effect, but its result is not available.";
         readonly next: () => NextAction;
+    };
+    readonly AttemptRejected: {
+        readonly code: "attempt_rejected";
+        readonly summary: "The first attempt was refused. This intent id never sends again.";
+        readonly next: () => {
+            kind: "ask_before_new_attempt";
+        };
     };
     readonly DeviceOffline: {
         readonly code: "device_offline";
@@ -374,11 +411,17 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
         readonly read: Schema.optionalKey<Schema.Literals<readonly ["schedule show", "limit show", "client access"]>>;
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
+    readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
+        readonly attempted: Schema.optionalKey<Schema.Literal<true>>;
+        readonly until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
+        readonly untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
+    }>;
     readonly OriginDenied: Schema.TaggedStruct<"OriginDenied", {}>;
     readonly UpstreamChanged: Schema.TaggedStruct<"UpstreamChanged", {
         readonly derived: Schema.optionalKey<Schema.String>;
     }>;
     readonly OutcomeUnknown: Schema.TaggedStruct<"OutcomeUnknown", {}>;
+    readonly AttemptRejected: Schema.TaggedStruct<"AttemptRejected", {}>;
     readonly DeviceOffline: Schema.TaggedStruct<"DeviceOffline", {}>;
     readonly RecordingOff: Schema.TaggedStruct<"RecordingOff", {}>;
     readonly Redirected: Schema.TaggedStruct<"Redirected", {}>;
@@ -426,10 +469,6 @@ export const CatalogError: Schema.Union<readonly [Schema.TaggedStruct<"RateLimit
     readonly ClientRegistrationBusy: Schema.TaggedStruct<"ClientRegistrationBusy", {
         readonly operation: Schema.String;
     }>;
-    readonly Cooldown: Schema.TaggedStruct<"Cooldown", {
-        until: Schema.compose<Schema.DateTimeUtcFromString, Schema.String>;
-        untilOrigin: Schema.Literals<readonly ["core", "integration", "provider", "caller", "unknown"]>;
-    }>;
     readonly SettingsConflict: Schema.TaggedStruct<"SettingsConflict", {
         read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     }>;
@@ -458,7 +497,7 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly reason: Schema.optionalKey<Schema.Literals<readonly ["intentConflict"]>>;
     }>;
     readonly class: Schema.Literal<"InputInvalid">;
-    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
+    readonly code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
     readonly nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -476,12 +515,15 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
+    }>, Schema.Struct<{
         readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
     }>]>;
 }>, ...Schema.Struct<{
-    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "Cooldown" | "SettingsConflict" | "SettingHistoryUnavailable">;
-    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
+    class: Schema.Literal<"RateLimited" | "OutsideSchedule" | "SignedOut" | "Cooldown" | "OriginDenied" | "UpstreamChanged" | "OutcomeUnknown" | "AttemptRejected" | "DeviceOffline" | "RecordingOff" | "Redirected" | "GrantDenied" | "RecipeRemoved" | "BridgeIncompatible" | "ResultTooLarge" | "CaptureUnavailable" | "AccountPaused" | "AccountRequired" | "IntegrationDisabled" | "CapabilityNotGranted" | "CursorExpired" | "ProviderOrderViolation" | "SettingRefused" | "StorageFull" | "StoreLocked" | "NetworkUnavailable" | "SessionChanged" | "SessionUnavailable" | "UnicodeUnavailable" | "CarrierUnavailable" | "StoreRefused" | "AccountCheckpoint" | "RequestDenied" | "NameInUse" | "InvalidConfig" | "ConfigUnreadable" | "ReadOnly" | "NotSaved" | "InstalledCommandMissing" | "ClientRegistrationChanged" | "ClientRegistrationBusy" | "SettingsConflict" | "SettingHistoryUnavailable">;
+    code: Schema.Literal<"signed_out" | "input_invalid" | "rate_limited" | "outside_schedule" | "cooldown" | "origin_denied" | "upstream_changed" | "outcome_unknown" | "attempt_rejected" | "device_offline" | "recording_off" | "redirected" | "grant_denied" | "recipe_removed" | "bridge_incompatible" | "result_too_large" | "capture_unavailable" | "account_paused" | "account_required" | "integration_disabled" | "capability_not_granted" | "cursor_expired" | "provider_order_violation" | "setting_refused" | "storage_full" | "store_locked" | "network_unavailable" | "settings_conflict" | "setting_history_unavailable" | "session_changed" | "session_unavailable" | "unicode_unavailable" | "carrier_unavailable" | "store_refused" | "account_checkpoint" | "request_denied" | "name_in_use" | "invalid_config" | "config_unreadable" | "read_only" | "not_saved" | "installed_command_missing" | "client_registration_changed" | "client_registration_busy">;
     nextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"sign_in_again">;
     }>, Schema.Struct<{
@@ -498,6 +540,9 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"call_again">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"ask_before_new_attempt">;
+        readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
     }>, Schema.Struct<{
         readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
         readonly kind: Schema.Literal<"read_current_settings">;
@@ -539,6 +584,9 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"call_again">;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_the_user">;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"ask_before_new_attempt">;
+    readonly after: Schema.optionalKey<Schema.compose<Schema.DateTimeUtcFromString, Schema.String>>;
 }>, Schema.Struct<{
     readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
     readonly kind: Schema.Literal<"read_current_settings">;
