@@ -1,7 +1,7 @@
 import { control } from "@ownmcp/actions/control";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { lines } from "@ownmcp/front/lines";
-import { Context, Deferred, Effect, Layer, Schedule, Stream } from "effect";
+import { Context, Deferred, Duration, Effect, Layer, Schedule, Stream } from "effect";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
@@ -66,7 +66,7 @@ export const supervisorChannelOver = ({ input, output }: SupervisorPipes) =>
     );
     const requests = new WritableStream<Uint8Array>({ write: (chunk) => output(chunk) });
     const socket = yield* Socket.fromTransformStream(Effect.succeed({ readable: replies.readable, writable: requests }));
-    const protocol = Layer.effect(RpcClient.Protocol)(RpcClient.makeProtocolSocket({ retryPolicy: Schedule.recurs(0) })).pipe(
+    const protocol = Layer.effect(RpcClient.Protocol)(RpcClient.makeProtocolSocket({ pingTimeout: Duration.infinity, retryPolicy: Schedule.recurs(0) })).pipe(
       Layer.provide(RpcSerialization.layerNdJsonRpc()),
       Layer.provide(Layer.succeed(Socket.Socket)(socket)),
     );
