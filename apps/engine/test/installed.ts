@@ -223,7 +223,7 @@ const deepLinkCase = async (target: Target) => {
             "the scheme registration is gone after the removal",
             async () => {
               const scheme = await target.scheme();
-              return verdict(!scheme.includes(target.shell) && !declared.test(scheme) && !scheme.includes("OwnMCP.desktop"), JSON.stringify(scheme.trim()));
+              return verdict(!scheme.includes(target.shell) && !declared.test(scheme) && !scheme.includes("ownmcp.desktop"), JSON.stringify(scheme.trim()));
             },
           ],
         ];
