@@ -31,6 +31,7 @@ import { EngineFenced } from "../src/errors.ts";
 import { AuthorityGate } from "../src/gate.ts";
 import { DeviceJournal, DeviceStores, DispatchJournal, journalFile, SettingsFile, settingsFile } from "../src/platform.ts";
 import { accountsOf, layerNoAccounts, mirrorIn } from "./admission-seams.ts";
+import { privateOnWindows } from "./configurator-fixture.ts";
 import { regranted } from "./grants.ts";
 import { actingAs, layerProfiles, owner, Principal, Profiles } from "../src/profiles.ts";
 import { keyFile, markerBody, markerId, nativeCarrier, servicesAt, unicode } from "./mirror-start.ts";
@@ -237,6 +238,7 @@ describe("the engine opens its stores behind the fence", () => {
 
   test("S3: a start without a fence store creates the fence, the installation id and the client journal, and leaves an empty storage inventory", async () => {
     const root = installation();
+    privateOnWindows(root);
     const fixture = platformAt(root);
     const target = testEndpoint(installation());
     const daemonRun = runDaemon(fixture.place, target);
