@@ -2,9 +2,11 @@ import { Database } from "bun:sqlite";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Effect, type Scope } from "effect";
 import { system } from "../system.ts";
 import { daclOf, othersIn } from "../windows/acl.ts";
+import { recordName, refusalOf, refused } from "./installation.ts";
 
 export type Target = { readonly osUser: string; readonly scope: "personal"; readonly path: string; readonly alias: string };
 
@@ -47,13 +49,13 @@ export type Finish = {
 
 export type Journal = {
   readonly claim: (planned: Planned) => Effect.Effect<string, CatalogError>;
-  readonly advance: (id: string, phase: "staged" | "removed", generation: string) => Effect.Effect<void>;
-  readonly finish: (id: string, finish: Finish) => Effect.Effect<void>;
-  readonly open: Effect.Effect<ReadonlyArray<Operation>>;
-  readonly latestReceipt: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<Receipt | undefined>;
-  readonly receipt: (id: string) => Effect.Effect<Receipt | undefined>;
-  readonly retire: (id: string) => Effect.Effect<void>;
-  readonly unreported: (target: Target) => Effect.Effect<Operation | undefined>;
+  readonly advance: (id: string, phase: "staged" | "removed", generation: string) => Effect.Effect<void, CatalogError>;
+  readonly finish: (id: string, finish: Finish) => Effect.Effect<void, CatalogError>;
+  readonly open: Effect.Effect<ReadonlyArray<Operation>, CatalogError>;
+  readonly latestReceipt: (osUser: string, programs: ReadonlyArray<string>, alias: string) => Effect.Effect<Receipt | undefined, CatalogError>;
+  readonly receipt: (id: string) => Effect.Effect<Receipt | undefined, CatalogError>;
+  readonly retire: (id: string) => Effect.Effect<void, CatalogError>;
+  readonly unreported: (target: Target) => Effect.Effect<Operation | undefined, CatalogError>;
 };
 
 const schema = [
@@ -160,8 +162,6 @@ const receiptOf = (row: ReceiptRow): Receipt => ({
   state: row.state,
 });
 
-const refused: CatalogError = { _tag: "StoreRefused" };
-
 const modeOf = (file: string) => fs.statSync(file).mode & 0o777;
 
 const privateOnPosix = (directory: string, files: ReadonlyArray<string>) => {
@@ -182,24 +182,23 @@ export const journalFiles = (file: string) => [file, `${file}-wal`, `${file}-shm
 export const openJournal = (file: string, osUser: string): Effect.Effect<Journal, CatalogError, Scope.Scope> =>
   Effect.gen(function* () {
     const directory = path.dirname(file);
+    const opening = <A>(open: () => A) => Effect.try({ try: open, catch: (cause) => refusalOf(directory, cause) });
     const db = yield* Effect.acquireRelease(
-      Effect.try({
-        try: () => {
-          fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-          fs.closeSync(fs.openSync(file, "a", 0o600));
-          const opened = new Database(file, { create: true, strict: true });
-          opened.exec("PRAGMA journal_mode = WAL");
-          opened.exec("PRAGMA synchronous = FULL");
-          opened.exec("PRAGMA busy_timeout = 10000");
-          for (const statement of schema) opened.exec(statement);
-          return opened;
-        },
-        catch: () => refused,
+      opening(() => {
+        fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+        fs.closeSync(fs.openSync(file, "a", 0o600));
+        return new Database(file, { create: true, strict: true });
       }),
       (opened) => Effect.sync(() => opened.close()),
     );
+    yield* opening(() => {
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = FULL");
+      db.exec("PRAGMA busy_timeout = 10000");
+      for (const statement of schema) db.exec(statement);
+    });
     const files = journalFiles(file);
-    const sealed = yield* Effect.try({ try: () => (system === "win32" ? privateOnWindows(files, osUser) : privateOnPosix(directory, files)), catch: () => refused });
+    const sealed = yield* opening(() => (system === "win32" ? privateOnWindows(files, osUser) : privateOnPosix(directory, files)));
     if (!sealed) return yield* Effect.fail(refused);
 
     const claimed = db.query<{ operation: string }, [string, string, string, string]>("SELECT operation FROM claim WHERE os_user = ? AND scope = ? AND path = ? AND alias = ?");
@@ -263,32 +262,42 @@ export const openJournal = (file: string, osUser: string): Effect.Effect<Journal
     );
     const markReported = db.query("UPDATE operation SET reported = 1 WHERE id = ?");
     const receiptById = db.query<ReceiptRow, [string]>("SELECT * FROM receipt WHERE id = ?");
+    const owed = new Map<string, Finish>();
+    const stored = <A>(use: () => A): Effect.Effect<A, CatalogError> =>
+      Effect.catchDefect(Effect.sync(use), (cause) => {
+        const full = fullOf(recordName, directory, cause);
+        return full === undefined ? Effect.die(cause) : Effect.fail(full);
+      });
 
     return {
       claim: (planned) =>
         Effect.flatMap(
-          Effect.sync(() => {
+          stored(() => {
             const id = crypto.randomUUID();
             return [id, claimTransaction.immediate(planned, id)] as const;
           }),
           ([id, holder]) => (holder === id ? Effect.succeed(id) : Effect.fail<CatalogError>({ _tag: "ClientRegistrationBusy", operation: holder })),
         ),
-      advance: (id, phase, generation) => Effect.sync(() => void advanceStatement.run(phase, generation, id)),
-      finish: (id, finish) => Effect.sync(() => finishTransaction.immediate(id, finish)),
-      open: Effect.sync(() => openOperations.all().map(operationOf)),
+      advance: (id, phase, generation) => stored(() => void advanceStatement.run(phase, generation, id)),
+      finish: (id, finish) => Effect.tapError(stored(() => finishTransaction.immediate(id, finish)), () => Effect.sync(() => void owed.set(id, finish))),
+      open: stored(() => openOperations.all().map(operationOf)),
       latestReceipt: (osUser, programs, alias) =>
-        Effect.sync(() => {
+        stored(() => {
+          for (const [id, finish] of owed) {
+            finishTransaction.immediate(id, finish);
+            owed.delete(id);
+          }
           const row = latest.get(osUser, alias, JSON.stringify(programs));
           return row === null ? undefined : receiptOf(row);
         }),
       receipt: (id) =>
-        Effect.sync(() => {
+        stored(() => {
           const row = receiptById.get(id);
           return row === null ? undefined : receiptOf(row);
         }),
-      retire: (id) => Effect.sync(() => void receiptState.run("absent", id)),
+      retire: (id) => stored(() => void receiptState.run("absent", id)),
       unreported: (target) =>
-        Effect.sync(() => {
+        stored(() => {
           const row = unreportedQuery.get(target.osUser, target.scope, target.path, target.alias);
           if (row === null) return undefined;
           markReported.run(row.id);

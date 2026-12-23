@@ -1250,6 +1250,14 @@
               },
               "next": {
                 "type": "string"
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "withoutAccess": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1284,6 +1292,14 @@
               },
               "next": {
                 "type": "string"
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "withoutAccess": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1306,6 +1322,14 @@
               },
               "destination": {
                 "type": "string"
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "withoutAccess": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -1368,6 +1392,14 @@
                   "after"
                 ],
                 "additionalProperties": false
+              },
+              "profile": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
+              },
+              "withoutAccess": {
+                "type": "string",
+                "pattern": "^[a-z0-9](?:[a-z0-9-]{0,30}[a-z0-9])?$"
               }
             },
             "required": [
@@ -10568,13 +10600,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:94c86fb9b633ca0a5c68b0777dc08bc9875964182b2bd7b6feac4e2dc1b60af3",
-    "candidate": "sha256:4463943841a1eadf83a3eace0d15d353f7315dc367ea49d86681a464db0993e2",
-    "names": [
-      "settings show",
-      "activity device"
-    ]
   }
 }

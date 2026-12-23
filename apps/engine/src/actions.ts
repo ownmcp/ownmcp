@@ -19,7 +19,7 @@ import { installedClients } from "./clients/detect.ts";
 import { type Attempted, CallerFace, DeviceActivity, endedOrFailed, observedOrRefused, type Unknown } from "./device-activity.ts";
 import { PlatformDispatcher } from "./dispatch.ts";
 import { fencedFor } from "./policy.ts";
-import { type ActionCaller, actionCaller, desktop, owner, Principal, Profiles } from "./profiles.ts";
+import { type ActionCaller, actionCaller, desktop, opensNothing, owner, Principal, Profiles, stdio } from "./profiles.ts";
 import { listActivity, scheduleOff as turnScheduleOff, setLimit, setSchedule, showLimit, showSchedule } from "./settings-actions.ts";
 import { showStatus } from "./status.ts";
 import { reclaimStorage, showStorage } from "./storage-actions.ts";
@@ -37,9 +37,7 @@ const configured = <A>(use: (configurator: Configurator) => Effect.Effect<A, Cat
   Effect.gen(function* () {
     const principal = yield* Principal;
     if (principal._tag !== "Owner") return yield* Effect.fail(grantDenied);
-    const configurator = yield* ClientConfigurator;
-    if (Option.isNone(configurator)) return yield* Effect.fail<CatalogError>({ _tag: "StoreRefused" });
-    return yield* use(configurator.value);
+    return yield* use(yield* yield* ClientConfigurator);
   });
 
 const definitionOf = (client: LocalDefinition["id"]) => {
@@ -49,14 +47,10 @@ const definitionOf = (client: LocalDefinition["id"]) => {
     : Effect.succeed(definition);
 };
 
-const profileFor = (client: LocalDefinition["id"]) =>
-  Effect.gen(function* () {
-    const configurator = yield* ClientConfigurator;
-    const definition = localClients.find(({ id }) => id === client);
-    if (definition === undefined) return client;
-    const held = Option.isSome(configurator) ? yield* configurator.value.profileIn(definition) : undefined;
-    return held ?? readersOf(system, definition)[0] ?? client;
-  });
+const programOf = (client: LocalDefinition["id"]) => {
+  const definition = localClients.find(({ id }) => id === client);
+  return definition === undefined ? client : (readersOf(system, definition)[0] ?? client);
+};
 
 const attemptedBy = Effect.gen(function* () {
   const principal = yield* Principal;
@@ -143,13 +137,16 @@ const handlers = {
     ),
   "client detect": () => Principal.use((caller) => (caller._tag === "Owner" ? installedClients : Effect.fail(grantDenied))),
   "client connect": ({ client, profile }) =>
-    Effect.flatMap(profile === undefined ? profileFor(client) : Effect.succeed(profile), (id) =>
+    Effect.flatMap(profile === undefined ? Profiles.use(({ chosenFor }) => chosenFor(programOf(client))) : Effect.succeed(profile), (id) =>
       recorded(
         configured((configurator) =>
           Effect.gen(function* () {
             const definition = yield* definitionOf(client);
             const profiles = yield* Profiles;
-            return yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id) });
+            const program = programOf(client);
+            const result = yield* configurator.connect({ client: definition, profile: id, ready: profiles.open(id, program) });
+            if (result.state === "unresolved") return result;
+            return { ...result, ...(id === program ? {} : { profile: id }), ...(opensNothing(yield* profiles.grant(stdio(id))) ? { withoutAccess: id } : {}) };
           }),
         ),
         endedOrFailed((result) => (result.state === "client_managed" ? managedOf(result) : { kind: "returned" as const, state: result.state })),

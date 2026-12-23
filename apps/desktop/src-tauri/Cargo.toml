@@ -14,6 +14,7 @@ tauri-build.workspace = true
 ownmcp-control.workspace = true
 ownmcp-supervisor.workspace = true
 ownmcp-trust.workspace = true
+rfd = { workspace = true, features = ["common-controls-v6", "gtk3"] }
 semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true

@@ -6,7 +6,7 @@ import { actions, wholeWrite } from "@ownmcp/actions/registry";
 import type { DeviceAttempt } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
-import { Deferred, Effect, Fiber, Layer, Option, Result } from "effect";
+import { Deferred, Effect, Fiber, Layer, Result } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
 import { layerNoPlatform } from "../test/admission-seams.ts";
 import { noEdit } from "../test/grants.ts";
@@ -36,7 +36,7 @@ const byHand: Connected & Undone = { state: "client_managed", destination, reaso
 
 const removed: Undone = { state: "removed", receipt: "secret-receipt", destination };
 
-const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ profileIn: () => Effect.succeed(undefined), connect: () => connect, undo: () => undo, reconcile: Effect.void });
+const configurator = (connect: Effect.Effect<Connected, CatalogError>, undo: Effect.Effect<Undone, CatalogError>): Configurator => ({ connect: () => connect, undo: () => undo, reconcile: Effect.void });
 
 const working = configurator(Effect.succeed(applied), Effect.succeed(removed));
 
@@ -54,7 +54,7 @@ const served = <A, E>(place: ReturnType<typeof installation>, program: (client: 
   Effect.runPromise(
     Effect.scoped(Effect.flatMap(connected, program)).pipe(
       Effect.provide(layerActionsFor(caller).pipe(Layer.provideMerge(Layer.mergeAll(layerProfiles(place.profiles).pipe(Layer.provide(layerNoPlatform)), layerNoPlatform, layerDeviceActivity(place.record))))),
-      Effect.provideService(ClientConfigurator, Option.some(setup)),
+      Effect.provideService(ClientConfigurator, Effect.succeed(setup)),
       Effect.provideService(ShellControl, shell),
     ),
   );
@@ -138,7 +138,7 @@ describe("the calls that change this device", () => {
     });
   });
 
-  test("read unknown when the engine cannot tell whether the change was saved", async () => {
+  test("read failed when the change could not be saved", async () => {
     const place = installation();
     const data = path.dirname(place.profiles);
     const outcomes = await served(place, (client) =>
@@ -152,8 +152,8 @@ describe("the calls that change this device", () => {
       }),
     );
     expect(outcomes).toEqual([
-      ["client grant", { kind: "unknown" }],
-      ["client group", { kind: "unknown" }],
+      ["client grant", { kind: "failed", error: "NotSaved" }],
+      ["client group", { kind: "failed", error: "NotSaved" }],
     ]);
   });
 
