@@ -7,7 +7,7 @@ import type { Handles, StoreErased, StoreRetired } from "./lifetime.ts";
 import { copyFiles } from "./migrate.ts";
 import type { Growth } from "./storage-authority.ts";
 import { digestOf, engineOf, exported, searchChecked } from "./snapshot.ts";
-import { allocatedBytes, keyBytes, type Migrations, mirrorStore, open, storeBytes, storeFiles } from "./store.ts";
+import { allocatedBytes, keyBytes, type Migrations, mirrorStore, open, storeBytes, storeFiles, syncedDirectory } from "./store.ts";
 
 export class RotationFailed extends Schema.TaggedError<RotationFailed>()("RotationFailed", { account: Schema.String, step: Schema.String, detail: Schema.String }) {}
 
@@ -25,8 +25,8 @@ export const selected = (directory: string) =>
     return lstatSync(file, { throwIfNoEntry: false }) === undefined ? undefined : decodeSelector(readFileSync(file, "utf8"));
   });
 
-const synced = (file: string, flags: string, write: (handle: number) => void = () => undefined) => {
-  const handle = openSync(file, flags, 0o600);
+const synced = (file: string, write: (handle: number) => void) => {
+  const handle = openSync(file, "w", 0o600);
   try {
     write(handle);
     fsyncSync(handle);
@@ -40,13 +40,9 @@ export const stagedSelectorName = `${selectorName}.staged`;
 const renamed = (directory: string, selector: Selector) =>
   Effect.sync(() => {
     const staged = path.join(directory, stagedSelectorName);
-    synced(staged, "w", (handle) => writeSync(handle, encodeSelector(selector)));
+    synced(staged, (handle) => writeSync(handle, encodeSelector(selector)));
     renameSync(staged, path.join(directory, selectorName));
   });
-
-const syncedDirectory = (directory: string) => {
-  if (process.platform !== "win32") synced(directory, "r");
-};
 
 const durable = (account: string, directory: string) =>
   Effect.try({ try: () => syncedDirectory(directory), catch: (cause) => new RotationFailed({ account, step: "published", detail: cause instanceof Error ? cause.message : String(cause) }) });

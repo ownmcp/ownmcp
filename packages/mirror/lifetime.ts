@@ -113,10 +113,23 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
         return Effect.map(FiberSet.make<unknown, unknown>().pipe(Scope.provide(scope)), (borrowers): Open => ({ _tag: "Open", generation, epoch, borrowers, scope }));
       });
 
-    for (const [account, generation] of options.accounts) {
-      const row = yield* fence.registered(account, generation);
-      states.set(account, row.state === "open" ? yield* opened(row.generation, row.epoch) : { _tag: "Retired", generation: row.generation, epoch: row.epoch, reason: "Disconnected" });
-    }
+    const register = (account: string, generation: string) =>
+      Effect.gen(function* () {
+        const row = yield* fence.registered(account, generation);
+        states.set(account, row.state === "open" ? yield* opened(row.generation, row.epoch) : { _tag: "Retired", generation: row.generation, epoch: row.epoch, reason: "Disconnected" });
+      });
+
+    for (const [account, generation] of options.accounts) yield* register(account, generation);
+
+    const admit = (account: string, generation: string) =>
+      permit(account).withPermits(1)(
+        Effect.uninterruptible(
+          Effect.gen(function* () {
+            if (closing) return yield* new StoreRetired({ account, reason: "Shutdown" });
+            if (!states.has(account)) yield* register(account, generation);
+          }),
+        ),
+      );
 
     const reopened = (account: string, generation: string, epoch: number) =>
       Effect.gen(function* () {
@@ -273,7 +286,7 @@ export const makeHandles = <E, R>(options: HandlesOptions<E, R>) =>
       }),
     );
 
-    return { borrow, retire, admitBrowser, connect, exclusive, status, signOut, signIn, session };
+    return { borrow, admit, retire, admitBrowser, connect, exclusive, status, signOut, signIn, session };
   });
 
 export type Handles = Effect.Success<ReturnType<typeof makeHandles>>;

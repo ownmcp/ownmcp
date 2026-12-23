@@ -1,9 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, readdir, readFile, rm, stat } from "node:fs/promises";
+import { chmod, copyFile, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { Deferred, Effect, Fiber } from "effect";
+import { Cause, Deferred, Effect, Exit, Fiber } from "effect";
+import { Reactivity } from "effect/reactivity";
 import { SqlClient } from "effect/sql";
+import { Carrier } from "./carrier.ts";
+import { create } from "./store.ts";
 import { bodies, carrier, hashes, hits, keyOf, migrations, optionsOf, refusalOf, scratch, tempStore, withStore, write } from "./test/support.ts";
 
 const writer = path.join(import.meta.dir, "test", "writer.ts");
@@ -99,6 +102,33 @@ describe("existing-only acquisition", () => {
       } finally {
         await chmod(parent, 0o700);
       }
+    });
+  });
+
+  const creation = (file: string) => Effect.runPromise(Effect.exit(create(optionsOf(file))).pipe(Effect.provideService(Carrier, carrier), Effect.provide(Reactivity.layer)));
+
+  test("a store created beside the write-ahead log of a lost one opens empty", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "store.db");
+      await withStore(optionsOf(file, { generation: "fresh" }), Effect.andThen(write("lost"), Effect.promise(() => copyFile(`${file}-wal`, `${file}.log`))));
+      await rm(file);
+      await rename(`${file}.log`, `${file}-wal`);
+      expect(Exit.isSuccess(await creation(file))).toBe(true);
+      expect(await withStore(optionsOf(file), bodies)).toEqual([]);
+    });
+  });
+
+  test("a store created aside takes over a cut attempt, and a second creation refuses the path and keeps its rows", async () => {
+    await scratch(async (directory) => {
+      const file = path.join(directory, "new", "store.db");
+      await mkdir(path.dirname(file));
+      await writeFile(`${file}.partial`, "cut");
+      await writeFile(`${file}.partial-journal`, "cut");
+      expect(Exit.isSuccess(await creation(file))).toBe(true);
+      await withStore(optionsOf(file), write("kept"));
+      const again = await creation(file);
+      expect(Exit.isFailure(again) ? Cause.squash(again.cause) : undefined).toMatchObject({ _tag: "StoreRefused", reason: "StoreExists" });
+      expect({ rows: await withStore(optionsOf(file), bodies), files: await readdir(path.dirname(file)) }).toEqual({ rows: ["kept"], files: ["store.db"] });
     });
   });
 
