@@ -150,7 +150,7 @@ describe("one action on every face", () => {
     });
   });
 
-  test("activity device names who changed a setting: the interface, the command line, an assistant by its profile, and no face for a label that is absent or unknown", async () => {
+  test("activity device names who changed this device: the interface, the command line, an assistant by its profile, and no face for a label that is absent or unknown", async () => {
     const shell = await desktop();
     const page = await shell.connected("interface");
     const elsewhere = await shell.connected("elsewhere" as Face);
@@ -160,15 +160,17 @@ describe("one action on every face", () => {
     await within(assistant.callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } }));
     await within(assistant.callTool({ name: "ownmcp_settings_set", arguments: { autostart: "yes" } }));
     await cli(shell.env, ["settings", "set", "--autostart", "yes"]);
-    const { attempts } = JSON.parse((await cli(shell.env, ["activity", "device", "--json"])).stdout) as { readonly attempts: readonly { readonly by: unknown; readonly wanted: boolean }[] };
+    await within(assistant.callTool({ name: "ownmcp_storage_reclaim", arguments: { selections: [`${"A".repeat(22)}.${"A".repeat(22)}`] } }));
+    const { attempts } = JSON.parse((await cli(shell.env, ["activity", "device", "--json"])).stdout) as { readonly attempts: readonly { readonly by: unknown; readonly action: string; readonly target: string | null }[] };
     const refused = await within(assistant.callTool({ name: "ownmcp_activity_device", arguments: {} }).then(() => "answered", () => "refused"));
-    expect({ made: attempts.map(({ by, wanted }) => [by, wanted]), refused }).toEqual({
+    expect({ made: attempts.map(({ by, action, target }) => [by, action, target]), refused }).toEqual({
       made: [
-        [{ kind: "assistant", profile: "default" }, true],
-        [{ kind: "owner", face: "command" }, false],
-        [{ kind: "owner", face: null }, true],
-        [{ kind: "owner", face: null }, true],
-        [{ kind: "owner", face: "interface" }, true],
+        [{ kind: "assistant", profile: "default" }, "storage reclaim", null],
+        [{ kind: "assistant", profile: "default" }, "settings set", "autostart"],
+        [{ kind: "owner", face: "command" }, "settings set", "autostart"],
+        [{ kind: "owner", face: null }, "settings set", "autostart"],
+        [{ kind: "owner", face: null }, "settings set", "autostart"],
+        [{ kind: "owner", face: "interface" }, "settings set", "autostart"],
       ],
       refused: "refused",
     });

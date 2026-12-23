@@ -1,12 +1,21 @@
 import fs from "node:fs/promises";
-import { type AttemptedBy, type AutostartOutcome, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp/contracts/device-activity";
+import { type AttemptedBy, type DeviceAttempt, DeviceAttempts, type Face } from "@ownmcp/contracts/device-activity";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { Context, Data, DateTime, Duration, Effect, Fiber, Layer, Option, Ref, Result, Schema, Semaphore } from "effect";
 import { isAbsent, replaceFile } from "./staged-file.ts";
 
+export type Attempted = { readonly [A in DeviceAttempt["action"]]: Omit<Extract<DeviceAttempt, { readonly action: A }>, "id" | "at" | "by"> }[DeviceAttempt["action"]];
+
+export type Unknown = { readonly kind: "unknown" };
+
 export type DeviceActivity = {
   readonly attempts: Effect.Effect<ReadonlyArray<DeviceAttempt>>;
-  readonly autostart: (by: AttemptedBy, wanted: boolean, change: Effect.Effect<boolean, CatalogError>) => Effect.Effect<boolean, CatalogError>;
+  readonly recorded: <A, R, O>(
+    by: AttemptedBy,
+    change: Effect.Effect<A, CatalogError, R>,
+    outcomeOf: (result: Result.Result<A, CatalogError>) => O,
+    attempted: (outcome: O | Unknown) => Attempted,
+  ) => Effect.Effect<A, CatalogError, R>;
 };
 
 export const CallerFace = Context.Reference<Face | null>("ownmcp/engine/CallerFace", { defaultValue: () => null });
@@ -25,10 +34,17 @@ const kept = (attempts: ReadonlyArray<DeviceAttempt>) => {
   });
 };
 
-const outcomeOf = Result.match({
-  onSuccess: (value: boolean): AutostartOutcome => ({ kind: "observed", value }),
-  onFailure: (error: CatalogError): AutostartOutcome => ({ kind: error._tag === "SettingRefused" ? "refused" : "unknown" }),
+const unknown: Unknown = { kind: "unknown" };
+
+export const observedOrRefused = Result.match({
+  onSuccess: (value: boolean) => ({ kind: "observed" as const, value }),
+  onFailure: (error: CatalogError) => (error._tag === "SettingRefused" ? { kind: "refused" as const } : unknown),
 });
+
+export const endedOrFailed =
+  <A, O>(ended: (value: A) => O) =>
+  (result: Result.Result<A, CatalogError>) =>
+    Result.match(result, { onSuccess: ended, onFailure: (error): Unknown | { readonly kind: "failed"; readonly error: string } => (error._tag === "OutcomeUnknown" ? unknown : { kind: "failed", error: error._tag }) });
 
 type Save = { readonly write: (attempts: ReadonlyArray<DeviceAttempt>) => Effect.Effect<void>; readonly late: Effect.Effect<void> };
 
@@ -46,13 +62,13 @@ const make = (held: Ref.Ref<ReadonlyArray<DeviceAttempt>>, { write, late }: Save
     });
   return {
     attempts: Ref.get(held),
-    autostart: (by, wanted, change) =>
+    recorded: (by, change, outcomeOf, attempted) =>
       Effect.gen(function* () {
         const id = crypto.randomUUID();
         const at = yield* DateTime.now;
-        yield* commit((attempts) => kept([{ id, at, by, action: "settings set", target: "autostart", wanted, outcome: { kind: "unknown" } }, ...attempts]));
+        yield* commit((attempts) => kept([{ id, at, by, ...attempted(unknown) }, ...attempts]));
         const result = yield* Effect.result(change);
-        yield* commit((attempts) => attempts.map((attempt) => (attempt.id === id ? { ...attempt, outcome: outcomeOf(result) } : attempt)));
+        yield* commit((attempts) => attempts.map((attempt) => (attempt.id === id ? { id, at, by, ...attempted(outcomeOf(result)) } : attempt)));
         return yield* Effect.fromResult(result);
       }),
   };

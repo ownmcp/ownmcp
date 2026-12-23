@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import path from "node:path";
-import type { AutostartOutcome, DeviceAttempt } from "@ownmcp/contracts/device-activity";
+import type { AutostartAttempt, AutostartOutcome } from "@ownmcp/contracts/device-activity";
 import { Effect, Exit, Result, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
 import { type Endpoint, socketIn } from "./endpoint.ts";
@@ -190,11 +190,11 @@ describe("the Start at login setting of a supervised engine", () => {
 
 type Client = Effect.Success<ReturnType<typeof connectRpc>>;
 
-const attemptsOf = async (client: Client) => (await within(Effect.runPromise(client["activity device"]({})))).attempts.map(({ by, action, target, wanted, outcome }) => ({ by, action, target, wanted, outcome }));
+const attemptsOf = async (client: Client) => (await within(Effect.runPromise(client["activity device"]({})))).attempts.map(({ id: _id, at: _at, ...attempt }) => attempt);
 
 const set = (client: Client, autostart: boolean) => within(Effect.runPromise(Effect.result(client["settings set"]({ autostart }))));
 
-const autostartTo = (wanted: boolean, outcome: AutostartOutcome): Omit<DeviceAttempt, "id" | "at"> => ({ by: { kind: "owner", face: null }, action: "settings set", target: "autostart", wanted, outcome });
+const autostartTo = (wanted: boolean, outcome: AutostartOutcome): Omit<AutostartAttempt, "id" | "at"> => ({ by: { kind: "owner", face: null }, action: "settings set", target: "autostart", wanted, outcome });
 
 describe("the attempts to change Start at login, on an installation without an account", () => {
   test("each hold the wanted value and the outcome: the value read back, refused, or unknown", async () => {

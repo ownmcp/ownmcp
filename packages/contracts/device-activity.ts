@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { Principal } from "./grant.ts";
 
 export const faceHeader = "ownmcp-face";
 
@@ -15,11 +16,13 @@ export type AttemptedBy = typeof AttemptedBy.Type;
 
 const attemptFields = { id: Schema.String, at: Schema.DateTimeUtcFromString, by: AttemptedBy };
 
-export const AutostartOutcome = Schema.Union([
-  Schema.Struct({ kind: Schema.Literal("observed"), value: Schema.Boolean }),
-  Schema.Struct({ kind: Schema.Literal("refused") }),
-  Schema.Struct({ kind: Schema.Literal("unknown") }),
-]);
+const Observed = Schema.Struct({ kind: Schema.Literal("observed"), value: Schema.Boolean });
+
+const Failed = Schema.Struct({ kind: Schema.Literal("failed"), error: Schema.String });
+
+const Unknown = Schema.Struct({ kind: Schema.Literal("unknown") });
+
+export const AutostartOutcome = Schema.Union([Observed, Schema.Struct({ kind: Schema.Literal("refused") }), Unknown]);
 
 export type AutostartOutcome = typeof AutostartOutcome.Type;
 
@@ -31,7 +34,41 @@ export const AutostartAttempt = Schema.Struct({
   outcome: AutostartOutcome,
 });
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt]);
+const ended = <S extends Schema.Top>(end: S) => Schema.Union([end, Failed, Unknown]);
+
+export const GroupAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client group"), target: Schema.String, wanted: Schema.Boolean, outcome: ended(Observed) });
+
+export const GrantAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client grant"), target: Principal, outcome: ended(Schema.Struct({ kind: Schema.Literal("saved") })) });
+
+const returned = { kind: Schema.Literal("returned") };
+
+const Managed = Schema.Struct({ ...returned, state: Schema.Literal("client_managed"), reason: Schema.Literals(["existing_file", "missing_directory", "no_qualified_operation", "shared_file", "replacement"]) });
+
+const stateOf = <const States extends ReadonlyArray<string>>(states: States) => Schema.Union([Schema.Struct({ ...returned, state: Schema.Literals(states) }), Managed]);
+
+export const ConnectAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("client connect"),
+  target: Schema.String,
+  profile: Schema.String,
+  outcome: ended(stateOf(["applied", "already_registered", "already_configured", "unresolved"])),
+});
+
+export const UndoAttempt = Schema.Struct({ ...attemptFields, action: Schema.Literal("client undo"), target: Schema.String, outcome: ended(stateOf(["removed", "already_absent", "unresolved"])) });
+
+const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+
+export const ReclaimAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("storage reclaim"),
+  target: Schema.Null,
+  asked: Count,
+  outcome: ended(Schema.Struct({ ...returned, completed: Count, remaining: Count, skipped: Count })),
+});
+
+export type AutostartAttempt = typeof AutostartAttempt.Type;
+
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, ReclaimAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 
