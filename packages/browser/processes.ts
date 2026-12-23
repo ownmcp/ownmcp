@@ -1,5 +1,4 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect } from "effect";
@@ -97,10 +96,13 @@ let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
 const listingBuffer = 64 * 1024 * 1024;
 
-const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv }, signal: AbortSignal) =>
-  new Promise<string>((resolve, reject) => {
-    execFile(command, args, { ...options, encoding: "utf8", maxBuffer: listingBuffer, signal }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
-  });
+const listed = async (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv }, signal: AbortSignal) => {
+  const child = Bun.spawn([command, ...args], { ...options, stdin: "ignore", stdout: "pipe", stderr: "pipe", maxBuffer: listingBuffer, signal });
+  const [stdout, stderr, code] = await Promise.all([child.stdout.bytes(), child.stderr.text(), child.exited]);
+  if (stdout.length > listingBuffer) throw new Error(`${command} wrote more than ${listingBuffer} bytes`);
+  if (code === 0) return new TextDecoder().decode(stdout);
+  throw Object.assign(new Error(`${command} ended with ${child.signalCode ?? code}: ${stderr.trim()}`), { code });
+};
 
 const darwinEnvironment = () => ({ ...process.env, LC_ALL: "C" });
 
