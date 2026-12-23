@@ -235,7 +235,6 @@ describe("the platform tools over the engine's MCP front", () => {
       afterResume: 1,
       claims: [
         ["sendMessage", "settled", "committed"],
-        ["session", "released", "not_sent"],
         ["session", "settled", "committed"],
       ],
     });

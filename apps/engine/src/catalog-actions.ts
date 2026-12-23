@@ -13,7 +13,7 @@ const byNumber = Order.combine(
   Order.mapInput(Order.Number, ({ number }: Known) => number),
 );
 
-const visibleTo = (known: ReadonlyArray<Known>) =>
+export const visibleTo = (known: ReadonlyArray<Known>) =>
   Effect.gen(function* () {
     const principal = yield* Principal;
     if (principal._tag === "Owner") return known;

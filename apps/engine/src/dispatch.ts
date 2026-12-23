@@ -1,7 +1,7 @@
 import { type Controls, readControlProperties } from "@ownmcp/contracts/controls";
 import type { ToolResultError } from "@ownmcp/contracts/errors";
 import { type Binding, type Dispatched, type Dispatcher, layerDispatch, makeDispatcher, type Settings, SettingsUnavailable } from "@ownmcp/core/dispatcher";
-import { AccountPaused, ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
+import { ExecutorLease, type SessionUnavailable } from "@ownmcp/core/executor";
 import { type Authorities, authorize, type Fenced, grantDenied, type Scope as CallerScope, scopeOf } from "@ownmcp/core/grant";
 import type { Journal } from "@ownmcp/core/journal";
 import { MirrorAnswers } from "@ownmcp/core/mirror-answers";
@@ -10,6 +10,7 @@ import { compileRecipe, type CompiledTools } from "@ownmcp/core/recipe";
 import type { JsonObject, ToolDefinition } from "@ownmcp/core/tool";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Deferred, Effect, type JsonSchema, Layer, Option, Result, Schema, SchemaRepresentation, Scope } from "effect";
+import { AccountTurns } from "./account-turns.ts";
 import { AccountSource, type Enrolled, integrationsOf, Recipes } from "./accounts.ts";
 import { DispatchJournal } from "./platform.ts";
 import { fencedFor, principalFor } from "./policy.ts";
@@ -94,20 +95,19 @@ export const layerPlatformDispatcher = Layer.effect(PlatformDispatcher)(
     const answers = yield* MirrorAnswers;
     const pages = yield* MirrorPages;
     const stores = yield* SettingsStores;
+    const turns = yield* AccountTurns;
     const lifetime = yield* Effect.scope;
     const policy = yield* Effect.context<Effect.Services<ReturnType<typeof fencedFor>>>();
     const dispatchers = new Map<string, Deferred.Deferred<Dispatcher>>();
 
-    const paused = (account: string, inner: ExecutorLease["Service"]): ExecutorLease["Service"] => ({
-      acquire: (origin) => Effect.flatMap(source.current, (enrolled) => (enrolled.some((held) => held.account === account && held.paused) ? Effect.fail(new AccountPaused({ account })) : inner.acquire(origin))),
-    });
+    const pausedNow = (account: string) => Effect.map(source.current, (enrolled) => enrolled.some((held) => held.account === account && held.paused));
 
     const built = (enrolled: Enrolled, recipe: CompiledRecipe, scope: CallerScope, fenced: Fenced, journal: Journal) =>
       Effect.gen(function* () {
         const bindings = yield* boundFor(enrolled, recipe, source.device);
         const settings: Settings = (use) => stores.permitted(enrolled.account, Effect.flatMap(Effect.mapError(stores.snapshot(enrolled.account), () => new SettingsUnavailable()), use));
-        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced }).pipe(
-          Effect.provideService(ExecutorLease, paused(enrolled.account, leases.leaseOf(enrolled.account))),
+        return yield* makeDispatcher<never>(journal, settings, bindings, { account: enrolled.account, scope, authorities: fenced, whileOpen: turns.whileOpen(enrolled.account, pausedNow(enrolled.account)) }).pipe(
+          Effect.provideService(ExecutorLease, leases.leaseOf(enrolled.account)),
           Effect.provideService(MirrorAnswers, answers),
           Effect.provideService(MirrorPages, pages),
           Effect.provide(layerDispatch),

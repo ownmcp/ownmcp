@@ -1,6 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { ActivityList, LimitChange, LimitSet, LimitShown, ScheduleChange, ScheduleSet, ScheduleShow, ScheduleShown } from "@ownmcp/contracts/settings";
-import { grantDenied, managesAccount } from "@ownmcp/core/grant";
+import { grantDenied, managesAccount, type Resource } from "@ownmcp/core/grant";
 import { admit, type Classes, type OutsideSchedule, type Open, type Rule, type Schedule, windows } from "@ownmcp/core/schedule";
 import { type Actor, localOwner, type Off } from "@ownmcp/core/schedule-store";
 import { dataVersion, offsetAt, offsetChanges, supportedRange, type TimeOutOfRange, type TimeZone } from "@ownmcp/core/time";
@@ -10,27 +10,28 @@ import { Accounts } from "./admission.ts";
 import { Principal, Profiles, stdio } from "./profiles.ts";
 import { SettingsStores, type Stores } from "./settings.ts";
 
-const unknownAccount = (account: string): CatalogError => ({
+export const unknownAccount = (account: string, path = "/account"): CatalogError => ({
   _tag: "InputInvalid",
   details: [{ origin: "core", text: "No account of this name is connected on this device." }, { origin: "caller", text: account }],
-  paths: ["/account"],
+  paths: [path],
 });
 
-const authorized = (account: string) =>
+export const authorizedAmong = <E>(resources: Effect.Effect<ReadonlyArray<Resource>, E>, account: string) =>
   Effect.gen(function* () {
-    const accounts = yield* (yield* Accounts).current;
     const principal = yield* Principal;
     if (principal._tag === "Owner") {
-      if (!accounts.some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
+      if (!(yield* resources).some((held) => held.kind === "account" && held.account === account)) return yield* Effect.fail(unknownAccount(account));
       return localOwner;
     }
     const profiles = yield* Profiles;
     const profile = yield* profiles.find(principal.profile);
     const grant = yield* profiles.grant(stdio(principal.profile));
-    if (Option.isNone(profile) || !profile.value.desktopControl || !managesAccount(grant, accounts, account)) return yield* Effect.fail(grantDenied);
+    if (Option.isNone(profile) || !profile.value.desktopControl || !managesAccount(grant, yield* resources, account)) return yield* Effect.fail(grantDenied);
     const client: Actor = { principal: principal.profile, entry: "stdio" };
     return client;
   });
+
+const authorized = (account: string) => Effect.flatMap(Accounts, ({ current }) => authorizedAmong(current, account));
 
 const settled = <A>(change: Effect.Effect<A, CatalogError | SqlError.SqlError>) => Effect.catchTag(change, "SqlError", (error) => Effect.die(error));
 

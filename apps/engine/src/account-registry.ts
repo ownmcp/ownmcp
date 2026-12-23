@@ -3,34 +3,12 @@ import { randomInt } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
-import { type Account, type AccountEvent, firstConnection, next, type Step } from "@ownmcp/core/account";
+import { type Account, firstConnection, next } from "@ownmcp/core/account";
 import { nodeHost } from "@ownmcp/mirror/storage";
-import { Context, Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
-import { AccountSource, type Enrolled, type Known } from "./accounts.ts";
+import { Effect, Layer, Result, Stream, SubscriptionRef } from "effect";
+import { type Absent, type AccountLimit, AccountRegistry, AccountSource, type Enrolled, type Publication, type Registered, stateOf, unreadRegistry } from "./accounts.ts";
 import { mirrorLayout } from "./daemon.ts";
 import { system } from "./system.ts";
-
-export type Registered = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly held: Account | undefined };
-
-export type AccountLimit = "one" | "several";
-
-export type Publication =
-  | { readonly _tag: "Done"; readonly account: string; readonly connection: number }
-  | { readonly _tag: "Void"; readonly reason: "absent" | "exists" | "limit" | "number" }
-  | { readonly _tag: "Unclear" };
-
-type Absent = { readonly _tag: "Absent" };
-
-export class AccountRegistry extends Context.Service<
-  AccountRegistry,
-  {
-    readonly known: Effect.Effect<ReadonlyArray<Registered>, CatalogError>;
-    readonly changes: Stream.Stream<ReadonlyArray<Registered>>;
-    readonly enrol: (account: string, integration: string, limit: AccountLimit) => Effect.Effect<Publication>;
-    readonly connect: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Publication>;
-    readonly apply: (account: string, event: Exclude<AccountEvent, { readonly _tag: "Connect" }>) => Effect.Effect<Step | Absent, CatalogError>;
-  }
->()("ownmcp/engine/AccountRegistry") {}
 
 const refused: CatalogError = { _tag: "StoreRefused" };
 
@@ -154,7 +132,7 @@ const registryOver = (db: Database) =>
       );
     const full = (integration: string, limit: AccountLimit) => limit === "one" && (connectedOn.get(integration, states.Active, states.Paused)?.held ?? 0) > 0;
     const publishing = (work: () => Publication) => Effect.map(changing(work), Result.getOrElse(() => unclear));
-    return AccountRegistry.of({
+    const registry: AccountRegistry = {
       known: Effect.flatMap(SubscriptionRef.get(rows), (held) => Effect.mapError(Effect.fromResult(held), () => refused)),
       changes: Stream.map(SubscriptionRef.changes(rows), Result.getOrElse(() => [])),
       enrol: (account, integration, limit) =>
@@ -187,20 +165,9 @@ const registryOver = (db: Database) =>
           }),
           (answer) => Effect.mapError(Effect.fromResult(answer), () => refused),
         ),
-    });
+    };
+    return registry;
   });
-
-const stateOf = (held: Account | undefined): Known["state"] => {
-  if (held === undefined) return "unsupported";
-  switch (held._tag) {
-    case "Active":
-      return held.signedOut ? "signedOut" : "active";
-    case "Paused":
-      return "paused";
-    case "Disconnected":
-      return "disconnected";
-  }
-};
 
 const enrolledIn = (rows: ReadonlyArray<Registered>) =>
   rows.flatMap(({ account, integration, held }): ReadonlyArray<Enrolled> => (held === undefined || held._tag === "Disconnected" ? [] : [{ account, integration, paused: held._tag === "Paused", bindings: [] }]));
@@ -216,18 +183,10 @@ export const layerRegistered = Layer.effect(AccountSource)(
   ),
 );
 
-const unread = AccountRegistry.of({
-  known: Effect.fail(refused),
-  changes: Stream.make([]),
-  enrol: () => Effect.succeed(unclear),
-  connect: () => Effect.succeed(unclear),
-  apply: () => Effect.fail(refused),
-});
-
 export const layerAccountRegistry = (installation: string) =>
   Layer.effect(AccountRegistry)(
     Effect.acquireRelease(Effect.try({ try: () => openAt(installation), catch: reasonOf }), (db) => Effect.sync(() => db.close())).pipe(
       Effect.flatMap(registryOver),
-      Effect.catch((reason) => Effect.as(Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${reason}.`), unread)),
+      Effect.catch((reason) => Effect.as(Effect.logWarning(`The accounts in ${registryFile(installation)} cannot be read, so no account is active: ${reason}.`), unreadRegistry)),
     ),
   );

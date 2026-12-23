@@ -1,5 +1,6 @@
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { AccountState } from "@ownmcp/contracts/grant";
+import type { Account, AccountEvent, Step } from "@ownmcp/core/account";
 import type { CurrentTool, Resource } from "@ownmcp/core/grant";
 import type { CompiledRecipe } from "@ownmcp/format/document";
 import { Context, Effect, Layer, Option, Stream } from "effect";
@@ -10,6 +11,45 @@ export type Binding = { readonly origin: string; readonly subject: string | unde
 export type Enrolled = { readonly account: string; readonly integration: string; readonly paused: boolean; readonly bindings: ReadonlyArray<Binding> };
 
 export type Known = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly state: AccountState };
+
+export type Registered = { readonly account: string; readonly integration: string; readonly number: number; readonly placement: string; readonly held: Account | undefined };
+
+export type AccountLimit = "one" | "several";
+
+export type Publication =
+  | { readonly _tag: "Done"; readonly account: string; readonly connection: number }
+  | { readonly _tag: "Void"; readonly reason: "absent" | "exists" | "limit" | "number" }
+  | { readonly _tag: "Unclear" };
+
+export type Absent = { readonly _tag: "Absent" };
+
+export type AccountRegistry = {
+  readonly known: Effect.Effect<ReadonlyArray<Registered>, CatalogError>;
+  readonly changes: Stream.Stream<ReadonlyArray<Registered>>;
+  readonly enrol: (account: string, integration: string, limit: AccountLimit) => Effect.Effect<Publication>;
+  readonly connect: (account: string, connection: number, limit: AccountLimit) => Effect.Effect<Publication>;
+  readonly apply: (account: string, event: Exclude<AccountEvent, { readonly _tag: "Connect" }>) => Effect.Effect<Step | Absent, CatalogError>;
+};
+
+const refused = Effect.fail<CatalogError>({ _tag: "StoreRefused" });
+
+const unclear = Effect.succeed<Publication>({ _tag: "Unclear" });
+
+export const unreadRegistry: AccountRegistry = { known: refused, changes: Stream.make([]), enrol: () => unclear, connect: () => unclear, apply: () => refused };
+
+export const AccountRegistry = Context.Reference<AccountRegistry>("ownmcp/engine/AccountRegistry", { defaultValue: () => unreadRegistry });
+
+export const stateOf = (held: Account | undefined): AccountState => {
+  if (held === undefined) return "unsupported";
+  switch (held._tag) {
+    case "Active":
+      return held.signedOut ? "signedOut" : "active";
+    case "Paused":
+      return "paused";
+    case "Disconnected":
+      return "disconnected";
+  }
+};
 
 export class AccountSource extends Context.Service<
   AccountSource,
