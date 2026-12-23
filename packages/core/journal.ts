@@ -604,6 +604,7 @@ export const makeJournal = (sql: SqlClient.SqlClient, options: JournalOptions = 
       const eligible = yield* sql<{ readonly id: string; readonly attempt: string }>`SELECT id, attempt FROM claim WHERE state = 'claimed' ORDER BY created_at`;
       for (const { id, attempt } of eligible) {
         yield* accounted(id, "outcomeUnknown", now);
+        yield* freed(id);
         if (decodeAttempt(attempt).state !== "incomplete") yield* sql`UPDATE claim SET settled_at = COALESCE(settled_at, ${now}), attempt = ${encodeAttempt({ state: "not_sent", retry: "as_is" })} WHERE id = ${id}`;
       }
       yield* sql`DELETE FROM history WHERE at <= ${now - historySpan}`;
