@@ -1,5 +1,5 @@
 import type { Page } from "@playwright/test";
-import { expect, running, test } from "./fixture.ts";
+import { expect, running, settle, test } from "./fixture.ts";
 import type { MockedShell } from "./ipc.ts";
 import { both, device, drive, inUse, megabytes, prepare, selectionId, stored, temporary, unreadable } from "./storage.ts";
 
@@ -17,7 +17,6 @@ const view = (page: Page) => ({
 const open = async (page: Page, storage: Partial<MockedShell["storage"]>, enrolled = true) => {
   await page.goto("/settings/storage");
   await prepare(page, storage, enrolled);
-  await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(0);
   await running(page);
   return view(page);
 };
@@ -253,15 +252,14 @@ test.describe("a page that cannot be read", () => {
 test.describe("the engine", () => {
   const phase = (page: Page, next: string) => page.evaluate((to) => window.ownmcpShell.phase({ phase: to, since: Date.now(), episode: 1, version: "0.1.0" }), next);
 
-  test("a page opened while the engine starts stays blank until the first answer", async ({ page }) => {
+  test("a page opened while the engine starts shows no sizes and no failure until the first answer", async ({ page }) => {
     await page.goto("/settings/storage");
-    const before = await page.evaluate(() => window.ownmcpShell.refused());
     await prepare(page, { shown: stored(both) });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(before);
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
     const { unread, empty, total } = view(page);
     await expect(unread.or(empty).or(total)).toHaveCount(0);
+    expect(await page.evaluate(() => window.ownmcpShell.refused())).toBe(0);
     await running(page);
     await expect(total).toHaveText("OwnMCP uses 310 MB on this device.");
   });
@@ -274,7 +272,10 @@ test.describe("the engine", () => {
     await expect(page.getByText("OwnMCP got no answer. This page loads again every minute and when you return to the window. Quit and reopen OwnMCP if this keeps happening.", { exact: true })).toBeVisible();
   });
 
-  for (const next of ["stopped", "restarting"]) {
+  for (const [next, reads] of [
+    ["stopped", 1],
+    ["restarting", 0],
+  ] as const) {
     test(`an engine that goes ${next} keeps the sizes, disables Clear and reads again once it runs`, async ({ page }) => {
       const { clear, total, unread } = await open(page, { shown: stored({ ...both, selections: temporary }) });
       await expect(clear).toBeEnabled();
@@ -285,7 +286,8 @@ test.describe("the engine", () => {
         window.dispatchEvent(new Event("focus"));
         return window.ownmcpShell.refused();
       });
-      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBeGreaterThan(before);
+      await settle(page);
+      await expect.poll(() => page.evaluate(() => window.ownmcpShell.refused())).toBe(before + reads);
       await expect(total).toHaveText("OwnMCP uses 352 MB on this device.");
       await expect(unread).toHaveCount(0);
       await prepare(page, { shown: stored({ ...both, selections: temporary.slice(1) }) });

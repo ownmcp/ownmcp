@@ -9,6 +9,7 @@ import { Intent, loadSaved } from "../saved.ts";
 import { Badge } from "../ui/badge.ts";
 import { Button } from "../ui/button.ts";
 import { cn } from "../ui/utils.ts";
+import { quietLine } from "./lines.ts";
 
 const Row = Html.ref("Inbox.row", "div");
 
@@ -100,7 +101,7 @@ export const InboxNoDeps = Html.component({
     }),
   view: (h, model) =>
     AsyncResult.match(h.queries.inbox, {
-      onInitial: () => h.p.class("text-muted-foreground text-sm").children("Loading the inbox"),
+      onInitial: () => quietLine(h, "Loading the inbox"),
       onFailure: () => h.p.attrs({ role: "alert" }).class("text-destructive text-sm").children("OwnMCP could not load the inbox."),
       onSuccess: ({ value }) => {
         if (value.revoked) return h.p.attrs({ role: "status", "data-test": "inbox-revoked" }).class("text-muted-foreground text-sm").children("OwnMCP no longer has access to this inbox.");

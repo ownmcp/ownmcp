@@ -10,6 +10,7 @@ export const renderCommits = (read: () => Rendered, later: (next: () => void) =>
   let chain = Promise.resolve();
   let started: Navigation | undefined;
   let latest: Navigation | undefined;
+  let linked = 0;
   const rendered = (navigation: Navigation) =>
     new Promise<void>((resolve) => {
       const check = () => (done(latest ?? navigation, read()) ? resolve() : later(check));
@@ -18,9 +19,12 @@ export const renderCommits = (read: () => Rendered, later: (next: () => void) =>
   return {
     go: (location: string, heading: string | undefined) => {
       const now = read();
-      started = { location, heading, from: now.visit, arrivals: now.arrivals + (now.location === location ? 0 : 1) };
+      const arriving = now.location === location ? 0 : 1;
+      started = { location, heading, from: now.visit, arrivals: now.arrivals + arriving };
       latest = started;
+      linked += arriving;
     },
+    visited: () => Math.max(read().arrivals, latest?.arrivals ?? 0) - linked,
     committed: () => {
       const navigation = started;
       started = undefined;

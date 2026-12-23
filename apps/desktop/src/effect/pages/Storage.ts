@@ -3,6 +3,7 @@ import { StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
+import { waitingText } from "$lib/current.ts";
 import { engine, enginePhases } from "$lib/shell.ts";
 import { listKnownAccounts } from "../access/contract.ts";
 import { offeredOn, Snapshot as AccessSnapshot } from "../access/reads.ts";
@@ -13,6 +14,7 @@ import { isEmpty, noteOf, reclaimCalls, sameSelections, showsOther, sizeText, te
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
+import { waitingOrFailure } from "./lines.ts";
 import { rereadingResult, takingTurn } from "./reads.ts";
 
 const Snapshot = Schema.Struct({ shown: StorageShown, accounts: AccountList.fields.accounts, offered: AccessSnapshot.fields.offered });
@@ -24,7 +26,7 @@ const Note = Schema.Struct({ text: Schema.String, locked: Schema.Boolean });
 const StorageMessage = UiSchema.TaggedEnum({
   ChangedEngine: { phase: Schema.String },
   Read: { snapshot: Snapshot, focused: Schema.Boolean },
-  Failed: { unread: Schema.String, focused: Schema.Boolean },
+  Failed: { unread: Schema.NullOr(Schema.String), focused: Schema.Boolean },
   ClickedClear: {},
   Cleared: { note: Schema.NullOr(Note), snapshot: Schema.NullOr(Snapshot), unread: Schema.NullOr(Schema.String), focused: Schema.Boolean },
   Focused: {},
@@ -74,7 +76,7 @@ const TemporaryRow = Html.ref("Storage.temporary", "li");
 const Panel = Html.ref("Storage.panel", "div");
 
 const unreadIn = ({ phase, snapshot, unread }: Model) =>
-  phase === null || phase === "running" || (snapshot === null && phase !== "starting" && phase !== "restarting") ? unread : null;
+  phase === null || phase === "running" || (snapshot === null && waitingText(phase) === null) ? unread : null;
 
 const offers = ({ snapshot }: Model) => snapshot !== null && snapshot.shown.selections.length > 0;
 
@@ -150,15 +152,15 @@ export const StorageNoDeps = Html.component({
       "storage",
       rereadingResult(readSnapshot).pipe(
         Stream.map((read) =>
-          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: failureText(read.failure, places.storage), focused: focusInRow() }),
+          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: read.failure === null ? null : failureText(read.failure, places.storage), focused: focusInRow() }),
         ),
       ),
     ),
   ],
   view: (h, model) => {
-    const { snapshot, unread } = model;
+    const { phase, snapshot, unread } = model;
     if (unread !== null) return h.div.class("contents").children(panel(h, { head: "Storage cannot be read right now", text: unread, failed: true }));
-    if (snapshot === null) return h.div.class("contents");
+    if (snapshot === null) return h.div.class("contents").children(waitingOrFailure(h, phase === null ? null : waitingText(phase), null));
     const { shown } = snapshot;
     if (isEmpty(shown)) return h.div.class("contents").children(panel(h, { head: "Nothing stored yet", text: "Your accounts show up here with their size.", failed: false }));
     const total = totalText(shown);
