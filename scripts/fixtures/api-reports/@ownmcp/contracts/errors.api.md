@@ -55,6 +55,8 @@ export const catalog: {
         } | {
             readonly kind: "check_outcome";
         } | {
+            readonly kind: "call_again";
+        } | {
             readonly kind: "ask_the_user";
         } | {
             readonly read: "schedule show" | "limit show" | "client access";
@@ -80,6 +82,8 @@ export const catalog: {
             readonly kind: "repair_integration";
         } | {
             readonly kind: "check_outcome";
+        } | {
+            readonly kind: "call_again";
         } | {
             readonly kind: "ask_the_user";
         } | {
@@ -231,7 +235,7 @@ export const catalog: {
     };
     readonly NetworkUnavailable: {
         readonly code: "network_unavailable";
-        readonly summary: "A connection this call needs failed.";
+        readonly summary: "The site gave no answer, and the call had no effect. The user can check the device's internet connection or the site.";
         readonly next: () => NextAction;
     };
     readonly SettingsConflict: {
@@ -462,6 +466,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"check_outcome">;
     }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"call_again">;
+    }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
         readonly read: Schema.Literals<readonly ["schedule show", "limit show", "client access"]>;
@@ -482,6 +488,8 @@ export const ErrorMeta: Schema.Union<readonly [Schema.Struct<{
         readonly kind: Schema.Literal<"repair_integration">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"check_outcome">;
+    }>, Schema.Struct<{
+        readonly kind: Schema.Literal<"call_again">;
     }>, Schema.Struct<{
         readonly kind: Schema.Literal<"ask_the_user">;
     }>, Schema.Struct<{
@@ -521,6 +529,8 @@ export const NextAction: Schema.toTaggedUnion<"kind", readonly [Schema.Struct<{
     readonly kind: Schema.Literal<"repair_integration">;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"check_outcome">;
+}>, Schema.Struct<{
+    readonly kind: Schema.Literal<"call_again">;
 }>, Schema.Struct<{
     readonly kind: Schema.Literal<"ask_the_user">;
 }>, Schema.Struct<{

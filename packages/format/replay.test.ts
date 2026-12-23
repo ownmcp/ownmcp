@@ -538,9 +538,15 @@ describe("runCase with the format mechanisms", () => {
     ]);
   });
 
-  test("marks an absent reply to a read as an unknown outcome", async () => {
-    const verdict = await run(caseOf("signed-in", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
-    expect({ attempts: verdict.attempts, calls: calls(verdict) }).toEqual({ attempts: 1, calls: [{ error: "OutcomeUnknown" }] });
+  test("gives NetworkUnavailable for an absent reply to a read, and to a read before a write, which stays unsent", async () => {
+    const read = await run(caseOf("signed-in", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
+    const live = await run(caseOf("committed", (replayCase) => void delete at(replayCase, "exchanges", 0).reply));
+    const token = await run(caseOf("committed", (replayCase) => void delete at(replayCase, "exchanges", 1).reply));
+    expect([read, live, token].map((verdict) => ({ attempts: verdict.attempts, calls: calls(verdict) }))).toEqual([
+      { attempts: 1, calls: [{ error: "NetworkUnavailable" }] },
+      { attempts: 1, calls: [{ error: "NetworkUnavailable", write: "not_sent" }] },
+      { attempts: 2, calls: [{ error: "NetworkUnavailable", write: "not_sent" }] },
+    ]);
   });
 
   describe("a next link", () => {

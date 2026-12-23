@@ -160,7 +160,7 @@ describe("the request counts of a signed-in account through its Chrome", () => {
       const end = await Promise.race([aborted.promise, Bun.sleep(5_000).then(() => "running")]);
       return { waited: refused.waited, outcome: { passed, refused: refused.error, end, stored: storeRows(root, "a", "SELECT id FROM entity WHERE kind = 'conversation' AND id LIKE 'c-%'") } };
     });
-    expect(seen.outcome).toEqual({ passed: "c-1", refused: "OutcomeUnknown", end: "aborted", stored: [["c-1"]] });
+    expect(seen.outcome).toEqual({ passed: "c-1", refused: "NetworkUnavailable", end: "aborted", stored: [["c-1"]] });
     expect(seen.waited).toBeGreaterThan(longestCall - clockDifference);
   }, 120_000);
 });
