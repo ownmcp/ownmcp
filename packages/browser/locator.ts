@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { Effect, Result } from "effect";
+import { Context, Effect, Result } from "effect";
 import { ChromeRefused } from "./errors.ts";
 
 export type Channel = "stable" | "beta" | "dev" | "canary";
@@ -117,4 +117,6 @@ export const locateAmong = (candidates: ReadonlyArray<Candidate>) =>
     (found) => Effect.fromResult(select(found)),
   );
 
-export const locate = Effect.suspend(() => locateAmong(candidatesFor(process.platform)));
+export const InstalledChromes = Context.Reference<Effect.Effect<ReadonlyArray<Candidate>>>("ownmcp/browser/InstalledChromes", { defaultValue: () => Effect.sync(() => candidatesFor(process.platform)) });
+
+export const locate = Effect.flatMap(Effect.flatten(InstalledChromes), locateAmong);

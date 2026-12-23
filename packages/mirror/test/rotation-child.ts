@@ -82,7 +82,7 @@ await runLifetime(
           }
           if (step === "sealed-erase") {
             const eraser = makeEraser({ handles, fence, storeOf: (account, generation) => storeFile(root, account, generation), directoryOf: (account) => path.join(root, account), removeCredential });
-            const erased = outcome(yield* Effect.exit(eraser.erase("a", "g1", ownedParts)));
+            const erased = outcome(yield* Effect.exit(eraser.erase("a", ownedParts)));
             process.stdout.write(`${JSON.stringify({ rotated, erased, erasure: (yield* Effect.orDie(fence.erasure("a", "g1"))) ?? null })}\n`);
           }
           yield* saved;

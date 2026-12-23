@@ -1,4 +1,4 @@
-import { Effect, Schema } from "effect";
+import { Brand, Effect, Schema } from "effect";
 import { SqlClient } from "effect/sql";
 import type { Migrations } from "./store.ts";
 
@@ -13,11 +13,15 @@ export const fenceMigrations = {
     const sql = yield* SqlClient.SqlClient;
     yield* sql`CREATE TABLE rotation (account TEXT PRIMARY KEY, source TEXT NOT NULL, target TEXT NOT NULL)`;
   }),
+  "0003_accounts": Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    yield* sql`CREATE TABLE identity (account TEXT PRIMARY KEY, scope TEXT NOT NULL, subject TEXT NOT NULL, bindings TEXT NOT NULL, label TEXT NOT NULL, folder TEXT NOT NULL UNIQUE)`;
+    yield* sql`CREATE TABLE candidate (attempt TEXT PRIMARY KEY, folder TEXT NOT NULL UNIQUE, generation TEXT NOT NULL, account TEXT UNIQUE, number INTEGER, former TEXT, CHECK ((account IS NULL) = (number IS NULL)), CHECK (former IS NULL OR account IS NOT NULL))`;
+    yield* sql`CREATE TABLE removal (folder TEXT PRIMARY KEY, account TEXT, store TEXT, generation TEXT, CHECK ((store IS NULL) = (generation IS NULL)))`;
+  }),
 } satisfies Migrations;
 
-export const Erasable = Schema.Literals(["store", "wal", "shm", "migrationCopy", "selector", "stagedSelector", "credential"]);
-export type Erasable = typeof Erasable.Type;
-const Selection = Schema.fromJsonString(Schema.Array(Erasable));
+const Selection = Schema.fromJsonString(Schema.Array(Schema.String));
 const decodeSelection = Schema.decodeUnknownSync(Selection);
 const encodeSelection = Schema.encodeSync(Selection);
 
@@ -28,7 +32,7 @@ const decodeLifetime = Schema.decodeUnknownSync(LifetimeRow);
 export interface Erasure {
   readonly account: string;
   readonly generation: string;
-  readonly selection: ReadonlyArray<Erasable>;
+  readonly selection: ReadonlyArray<string>;
   readonly removed: number | null;
 }
 
@@ -37,6 +41,49 @@ export interface Rotation {
   readonly source: string;
   readonly target: string;
 }
+
+const Bindings = Schema.fromJsonString(Schema.Array(Schema.Struct({ origin: Schema.String, subject: Schema.String })));
+const decodeBindings = Schema.decodeUnknownSync(Bindings);
+const encodeBindings = Schema.encodeSync(Bindings);
+
+export interface IdentityScope {
+  readonly recipe: string;
+  readonly origin: string;
+  readonly selector: string;
+}
+
+export interface Person {
+  readonly scope: IdentityScope;
+  readonly subject: string;
+  readonly bindings: typeof Bindings.Type;
+}
+
+export interface AccountIdentity extends Pick<Person, "bindings"> {
+  readonly account: string;
+  readonly folder: string;
+}
+
+export interface CandidateRow {
+  readonly attempt: string;
+  readonly folder: string;
+  readonly generation: string;
+  readonly account: string | null;
+  readonly number: number | null;
+  readonly former: string | null;
+}
+
+export interface Removal {
+  readonly folder: string;
+  readonly account: string | null;
+  readonly store: string | null;
+  readonly generation: string | null;
+}
+
+export type Unnamed = Removal & Brand.Brand<"Unnamed">;
+
+const unnamed = Brand.nominal<Unnamed>();
+
+const scopeText = ({ recipe, origin, selector }: IdentityScope) => JSON.stringify([recipe, origin, selector]);
 
 export const makeFence = (sql: SqlClient.SqlClient) => {
   const lifetimes = Effect.map(sql<object>`SELECT account, generation, epoch, state FROM lifetime ORDER BY account`, (rows) => rows.map((row) => decodeLifetime(row)));
@@ -67,18 +114,28 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
     rows.map(erasureOf),
   );
 
-  const intended = (account: string, generation: string, selection: ReadonlyArray<Erasable>) =>
+  const erasing = (account: string) => Effect.map(pending, (rows) => rows.some((row) => row.account === account));
+
+  const intended = (account: string, generation: string, selection: ReadonlyArray<string>) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const known = yield* erasure(account, generation);
-        if (known !== undefined) return known;
-        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(selection)}, NULL)`;
-        yield* sql`UPDATE lifetime SET state = 'fenced' WHERE account = ${account} AND generation = ${generation}`;
-        return { account, generation, selection, removed: null } satisfies Erasure;
+        const wanted = [...new Set([...(known?.removed === null ? known.selection : []), ...selection])];
+        yield* sql`INSERT INTO erasure (account, generation, selection, removed) VALUES (${account}, ${generation}, ${encodeSelection(wanted)}, NULL) ON CONFLICT (account, generation) DO UPDATE SET selection = excluded.selection, removed = NULL`;
+        yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${account}, ${generation}, 1, 'fenced') ON CONFLICT (account) DO UPDATE SET state = 'fenced'`;
+        return { account, generation, selection: wanted, removed: null } satisfies Erasure;
       }),
     );
 
-  const erased = (account: string, generation: string, removed: number) => Effect.asVoid(sql`UPDATE erasure SET removed = ${removed} WHERE account = ${account} AND generation = ${generation} AND removed IS NULL`);
+  const erased = (account: string, generation: string, removed: number, next: string) =>
+    Effect.asVoid(
+      sql.withTransaction(
+        Effect.andThen(
+          sql`UPDATE erasure SET removed = ${removed} WHERE account = ${account} AND generation = ${generation} AND removed IS NULL`,
+          sql`UPDATE lifetime SET generation = ${next} WHERE account = ${account} AND generation = ${generation}`,
+        ),
+      ),
+    );
 
   const rotating = (account: string, source: string, target: string) => Effect.asVoid(sql`INSERT INTO rotation (account, source, target) VALUES (${account}, ${source}, ${target})`);
 
@@ -86,7 +143,110 @@ export const makeFence = (sql: SqlClient.SqlClient) => {
 
   const rotated = (account: string) => Effect.asVoid(sql`DELETE FROM rotation WHERE account = ${account}`);
 
-  return { lifetimes, registered, fenced, opened, received, receipts, erasure, pending, intended, erased, rotating, rotations, rotated };
+  const identities = Effect.map(sql<{ readonly account: string; readonly bindings: string; readonly folder: string }>`SELECT account, bindings, folder FROM identity ORDER BY account`, (rows) =>
+    rows.map((row): AccountIdentity => ({ ...row, bindings: decodeBindings(row.bindings) })),
+  );
+
+  const accountsOf = ({ scope, subject }: Pick<Person, "scope" | "subject">) =>
+    Effect.map(sql<{ readonly account: string }>`SELECT account FROM identity WHERE scope = ${scopeText(scope)} AND subject = ${subject} ORDER BY account`, (rows) => rows.map(({ account }) => account));
+
+  const candidates = sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate ORDER BY attempt`;
+
+  const candidate = (attempt: string) => Effect.map(sql<CandidateRow>`SELECT attempt, folder, generation, account, number, former FROM candidate WHERE attempt = ${attempt}`, ([row]) => row);
+
+  const removals = sql<Removal>`SELECT folder, account, store, generation FROM removal ORDER BY folder`;
+
+  const proposed = (attempt: string, folder: string, generation: string) => Effect.asVoid(sql`INSERT INTO candidate (attempt, folder, generation) VALUES (${attempt}, ${folder}, ${generation})`);
+
+  const claimed = (attempt: string, person: Person, beside: ReadonlyArray<string>) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* candidate(attempt);
+        if (row === undefined || row.account !== null) return "ended" as const;
+        if ((yield* accountsOf(person)).some((account) => !beside.includes(account))) return "taken" as const;
+        yield* sql`INSERT INTO identity (account, scope, subject, bindings, label, folder) VALUES (${row.folder}, ${scopeText(person.scope)}, ${person.subject}, ${encodeBindings(person.bindings)}, '', ${row.folder})`;
+        yield* sql`INSERT INTO lifetime (account, generation, epoch, state) VALUES (${row.folder}, ${row.generation}, 1, 'open')`;
+        yield* sql`UPDATE candidate SET account = ${row.folder}, number = 0 WHERE attempt = ${attempt}`;
+        return "written" as const;
+      }),
+    );
+
+  const rejoined = (attempt: string, account: string, number: number) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* candidate(attempt);
+        const [former] = yield* sql<{ readonly folder: string }>`SELECT folder FROM identity WHERE account = ${account}`;
+        if (row === undefined || row.account !== null || former === undefined) return "ended" as const;
+        yield* sql`UPDATE identity SET folder = ${row.folder} WHERE account = ${account}`;
+        yield* sql`UPDATE candidate SET account = ${account}, number = ${number}, former = ${former.folder} WHERE attempt = ${attempt}`;
+        return "written" as const;
+      }),
+    );
+
+  const handedOver = ({ attempt }: CandidateRow, removal: Removal) =>
+    Effect.gen(function* () {
+      yield* sql`INSERT INTO removal (folder, account, store, generation) VALUES (${removal.folder}, ${removal.account}, ${removal.store}, ${removal.generation})`;
+      yield* sql`DELETE FROM candidate WHERE attempt = ${attempt}`;
+      return removal;
+    });
+
+  const ownFiles = ({ folder, generation }: CandidateRow): Removal => ({ folder, account: null, store: folder, generation });
+
+  const finished = (attempt: string) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* candidate(attempt);
+        if (row === undefined) return undefined;
+        if (row.former !== null) return yield* handedOver(row, { ...ownFiles(row), folder: row.former, account: row.account });
+        yield* sql`DELETE FROM candidate WHERE attempt = ${attempt}`;
+        return undefined;
+      }),
+    );
+
+  const withdrawn = (attempt: string) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* candidate(attempt);
+        if (row === undefined) return undefined;
+        if (row.former !== null) yield* sql`UPDATE identity SET folder = ${row.former} WHERE account = ${row.account}`;
+        else if (row.account !== null) {
+          yield* sql`DELETE FROM identity WHERE account = ${row.account}`;
+          yield* sql`DELETE FROM lifetime WHERE account = ${row.account}`;
+        }
+        return yield* handedOver(row, ownFiles(row));
+      }),
+    );
+
+  const abandoned = (attempt: string) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const row = yield* candidate(attempt);
+        return row === undefined || row.account !== null ? undefined : yield* handedOver(row, ownFiles(row));
+      }),
+    );
+
+  const unsettled = Effect.map(Effect.all([pending, rotations]), (rows) => new Set(rows.flat().map(({ account }) => account)));
+
+  const aligned = (connected: ReadonlySet<string>, present: (account: string, generation: string) => boolean) =>
+    sql.withTransaction(
+      Effect.gen(function* () {
+        const changing = yield* unsettled;
+        for (const { account, generation, epoch, state } of yield* lifetimes) {
+          if (state === "open" && !connected.has(account)) yield* fenced(account, epoch);
+          if (state === "fenced" && connected.has(account) && !changing.has(account) && present(account, generation)) yield* opened(account, generation, epoch + 1);
+        }
+      }),
+    );
+
+  const removable = (folder: string) =>
+    Effect.map(
+      sql<Removal>`SELECT folder, account, store, generation FROM removal WHERE folder = ${folder} AND folder NOT IN (SELECT folder FROM identity) AND (store IS NULL OR store NOT IN (SELECT account FROM lifetime))`,
+      ([row]) => (row === undefined ? undefined : unnamed(row)),
+    );
+
+  const removed = ({ folder }: Unnamed) => Effect.asVoid(sql`DELETE FROM removal WHERE folder = ${folder}`);
+
+  return { identities, accountsOf, candidates, removals, proposed, claimed, rejoined, finished, withdrawn, abandoned, unsettled, aligned, removable, removed, lifetimes, registered, fenced, opened, received, receipts, erasure, pending, erasing, intended, erased, rotating, rotations, rotated };
 };
 
 export type Fence = ReturnType<typeof makeFence>;

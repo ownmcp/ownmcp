@@ -17,7 +17,7 @@ import { unicode } from "../test/mirror-start.ts";
 import { cacheRow, type CommitFailure, type FixtureOptions, fixtureRecipe, lockStore, platformAt, seedAccounts, storeRows } from "../test/platform-engine.ts";
 import { makeAnswers, sequenceCapacity } from "./answers.ts";
 import { makeState } from "../../../fixtures/site/state.ts";
-import { mirrorLayout } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { DeviceJournal, journalFile } from "./platform.ts";
 
 const directories: Array<string> = [];

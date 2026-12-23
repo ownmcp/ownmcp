@@ -9,6 +9,7 @@ const openSystemd = () =>
     sd_bus_set_address: { args: [u64, ptr], returns: i32 },
     sd_bus_set_bus_client: { args: [u64, i32], returns: i32 },
     sd_bus_start: { args: [u64], returns: i32 },
+    sd_bus_get_unique_name: { args: [u64, ptr], returns: i32 },
     sd_bus_set_method_call_timeout: { args: [u64, u64], returns: i32 },
     sd_bus_message_new_method_call: { args: [u64, ptr, ptr, ptr, ptr, ptr], returns: i32 },
     sd_bus_message_append_basic: { args: [u64, i8, ptr], returns: i32 },
@@ -40,11 +41,11 @@ const manager = { destination: text("org.freedesktop.login1"), path: text("/org/
 
 const user = { interface: text("org.freedesktop.login1.User"), member: text("RuntimePath") };
 
-const callTimeoutMicroseconds = 2_000_000n;
+const lookupMillis = 8_000;
 
 const first = (cell: BigUint64Array) => cell[0] ?? 0n;
 
-const runtimePathOver = (systemd: ReturnType<typeof openSystemd>, bus: bigint, uid: number): Lookup => {
+const runtimePathOver = (systemd: ReturnType<typeof openSystemd>, bus: bigint, uid: number, limitToRest: () => number): Lookup => {
   const request = new BigUint64Array(1);
   const reply = new BigUint64Array(1);
   const error = new BigUint64Array(3);
@@ -63,6 +64,8 @@ const runtimePathOver = (systemd: ReturnType<typeof openSystemd>, bus: bigint, u
     const object = new BigUint64Array(1);
     const opened = systemd.sd_bus_message_read_basic(first(reply), "o".charCodeAt(0), object);
     if (opened < 0) return failed(`reading the reply of GetUser(${uid})`, opened);
+    const limited = limitToRest();
+    if (limited < 0) return failed(`limiting the lookup of user ${uid}`, limited);
     const runtime = new BigUint64Array(1);
     const got = systemd.sd_bus_get_property_string(bus, manager.destination, text(new CString(first(object))), user.interface, user.member, error, runtime);
     if (got < 0) return failed(`reading the RuntimePath of user ${uid}`, got);
@@ -90,13 +93,15 @@ export const loginRuntimePath = (uid: number, address = systemBus): Lookup => {
   const created = systemd.sd_bus_new(cell);
   if (created < 0) return missing(`the system bus is unavailable (${errnoName(-created)})`);
   const bus = first(cell);
+  const end = performance.now() + lookupMillis;
+  const limitToRest = () => systemd.sd_bus_set_method_call_timeout(bus, BigInt(Math.max(1, Math.ceil((end - performance.now()) * 1_000))));
   try {
-    const steps = [() => systemd.sd_bus_set_address(bus, text(address)), () => systemd.sd_bus_set_bus_client(bus, 1), () => systemd.sd_bus_set_method_call_timeout(bus, callTimeoutMicroseconds), () => systemd.sd_bus_start(bus)];
+    const steps = [() => systemd.sd_bus_set_address(bus, text(address)), () => systemd.sd_bus_set_bus_client(bus, 1), limitToRest, () => systemd.sd_bus_start(bus), () => systemd.sd_bus_get_unique_name(bus, new BigUint64Array(1)), limitToRest];
     for (const step of steps) {
       const result = step();
       if (result < 0) return missing(`the system bus at ${address} is unavailable (${errnoName(-result)})`);
     }
-    return runtimePathOver(systemd, bus, uid);
+    return runtimePathOver(systemd, bus, uid, limitToRest);
   } finally {
     systemd.sd_bus_flush_close_unref(bus);
   }

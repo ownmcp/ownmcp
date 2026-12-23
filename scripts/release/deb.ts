@@ -6,9 +6,9 @@ import { version } from "../../apps/engine/src/version.ts";
 
 export const floor = { system: "debian", release: "13", glibc: "2.41" } as const;
 
-export const gstPlugin = { file: "usr/lib/OwnMCP/gstreamer-1.0/libgsttauriasset.so", sha256: "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8" } as const;
+export const gstPlugin = { file: "usr/lib/ownmcp/gstreamer-1.0/libgsttauriasset.so", sha256: "7e94585bd146e20022df4fee574f10967840bae9ded3b5099a13b182cdb0d2f8" } as const;
 
-export const expectedControl = { Package: "own-mcp", Version: version, Architecture: "amd64" } as const;
+export const expectedControl = { Package: "ownmcp", Version: version, Architecture: "amd64", Description: "Gives AI agents access to your own accounts on your own device" } as const;
 
 export const expectedDepends = ["libayatana-appindicator3-1", "xvfb", "xauth", "openbox", "libwebkit2gtk-4.1-0", "libgtk-3-0"] as const;
 
@@ -17,8 +17,8 @@ export const expectedFiles = [
   "usr/bin/ownmcp-desktop",
   "usr/bin/ownmcp-engine",
   "usr/bin/ownmcp-stdio",
-  "usr/lib/OwnMCP/repair.txt",
-  "usr/share/applications/OwnMCP.desktop",
+  "usr/lib/ownmcp/repair.txt",
+  "usr/share/applications/ownmcp.desktop",
   "usr/share/icons/hicolor/32x32/apps/ownmcp-desktop.png",
   "usr/share/icons/hicolor/128x128/apps/ownmcp-desktop.png",
   "usr/share/icons/hicolor/256x256@2/apps/ownmcp-desktop.png",
@@ -65,7 +65,7 @@ export const inventoryProblems = (inventory: Inventory) => {
   const missing = expectedFiles.filter((file) => !inventory.files.has(file)).map((file) => `${file} is missing`);
   const plugin = inventory.files.get(gstPlugin.file);
   const pluginProblem = plugin === undefined || plugin === gstPlugin.sha256 ? [] : [`${gstPlugin.file} has SHA-256 ${plugin}, and the bundler pins ${gstPlugin.sha256}`];
-  const entryProblems = [/^Exec=ownmcp-desktop %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp-desktop with %U"], /^MimeType=(?:.*;)?x-scheme-handler\/ownmcp(?:;|$)/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
+  const entryProblems = [/^Name=OwnMCP$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry is not named OwnMCP"], /^Categories=Utility;$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry is outside the category Utility"], /^Exec=ownmcp-desktop %U$/m.test(inventory.desktopEntry) ? [] : ["the desktop entry starts no ownmcp-desktop with %U"], /^MimeType=(?:.*;)?x-scheme-handler\/ownmcp(?:;|$)/m.test(inventory.desktopEntry) ? [] : ["the desktop entry declares no ownmcp scheme"]].flat();
   const glibc = [...inventory.glibc].flatMap(([file, highest]) => (compareVersions(highest, floor.glibc) > 0 ? [`${file} needs GLIBC_${highest}, above the floor ${floor.glibc}`] : []));
   return [...control, ...dependsProblem, ...missing, ...pluginProblem, ...entryProblems, ...glibc];
 };

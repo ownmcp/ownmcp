@@ -14,6 +14,7 @@ import { layerAccountTurns } from "./account-turns.ts";
 import { AccountSource, layerAccounts, layerNoRecipes, Recipes } from "./accounts.ts";
 import { layerActions, platformToolOf } from "./actions.ts";
 import type { AdmissionServices } from "./admission.ts";
+import { type Candidates, layerCandidates } from "./candidates.ts";
 import { layerClientConfigurator } from "./clients/layer.ts";
 import { callEngine } from "./cli.ts";
 import { daemonWith, type MirrorPlace, storesFor } from "./daemon.ts";
@@ -31,8 +32,9 @@ import { engineFence, fenceIn } from "./fence-file.ts";
 import { DesktopApp } from "./launch.ts";
 import { layerChromeLease } from "./lease.ts";
 import { SessionTransport, writeGrace } from "./session.ts";
-import { layerPlatform } from "./platform.ts";
+import { type FenceStore, layerPlatform } from "./platform.ts";
 import { layerProfiles } from "./profiles.ts";
+import { layerSavedAccounts } from "./saved-accounts.ts";
 import { layerSettings } from "./settings.ts";
 import { recipe } from "./recipe.ts";
 import { stdio } from "./shim.ts";
@@ -95,10 +97,10 @@ const fencedAt = (data: string, wait: Duration.Duration) =>
     if (fence._tag === "Unknown") return yield* new EngineFenced({ fence: fenceIn(data), reason: fence.reason });
   });
 
-export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease>;
+export type Enrolment = Layer.Layer<AccountSource | Recipes | AccountLease, never, Candidates | FenceStore>;
 
 const registered = (data: string): Enrolment =>
-  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provideMerge(layerAccountRegistry(data)), Layer.provide(BunServices.layer));
+  layerChromeLease(data).pipe(Layer.provideMerge(Layer.merge(layerRegistered, layerNoRecipes)), Layer.provide(BunServices.layer));
 
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
@@ -126,11 +128,13 @@ const withPlatformTools = (toolbox: ProductToolbox) =>
     return held;
   });
 
-const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
+export const platformOf = (place: MirrorPlace, enrolment: Enrolment) =>
   Layer.merge(layerActions, layerPlatformDispatcher).pipe(
     Layer.provideMerge(Layer.merge(layerProfiles(path.join(place.installation, "profiles.json")), layerDeviceActivity(path.join(place.installation, "activity.json")))),
-    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerAccountTurns, layerSettings, layerClientConfigurator(place.installation))),
-    Layer.provideMerge(Layer.merge(enrolment, layerPlatform(place))),
+    Layer.provideMerge(Layer.mergeAll(layerAccounts, layerSavedAccounts(place.installation), layerSettings, layerClientConfigurator(place.installation))),
+    Layer.provideMerge(layerAccountTurns),
+    Layer.provideMerge(Layer.provideMerge(enrolment, Layer.merge(layerPlatform(place), layerCandidates))),
+    Layer.provideMerge(layerAccountRegistry(place.installation)),
   );
 
 export const fencedDaemon = (

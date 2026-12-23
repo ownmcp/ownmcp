@@ -1,4 +1,4 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { type AttemptRecord, type LookupFailure, recordOf } from "@ownmcp/core/attempt";
@@ -7,7 +7,8 @@ import { type Journal, makeJournal, type StoredAttempt } from "@ownmcp/core/jour
 import { MirrorAnswers, rowFenceOf } from "@ownmcp/core/mirror-answers";
 import { MirrorPages } from "@ownmcp/core/mirror-pages";
 import { CarrierUnavailable } from "@ownmcp/mirror/carrier";
-import { type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import { Credentials, removedWith, type StoreState, storeStateOf } from "@ownmcp/mirror/credential";
+import type { Fence, Unnamed } from "@ownmcp/mirror/fence";
 import type { FenceCheck, Verdict } from "@ownmcp/mirror/mirror";
 import { storageFull } from "@ownmcp/mirror/storage-authority";
 import { creationLimitOf, diagnosed } from "@ownmcp/mirror/storage-limit";
@@ -17,7 +18,8 @@ import { Cause, Context, Effect, Exit, Layer, Option, Schema, Scope, Semaphore }
 import type { SqlClient } from "effect/sql";
 import { WriteJournal } from "./admission.ts";
 import { makeAnswers } from "./answers.ts";
-import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLayout, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
+import { described, isStorageFull, type JournalServices, layerMirror, Mirror, mirrorLine, type MirrorPlace, type MirrorState, type StartedMirror } from "./daemon.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 
 export const journalFile = (installation: string) => path.join(installation, "storage", "dispatch.sqlite");
 
@@ -55,8 +57,19 @@ export class DeviceStores extends Context.Service<
     readonly ensure: Effect.Effect<void, CatalogError>;
     readonly create: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
     readonly admit: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
+    readonly connect: (account: string, generation: string) => Effect.Effect<void, CatalogError>;
+    readonly remove: (row: Unnamed) => Effect.Effect<void, CatalogError>;
   }
 >()("ownmcp/engine/DeviceStores") {}
+
+export class FenceStore extends Context.Service<
+  FenceStore,
+  {
+    readonly open: Effect.Effect<boolean>;
+    readonly opened: Effect.Effect<void>;
+    readonly use: <A>(work: (fence: Fence) => Effect.Effect<A, unknown>) => Effect.Effect<A, CatalogError>;
+  }
+>()("ownmcp/engine/FenceStore") {}
 
 type Device = DeviceJournal["Service"];
 
@@ -242,7 +255,7 @@ export const layerPlatform = (place: MirrorPlace) =>
   Layer.effectContext(
     Effect.gen(function* () {
       const lifetime = yield* Effect.scope;
-      const { fence, fileOf } = mirrorLayout(place.installation);
+      const { fence, fileOf, directoryOf } = mirrorLayout(place.installation);
       const services = yield* Effect.cached(Scope.provide(Layer.build(place.journalServices), lifetime));
       const journal = yield* deviceAt(journalOpener(place), journalFile(place.installation), services);
       const { device } = journal;
@@ -265,9 +278,6 @@ export const layerPlatform = (place: MirrorPlace) =>
       });
       const answersOr = <A, E, R>(use: (made: ReturnType<typeof makeAnswers>) => Effect.Effect<A, E, R>, otherwise: Effect.Effect<A, E, R>) =>
         Effect.flatMap(running, Option.match({ onNone: () => otherwise, onSome: ({ answers }) => use(answers) }));
-      const dispatching: DispatchJournal["Service"] = {
-        use: (work) => Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
-      };
       const one = yield* Semaphore.make(1);
       let whole = initial._tag === "Started" && status.readiness === "ready";
       const started = Effect.gen(function* () {
@@ -291,9 +301,47 @@ export const layerPlatform = (place: MirrorPlace) =>
             return Effect.catch(made, refusedAs(mirrorStore(account), file));
           }),
         admit: (account, generation) => alone(({ handles }) => Effect.mapError(handles.admit(account, generation), () => storeLocked)),
+        connect: (account, generation) => alone(({ handles }) => Effect.andThen(handles.admit(account, generation), handles.connect(account, generation)).pipe(Effect.catchDefect(Effect.fail), Effect.catch(refusedAs(mirrorStore(account), fileOf(account, generation))))),
+        remove: ({ store, generation }) =>
+          alone(() => {
+            if (store === null || generation === null) return Effect.void;
+            const gone = Effect.gen(function* () {
+              yield* Effect.try(() => rmSync(directoryOf(store), { recursive: true, force: true }));
+              yield* removedWith(Context.get(yield* services, Credentials))({ purpose: "mirror", account: store, generation });
+            });
+            return Effect.catch(gone, refusedAs(mirrorStore(store), fileOf(store, generation)));
+          }),
+      };
+      const fences: FenceStore["Service"] = {
+        open: Effect.map(mirror.current, ({ _tag }) => _tag === "Started"),
+        opened: mirror.opened,
+        use: (work) => Effect.flatMap(mirror.current, (state) => (state._tag === "Started" ? Effect.catch(work(state.fence), refusedAs("the account register", fence)) : Effect.fail(storeLocked))),
+      };
+      const locked = Effect.gen(function* () {
+        const state = yield* mirror.current;
+        if (state._tag === "Unavailable") return state.locked;
+        return (yield* device.status).readiness === "locked" || (yield* settings.device.status).readiness === "locked";
+      });
+      const [shared, renewed] = yield* Effect.cachedInvalidateWithTTL(
+        Effect.ignore(
+          Effect.gen(function* () {
+            const { keyring } = Context.get(yield* services, Credentials);
+            if ((yield* keyring)._tag === "Ready") yield* stores.ensure;
+          }),
+        ),
+        0,
+      );
+      const resumed = Effect.andThen(shared, renewed);
+      const dispatching: DispatchJournal["Service"] = {
+        use: (work) =>
+          Effect.andThen(
+            Effect.flatMap(locked, (closed) => (closed ? resumed : Effect.void)),
+            Effect.flatMap(running, Option.match({ onNone: () => Effect.fail(storeLocked), onSome: ({ decorated }) => device.use((opened) => work(decorated(opened))) })),
+          ),
       };
       return Context.make(Mirror, mirror).pipe(
         Context.add(DeviceStores, stores),
+        Context.add(FenceStore, fences),
         Context.add(DeviceJournal, device),
         Context.add(SettingsFile, settings.device),
         Context.add(DispatchJournal, dispatching),

@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Effect } from "effect";
 import type { CredentialRef } from "../credential.ts";
-import { makeEraser, ownedParts } from "../erase.ts";
+import { type ClassOutcome, makeEraser, ownedParts } from "../erase.ts";
 import { handlesAt, makeLog, markerBody, openFence, outcome, runLifetime, seeded, storeFile, vaultOf } from "./lifetime-support.ts";
 
 const [root, step] = Bun.argv.slice(2);
@@ -24,10 +24,13 @@ for (const removed of removals) vault.keys.delete(removed);
 const removeCredential = (ref: CredentialRef) =>
   Effect.sync(() => {
     const text = `${ref.account}/${ref.generation}`;
+    if (!vault.keys.delete(text)) return false;
     removals.push(text);
     writeFileSync(removalsFile, JSON.stringify(removals));
-    return vault.keys.delete(text);
+    return true;
   });
+
+const removedBy = (outcomes: ReadonlyArray<ClassOutcome>) => outcomes.reduce((total, outcome) => total + (outcome._tag === "Erased" ? outcome.removed : 0), 0);
 
 const kill = Effect.sync(() => {
   process.stdout.write("after-intent\n");
@@ -60,7 +63,7 @@ await runLifetime(
         const handles = yield* handlesAt(root, fence, refs, log);
         const eraser = eraserOf(handles, fence, step === "erase");
         if (step === "erase") {
-          yield* eraser.erase("a", "g1", ownedParts);
+          yield* eraser.erase("a", ownedParts);
           return;
         }
         const bRow = handles.borrow("b", ({ mirror }) => Effect.map(mirror.get("message", "marker-b-g1"), (row) => row?.body === markerBody("b", "g1")));
@@ -70,8 +73,8 @@ await runLifetime(
           process.stdout.write(`${JSON.stringify({ connect, borrow, bRow: yield* bRow })}\n`);
           return;
         }
-        const recovered = yield* eraser.recovered;
-        const requested = yield* eraser.erase("a", "g1", ownedParts);
+        const recovered = (yield* eraser.recovered).map(removedBy);
+        const requested = removedBy(yield* eraser.erase("a", ownedParts));
         process.stdout.write(`${JSON.stringify({ recovered, requested, removals, aLog: existsSync(path.join(root, "a", "log.txt")), bRow: yield* bRow })}\n`);
       }),
     );

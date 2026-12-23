@@ -1,15 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
-import { Context, Duration, Effect, Fiber, Layer } from "effect";
+import { Context, Duration, Effect, Fiber, Layer, Result } from "effect";
 import { TestClock } from "effect/testing";
+import { type Candidate, InstalledChromes } from "../../../packages/browser/locator.ts";
 import { processTable, type Row } from "../../../packages/browser/processes.ts";
 import { accountLayout, writeRecord } from "../../../packages/browser/profile.ts";
+import { undeletable } from "../../../packages/browser/test/support.ts";
 import { layerNoSource } from "../src/accounts.ts";
+import { layerCandidates } from "../src/candidates.ts";
 import { AccountLease } from "../src/dispatch.ts";
 import { layerChromeLease } from "../src/lease.ts";
 import { scratch } from "./harness.ts";
-import { chromeEnrolment, enrolled, enrolledOpen, sourceWith } from "./platform-engine.ts";
+import { chromeEnrolment, enrolled, enrolledOpen, layerFenceOpen, sourceWith } from "./platform-engine.ts";
+
+const services = Layer.mergeAll(BunServices.layer, layerCandidates, layerFenceOpen);
 
 describe("the Chrome lease of an installation without accounts", () => {
   test("E7: lists no processes, starts no Chrome and writes no file when the daemon builds it", async () => {
@@ -23,7 +29,7 @@ describe("the Chrome lease of an installation without accounts", () => {
     const observed = await Effect.runPromise(
       Effect.scoped(
         Effect.gen(function* () {
-          yield* Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)));
+          yield* Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)));
           return { listings, files: readdirSync(data, { recursive: true }), chromes: chromesOn(yield* processTable()) };
         }),
       ),
@@ -40,7 +46,7 @@ describe("the Chrome lease of an installation without accounts", () => {
       listings += 1;
       return processTable();
     });
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
     expect({ listings, records: layouts.map((layout) => existsSync(layout.record)) }).toEqual({ listings: 1, records: [false, false] });
   });
 });
@@ -66,6 +72,96 @@ describe("the sign-in window of an account", () => {
   });
 });
 
+describe("the sign-in window of an account without a usable Chrome", () => {
+  const installed: Readonly<Record<string, ReadonlyArray<Candidate>>> = {
+    absent: [],
+    version: [{ executable: process.execPath, channel: "stable", version: () => "1.0.0.0" }],
+    channel: [{ executable: process.execPath, channel: "beta", version: () => "999.0.0.0" }],
+  };
+
+  for (const [reason, chromes] of Object.entries(installed))
+    test(`names the missing Chrome with the reason ${reason}, writes no file, and a call gets SessionUnavailable`, async () => {
+      const data = scratch("lease-no-chrome");
+      const seen = await Effect.runPromise(
+        Effect.scoped(
+          Effect.gen(function* () {
+            const lease = Context.get(yield* Layer.build(chromeEnrolment(data, sourceWith([enrolled("a")])).enrolment), AccountLease);
+            const window = yield* Effect.flip(lease.window("a", "http://127.0.0.1:8787"));
+            const call = yield* Effect.flip(lease.leaseOf("a").acquire("http://127.0.0.1:8787"));
+            return { window: { ...window }, call: call._tag, files: readdirSync(data) };
+          }),
+        ).pipe(Effect.provideService(InstalledChromes, Effect.succeed(chromes))),
+      );
+      expect(seen).toEqual({ window: expect.objectContaining({ _tag: "ChromeMissing", account: "a", reason }), call: "SessionUnavailable", files: [] });
+    });
+});
+
+describe("forgetting an account whose Chrome does not run", () => {
+  const forgotten = (data: string, account: string) =>
+    Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const lease = Context.get(yield* Layer.build(chromeEnrolment(data, sourceWith([enrolled("a")])).enrolment), AccountLease);
+          return Result.match(yield* Effect.result(lease.forget(account)), { onSuccess: () => "forgotten", onFailure: ({ _tag }) => _tag });
+        }),
+      ),
+    );
+
+  const signedIn = (data: string, account: string) => {
+    const { root, profile } = accountLayout(data, account);
+    const folder = path.join(profile, "Default");
+    mkdirSync(folder, { recursive: true });
+    const cookies = path.join(folder, "Cookies");
+    writeFileSync(cookies, `session of ${account}`);
+    return { root, cookies };
+  };
+
+  test("removes the folder of a, leaves the folder of b, and refuses an account the engine does not know", async () => {
+    const data = scratch("lease-forget");
+    const [a, b] = [signedIn(data, "a"), signedIn(data, "b")];
+    const outcomes = [await forgotten(data, "b"), await forgotten(data, "a"), await forgotten(data, "a")];
+    expect({ outcomes, a: existsSync(a.root), b: readFileSync(b.cookies, "utf8") }).toEqual({ outcomes: ["SessionUnavailable", "forgotten", "forgotten"], a: false, b: "session of b" });
+  });
+
+  test.skipIf(process.getuid?.() === 0)("fails with FolderKept while a file of a cannot be deleted, and removes the rest at the next try", async () => {
+    const data = scratch("lease-forget-held");
+    const { root, cookies } = signedIn(data, "a");
+    const release = await undeletable(cookies);
+    const refused = await forgotten(data, "a").finally(release);
+    expect({ refused, next: await forgotten(data, "a"), left: existsSync(root) }).toEqual({ refused: "FolderKept", next: "forgotten", left: false });
+  });
+
+  test("removes the folder of a although its caller goes away in the middle", async () => {
+    const data = scratch("lease-forget-cancelled");
+    const { root } = signedIn(data, "a");
+    const reached = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let holds = false;
+    const table = Effect.promise(async (): Promise<ReadonlyArray<Row>> => {
+      if (!holds) return [];
+      reached.resolve();
+      await release.promise;
+      return [];
+    });
+    const seen = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const lease = Context.get(yield* Layer.build(chromeEnrolment(data, sourceWith([enrolled("a")]), undefined, undefined, undefined, table).enrolment), AccountLease);
+          holds = true;
+          const caller = yield* Effect.forkChild(lease.forget("a"));
+          yield* Effect.promise(() => reached.promise);
+          yield* Fiber.interrupt(caller);
+          const before = existsSync(root);
+          release.resolve();
+          for (const deadline = Date.now() + 5_000; existsSync(root) && Date.now() < deadline; ) yield* Effect.sleep("20 millis");
+          return { before, after: existsSync(root) };
+        }),
+      ),
+    );
+    expect(seen).toEqual({ before: true, after: false });
+  });
+});
+
 describe("the Chrome lease while a Chrome process of a recorded profile exits", () => {
   const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: undefined, zombie: false, args: undefined };
 
@@ -77,7 +173,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     const table = stalled ? Effect.never : Effect.sync((): ReadonlyArray<Row> => (listings++ < unreadableReads ? [exiting] : []));
     return Effect.scoped(
       Effect.gen(function* () {
-        const fiber = yield* Effect.forkChild(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer))));
+        const fiber = yield* Effect.forkChild(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services))));
         const seen: Array<{ readonly built: boolean; readonly record: boolean }> = [];
         for (const step of steps) {
           yield* TestClock.adjust(step);
@@ -116,7 +212,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     let listings = 0;
     const table = Effect.suspend((): Effect.Effect<ReadonlyArray<Row>> => (listings++ === 0 ? Effect.succeed([exiting]) : Effect.never));
     const started = performance.now();
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
     expect({ withinTime: performance.now() - started < 1_500, listings, record: existsSync(layout.record) }).toEqual({ withinTime: true, listings: 2, record: true });
   }, 60_000);
 
@@ -127,7 +223,7 @@ describe("the Chrome lease while a Chrome process of a recorded profile exits", 
     await Effect.runPromise(writeRecord(layout, { pid: holder.pid, created: "1", profile: layout.profile }));
     const started = performance.now();
     const table = Effect.sync((): ReadonlyArray<Row> => (performance.now() - started < 2_000 ? [holder] : []));
-    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(BunServices.layer)))));
+    await Effect.runPromise(Effect.scoped(Layer.build(layerChromeLease(data, undefined, table).pipe(Layer.provideMerge(layerNoSource), Layer.provide(services)))));
     const elapsed = performance.now() - started;
     expect({ pastOneSecond: elapsed >= 2_000, withinDeadline: elapsed < 25_000, record: existsSync(layout.record) }).toEqual({ pastOneSecond: true, withinDeadline: true, record: false });
   }, 60_000);

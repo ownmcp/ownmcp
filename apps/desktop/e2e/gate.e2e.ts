@@ -269,9 +269,11 @@ const openSheet = async (page: Page, location: string) => {
 test("a shell link to the open message reports the window as shown once the row is in view", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/inbox/m0500");
-  await expect(page.locator('[role="option"][data-id="m0500"]')).toBeInViewport();
-  await page.locator('[data-slot="virtual-list-viewport"]').evaluate((viewport) => viewport.scrollTo({ top: 0 }));
-  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeInViewport();
+  const linked = page.locator('[role="option"][data-id="m0500"]');
+  await linked.focus();
+  await page.keyboard.press("Home");
+  await expect(page.locator('[role="option"][data-id="m0001"]')).toBeFocused();
+  await expect(linked).toHaveCount(0);
   const shown = await deliver(page, "ownmcp://inbox/m0500", "/inbox/m0500");
   expect(shown?.scroll).toBeGreaterThan(0);
 });
@@ -624,7 +626,7 @@ const press = async (page: Page, count: number) => {
 
 const sentCalls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ account, input, intentId }) => ({ account, input, intentId })));
 
-const unknownOutcome = 'This tool did not finish running. OwnMCP did not get an answer. Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.';
+const unknownOutcome = 'OwnMCP cannot tell whether your change arrived on the site. Check there first, and select "Do this again" only if it is missing.';
 
 const intent = /^[A-Za-z0-9_-]{1,128}$/;
 
@@ -636,14 +638,14 @@ test("a link to an open write with its fields in another order retries the write
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
   await pick(page, "alex-morgan");
   await losing(page, true);
-  await press(page, 1);
+  await press(page, 2);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
   await losing(page, false);
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.locator("h1")).toHaveText("Settings");
   await deliver(page, ...sendLink("text=hi&conversation=c-1"));
-  await press(page, 2);
-  const [first, retried] = await sentCalls(page);
+  await press(page, 3);
+  const [first, , retried] = await sentCalls(page);
   expect(first?.intentId).toMatch(intent);
   expect(retried).toEqual(first);
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
@@ -658,11 +660,11 @@ test("a second link to the open tool applies its fields, retries the open write 
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
   await pick(page, "alex-morgan");
   await losing(page, true);
-  await press(page, 1);
+  await press(page, 2);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
   await deliver(page, ...sendLink("text=hi&conversation=c-1"));
   expect(await page.locator("form input[name]").evaluateAll((inputs) => inputs.map((input) => input.getAttribute("name")))).toEqual(["text", "conversation"]);
-  await press(page, 2);
+  await press(page, 4);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
   await deliver(page, ...sendLink("conversation=c-1&text=bye"));
   await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("bye");
@@ -670,12 +672,12 @@ test("a second link to the open tool applies its fields, retries the open write 
   await expect(account(page)).toHaveText("Choose an account");
   await page.getByRole("textbox", { name: "text", exact: true }).press("Enter");
   await expect(account(page)).toBeFocused();
-  expect(await sentCalls(page)).toHaveLength(2);
+  expect(await sentCalls(page)).toHaveLength(4);
   await pick(page, "alex-morgan");
-  await press(page, 3);
+  await press(page, 5);
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   expect(await page.evaluate(() => (window as Shell).applied)).toEqual([1, 2, 3]);
-  const [first, reordered, changed] = await sentCalls(page);
+  const [first, , reordered, , changed] = await sentCalls(page);
   expect(first?.intentId).toMatch(intent);
   expect(reordered).toEqual(first);
   expect(changed).toEqual({ account: "alex-morgan", input: { conversation: "c-1", text: "bye" }, intentId: expect.stringMatching(intent) });
@@ -707,18 +709,18 @@ test("a link back to an open write after another write of the tool succeeds open
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
   await pick(page, "alex-morgan-consulting");
   await losing(page, true);
-  await press(page, 1);
+  await press(page, 2);
   await expect(page.getByRole("alert")).toHaveText(unknownOutcome);
   await losing(page, false);
   await reopen(page, "conversation=c-1&text=bye");
   await pick(page, "alex-morgan-consulting");
-  await press(page, 2);
+  await press(page, 3);
   await expect(page.locator('[data-slot="tool-result"]')).toBeVisible();
   await reopen(page, "conversation=c-1&text=hi");
   await expect(page.getByRole("textbox", { name: "text", exact: true })).toHaveValue("hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
-  await press(page, 3);
-  const [lost, other, retried] = await sentCalls(page);
+  await press(page, 4);
+  const [lost, , other, retried] = await sentCalls(page);
   expect(lost).toEqual({ account: "alex-morgan-consulting", input: { conversation: "c-1", text: "hi" }, intentId: expect.stringMatching(intent) });
   expect(other?.intentId).not.toBe(lost?.intentId);
   expect(retried).toEqual(lost);
@@ -732,24 +734,24 @@ test("a reopened tool takes the account of the latest open write of the form it 
   await losing(page, true);
   await deliver(page, ...sendLink("conversation=c-1&text=hi"));
   await pick(page, "alex-morgan-consulting");
-  await press(page, 1);
-  await pick(page, "alex-morgan");
   await press(page, 2);
+  await pick(page, "alex-morgan");
+  await press(page, 4);
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan");
   await pick(page, "alex-morgan-consulting");
-  await press(page, 3);
+  await press(page, 6);
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
   await reopen(page, "conversation=c-1&text=bye");
   await expect(account(page)).toHaveText("Choose an account");
   await pick(page, "alex-morgan");
-  await press(page, 4);
+  await press(page, 8);
   await reopen(page, "conversation=c-1&text=hi");
   await expect(account(page)).toHaveText("alex-morgan-consulting");
   await reopen(page, "conversation=c-1&text=bye");
   await expect(account(page)).toHaveText("alex-morgan");
-  const [first, second, retried, other] = await sentCalls(page);
+  const [first, , second, , retried, , other] = await sentCalls(page);
   expect([first?.account, second?.account, retried?.account, other?.account]).toEqual(["alex-morgan-consulting", "alex-morgan", "alex-morgan-consulting", "alex-morgan"]);
   expect(retried).toEqual(first);
   expect(new Set([first?.intentId, second?.intentId, other?.intentId]).size).toBe(3);

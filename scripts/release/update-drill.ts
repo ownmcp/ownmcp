@@ -129,10 +129,10 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
       finished &&
       check.includes('"phase":"integrity"') &&
       apply.includes('"no_candidate"') &&
-      refused.exitCode === null &&
+      alive(refused.pid) &&
       kept.exitCode === 0 &&
       kept.text === installedVersion,
-    observed: `${check}, ${apply}, pid ${refused.pid} running ${refused.exitCode === null}, installed ${JSON.stringify(kept)}`,
+    observed: `${check}, ${apply}, pid ${refused.pid} running ${alive(refused.pid)}, installed ${JSON.stringify(kept)}`,
   });
   await stop(refused.pid);
 
@@ -157,8 +157,8 @@ const run = async (installed: string, packageFile: string, trusted: string, fore
   rows.push(
     {
       name: `the trusted ${next} update replaces the installed ${installedVersion} bundle and relaunches it`,
-      passed: successor !== undefined && applied && running && replaced.exitCode === 0 && replaced.text === next && updating.exitCode !== null,
-      observed: `installed ${JSON.stringify(replaced)}, first pid ${updating.pid} exit ${updating.exitCode}, relaunched pid ${successor ?? "none"} running ${running}, successor apply logged ${applied}, log ${JSON.stringify(after.map((line) => `${line.pid} ${line.text}`))}`,
+      passed: successor !== undefined && applied && running && replaced.exitCode === 0 && replaced.text === next && !alive(updating.pid),
+      observed: `installed ${JSON.stringify(replaced)}, first pid ${updating.pid} end ${updating.signalCode ?? updating.exitCode}, relaunched pid ${successor ?? "none"} running ${running}, successor apply logged ${applied}, log ${JSON.stringify(after.map((line) => `${line.pid} ${line.text}`))}`,
     },
     {
       name: "the replaced bundle keeps a valid ad hoc signature and carries no quarantine attribute",

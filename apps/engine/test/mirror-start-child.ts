@@ -15,9 +15,10 @@ import { makeReclaimer, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
 import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
-import { mirrorLayout, openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
+import { openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
+import { mirrorLayout } from "../src/mirror-layout.ts";
 import { DeviceStores, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
-import { marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
+import { joined, marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
 
 const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
 const account = named ?? "a";
@@ -80,7 +81,7 @@ const seed = Effect.gen(function* () {
   }
   mkdirSync(path.dirname(layout.fence), { recursive: true });
   const fence = yield* openFence(root, "fresh");
-  for (const name of accounts) yield* fence.registered(name, "g1");
+  for (const name of accounts) yield* joined(fence, name);
 });
 
 const held = Effect.gen(function* () {
@@ -130,7 +131,7 @@ const interrupted = Effect.gen(function* () {
   const removeCredential = removedWith(yield* Credentials);
   if (step === "rotate") {
     const growth = yield* volumeGrowth([root]);
-    const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: layout.directoryOf, fileOf: layout.fileOf, growth, removeCredential, at: (at: RotationStep) => (at === halt ? killed : Effect.void) });
+    const rotator = makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf: layout.directoryOf, fileOf: layout.fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)), at: (at: RotationStep) => (at === halt ? killed : Effect.void) });
     yield* rotator.rotate(account, "g1", "g2");
   }
   if (step === "reclaim") {
@@ -150,7 +151,7 @@ const interrupted = Effect.gen(function* () {
   }
   if (step === "erase") {
     const eraser = makeEraser({ handles, fence, storeOf: layout.fileOf, directoryOf: layout.directoryOf, removeCredential, afterIntent: () => killed });
-    yield* eraser.erase(account, "g1", ownedParts);
+    yield* eraser.erase(account, ownedParts);
   }
 });
 

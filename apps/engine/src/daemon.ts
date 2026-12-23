@@ -1,6 +1,5 @@
 import { createHmac } from "node:crypto";
-import { lstatSync } from "node:fs";
-import path from "node:path";
+import { existsSync, lstatSync } from "node:fs";
 import { type ActionServices, RunningWrites, writesSettled } from "@ownmcp/actions/registry";
 import { catalog } from "@ownmcp/contracts/errors";
 import type { Grant } from "@ownmcp/contracts/grant";
@@ -13,23 +12,25 @@ import { scheduleMigrations } from "@ownmcp/core/schedule-store";
 import { type Front, openConnection, refuseConnection } from "@ownmcp/front/server";
 import { type Carrier, CarrierUnavailable } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
-import { makeEraser } from "@ownmcp/mirror/erase";
+import { ClassErasers, makeEraser } from "@ownmcp/mirror/erase";
 import { lockOf, StoreLocked } from "@ownmcp/mirror/gate";
 import { type Fence, fenceMigrations, makeFence } from "@ownmcp/mirror/fence";
 import { type Handles, makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
 import { type FenceCheck, mirrorMigrations } from "@ownmcp/mirror/mirror";
 import { makeRotator } from "@ownmcp/mirror/rotation";
 import { type Growth, type StorageFull, volumeGrowth } from "@ownmcp/mirror/storage-authority";
-import { storeName } from "@ownmcp/mirror/storage-doctor";
 import { create, type Migrations, open, StoreRefused } from "@ownmcp/mirror/store";
 import { type Unicode, UnicodeUnavailable } from "@ownmcp/mirror/unicode";
 import { readPreface } from "@ownmcp/protocol/interface";
 import { Cause, Context, Deferred, Effect, Exit, Fiber, FiberSet, Layer, Option, Result, Scope, Semaphore, Stream, SubscriptionRef } from "effect";
 import type { Reactivity } from "effect/reactivity";
+import { AccountRegistry } from "./accounts.ts";
 import { Accounts, PlatformTools } from "./admission.ts";
 import { withoutAccount } from "./dispatch.ts";
 import { type Endpoint, endpoint } from "./endpoint.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
 import { actingAs, Principal, Profiles, stdio } from "./profiles.ts";
+import { settledAtOpening } from "./publication-rule.ts";
 import { RpcSurface } from "./rpc.ts";
 import { makeStorage, type Storage } from "./storage.ts";
 import { type Duplex, SessionTransport } from "./session.ts";
@@ -95,22 +96,13 @@ export interface MirrorPlace {
 
 export type BuiltServices = Effect.Effect<Context.Context<JournalServices>, unknown, Scope.Scope>;
 
-export type StartedMirror = { readonly _tag: "Started"; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
+export type StartedMirror = { readonly _tag: "Started"; readonly fence: Fence; readonly handles: Handles; readonly storage: Storage; readonly accounts: ReadonlyArray<string>; readonly refused: ReadonlyArray<string> };
 
-export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string } | StartedMirror;
+export type MirrorState = { readonly _tag: "Absent" } | { readonly _tag: "Unavailable"; readonly detail: string; readonly locked: boolean } | StartedMirror;
 
-export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
+const unavailableFor = (error: unknown): MirrorState => ({ _tag: "Unavailable", detail: described(error), locked: error instanceof StoreLocked });
 
-export const mirrorLayout = (installation: string) => {
-  const root = path.join(installation, "mirror");
-  return {
-    root,
-    fence: path.join(installation, "fence", "fence.db"),
-    ledger: path.join(installation, "storage", "reclaim"),
-    directoryOf: (account: string) => path.join(root, account),
-    fileOf: (account: string, generation: string) => path.join(root, account, generation, storeName),
-  };
-};
+export class Mirror extends Context.Service<Mirror, { readonly current: Effect.Effect<MirrorState>; readonly opened: Effect.Effect<void>; readonly ensure: Effect.Effect<StartedMirror, unknown> }>()("ownmcp/engine/Mirror") {}
 
 export const openFence = (installation: string, generation: "fresh" | "retained") =>
   Effect.gen(function* () {
@@ -128,29 +120,32 @@ const recovered = (handles: Handles, fence: Fence, growth: Growth, storage: Stor
   Effect.gen(function* () {
     const { directoryOf, fileOf } = mirrorLayout(installation);
     const removeCredential = removedWith(yield* Credentials);
+    const classes = yield* ClassErasers;
     for (const account of new Set((yield* fence.pending).map((row) => row.account))) {
       const pending = Effect.map(fence.pending, (rows) => rows.filter((row) => row.account === account));
-      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential }).recovered);
+      yield* Effect.exit(makeEraser({ handles, fence: { ...fence, pending }, storeOf: fileOf, directoryOf, removeCredential, classes }).recovered);
     }
-    yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential }).recovered);
+    yield* Effect.exit(makeRotator({ handles, fence, migrations: mirrorMigrations, directoryOf, fileOf, growth, removeCredential: (ref) => Effect.orDie(removeCredential(ref)) }).recovered);
     yield* Effect.exit(storage.recovered);
     return [...new Set([...(yield* fence.pending), ...(yield* fence.rotations)].map((row) => row.account))];
   });
 
 const hasFence = (installation: string) => Effect.sync(() => lstatSync(mirrorLayout(installation).fence, { throwIfNoEntry: false }) !== undefined);
 
-const started = (place: MirrorPlace, shared: BuiltServices, check: FenceCheck | undefined) =>
+const started = (place: MirrorPlace, registry: AccountRegistry, shared: BuiltServices, check: FenceCheck | undefined) =>
   Effect.gen(function* () {
     const services: Context.Context<MirrorServices> = Context.merge(yield* shared, yield* Layer.build(place.unicode));
     return yield* Effect.provideContext(
       Effect.gen(function* () {
-        if (!(yield* hasFence(place.installation))) yield* place.stores.created.fence(mirrorLayout(place.installation).fence);
+        const layout = mirrorLayout(place.installation);
+        if (!(yield* hasFence(place.installation))) yield* place.stores.created.fence(layout.fence);
         const fence = yield* openFence(place.installation, "retained");
+        yield* settledAtOpening(fence, registry, (account, generation) => existsSync(layout.fileOf(account, generation)));
         const rows = yield* fence.lifetimes;
         const growth = yield* volumeGrowth([place.installation]);
-        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(mirrorLayout(place.installation).fileOf, growth, check) });
+        const handles = yield* makeHandles({ fence, accounts: rows.map((row) => [row.account, row.generation] as const), acquire: place.stores.mirror(layout.fileOf, growth, check) });
         const storage = yield* storageAt(handles, fence, place.installation);
-        return { _tag: "Started", handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies StartedMirror;
+        return { _tag: "Started", fence, handles, storage, accounts: rows.map((row) => row.account), refused: yield* recovered(handles, fence, growth, storage, place.installation) } satisfies StartedMirror;
       }),
       services,
     );
@@ -174,24 +169,27 @@ export const layerMirror = (place: MirrorPlace, check?: FenceCheck, shared: Buil
   Layer.effect(Mirror)(
     Effect.gen(function* () {
       const lifetime = yield* Effect.scope;
+      const registry = yield* AccountRegistry;
       const one = yield* Semaphore.make(1);
+      const opened = yield* Deferred.make<void>();
       let state: MirrorState = { _tag: "Absent" };
       const start = Effect.gen(function* () {
         const scope = yield* Scope.fork(lifetime, "sequential");
-        const exit = yield* Effect.exit(Scope.provide(started(place, shared, check), scope));
+        const exit = yield* Effect.exit(Scope.provide(started(place, registry, shared, check), scope));
         if (Exit.isFailure(exit)) yield* Scope.close(scope, exit);
-        state = Exit.isSuccess(exit) ? exit.value : { _tag: "Unavailable", detail: described(Cause.squash(exit.cause)) };
+        state = Exit.isSuccess(exit) ? exit.value : unavailableFor(Cause.squash(exit.cause));
+        if (Exit.isSuccess(exit)) yield* Deferred.succeed(opened, undefined);
         return exit;
       });
       const present = yield* Effect.exit(hasFence(place.installation));
-      if (Exit.isFailure(present)) state = { _tag: "Unavailable", detail: described(Cause.squash(present.cause)) };
+      if (Exit.isFailure(present)) state = unavailableFor(Cause.squash(present.cause));
       else if (present.value) yield* start;
       const ensure = one.withPermits(1)(
         Effect.uninterruptible(
           Effect.suspend(() => (state._tag === "Started" ? Effect.succeed(state) : Effect.flatMap(start, (exit) => (Exit.isSuccess(exit) ? Effect.succeed(exit.value) : Effect.fail(Cause.squash(exit.cause)))))),
         ),
       );
-      return { current: Effect.sync(() => state), ensure };
+      return { current: Effect.sync(() => state), opened: Deferred.await(opened), ensure };
     }),
   );
 
