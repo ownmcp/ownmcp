@@ -288,7 +288,7 @@ describe("the dispatcher over the Chrome executor", () => {
         }),
       ),
     );
-    expect(observed).toEqual({ result: { error: { _tag: "OutcomeUnknown" } }, fills: [], ends: { cancelled: 1, completed: 0 } });
+    expect(observed).toEqual({ result: { error: { _tag: "NetworkUnavailable" } }, fills: [], ends: { cancelled: 1, completed: 0 } });
   }, 60_000);
 });
 
