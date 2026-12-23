@@ -193,10 +193,15 @@ const sorted = <A, E extends { readonly _tag: string }, R>(effect: Effect.Effect
 
 const storeLocked: ToolResultError = { _tag: "StoreLocked" };
 
-const toolErrorOf = (failure: Failure): ToolResultError => {
+const outcomeUnknown: ToolResultError = { _tag: "OutcomeUnknown" };
+
+const networkUnavailable: ToolResultError = { _tag: "NetworkUnavailable" };
+
+const toolErrorOf = (failure: Failure, lost: ToolResultError = outcomeUnknown): ToolResultError => {
+  if (failure._tag === "ReplyLost") return lost;
   if (failure._tag === "Withdrawn") return grantDenied;
   if (failure._tag === "Stalled" || failure._tag === "SettingsUnavailable") return storeLocked;
-  if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return { _tag: "OutcomeUnknown" };
+  if (failure._tag === "NotDispatchable" || failure._tag === "CommittedUnreadable") return outcomeUnknown;
   if (failure._tag === "OutsideSchedule") return failure;
   if (failure._tag === "Rejected") return { _tag: failure.error };
   return failure._tag === "TargetMismatch" ? { _tag: "UpstreamChanged" } : catalogErrorOf(failure);
@@ -215,8 +220,6 @@ const historyOf = (failure: Failure): HistoryResult => {
   if (failure._tag === "SessionChanged" || failure._tag === "SessionUnavailable" || failure._tag === "AccountPaused") return "sessionLost";
   return failure._tag === "ReplyLost" || failure._tag === "NotDispatchable" ? "outcomeUnknown" : "platformRefused";
 };
-
-const outcomeUnknown: ToolResultError = { _tag: "OutcomeUnknown" };
 
 const resultTooLarge: ToolResultError = { _tag: "ResultTooLarge" };
 
@@ -567,7 +570,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
             }
             yield* cooledDown(binding, ran.failure);
             yield* settled(claim, withSpent({ outcome: "rejected" }, spent()), historyOf(ran.failure));
-            return yield* Effect.fail(toolErrorOf(ran.failure));
+            return yield* Effect.fail(toolErrorOf(ran.failure, networkUnavailable));
           }),
         );
       });
@@ -611,7 +614,7 @@ export const makeDispatcher = <Tools extends ToolDefinition>(
           const own = (yield* Effect.orDie(journal.stateOf(claim))) === "claimed";
           yield* Effect.orDie(own ? journal.release(claim, historyOf(failure)) : journal.account(claim, historyOf(failure)));
           yield* cooledDown(binding, failure);
-          return yield* own ? Effect.fail(toolErrorOf(failure)) : followed(claim);
+          return yield* own ? Effect.fail(toolErrorOf(failure, networkUnavailable)) : followed(claim);
         }
         if (failure._tag === "CommittedUnreadable") {
           yield* settled(claim, withSpent({ outcome: "committed" }, spent()), "succeeded");

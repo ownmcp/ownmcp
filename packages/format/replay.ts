@@ -319,7 +319,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
           if (decision !== undefined) write = decision.write;
           if (repeat !== undefined) checkRepeat(id, operation, repeat, roles);
           if (decision !== undefined && decision.write !== "committed") return yield* refused(decision.error);
-          if (reply === undefined) return yield* refused("OutcomeUnknown");
+          if (reply === undefined) return yield* refused("NetworkUnavailable");
           const text = textOf(reply);
           const body = readBody(text);
           if (decision === undefined) {
