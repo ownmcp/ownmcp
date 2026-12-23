@@ -18,7 +18,7 @@ group("the generated tool description", () => {
     const [write, unjournaled, read] = [describe(send), describe(local), describe(list)];
     expect({
       declared: write.startsWith("Sends a message.\n\n"),
-      retry: /intentId[^.]*same intentId and the same input/u.test(write),
+      retry: /intentId[^.]*same intentId and input sends only if no earlier attempt/u.test(write),
       repeat: /repeatOf[^.]*again on purpose/u.test(write),
       joint: write.includes("both intentId and repeatOf is refused"),
       unjournaled,
