@@ -897,7 +897,7 @@ describe("a disk that is full", () => {
       fixture: {
         executed: (file, statement) => {
           if (!file.startsWith(stores) || file.startsWith(fence) || !statement.startsWith("CREATE TABLE ownmcp_store")) return;
-          folders.add(path.basename(path.dirname(file)));
+          folders.add(path.relative(stores, file).split(path.sep)[0] ?? "");
           throw Object.assign(new Error("database or disk is full"), { code: 13, osErrno: process.platform === "win32" ? 112 : 28 });
         },
       },
