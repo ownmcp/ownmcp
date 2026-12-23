@@ -13,7 +13,7 @@ import { type CredentialRef, Credentials, unavailable } from "@ownmcp/mirror/cre
 import type { Observation } from "@ownmcp/mirror/mirror";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { preface } from "@ownmcp/protocol/interface";
-import { Clock, type Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
+import { Clock, Duration, Effect, Fiber, Layer, Logger, Option, PubSub, Result, Schema, SubscriptionRef } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { AccountSource, type Enrolled, type Known, Recipes } from "../src/accounts.ts";
 import { mirrorLayout, type MirrorPlace, type Stores, storesFor } from "../src/daemon.ts";
@@ -601,7 +601,7 @@ export const actionOver = (target: Endpoint, name: string, input: unknown) =>
     ),
   );
 
-export const shifted = () => {
+const movable = () => {
   const real = Clock.Clock.defaultValue();
   let offset = 0;
   const millis = () => real.currentTimeMillisUnsafe() + offset;
@@ -615,12 +615,60 @@ export const shifted = () => {
     monotonicTimeNanos: Effect.sync(() => real.monotonicTimeNanosUnsafe()),
     sleep: (duration) => real.sleep(duration),
   };
-  return {
-    clock,
-    at: (iso: string) => {
-      offset = Date.parse(iso) - real.currentTimeMillisUnsafe();
-    },
+  return { clock, move: (by: number) => void (offset += by) };
+};
+
+export const shifted = () => {
+  const { clock, move } = movable();
+  return { clock, at: (iso: string) => move(Date.parse(iso) - clock.currentTimeMillisUnsafe()) };
+};
+
+const longestTimer = 2 ** 31 - 1;
+
+export const passing = () => {
+  const { clock, move } = movable();
+  const sleepers = new Set<{ readonly limit: number; readonly until: number; readonly arm: () => void }>();
+  const sleep = (duration: Duration.Duration) => {
+    const limit = Duration.toMillis(duration);
+    if (!(limit > 0 && limit <= longestTimer)) return clock.sleep(duration);
+    return Effect.callback<void>((resume) => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const until = clock.currentTimeMillisUnsafe() + limit;
+      const end = () => {
+        sleepers.delete(sleeper);
+        resume(Effect.void);
+      };
+      const sleeper = {
+        limit,
+        until,
+        arm: () => {
+          clearTimeout(timer);
+          timer = setTimeout(end, Math.max(0, until - clock.currentTimeMillisUnsafe()));
+        },
+      };
+      sleepers.add(sleeper);
+      sleeper.arm();
+      return Effect.sync(() => {
+        clearTimeout(timer);
+        sleepers.delete(sleeper);
+      });
+    });
   };
+  const skip = (millis: number) => {
+    move(millis);
+    for (const sleeper of [...sleepers].toSorted((left, right) => left.until - right.until)) sleeper.arm();
+  };
+  const pass = async (limit: number, most = 1) => {
+    const pending = () => [...sleepers].filter((sleeper) => sleeper.limit === limit).length;
+    const deadline = Date.now() + 15_000;
+    while (pending() === 0) {
+      if (Date.now() > deadline) throw new Error(`No timer of ${limit} ms was pending within 15 s.`);
+      await Bun.sleep(10);
+    }
+    if (pending() > most) throw new Error(`${pending()} timers of ${limit} ms are pending, and the test expects at most ${most}.`);
+    skip(limit);
+  };
+  return { clock: { ...clock, sleep }, pass, skip };
 };
 
 export const entryProfiles = ["default", "local", "local-user"] as const;
