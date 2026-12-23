@@ -13,9 +13,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub const REMOVED_VARIABLES: &[&str] = if cfg!(target_os = "linux") {
-    &["BUN_BE_BUN", "BUN_OPTIONS", "DBUS_SYSTEM_BUS_ADDRESS"]
+    &["BUN_BE_BUN", "BUN_OPTIONS", "ICU_DATA", "DBUS_SYSTEM_BUS_ADDRESS"]
 } else {
-    &["BUN_BE_BUN", "BUN_OPTIONS"]
+    &["BUN_BE_BUN", "BUN_OPTIONS", "ICU_DATA"]
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

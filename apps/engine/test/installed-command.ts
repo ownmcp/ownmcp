@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { localClients } from "@ownmcp/actions/clients";
 import { build, buildDevelopment, buildLaunchers, executable } from "../build.ts";
+import { accountZone } from "../src/settings.ts";
 import { version } from "../src/version.ts";
 import { givenBy } from "./client-entry.ts";
 import { buildEngine, type Environment, isolatedEnvironment, onFinish, open, requestLines, row, run, scratch, script, startDaemon, stopPid, tracked, until, verdict } from "./harness.ts";
@@ -59,6 +60,28 @@ const unrelated = (label: string) => {
   const directory = path.join(scratch(label), "an unrelated project");
   fs.mkdirSync(directory);
   return directory;
+};
+
+const foreignIcuData = () => {
+  const root = path.join(scratch("foreign-icu"), "icu data");
+  const [major = ""] = (process.versions["icu"] ?? "").split(".");
+  for (const folder of [root, path.join(root, `icudt${major}l`)]) {
+    fs.mkdirSync(path.join(folder, "brkitr"), { recursive: true });
+    fs.writeFileSync(path.join(folder, "brkitr", "char.brk"), "not break rules");
+    fs.writeFileSync(path.join(folder, "numberingSystems.res"), "not numbering systems");
+  }
+  return root;
+};
+
+const besideStandInEngine = async (layout: Layout) => {
+  const directory = unrelated("stand-in-engine");
+  await buildEngine(directory, path.join(import.meta.dir, "stand-in-engine.ts"));
+  const beside = (launcher: string) => {
+    const copy = path.join(directory, path.basename(launcher));
+    fs.copyFileSync(launcher, copy);
+    return copy;
+  };
+  return { command: beside(layout.command), stdio: beside(layout.stdio) };
 };
 
 const reportedBy = (layout: Layout) => JSON.stringify({ version, command: fs.realpathSync.native(layout.command) });
@@ -231,6 +254,36 @@ const environmentRows = async (layout: Layout, env: Environment) => {
     const ran = await run([layout.stdio], { env: bunOptions, cwd: work, stdin: statusCall, timeoutMs: 30_000 });
     const ranPreload = preloaded();
     return verdict(ran.exitCode === 0 && answerTo(ran.stdout, 2) !== undefined && !ranPreload, `${shown(ran)}, preload ran ${ranPreload}`);
+  });
+
+  const berlin = { ...env, TZ: "Europe/Berlin" };
+  const icuData = { ...berlin, ICU_DATA: foreignIcuData() };
+  const standIn = await besideStandInEngine(layout);
+  const engineSaw = (ran: Ran) => {
+    const seen = parsed(ran.stdout.trim());
+    return typeof seen === "object" && seen !== null && "icuData" in seen && "zone" in seen ? seen : undefined;
+  };
+
+  await row(name("the command removes ICU_DATA before the engine starts"), async () => {
+    const ran = await run([standIn.command], { env: icuData, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && engineSaw(ran)?.icuData === null, shown(ran));
+  });
+
+  await row(name("the stdio entry removes ICU_DATA before the engine starts"), async () => {
+    const ran = await run([standIn.stdio], { env: icuData, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && engineSaw(ran)?.icuData === null, shown(ran));
+  });
+
+  await row(name("the engine behind the command reads the time zone of the device while ICU_DATA names a foreign folder"), async () => {
+    const device = engineSaw(await run([standIn.command], { env: berlin, cwd: work, timeoutMs: 30_000 }))?.zone;
+    const fallback = accountZone(undefined);
+    const ran = await run([standIn.command], { env: icuData, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && device !== undefined && device !== fallback && engineSaw(ran)?.zone === device, `${shown(ran)}, device ${JSON.stringify(device)}, fallback ${fallback}`);
+  });
+
+  await row(name("client connect --help prints its table of flags while ICU_DATA names a foreign folder"), async () => {
+    const ran = await run([layout.command, "client", "connect", "--help"], { env: icuData, cwd: work, timeoutMs: 30_000 });
+    return verdict(ran.exitCode === 0 && ran.stdout.includes("FLAGS\n  --json ") && ran.stdout.includes("\n  --client string"), shown(ran));
   });
 
   if (process.platform === "win32") return;

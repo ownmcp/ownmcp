@@ -182,7 +182,7 @@ fn a_started_engine_reports_its_endpoint() {
 }
 
 #[test]
-fn the_engine_starts_without_the_bun_variables_and_the_bus_address_of_the_linux_shell() {
+fn the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell() {
     let state = scratch("env");
     let supervisor = supervise(
         "normal",
@@ -190,6 +190,7 @@ fn the_engine_starts_without_the_bun_variables_and_the_bus_address_of_the_linux_
         &[
             ("BUN_BE_BUN", "1"),
             ("BUN_OPTIONS", "--preload ./pre.ts"),
+            ("ICU_DATA", "/nonexistent"),
             ("DBUS_SYSTEM_BUS_ADDRESS", "unix:path=/nonexistent"),
             ("OWNMCP_FIXTURE_MARK", "kept"),
         ],
@@ -200,7 +201,7 @@ fn the_engine_starts_without_the_bun_variables_and_the_bus_address_of_the_linux_
     let bus = if cfg!(target_os = "linux") { "<unset>" } else { "unix:path=/nonexistent" };
     assert_eq!(
         recorded,
-        format!("BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nDBUS_SYSTEM_BUS_ADDRESS={bus}\nOWNMCP_FIXTURE_MARK=kept")
+        format!("BUN_BE_BUN=<unset>\nBUN_OPTIONS=<unset>\nICU_DATA=<unset>\nDBUS_SYSTEM_BUS_ADDRESS={bus}\nOWNMCP_FIXTURE_MARK=kept")
     );
 }
 
