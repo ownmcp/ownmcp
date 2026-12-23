@@ -6,9 +6,10 @@ import { Html, HtmlCommand } from "effect/ui/html";
 import { engine, enginePhases } from "$lib/shell.ts";
 import { listAccounts } from "../access/contract.ts";
 import { offeredOn, Snapshot as AccessSnapshot } from "../access/reads.ts";
+import { failureText, places } from "../catalog.ts";
 import { DatabaseIcon } from "../icons.ts";
 import { Logo } from "../logo.ts";
-import { isEmpty, noteOf, reclaimCalls, sameSelections, showsOther, sizeText, temporaryBytes, temporaryText, totalText, unreadText } from "../storage.ts";
+import { isEmpty, noteOf, reclaimCalls, sameSelections, showsOther, sizeText, temporaryBytes, temporaryText, totalText } from "../storage.ts";
 import { Button } from "../ui/button.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
@@ -62,7 +63,7 @@ class ClearTemporaryFiles extends Command.Service<ClearTemporaryFiles>()("ownmcp
         const read = yield* Effect.result(readSnapshot);
         if (Result.isSuccess(read)) return StorageMessage.Cleared({ note, snapshot: read.success, unread: null, focused: focusInRow() });
         const outdated = results.some(Result.isSuccess) || read.failure._tag === "StoreLocked";
-        return StorageMessage.Cleared({ note, snapshot: null, unread: outdated ? unreadText(read.failure) : null, focused: focusInRow() });
+        return StorageMessage.Cleared({ note, snapshot: null, unread: outdated ? failureText(read.failure, places.storage) : null, focused: focusInRow() });
       }),
     ),
   );
@@ -149,7 +150,7 @@ export const StorageNoDeps = Html.component({
       "storage",
       rereadingResult(readSnapshot).pipe(
         Stream.map((read) =>
-          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: unreadText(read.failure), focused: focusInRow() }),
+          Result.isSuccess(read) ? StorageMessage.Read({ snapshot: read.success, focused: focusInRow() }) : StorageMessage.Failed({ unread: failureText(read.failure, places.storage), focused: focusInRow() }),
         ),
       ),
     ),

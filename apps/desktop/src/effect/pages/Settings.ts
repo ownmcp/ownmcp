@@ -1,4 +1,3 @@
-import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
 import { Effect, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
@@ -7,6 +6,7 @@ import { answered, observed, recoveryRow, type Restart } from "$lib/recovery.ts"
 import { readings } from "$lib/setting.ts";
 import { engine, enginePhases, engineStates, restartEngine } from "$lib/shell.ts";
 import { desktopCopy } from "../access/copy.ts";
+import { failureText, places } from "../catalog.ts";
 import { AppRoute } from "../routes.ts";
 import { storageCopy } from "../storage.ts";
 import { Button } from "../ui/button.ts";
@@ -30,8 +30,6 @@ const SettingsMessage = UiSchema.TaggedEnum({
   AnsweredRestart: { episode: Schema.Number, accepted: Schema.Boolean },
 });
 
-const summary = (error: CatalogError) => catalog[error._tag].summary;
-
 const read = Effect.scoped(
   Effect.flatMap(engine, (client) =>
     Effect.all({ setting: client["settings show"]({}), status: client["status show"]({}) }).pipe(
@@ -47,7 +45,7 @@ class SetAutostart extends Command.Service<SetAutostart>()("ownmcp/SetAutostart"
   static readonly layer = this.toLayer(({ wanted }) =>
     Effect.scoped(Effect.flatMap(engine, (client) => client["settings set"]({ autostart: wanted }))).pipe(
       Effect.match({
-        onFailure: (error) => SettingsMessage.FailedAutostart({ failure: summary(error) }),
+        onFailure: (error) => SettingsMessage.FailedAutostart({ failure: failureText(error, places.openAtLogin) }),
         onSuccess: ({ autostart }) => SettingsMessage.SucceededAutostart({ autostart }),
       }),
     ),
@@ -118,7 +116,7 @@ export const SettingsNoDeps = Html.component({
     Subscription.make(
       "readings",
       readings(enginePhases, read).pipe(
-        Stream.map((reading) => ("failure" in reading ? SettingsMessage.FailedRead({ failure: reading.failure }) : SettingsMessage.ReadSettings(reading.answer))),
+        Stream.map((reading) => ("failure" in reading ? SettingsMessage.FailedRead({ failure: failureText(reading.failure, places.settings) }) : SettingsMessage.ReadSettings(reading.answer))),
       ),
     ),
   ],

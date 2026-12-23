@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Bytes, ReclaimReceipt, StorageShown } from "@ownmcp/contracts/storage";
 import { Result } from "effect";
 import { isEmpty, noteOf, reclaimCalls, showsOther, sizeText, temporaryBytes, totalText } from "./storage.ts";
@@ -107,8 +107,8 @@ describe("a clear", () => {
     expect(noteOf(results)).toEqual({ text, locked: false });
   });
 
-  test("without a successful call shows the summary of the error, and only a locked store ends the clear", () => {
+  test("without a successful call says why, and only a locked store ends the clear", () => {
     expect(noteOf([refused({ _tag: "StoreLocked" })])).toEqual({ text: "Nothing was cleared. OwnMCP cannot open your data. Quit OwnMCP and open it again.", locked: true });
-    expect(noteOf([refused({ _tag: "GrantDenied" }), refused({ _tag: "StoreLocked" })])).toEqual({ text: catalog.GrantDenied.summary, locked: false });
+    expect(noteOf([refused({ _tag: "GrantDenied" }), refused({ _tag: "StoreLocked" })])).toEqual({ text: 'Clearing temporary files did not finish. OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.', locked: false });
   });
 });

@@ -24,6 +24,10 @@ const grantDesktop = (page: Page, levels: Readonly<Record<string, Level>>, excep
 
 const calls = (page: Page) => page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, intentId }) => ({ tool, account, intentId })));
 
+const lookFirst = 'This tool did not finish running. OwnMCP did not get an answer. Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.';
+
+const unlisted = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed. Check App access";
+
 const requested = (page: Page) => page.evaluate(() => [...new Set(window.ownmcpShell.requests)]);
 
 const run = (page: Page) => page.getByRole("button", { name: "Run" });
@@ -33,14 +37,18 @@ const chip = (page: Page, name: string) => page.locator("[data-slot=account-chip
 test("Run shows the result with the desktop grant open, and at none names the tool and account and links to App access for that account", async ({ page }) => {
   await page.goto("/tool/linkedin/search_people?keywords=product+designer&limit=5");
   await grantDesktop(page, { "alex-morgan": "read" });
+  await page.evaluate(() => {
+    const access = window.ownmcpShell.access;
+    window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan" ? { ...held, label: "Alex Morgan" } : held)) };
+  });
   await running(page);
-  await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
+  await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("Alex Morgan");
   await run(page).click();
   await expect(page.locator('[data-slot="tool-result"]')).toContainText("Dana Whitfield");
   await grantDesktop(page, { "alex-morgan": "none" });
   await run(page).click();
   const alert = page.getByRole("alert");
-  await expect(alert).toHaveText("This app is not allowed to run search_people on alex-morgan. Change in App access");
+  await expect(alert).toHaveText("This app is not allowed to run search_people on Alex Morgan. Change in App access");
   await expect(page.locator('[data-slot="tool-result"]')).toHaveCount(0);
   expect(await page.evaluate(() => window.ownmcpShell.calls.map(({ tool, account, input }) => ({ tool, account, input })))).toEqual([
     { tool: "search_people", account: "alex-morgan", input: { keywords: "product designer", limit: 5 } },
@@ -50,16 +58,16 @@ test("Run shows the result with the desktop grant open, and at none names the to
   await alert.getByRole("link", { name: "Change in App access" }).click();
   await expect(page).toHaveURL((url) => url.pathname === "/settings/access/linkedin" && url.search === "?account=alex-morgan");
   await expect(page.getByRole("heading", { level: 2, name: "LinkedIn" })).toBeVisible();
-  await expect(chip(page, "alex-morgan")).toHaveAttribute("aria-checked", "true");
+  await expect(chip(page, "Alex Morgan")).toHaveAttribute("aria-checked", "true");
   await expect(chip(page, "alex-morgan-consulting")).toHaveAttribute("aria-checked", "false");
 });
 
-test("Run on a tool the desktop grant hides shows the unknown-tool text", async ({ page }) => {
+test("Run on a tool the desktop grant hides says that the app cannot use it and links to App access", async ({ page }) => {
   await page.goto("/tool/linkedin/send_message?conversation=c-1&text=hi");
   await grantDesktop(page, { "alex-morgan": "readWrite" }, ["send_message"]);
   await running(page);
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("The input is invalid. No tool of this name is in catalog list.");
+  await expect(page.getByRole("alert")).toHaveText(unlisted);
 });
 
 test("a retry of a submission keeps its intent id and account, and the next submission takes a new intent id", async ({ page }) => {
@@ -71,7 +79,7 @@ test("a retry of a submission keeps its intent id and account, and the next subm
     window.ownmcpShell.failing = { _tag: "OutcomeUnknown" };
   });
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
   await page.evaluate(() => {
     window.ownmcpShell.failing = null;
   });
@@ -117,7 +125,7 @@ test("a retry after a reread drops the account of the submission sends that acco
   await expect(account).toHaveText("alex-morgan");
   await lose(page);
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
   await page.evaluate(() => {
     const access = window.ownmcpShell.access;
     window.ownmcpShell.access = { ...access, accounts: access.accounts.filter(({ selector }) => selector !== "alex-morgan") };
@@ -140,7 +148,7 @@ test("a retry after the user leaves and reopens the tool view sends the account 
   await page.getByRole("option", { name: "alex-morgan-consulting" }).click();
   await lose(page);
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
   await page.getByRole("link", { name: "Settings" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
   await page.goBack();
@@ -158,8 +166,6 @@ const reopen = async (page: Page) => {
   await expect(run(page)).toBeEnabled();
 };
 
-const unlisted = "The input is invalid. No tool of this name is in catalog list.";
-
 test("a retry while the grant hides the tool and after it lists the tool again sends the first press's account, intent id and input", async ({ page }) => {
   await page.goto("/tool/linkedin/send_message?text=hi&conversation=c-1");
   await grantDesktop(page, { "alex-morgan": "readWrite" });
@@ -167,7 +173,7 @@ test("a retry while the grant hides the tool and after it lists the tool again s
   await expect(page.getByRole("combobox", { name: "Account" })).toHaveText("alex-morgan");
   await lose(page);
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
   await page.evaluate(() => {
     window.ownmcpShell.failing = null;
   });
@@ -207,7 +213,7 @@ test("a write with an unknown outcome keeps its intent id while another write of
   const text = page.getByRole("textbox", { name: "text", exact: true });
   await lose(page);
   await run(page).click();
-  await expect(page.getByRole("alert")).toHaveText("No readable reply arrived, so the outcome of the call is unknown.");
+  await expect(page.getByRole("alert")).toHaveText(lookFirst);
   await page.evaluate(() => {
     window.ownmcpShell.failing = null;
   });

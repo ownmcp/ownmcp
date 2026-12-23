@@ -1,6 +1,7 @@
-import { catalog, type CatalogError } from "@ownmcp/contracts/errors";
+import type { CatalogError } from "@ownmcp/contracts/errors";
 import type { Bytes, ReclaimReceipt, StorageReclaim, StorageShown } from "@ownmcp/contracts/storage";
 import { Result } from "effect";
+import { failureText, places } from "./catalog.ts";
 
 export const storageCopy = { title: "Storage", subtitle: "What OwnMCP keeps on this device" };
 
@@ -43,8 +44,8 @@ export const noteOf = (results: ReadonlyArray<Result.Result<ReclaimReceipt, Cata
   const failure = results.find(Result.isFailure)?.failure;
   if (failure !== undefined && receipts.length === 0)
     return failure._tag === "StoreLocked"
-      ? { text: "Nothing was cleared. OwnMCP cannot open your data. Quit OwnMCP and open it again.", locked: true }
-      : { text: catalog[failure._tag].summary, locked: false };
+      ? { text: failureText(failure, { ...places.clear, failed: "Nothing was cleared." }), locked: true }
+      : { text: failureText(failure, places.clear), locked: false };
   if (receipts.some(({ skipped }) => skipped.some(({ reason }) => reason === "Leased"))) return { text: "Some files are still in use. You can clear them later.", locked: false };
   if (failure !== undefined || receipts.some(({ remaining, skipped }) => remaining.length + skipped.length > 0)) return { text: "Some files could not be cleared.", locked: false };
   return null;
@@ -57,6 +58,3 @@ export const temporaryText = ({ clearing, offered, note }: { readonly clearing: 
 };
 
 export const sameSelections = (left: StorageShown, right: StorageShown) => JSON.stringify(reclaimCalls(left)) === JSON.stringify(reclaimCalls(right));
-
-export const unreadText = (error: CatalogError) =>
-  error._tag === "StoreLocked" ? "OwnMCP could not open your data when it started. To try again, quit OwnMCP and open it again." : catalog[error._tag].summary;

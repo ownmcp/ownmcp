@@ -1,6 +1,7 @@
 import { catalogList } from "@ownmcp/actions/registry";
-import { catalog, type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
-import { Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
+import { type CatalogError, invalidInput } from "@ownmcp/contracts/errors";
+import { DateTime, Effect, JsonSchema, Result, Schema, SchemaRepresentation } from "effect";
+import { clock } from "$lib/recovery.ts";
 import { engine } from "$lib/shell.ts";
 import type { Inputs, ListedTools } from "./routes.ts";
 
@@ -51,7 +52,10 @@ const decoded = (input: Document, inputs: Inputs) =>
   Result.flatMap(schemaOf(input), (schema) =>
     Result.mapError(
       Result.flatMap(Schema.decodeUnknownResult(Schema.toCodecStringTree(schema), strict)(treeOf(inputs, propertiesOf(input))), Schema.encodeUnknownResult(Schema.toCodecJson(schema))),
-      (issue): CatalogError => invalidInput(issue),
+      (issue): CatalogError => {
+        const refused = invalidInput(issue);
+        return { ...refused, paths: (refused.paths ?? []).map((path) => `/input${path}`) };
+      },
     ),
   );
 
@@ -69,5 +73,132 @@ export const inputFor = (tool: CatalogTool | null, inputs: Inputs): Result.Resul
     ? Result.succeed(treeOf(inputs, null))
     : Result.flatMap(decoded(tool.input, inputs), (value) => Result.mapError(Schema.decodeUnknownResult(ToolInput)(value), (): CatalogError => unreadable));
 
-export const failureText = (error: CatalogError) =>
-  [catalog[error._tag].summary, ...(error._tag === "InputInvalid" ? error.details.filter(({ origin }) => origin === "core").map(({ text }) => text) : [])].join(" ");
+export type Place = { readonly failed: string; readonly again: string; readonly look?: string };
+
+const reading = (failed: string): Place => ({ failed, again: "This page loads again every minute and when you return to the window." });
+
+const running: Place = { failed: "This tool did not finish running.", again: 'You can select "Run" to try again.' };
+
+export const places = {
+  assistants: reading("Your list of assistants did not load."),
+  assistant: reading("This assistant or what it can use did not load."),
+  appAccess: reading("What OwnMCP itself can use did not load."),
+  openTool: reading("This tool could not be loaded."),
+  storage: reading(""),
+  settings: { failed: "The Settings page did not load.", again: "Leave Settings and open it again." },
+  openAtLogin: {
+    failed: 'Changing "Open at login" did not finish.',
+    again: 'Use the "Open at login" switch again.',
+    look: "The switch may already have changed. Leave Settings and open it again to see its real state.",
+  },
+  control: {
+    failed: 'Updating "Change OwnMCP settings" did not finish.',
+    again: 'Use the "Change OwnMCP settings" switch again.',
+    look: "The switch may already have changed. This page shows its real state within a minute.",
+  },
+  saveAccess: {
+    failed: "Saving your access changes did not finish.",
+    again: 'Your changes are still here, so select "Save" to try again.',
+    look: 'Your changes may already be saved. If "Save" is still there, saving again is safe.',
+  },
+  clear: {
+    failed: "Clearing temporary files did not finish.",
+    again: 'You can select "Clear" to try again.',
+    look: 'Some temporary files may already be cleared. The size next to "Clear" shows what is left, and clearing again is safe.',
+  },
+  runRead: running,
+  runWrite: { ...running, look: 'Your change may have arrived on the site. Check there before selecting "Run" again, because a second run can send it twice.' },
+} as const satisfies Readonly<Record<string, Place>>;
+
+const day = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short" });
+
+const timeOf = (until: DateTime.Utc) => {
+  const at = DateTime.toEpochMillis(until);
+  return new Date(at).toDateString() === new Date().toDateString() ? clock(at) : `${clock(at)} on ${day.format(at)}`;
+};
+
+const at = (until: DateTime.Utc) => `You can try this again at ${timeOf(until)}.`;
+
+const missingAssistant = new Set(["/principal/profile", "/grant/principal/profile", "/id"]);
+
+const inputNames = (paths: ReadonlyArray<string>) => new Set(paths.map((path) => path.split("/")[2]?.replaceAll("~1", "/").replaceAll("~0", "~")));
+
+type Tag = CatalogError["_tag"];
+
+type Member<T extends Tag> = Extract<CatalogError, { readonly _tag: T }>;
+
+type Texts = { readonly [T in Tag]: (error: Member<T>, place: Place, shown: ReadonlyArray<string>) => string };
+
+const missingPart = () => "A part of OwnMCP is missing. Install OwnMCP again on your device.";
+
+const texts: Texts = {
+  OutcomeUnknown: (_, { again, look }) => (look === undefined ? `OwnMCP got no answer. ${again} Quit and reopen OwnMCP if this keeps happening.` : `OwnMCP did not get an answer. ${look}`),
+  UpstreamChanged: (_, { again, look }) => (look === undefined ? `OwnMCP could not read the answer, and updating OwnMCP can help if this stays. ${again}` : `OwnMCP could not read the answer from the site. ${look}`),
+  Redirected: (_, { again, look }) => `The site sent OwnMCP to another page without giving an answer. ${look ?? again}`,
+  SignedOut: () => "Your account is signed out right now. Sign in to your account so this tool works again.",
+  AccountPaused: () => "Your account is paused right now. This tool works again once your account is active.",
+  AccountCheckpoint: (_, { again }) => `The site wants a security check for your account, so complete it there. ${again}`,
+  SessionChanged: (_, { again }) => `The browser signed in to your account changed while this tool ran. ${again}`,
+  SessionUnavailable: (_, { again }) => `OwnMCP could not reach the browser signed in to your account. ${again}`,
+  RequestDenied: () => "The site refused what this tool asked for. Check on the site whether your account is allowed to do this.",
+  Cooldown: ({ until }) => `The site asked OwnMCP to slow down. ${at(until)}`,
+  RateLimited: (error) => {
+    if ("until" in error) return `The limit for this kind of action has been reached. ${at(error.until)}`;
+    return error.reason === "requestAllowance"
+      ? "This tool needs more requests than OwnMCP allows in one run. Running it again does not help, but an OwnMCP update can fix it."
+      : "Your device's time to use its part of the account limit is over. Trying again does not help until your device has a new part.";
+  },
+  OutsideSchedule: (error) =>
+    "opensAt" in error
+      ? `This is outside the working times set for this kind of action. ${at(error.opensAt.until)}`
+      : "The current working times leave no time for this action to run. An assistant that may change OwnMCP settings can update them.",
+  GrantDenied: () => 'OwnMCP itself is not allowed to do this. You can change this in Settings on the "App access" page.',
+  InputInvalid: ({ paths = [] }, { again }, shown) => {
+    if (paths.some((path) => missingAssistant.has(path))) return "This assistant is no longer on your device. You can choose another assistant in Assistants.";
+    const names = shown.filter((name) => inputNames(paths).has(name));
+    return names.length === 0 ? `OwnMCP could not use what you entered or asked for. ${again}` : `Check what you entered for missing or unusable values: ${names.join(", ")}. ${again}`;
+  },
+  ResultTooLarge: (_, { look }) =>
+    look === undefined
+      ? "The answer was too big to show, so running it unchanged will fail again. If this tool lets you narrow your request, ask for less instead."
+      : `The answer was too big for OwnMCP to show. ${look}`,
+  OriginDenied: () => "OwnMCP stopped this tool from reaching a site it is not made for. An OwnMCP update can fix this.",
+  StoreLocked: () => "OwnMCP cannot open your data. Quit OwnMCP and open it again.",
+  StorageFull: (_, { again }) => `Your device has no room to save this, so make space first. ${again}`,
+  StoreRefused: () => "The data on your device does not match this version of OwnMCP. Update your copy of OwnMCP first.",
+  UnicodeUnavailable: missingPart,
+  CarrierUnavailable: missingPart,
+  NetworkUnavailable: (_, { again }) => `OwnMCP could not connect, so check your internet connection first. ${again}`,
+  SettingRefused: () => "Your device refused to make this change. Check login items in your device settings.",
+  SettingsConflict: (_, { again }) => `Your settings changed somewhere else, so check the current state first. ${again}`,
+  SettingHistoryUnavailable: () => "There is no earlier value to go back to. You can set the value you want yourself.",
+  DesktopAppNotRunning: () => "A part of OwnMCP is not running right now. Quit OwnMCP and open it again.",
+  DeviceOffline: (_, { again }) => `Your device does not answer, so check that it is on and online. ${again}`,
+  RecordingOff: () => "Recording is turned off, and this action needs it. This action works again once recording is on.",
+  CaptureUnavailable: (_, { again }) => `OwnMCP cannot record this action right now. ${again}`,
+  RecipeRemoved: () => "The integration for this tool was removed. You can use another tool instead.",
+  BridgeIncompatible: () => "The integration for this tool does not match its saved data. An OwnMCP update can fix this.",
+  IntegrationDisabled: () => "The integration for this tool is turned off. You can use another tool instead.",
+  CapabilityNotGranted: () => "This tool is not made for what you asked. You can use another tool for this instead.",
+  ProviderOrderViolation: (_, { again }) => `The site sent its results in the wrong order. ${again}`,
+  CursorExpired: () => "This list is out of date, so start from the beginning.",
+  AccountRequired: (_, { again }) => `More than one of your accounts fits, so choose one first. ${again}`,
+  NameInUse: () => "Your assistant's settings file already has another entry named ownmcp. Rename or remove that entry in the file.",
+  InvalidConfig: () => "OwnMCP cannot read your assistant's settings file, so it left the file unchanged. Fix the mistake in the file.",
+  ConfigUnreadable: () => "OwnMCP cannot open your assistant's settings file. Check that you are allowed to open the file yourself.",
+  ReadOnly: () => "OwnMCP cannot save in the folder holding your assistant's settings file. Allow changes in that folder so OwnMCP can save.",
+  InstalledCommandMissing: () => "This copy of OwnMCP is not installed. Install OwnMCP before you try this again.",
+  ClientRegistrationChanged: () => "Someone edited the OwnMCP entry in your assistant's settings, so OwnMCP left it alone. Check that entry in your assistant's settings.",
+  ClientRegistrationBusy: (_, { again }) => `OwnMCP is already changing this connection. ${again}`,
+};
+
+const textOf = <T extends Tag>(error: Member<T>, place: Place, shown: ReadonlyArray<string>) => {
+  const text: Texts[T] = texts[error._tag];
+  return text(error, place, shown);
+};
+
+export const failureText = (error: CatalogError, place: Place, shown: ReadonlyArray<string> = []) => [place.failed, textOf(error, place, shown)].filter((part) => part !== "").join(" ");
+
+export const missingText = "OwnMCP cannot use this tool right now. It may not be allowed, or it is no longer installed.";
+
+export const missingTool = (error: CatalogError) => error._tag === "InputInvalid" && error.paths?.includes("/tool") === true;

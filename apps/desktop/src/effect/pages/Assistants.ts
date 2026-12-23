@@ -4,6 +4,7 @@ import { Subscription, UiSchema } from "effect/ui";
 import { Html } from "effect/ui/html";
 import { usedAgo } from "$lib/used.ts";
 import { engine } from "$lib/shell.ts";
+import { places } from "../catalog.ts";
 import { AppRoute } from "../routes.ts";
 import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronRightIcon } from "../ui/icons.ts";
@@ -32,7 +33,7 @@ export const Assistants = Html.component({
   subscriptions: () => [
     Subscription.make(
       "profiles",
-      rereading(list).pipe(Stream.map((read) => ("failure" in read ? AssistantsMessage.Failed(read) : AssistantsMessage.Read({ profiles: read.answer, at: read.at })))),
+      rereading(list, places.assistants).pipe(Stream.map((read) => ("failure" in read ? AssistantsMessage.Failed(read) : AssistantsMessage.Read({ profiles: read.answer, at: read.at })))),
     ),
   ],
   view: (h, model) =>
