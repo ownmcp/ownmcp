@@ -46,7 +46,7 @@ export class AccountLease extends Context.Service<
     readonly window: (account: string, origin: string) => Effect.Effect<SignInWindow, WindowFailure, Scope.Scope>;
     readonly identify: (account: string) => Effect.Effect<ReadonlyMap<string, SignInReport>, NoSignIn | SessionUnavailable>;
     readonly forget: (account: string) => Effect.Effect<void, FolderKept | SessionUnavailable>;
-    readonly rest: (account: string, still: () => boolean) => Effect.Effect<void>;
+    readonly rest: (account: string) => Effect.Effect<void>;
     readonly retire: (account: string) => Effect.Effect<void>;
   }
 >()("ownmcp/engine/AccountLease") {}

@@ -24,7 +24,7 @@ type Ending = (account: string) => Effect.Effect<void>;
 
 const nothing: Ending = () => Effect.void;
 
-const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing }: { readonly rest?: AccountLease["Service"]["rest"]; readonly chrome?: Ending; readonly store?: Ending } = {}) => {
+const turnsOver = (apply: Apply, { rest = nothing, chrome = nothing, store = nothing }: { readonly rest?: Ending; readonly chrome?: Ending; readonly store?: Ending } = {}) => {
   const { lease } = scriptedLease(() => Effect.die(new Error("No browser starts here.")));
   const services = Layer.mergeAll(
     Layer.succeed(AccountRegistry)({ ...unreadRegistry, apply }),
@@ -197,28 +197,22 @@ describe("the turn of an account", () => {
     expect(seen).toEqual({ during: "AccountPaused", failed: lost, after: { then: "sent", ended: [] }, answers: ["Moved", "Unchanged"], ended: ["browser", "store", "browser", "store"] });
   });
 
-  test("a browser that is still busy after a pause holds up no disconnect, and stays when a resume comes first", async () => {
+  test("a browser that is still busy after a pause holds up no disconnect and no resume", async () => {
     const seen = await run(
       Effect.gen(function* () {
         const events: Array<string> = [];
-        const [leaving, back] = [yield* held, yield* held];
-        const turns = yield* turnsOver((account, { _tag }) => Effect.sync(() => (events.push(`${_tag} ${account}`), _tag === "Disconnect" ? left : moved)), {
-          rest: (account, still) => Effect.andThen((account === "leaving" ? leaving : back).work, Effect.sync(() => void events.push(`${account} ${still() ? "ends" : "stays"}`))),
-        });
+        const busy = { leaving: yield* held, back: yield* held };
+        const turns = yield* turnsOver((account, { _tag }) => Effect.sync(() => (events.push(`${_tag} ${account}`), _tag === "Disconnect" ? left : moved)), { rest: (account) => (account === "leaving" ? busy.leaving : busy.back).work });
         yield* turns.pause("leaving");
-        yield* leaving.reached;
-        const disconnecting = yield* Effect.forkChild(turns.disconnect("leaving"));
-        yield* TestClock.adjust(Duration.seconds(1));
-        const gone = disconnecting.pollUnsafe() !== undefined;
         yield* turns.pause("back");
-        yield* back.reached;
-        yield* turns.resume("back");
-        yield* back.open;
+        yield* busy.leaving.reached;
+        yield* busy.back.reached;
+        const changing = [yield* Effect.forkChild(turns.disconnect("leaving")), yield* Effect.forkChild(turns.resume("back"))];
         yield* TestClock.adjust(Duration.seconds(1));
-        return { gone, events };
+        return { answered: changing.map((fiber) => fiber.pollUnsafe() !== undefined), events, back: yield* asked(turns, "back") };
       }).pipe(Effect.provide(TestClock.layer())),
     );
-    expect(seen).toEqual({ gone: true, events: ["Pause leaving", "Disconnect leaving", "Pause back", "Resume back", "back stays"] });
+    expect(seen).toEqual({ answered: [true, true], events: ["Pause leaving", "Pause back", "Disconnect leaving", "Resume back"], back: "sent" });
   });
 
   test("an account that was paused and then disconnected is open again once it comes back", async () => {
@@ -243,7 +237,8 @@ describe("the turn of an account", () => {
     const seen = await run(
       Effect.gen(function* () {
         const ended: Array<string> = [];
-        const turns = yield* turnsOver(() => Effect.succeed(moved), { rest: (account, still) => Effect.sync(() => void (still() && ended.push(account))) });
+        const paused = new Set<string>();
+        const turns = yield* turnsOver((account, { _tag }) => Effect.sync(() => (_tag === "Pause" ? paused.add(account) : paused.delete(account), moved)), { rest: (account) => Effect.sync(() => void (paused.has(account) && ended.push(account))) });
         const [kept, resumed] = [yield* held, yield* held];
         yield* Effect.forkChild(turns.whileOpen("kept", active)(kept.work));
         yield* Effect.forkChild(turns.whileOpen("resumed", active)(resumed.work));

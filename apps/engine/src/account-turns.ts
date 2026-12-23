@@ -17,7 +17,7 @@ export type AccountTurns = {
   readonly disconnect: (account: string) => Change;
 };
 
-export type Ends = { readonly rest: (account: string, still: () => boolean) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
+export type Ends = { readonly rest: (account: string) => Effect.Effect<void>; readonly retire: (account: string) => Effect.Effect<void>; readonly fork: <A, E>(work: Effect.Effect<A, E>) => Effect.Effect<Fiber.Fiber<A, E>> };
 
 const quietWithin = Duration.seconds(60);
 
@@ -47,7 +47,6 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
       );
     });
   const changing = (account: string, turn: Turn, event: "Pause" | "Resume") => turn.changing.withPermit(Effect.uninterruptible(marked(account, turn, event)));
-  const resting = (account: string, turn: Turn) => Effect.andThen(turn.quiet.await, rest(account, () => turn.closed && turn.running === 0));
   return {
     whileOpen: (account, open) => <A, E, R>(work: Effect.Effect<A, E, R>) =>
       Effect.uninterruptibleMask((restore) =>
@@ -68,7 +67,7 @@ export const turnsOver = ({ apply }: Pick<AccountRegistry, "apply">, { rest, ret
     pause: (account) =>
       Effect.suspend(() => {
         const turn = turnOf(account);
-        return Effect.tap(changing(account, turn, "Pause"), () => Effect.andThen(fork(resting(account, turn)), Effect.timeoutOption(turn.quiet.await, quietWithin)));
+        return Effect.tap(changing(account, turn, "Pause"), () => Effect.andThen(fork(Effect.andThen(turn.quiet.await, rest(account))), Effect.timeoutOption(turn.quiet.await, quietWithin)));
       }),
     resume: (account) =>
       Effect.suspend(() => {

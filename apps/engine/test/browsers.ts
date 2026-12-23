@@ -1832,40 +1832,89 @@ describe("an account that rests or leaves", () => {
         );
       const running = (account: string) => started.some((launch) => launch.account === account && alive(launch.pid));
       const gone = SubscriptionRef.update(source, (rows) => rows.filter(({ account }) => account !== "a"));
-      return { lease, read, running, gone, starts: () => started.filter(({ account }) => account === "a").length };
+      const pausing = (paused: boolean) => SubscriptionRef.update(source, (rows) => rows.map((row) => (row.account === "a" ? { ...row, paused } : row)));
+      const endsSoon = Effect.map(Effect.promise(() => until(() => !running("a"), 10_000)), () => !running("a"));
+      return { lease, read, running, gone, pausing, endsSoon, starts: () => started.filter(({ account }) => account === "a").length };
     });
 
-  test("a rest ends the Chrome of a alone, the next read of a starts a new one, a rest that a resume overtakes leaves it, and one beside the sign-in window of a ends the Chrome of a once the window closes", async () => {
+  test("a rest ends the Chrome of a paused a alone, the next read of a starts a new one, a rest that a resume overtakes leaves it, and one beside the sign-in window of a ends the Chrome of a once the window closes", async () => {
     const observed = await withSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
-        const { lease, read, running, starts } = yield* leased(site);
+        const { lease, read, running, pausing, endsSoon, starts } = yield* leased(site);
         const first = [yield* read("a"), yield* read("b")];
-        yield* lease.rest("a", () => true);
+        yield* pausing(true);
+        yield* lease.rest("a");
         const resting = { a: running("a"), b: running("b"), starts: starts() };
+        yield* pausing(false);
         const next = { read: yield* read("a"), starts: starts() };
-        yield* lease.rest("a", () => false);
+        yield* lease.rest("a");
         const resumed = running("a");
         const scope = yield* Scope.make();
         const window = yield* Scope.provide(lease.window("a", site.origin), scope);
-        yield* lease.rest("a", () => true);
+        yield* pausing(true);
+        yield* lease.rest("a");
         const beside = { running: running("a"), ended: Option.isSome(yield* Effect.timeoutOption(window.ended, "1 second")) };
         yield* Scope.close(scope, Exit.void);
-        return { first, resting, next, resumed, beside, closed: running("a") };
+        return { first, resting, next, resumed, beside, closed: yield* endsSoon };
       }),
     );
-    expect(observed).toEqual({ first: [200, 200], resting: { a: false, b: true, starts: 1 }, next: { read: 200, starts: 2 }, resumed: true, beside: { running: true, ended: false }, closed: false });
+    expect(observed).toEqual({ first: [200, 200], resting: { a: false, b: true, starts: 1 }, next: { read: 200, starts: 2 }, resumed: true, beside: { running: true, ended: false }, closed: true });
+  }, 120_000);
+
+  test("a pause and a resume beside the open sign-in window of a leave its reads and its Chrome as they are without them", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, read, running, pausing } = yield* leased(site);
+        yield* read("a");
+        const scope = yield* Scope.make();
+        yield* Scope.provide(lease.window("a", site.origin), scope);
+        const before = yield* read("a");
+        yield* pausing(true);
+        yield* lease.rest("a");
+        yield* pausing(false);
+        const after = yield* read("a");
+        yield* Scope.close(scope, Exit.void);
+        yield* Effect.sleep("2 seconds");
+        return { before, after, kept: running("a") };
+      }),
+    );
+    const read = process.platform === "darwin" ? 200 : "SessionUnavailable";
+    expect(observed).toEqual({ before: read, after: read, kept: process.platform === "darwin" });
+  }, 120_000);
+
+  test("a Chrome that starts for a paused a ends after its work, for the question who is signed in and for a sign-in window, and stays for the question once a is resumed", async () => {
+    const observed = await withSite(
+      Effect.gen(function* () {
+        const site = yield* FixtureSite;
+        const { lease, running, pausing, endsSoon, starts } = yield* leased(site);
+        yield* pausing(true);
+        const asked = [(yield* lease.identify("a")).size > 0, yield* endsSoon, starts()];
+        const scope = yield* Scope.make();
+        yield* Scope.provide(lease.window("a", site.origin), scope);
+        const opened = running("a");
+        yield* Scope.close(scope, Exit.void);
+        const closed = yield* endsSoon;
+        yield* pausing(false);
+        yield* lease.identify("a");
+        yield* Effect.sleep("2 seconds");
+        return { asked, opened, closed, resumed: running("a") };
+      }),
+    );
+    expect(observed).toEqual({ asked: [true, true, 1], opened: true, closed: true, resumed: true });
   }, 120_000);
 
   test("a rest waits for a request that still runs, which gets its answer, and then ends the Chrome of a", async () => {
     const observed = await withSite(
       Effect.gen(function* () {
         const site = yield* FixtureSite;
-        const { lease, read, running } = yield* leased(site);
+        const { lease, read, running, pausing } = yield* leased(site);
         const hold = yield* site.hold("held", "before");
         const reading = yield* Effect.forkChild(read("a"));
         yield* hold.reached;
-        const resting = yield* Effect.forkChild(lease.rest("a", () => true));
+        yield* pausing(true);
+        const resting = yield* Effect.forkChild(lease.rest("a"));
         yield* Effect.sleep("1 second");
         const early = { running: running("a"), rested: resting.pollUnsafe() !== undefined };
         yield* hold.release;
