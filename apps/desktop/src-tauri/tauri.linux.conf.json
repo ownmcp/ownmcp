@@ -1,0 +1,9 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ownmcp",
+  "bundle": {
+    "category": "Utility",
+    "shortDescription": "Gives AI agents access to your own accounts on your own device",
+    "longDescription": "OwnMCP gives AI agents access to your own accounts on your own device, through a local MCP server."
+  }
+}

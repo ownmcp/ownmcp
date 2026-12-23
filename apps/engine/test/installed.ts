@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { fail, onFinish, open, type Outcome, requestLines, row, run, script, stopPid, tracked, until, verdict, within } from "./harness.ts";
 import { version } from "../src/version.ts";
 import { long, type Removal, read, shown, type Startup, type Target, targets } from "./installed-targets.ts";
@@ -172,14 +173,14 @@ const delivered = async (shell: Shell, urls: readonly string[], spawn: () => Pro
   return verdict(settledAll && once, `${exited instanceof Error ? exited.message : `exit ${exited}`}, ${admitted.length} admitted and ${retired.length} retired for ${urls.length} links, expected ${JSON.stringify(destination)}, shell stderr ${JSON.stringify(shell.lines.slice(from).slice(-10))}`);
 };
 
-const shells = async (target: Target) => {
-  const found = await run(["pgrep", "-x", path.basename(target.shell)]);
+const pidsOf = async (file: string) => {
+  const found = await run(["pgrep", "-x", path.basename(file)]);
   if (found.exitCode > 1) throw new Error(`The process lookup failed: ${shown(found)}`);
   return found.stdout.split("\n").flatMap((line) => (line.trim() === "" ? [] : [Number(line.trim())]));
 };
 
 const coldStart = async (target: Target, cold: (url: string, stderr: string) => readonly string[]) => {
-  const before = await shells(target);
+  const before = await pidsOf(target.shell);
   if (before.length > 0) throw new Error(`Shells ${JSON.stringify(before)} ran before the cold link.`);
   const stderr = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "ownmcp-cold-")), "stderr.log");
   const shell: Shell = {
@@ -187,7 +188,7 @@ const coldStart = async (target: Target, cold: (url: string, stderr: string) => 
       return read(stderr).split(/\r?\n/).filter((line) => line !== "");
     },
     stop: async () => {
-      for (const pid of await shells(target)) await stopPid(pid);
+      for (const pid of await pidsOf(target.shell)) await stopPid(pid);
     },
   };
   await row("deep link: a link that starts the shell through the system is admitted once, retired and shown", () =>
@@ -223,7 +224,7 @@ const deepLinkCase = async (target: Target) => {
             "the scheme registration is gone after the removal",
             async () => {
               const scheme = await target.scheme();
-              return verdict(!scheme.includes(target.shell) && !declared.test(scheme) && !scheme.includes("OwnMCP.desktop"), JSON.stringify(scheme.trim()));
+              return verdict(!scheme.includes(target.shell) && !declared.test(scheme) && !scheme.includes("ownmcp.desktop"), JSON.stringify(scheme.trim()));
             },
           ],
         ];
@@ -263,10 +264,16 @@ const sameNamedOutside = (engine: string) => {
   return waiting;
 };
 
-const running = (processes: readonly { readonly exitCode: number | null }[]) => processes.every((child) => child.exitCode === null);
+type Spawned = Pick<Bun.Subprocess, "exitCode" | "signalCode">;
 
-const ended = (processes: readonly { readonly exitCode: number | null }[]) =>
-  until(async () => processes.every((child) => child.exitCode !== null), 30_000, "The exits").then(
+const alive = ({ exitCode, signalCode }: Spawned) => exitCode === null && signalCode === null;
+
+const endOf = ({ exitCode, signalCode }: Spawned) => signalCode ?? exitCode;
+
+const running = (processes: readonly Spawned[]) => processes.every(alive);
+
+const ended = (processes: readonly Spawned[]) =>
+  until(async () => !processes.some(alive), 30_000, "The exits").then(
     () => true,
     () => false,
   );
@@ -275,16 +282,34 @@ const heldShimCase = async (target: Target) => {
   const shell = await launch(target);
   const seeded = seed(target);
   const { shim, answered } = await hold(target.engine);
-  const outside = process.platform === "win32" ? sameNamedOutside(target.engine) : undefined;
+  const outside = process.platform === "darwin" ? undefined : sameNamedOutside(target.engine);
   await row("held shim: the installed stdio command answers discovery to a client that keeps it open", answered);
+  const { update } = target;
+  if (update !== undefined) {
+    await row("held shim: an update over the installed version ends neither the app, its engine nor the shim", async () => {
+      const before = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      const updated = await update();
+      const later = { shell: await pidsOf(target.shell), engine: await pidsOf(target.engine) };
+      return verdict(updated.exitCode === 0 && before.shell.length === 1 && isDeepStrictEqual(before, later), `${shown(updated)}, processes before ${JSON.stringify(before)}, after ${JSON.stringify(later)}`);
+    });
+  }
   await row("held shim: the shim and any same-named process outside the install directory still run right before the removal", async () =>
-    verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim exit ${shim.exitCode}, outside exit ${outside?.exitCode}`),
+    verdict(running([shim, ...(outside === undefined ? [] : [outside])]), `shim end ${endOf(shim)}, outside end ${outside === undefined ? undefined : endOf(outside)}`),
   );
   const how = process.platform === "darwin" ? { label: "the removal after the shell ends", remove: () => shell.stop().then(() => target.remove()) } : ordinary(target);
-  await removal("held shim", target, seeded, how);
+  const gone: readonly Check[] = [
+    [
+      "the removal ends the app, its engine and the shim",
+      async () => {
+        const left = [...(await pidsOf(target.shell)), ...(await pidsOf(target.engine))].filter((pid) => pid !== outside?.pid);
+        return verdict((await ended([shim])) && left.length === 0, `app and engine processes left ${JSON.stringify(left)}, shim end ${endOf(shim)}`);
+      },
+    ],
+  ];
+  await removal("held shim", target, seeded, how, process.platform === "linux" ? gone : []);
   if (outside !== undefined) {
     await row("held shim: the removal and the reinstall stop no same-named engine outside the install directory", async () =>
-      verdict(outside.exitCode === null, `outside process exit ${outside.exitCode}, installed shim exit ${shim.exitCode}`),
+      verdict(alive(outside), `outside process end ${endOf(outside)}, installed shim end ${endOf(shim)}`),
     );
     outside.kill();
   }
@@ -300,10 +325,10 @@ const heldEngineCase = async (target: Target) => {
   const { shim, answered } = await hold(target.engine);
   await row("held engine without the app: the engine answers discovery through a held shim", answered);
   await row("held engine without the app: the engine and its shim still run right before the removal", async () =>
-    verdict(running([engine, shim]), `engine exit ${engine.exitCode}, shim exit ${shim.exitCode}`),
+    verdict(running([engine, shim]), `engine end ${endOf(engine)}, shim end ${endOf(shim)}`),
   );
   await removal("held engine without the app", target, seeded, ordinary(target), [
-    ["the removal ends the installed engine and its shim", async () => verdict(await ended([engine, shim]), `engine exit ${engine.exitCode}, shim exit ${shim.exitCode}`)],
+    ["the removal ends the installed engine and its shim", async () => verdict(await ended([engine, shim]), `engine end ${endOf(engine)}, shim end ${endOf(shim)}`)],
   ]);
 };
 
