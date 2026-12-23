@@ -142,7 +142,7 @@ describe.skipIf(process.platform !== "linux")("the engine endpoint on Linux", ()
     fs.chmodSync(directory, 0o755);
     const daemon = await run(["daemon"], {}).finally(() => fs.chmodSync(directory, 0o700));
     expect({
-      shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("starting the desktop app"), elapsed < 5_000],
+      shim: [shim.exitCode, shim.stdout, shim.stderr.includes(`EndpointUnsafe: ${directory} has mode 755, not 700`), shim.stderr.includes("Starting OwnMCP."), elapsed < 5_000],
       daemon: [daemon.exitCode, daemon.stderr.includes("EndpointUnsafe"), daemon.stderr.includes("listening")],
     }).toEqual({ shim: [5, "", true, false, true], daemon: [5, true, false] });
   });

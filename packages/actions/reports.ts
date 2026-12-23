@@ -17,7 +17,7 @@ const nameOf = (client: string) => localClients.find(({ id }) => id === client)?
 
 const run = (command: ReadonlyArray<string>) => paragraphs("Run this command:", indented(command.map(quoted).join(" ")));
 
-const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this to ${destination}:`, indented(entry)) : run(command));
+const addition = ({ command, entry = "" }: Step, destination: string) => (command === undefined ? paragraphs(`Add this entry to ${destination} and keep any existing entries. If the file does not exist yet, create it with this content:`, indented(entry)) : run(command));
 
 const removal = ({ command, key }: Step, destination: string) => (command === undefined ? `Remove ${key} from ${destination}.` : run(command));
 

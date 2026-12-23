@@ -134,7 +134,7 @@ export const catalog: {
     };
     readonly GrantDenied: {
         readonly code: "grant_denied";
-        readonly summary: "The grant of this client does not cover the call.";
+        readonly summary: "The account or tool does not exist on this device, or this client is not allowed to use it.";
         readonly next: () => NextAction;
     };
     readonly RecipeRemoved: {

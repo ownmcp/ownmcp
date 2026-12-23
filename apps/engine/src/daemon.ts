@@ -178,6 +178,9 @@ const terminated = Effect.callback<string>((resume) => {
   });
 });
 
+const instructions =
+  "OwnMCP connects you to the user's own accounts on this device. The tools you see are the ones the user allows you to use. The user adds accounts and allows them for you in the OwnMCP app. If an account or a tool you need is missing, tell the user what is missing and that they can add or allow it there.";
+
 type Serve = (duplex: Duplex) => Effect.Effect<void>;
 
 const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferred.Deferred<void>, report: (error: Error) => void) =>
@@ -187,7 +190,7 @@ const serving = <R>(toolbox: Effect.Effect<Toolbox, never, R>, stopping: Deferre
     const accounts = yield* Accounts;
     const platform = yield* PlatformTools;
     const sessions = yield* SessionTransport;
-    const front = { identity: { name: "ownmcp", version }, catalog, onError: report };
+    const front = { identity: { name: "ownmcp", version, instructions }, catalog, onError: report };
     yield* Effect.logInfo(mirrorLine(yield* Mirror));
 
     const decided = (grant: Grant, resources: ReadonlyArray<Resource>, tools: ReadonlyArray<CurrentTool>) => {

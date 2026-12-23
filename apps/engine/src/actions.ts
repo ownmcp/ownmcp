@@ -73,7 +73,10 @@ const distinct = (ids: ReadonlyArray<string>) => new Set(ids).size;
 type Handlers = { readonly [A in ActionName]: (input: Input<A>) => Effect.Effect<Output<A>, CatalogError, AdmissionServices | Principal> };
 
 const handlers = {
-  schema: ({ action }) => (action === undefined ? Effect.succeed({ names: [...actions.requests.keys()] }) : describe(action)),
+  schema: ({ action }) =>
+    action === undefined
+      ? Principal.useSync((caller) => ({ names: [...actions.requests.values()].flatMap((rpc) => (caller._tag === "Owner" || mcpOf(rpc) !== "none" ? [rpc._tag] : [])) }))
+      : describe(action),
   "status show": showStatus,
   "settings show": ({ effectiveFor }) =>
     Effect.gen(function* () {

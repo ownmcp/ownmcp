@@ -27,7 +27,7 @@ const synthetic = group(
     description: "Sets the face of the clock.",
     effect: "write",
     mcp: "none",
-    payload: Schema.Struct({ face: Schema.Literals(["round", "square", "none"]) }),
+    payload: Schema.Struct({ face: Schema.Literals(["round", "square", "none"]).annotate({ description: "The shape of the clock." }) }),
     success: Schema.Struct({ face: Schema.String }),
     error: CatalogError,
     report: ({ face }, request) => `The face is ${face}, you asked for ${request.face}.`,

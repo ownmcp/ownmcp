@@ -13,7 +13,7 @@ export type ByteStreams = {
   readonly writable: WritableStream<Uint8Array>;
 };
 
-export type Identity = { readonly name: string; readonly version: string };
+export type Identity = { readonly name: string; readonly version: string; readonly instructions?: string };
 
 export type Front = {
   readonly identity: Identity;

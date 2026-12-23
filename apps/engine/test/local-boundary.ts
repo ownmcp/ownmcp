@@ -389,7 +389,7 @@ await script(async () => {
           shim.exitCode === 7 &&
           shim.stdout === "" &&
           shim.stderr.includes("EndpointUnavailable: the runtime directory of user") &&
-          !shim.stderr.includes("starting the desktop app"),
+          !shim.stderr.includes("Starting OwnMCP."),
         observed,
       );
     });
