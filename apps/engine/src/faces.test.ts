@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
 import type { Face } from "@ownmcp/contracts/device-activity";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { Effect, Exit, Scope } from "effect";
 import { type Environment, isolatedEnvironment, scratch } from "../test/harness.ts";
+import { forget, hear, heard, within } from "../test/process-errors.ts";
 import { type Endpoint, endpointOn, socketIn } from "./endpoint.ts";
 import { connectRpc } from "./rpc.ts";
 import { connectSocket } from "./socket.ts";
@@ -16,8 +18,6 @@ import { currentUserSid } from "./windows/pipe.ts";
 const entry = path.join(import.meta.dir, "main.ts");
 
 type Request = { readonly method: string; readonly id?: unknown; readonly params?: unknown };
-
-const within = <A>(promise: Promise<A>, ms = 30_000) => Promise.race([promise, Bun.sleep(ms).then(() => Promise.reject(new Error(`No answer within ${ms} ms.`)))]);
 
 const lines = (stream: ReadableStream<Uint8Array>) => {
   const reader = stream.getReader();
@@ -51,6 +51,7 @@ afterEach(async () => {
     if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     await child.exited;
   }
+  forget();
 });
 
 type Mode = "apply" | "refuse" | "hold";
@@ -59,10 +60,15 @@ const desktop = async (mode: Mode = "apply") => {
   const env = { ...isolatedEnvironment(), LOCALAPPDATA: scratch("local-app-data") };
   const child = Bun.spawn([process.execPath, entry, "daemon", "--supervised"], { env, stdin: "pipe", stdout: "pipe", stderr: "pipe" });
   children.push(child);
-  const logs = new Response(child.stderr).text();
+  const [written, watched] = child.stderr.tee();
+  const logs = hear("engine", written);
+  const nextLog = lines(watched);
+  const stopping = (async () => {
+    for (let line = await nextLog(); line !== undefined; line = await nextLog()) if (line.includes("stopping on ")) return;
+  })();
   const next = lines(child.stdout);
   const ready = await within(next());
-  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.`);
+  if (ready === undefined || !ready.startsWith("ready ")) throw new Error(`The engine announced ${ready}.\n${await heard()}`);
   let enabled = false;
   const writes: unknown[] = [];
   const held: Request[] = [];
@@ -103,7 +109,7 @@ const desktop = async (mode: Mode = "apply") => {
   const release = async () => {
     for (const request of held.splice(0)) await applied(request);
   };
-  return { env, client, connected, writes, writing, release, child, logs };
+  return { env, client, connected, writes, writing, release, child, logs, stopping };
 };
 
 const cli = async (env: Environment, args: readonly string[], stdin?: string) => {
@@ -114,6 +120,7 @@ const cli = async (env: Environment, args: readonly string[], stdin?: string) =>
 
 const mcp = async (env: Environment) => {
   const transport = new StdioClientTransport({ command: process.execPath, args: [entry, "stdio"], env, stderr: "pipe" });
+  if (transport.stderr instanceof Readable) void hear("shim", transport.stderr);
   const client = new Client({ name: "ownmcp-faces", version: "1.0.0" }, { versionNegotiation: { mode: { pin: "2026-07-28" } } });
   await within(client.connect(transport));
   closers.push(() => client.close());
@@ -389,11 +396,11 @@ describe("a write through the MCP tool", () => {
     const call = (await mcp(shell.env)).callTool({ name: "ownmcp_settings_set", arguments: { autostart: true } });
     await within(shell.writing());
     shell.child.kill("SIGTERM");
-    await Bun.sleep(200);
+    await within(shell.stopping);
     await shell.release();
     const result = await within(call);
     const exit = await within(shell.child.exited);
-    expect({ result: result.structuredContent, exit, logs: (await shell.logs).includes("writes still running") }).toEqual({ result: { autostart: true }, exit: 0, logs: false });
+    expect({ result: result.structuredContent, exit, logs: (await shell.logs).includes("writes still running") }, `${JSON.stringify(result)}\n${await shell.logs}`).toEqual({ result: { autostart: true }, exit: 0, logs: false });
   });
 
   test("whose client leaves while the shell holds it still applies once, and a new read finds it applied", async () => {
