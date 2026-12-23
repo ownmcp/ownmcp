@@ -266,7 +266,7 @@ fn serves(engine: u32) -> bool {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    matches!(listening_endpoints().as_slice(), [inode] if sockets.contains(inode))
+    listening_endpoints().iter().filter(|inode| sockets.contains(inode)).count() == 1
 }
 
 fn answering(home: &Path) -> bool {
