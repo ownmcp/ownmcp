@@ -4,7 +4,7 @@ import { Effect, Result, Schema, Stream } from "effect";
 import { Command, Component, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand } from "effect/ui/html";
 import { engine, enginePhases } from "$lib/shell.ts";
-import { listAccounts } from "../access/contract.ts";
+import { listKnownAccounts } from "../access/contract.ts";
 import { offeredOn, Snapshot as AccessSnapshot } from "../access/reads.ts";
 import { failureText, places } from "../catalog.ts";
 import { DatabaseIcon } from "../icons.ts";
@@ -44,7 +44,7 @@ const showStorage = Effect.scoped(Effect.flatMap(engine, (client) => client["sto
 
 const reclaimStorage = (call: StorageReclaim) => Effect.scoped(Effect.flatMap(engine, (client) => client["storage reclaim"](call)));
 
-const readSnapshot = Effect.flatMap(Effect.all({ shown: showStorage, accounts: listAccounts }), ({ shown, accounts }) => Effect.map(offeredOn(accounts), (offered): Snapshot => ({ shown, accounts, offered })));
+const readSnapshot = Effect.flatMap(Effect.all({ shown: showStorage, accounts: listKnownAccounts }), ({ shown, accounts }) => Effect.map(offeredOn(accounts), (offered): Snapshot => ({ shown, accounts, offered })));
 
 const temporaryFiles = "temporary-files";
 

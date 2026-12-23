@@ -1657,12 +1657,17 @@
                 "integration": {
                   "type": "string"
                 },
+                "executionPlacement": {
+                  "type": "string"
+                },
                 "state": {
                   "type": "string",
                   "enum": [
                     "active",
                     "paused",
-                    "signedOut"
+                    "signedOut",
+                    "disconnected",
+                    "unsupported"
                   ]
                 }
               },
@@ -1670,6 +1675,7 @@
                 "selector",
                 "label",
                 "integration",
+                "executionPlacement",
                 "state"
               ],
               "additionalProperties": false
@@ -10165,5 +10171,12 @@
         }
       }
     }
+  },
+  "breaking": {
+    "base": "sha256:9271dbd522dd6b60e98a6ad3347d42a7ad636195d3b448d5bff8983776b1a778",
+    "candidate": "sha256:94c86fb9b633ca0a5c68b0777dc08bc9875964182b2bd7b6feac4e2dc1b60af3",
+    "names": [
+      "account list"
+    ]
   }
 }

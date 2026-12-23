@@ -342,6 +342,19 @@ for (const width of [1120, 390]) {
       await expect(line).toHaveText("Alex Morgan Consulting changed outside this page.");
     });
 
+    test("an edit on an account that is then disconnected leaves nothing to save", async ({ page }) => {
+      await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan-consulting", { accounts: 2 });
+      await row(page, "view_profile").getByRole("checkbox").click();
+      await expect(page.locator("[data-slot=save-note]")).toHaveText("1 change on alex-morgan-consulting");
+      await page.evaluate(() => {
+        const access = window.ownmcpShell.access;
+        window.ownmcpShell.access = { ...access, accounts: access.accounts.map((held) => (held.selector === "alex-morgan-consulting" ? { ...held, state: "disconnected" as const } : held)) };
+        window.dispatchEvent(new Event("focus"));
+      });
+      await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+      await expect(page.getByText("alex-morgan-consulting", { exact: true })).toHaveCount(0);
+    });
+
     test("turning an action off and on again leaves nothing to save", async ({ page }) => {
       await open(page, "/assistant/claude-desktop/linkedin?account=alex-morgan");
       const box = row(page, "read_inbox").getByRole("checkbox");
