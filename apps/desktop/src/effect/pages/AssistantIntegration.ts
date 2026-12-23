@@ -20,6 +20,7 @@ import { Input } from "../ui/input.ts";
 import { Select } from "../ui/select.ts";
 import { cn } from "../ui/utils.ts";
 import { accessPlace, nameOf, profileOf } from "./Assistant.ts";
+import { waitingOrFailure } from "./lines.ts";
 import { rereading } from "./reads.ts";
 
 const Side = Schema.Literals(["read", "write"]);
@@ -102,7 +103,7 @@ const band = "bg-muted/50 flex items-center gap-3 border-t px-4 py-3";
 
 export const AssistantIntegrationNoDeps = Html.component({
   name: "AssistantIntegration",
-  props: Schema.Struct({ principal: Principal, integration: Schema.String, account: Schema.NullOr(Schema.String) }),
+  props: Schema.Struct({ principal: Principal, integration: Schema.String, account: Schema.NullOr(Schema.String), waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     failure: Schema.NullOr(Schema.String),
@@ -179,11 +180,11 @@ export const AssistantIntegrationNoDeps = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { principal, integration } = h.props;
+    const { principal, integration, waiting } = h.props;
     const access = model.access;
     const failure = model.failure ?? model.accessFailure;
     const offering = access?.offered[integration];
-    const alert = failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure);
+    const alert = waitingOrFailure(h, access === null ? waiting : null, failure);
     if (access === null || offering === undefined) return h.div.class("contents").children(alert);
     const assistant = principal.entry === "desktop" ? desktopCopy.lead : model.profile === null ? principal.profile : nameOf(model.profile);
     const accounts = ownAccounts(access.accounts, integration);

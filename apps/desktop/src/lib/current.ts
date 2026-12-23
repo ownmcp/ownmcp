@@ -1,6 +1,28 @@
 import { Stream } from "effect";
+import { updating } from "./recovery.ts";
 
-const openedOrRunning = (phases: Stream.Stream<string>) => Stream.filter(Stream.map(phases, (phase, index) => index === 0 || phase === "running"), (due) => due);
+type Seen = { readonly phase: string; readonly read: boolean };
+
+export const waitingText = (phase: string) => {
+  switch (phase) {
+    case "starting":
+    case "restarting":
+      return "Starting OwnMCP";
+    case "paused":
+      return updating;
+    default:
+      return null;
+  }
+};
 
 export const rereads = (phases: Stream.Stream<string>) =>
-  Stream.mergeAll([openedOrRunning(phases), Stream.fromEventListener(window, "focus"), Stream.drop(Stream.tick("60 seconds"), 1)], { concurrency: "unbounded" });
+  Stream.mergeAll([phases, Stream.as(Stream.fromEventListener(window, "focus"), null), Stream.as(Stream.drop(Stream.tick("60 seconds"), 1), null)], { concurrency: "unbounded" }).pipe(
+    Stream.mapAccum(
+      (): Seen => ({ phase: "starting", read: false }),
+      (seen, changed) => {
+        const phase = changed ?? seen.phase;
+        const due = waitingText(phase) === null && (changed === null || phase === "running" || !seen.read);
+        return [{ phase, read: seen.read || due }, due ? [phase] : []] as const;
+      },
+    ),
+  );

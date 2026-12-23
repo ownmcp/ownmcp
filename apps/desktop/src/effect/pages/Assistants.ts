@@ -10,6 +10,7 @@ import { AppRoute } from "../routes.ts";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "../ui/empty.ts";
 import { Icon } from "../ui/icon.ts";
 import { BotIcon, ChevronRightIcon } from "../ui/icons.ts";
+import { waitingOrFailure } from "./lines.ts";
 import { rereading } from "./reads.ts";
 
 const AssistantsMessage = UiSchema.TaggedEnum({
@@ -32,6 +33,7 @@ export const lastUse = (profile: ClientProfile, now: number) => usedAgo(profile.
 
 export const Assistants = Html.component({
   name: "Assistants",
+  props: Schema.Struct({ waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({ profiles: Schema.NullOr(Schema.Array(ClientProfile)), failure: Schema.NullOr(Schema.String), now: Schema.Number }),
   message: AssistantsMessage,
 }).make({
@@ -71,6 +73,6 @@ export const Assistants = Html.component({
               ),
             ),
           ),
-      model.failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(model.failure),
+      waitingOrFailure(h, model.profiles === null ? h.props.waiting : null, model.failure),
     ),
 });

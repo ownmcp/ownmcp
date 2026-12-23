@@ -9,11 +9,13 @@ export type Row = {
   readonly failed: boolean;
 };
 
+export const updating = "An update is installing.";
+
 export const clock = (since: number) => new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(since);
 
 export const recoveryRow = (state: EngineState, restart: Restart, time: (since: number) => string = clock): Row | undefined => {
   const title = `OwnMCP ${state.version}`;
-  if (state.phase === "paused") return { title, sentence: "An update is installing. Restart returns when it finishes.", action: "blocked", failed: false };
+  if (state.phase === "paused") return { title, sentence: `${updating} Restart returns when it finishes.`, action: "blocked", failed: false };
   if (state.phase !== "stopped") return undefined;
   return {
     title,

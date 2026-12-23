@@ -16,6 +16,7 @@ import { Icon } from "../ui/icon.ts";
 import { Input } from "../ui/input.ts";
 import { Label } from "../ui/label.ts";
 import { Select } from "../ui/select.ts";
+import { quietLine } from "./lines.ts";
 import { inTurnResult, rereading } from "./reads.ts";
 
 const Field = Schema.Struct({ key: Schema.String, value: Schema.String });
@@ -188,7 +189,7 @@ const withFieldsOf = (fields: ReadonlyArray<Field>, tool: CatalogTool | null): R
 
 export const ToolNoDeps = Html.component({
   name: "Tool",
-  props: Schema.Struct({ location: Schema.String, integration: Schema.String, name: Schema.String, inputs: Inputs }),
+  props: Schema.Struct({ location: Schema.String, integration: Schema.String, name: Schema.String, inputs: Inputs, waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     fields: Schema.Array(Field),
     read: Schema.Boolean,
@@ -308,6 +309,7 @@ export const ToolNoDeps = Html.component({
           );
     const listed = model.accounts.map(({ selector, label }) => ({ value: selector, label }));
     const asked = model.account._tag === "Asked";
+    const waiting = model.read ? null : h.props.waiting;
     const account = selectorOf(model.account);
     const items = account === null || listed.some(({ value }) => value === account) ? listed : [...listed, { value: account, label: account }];
     const form = h.form
@@ -337,7 +339,7 @@ export const ToolNoDeps = Html.component({
               .attr("aria-describedby", asked ? "run-reason" : undefined)
               .children(Icon(h, PlayIcon), "Run"),
           ),
-          asked ? h.p.attr("id", "run-reason").class("text-muted-foreground text-sm").children(chooseAccount) : null,
+          asked ? h.p.attr("id", "run-reason").class("text-muted-foreground text-sm").children(chooseAccount) : waiting === null ? null : quietLine(h, waiting),
         ),
       );
     return h.div.class("@container").children(
@@ -345,7 +347,7 @@ export const ToolNoDeps = Html.component({
         h.div.class("flex w-full max-w-md flex-col gap-6 @2xl:w-75 @2xl:shrink-0").children(
           h.p.class("text-muted-foreground text-sm").children(h.props.integration),
           form,
-          model.unread === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(model.unread),
+          model.unread === null || waiting !== null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(model.unread),
         ),
         outcome,
       ),

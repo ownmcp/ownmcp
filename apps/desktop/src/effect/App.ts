@@ -1,6 +1,7 @@
 import { Effect, Option, Queue, Schema, Stream } from "effect";
 import { Command, Component, Head, Mount, Router, Subscription, UiSchema } from "effect/ui";
 import { Html, HtmlCommand, HtmlHead } from "effect/ui/html";
+import { waitingText } from "$lib/current.ts";
 import { type Delivery, followLinks, pace } from "$lib/links.ts";
 import { mac } from "$lib/platform.ts";
 import { deviceName, enginePhases, linksApplied, listenForLinks, shown } from "$lib/shell.ts";
@@ -55,6 +56,7 @@ const AppMessage = UiSchema.TaggedEnum({
   MovedEdge: { width: Schema.Number, done: Schema.Boolean },
   CountedSignedOut: { count: Schema.Number },
   NamedDevice: { name: Schema.String },
+  ChangedEngine: { phase: Schema.String },
 });
 
 export const sidebarWidth = { initial: 288, min: 208, max: 384 } as const;
@@ -97,6 +99,8 @@ const rendered = () => page()?.["location"] ?? "";
 
 const report = () => shown(rendered());
 
+const unopened = (links: Delivery[1]): Delivery[1] => links.map(([number]) => [number, ""] as const);
+
 const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   const commits = renderCommits(
     () => ({
@@ -110,17 +114,27 @@ const links = Stream.callback<typeof AppMessage.Type>((queue) => {
   );
   let listed: ListedTools = noListedTools;
   let turn = Promise.resolve();
-  const running = Effect.timeoutOption(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running")), "10 seconds");
+  let passed = 0;
+  const running = Effect.timeoutOption(Stream.runHead(Stream.filter(enginePhases, (phase) => phase === "running")), "25 seconds");
   const reread = Effect.andThen(
     running,
     Effect.map(Effect.orElseSucceed(listCatalog, () => []), (tools) => {
       listed = listedIn(tools);
     }),
   );
-  const checked = (deliver: (delivery: Delivery) => void) => (delivery: Delivery) => {
+  const checked = (deliver: (delivery: Delivery) => void) => ([subscription, links]: Delivery) => {
+    const before = commits.visited();
+    const fresh = links.filter(([number]) => number > passed);
+    const through = fresh.findLastIndex(([, entry]) => linkPath(entry, noListedTools) !== undefined) + 1;
+    const waiting = fresh.slice(through);
+    passed = fresh[through - 1]?.[0] ?? passed;
+    if (through > 0 || links.length === 0) deliver([subscription, fresh.slice(0, through)]);
     turn = turn
-      .then(() => (delivery[1].some(([, entry]) => toolOf(entry) !== undefined) ? Effect.runPromise(reread) : undefined))
-      .then(() => deliver(delivery))
+      .then(() => (waiting.some(([, entry]) => toolOf(entry) !== undefined) ? Effect.runPromise(reread) : undefined))
+      .then(() => {
+        const left = waiting.filter(([number]) => number > passed);
+        if (left.length > 0) deliver([subscription, commits.visited() > before ? unopened(left) : left]);
+      })
       .catch(() => undefined);
   };
   return Effect.promise(() =>
@@ -205,6 +219,7 @@ export const App = Html.component({
     width: Schema.Number,
     signedOut: Schema.Number,
     device: Schema.String,
+    waiting: Schema.NullOr(Schema.String),
   }),
   message: AppMessage,
 }).make({
@@ -221,6 +236,7 @@ export const App = Html.component({
       width: clampWidth($.props.width),
       signedOut: 0,
       device: "",
+      waiting: null,
     };
     const opened = $.set(model);
     return strays(model.route, model.location) ? opened.run(home) : opened;
@@ -254,16 +270,18 @@ export const App = Html.component({
       },
       CountedSignedOut: ({ count }) => $.evolve({ signedOut: count }),
       NamedDevice: ({ name }) => $.evolve({ device: name }),
+      ChangedEngine: ({ phase }) => $.evolve({ waiting: waitingText(phase) }),
     });
   },
   subscriptions: ({ model }) => [Router.subscription(AppRoute, model.route, (route, location) => AppMessage.ChangedRoute({ route, location: location.url })), Subscription.make("links", links),
     Subscription.make("signedOut", Stream.map(signedOutCounts, (count) => AppMessage.CountedSignedOut({ count }))),
     Subscription.make("device", Stream.fromEffect(Effect.map(Effect.promise(() => deviceName().catch(() => "")), (name) => AppMessage.NamedDevice({ name })))),
+    Subscription.make("engine", Stream.map(enginePhases, (phase) => AppMessage.ChangedEngine({ phase }))),
   ],
   head: ({ model }) => [Head.titleTemplate((title) => `${title} - OwnMCP`), Head.title(titleOf(model.route, model.location, model.assistant)), HtmlHead.lang("en")],
   view: (h, model) => {
     const section = sectionOf(model.route);
-    const { location } = model;
+    const { location, waiting } = model;
     const title = titleOf(model.route, location, model.assistant);
     const nested = model.route._tag === "Storage";
     const entry = (item: Entry, link: SidebarParts["link"], openLink: SidebarParts["openLink"]) =>
@@ -359,11 +377,11 @@ export const App = Html.component({
                   Message: ({ params }) => Inbox(h, { key: "/inbox", props: { selected: params.id, visit: model.visit } }),
                   Settings: () => Settings(h, { key: "/settings" }),
                   Storage: () => Storage(h, { key: "/settings/storage" }),
-                  Access: () => Assistant(h, { key: location, props: { principal: desktop } }),
+                  Access: () => Assistant(h, { key: location, props: { principal: desktop, waiting } }),
                   AccessIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      props: { principal: desktop, integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
                     }),
                   Apps: () => Launcher(h),
@@ -372,18 +390,18 @@ export const App = Html.component({
                     return app === undefined ? h.p.class("text-muted-foreground text-sm").children("This app is not installed.") : AppSurface(h, app);
                   },
                   Activity: () => Activity(h),
-                  Assistants: () => Assistants(h, { key: "/assistants" }),
-                  Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id) }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
+                  Assistants: () => Assistants(h, { key: "/assistants", props: { waiting } }),
+                  Assistant: ({ params }) => Assistant(h, { key: location, props: { principal: stdio(params.id), waiting }, onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) } }),
                   AssistantIntegration: ({ params }) =>
                     AssistantIntegration(h, {
                       key: location,
-                      props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null },
+                      props: { principal: stdio(params.id), integration: params.integration, account: inputsOf(location)?.find(([key]) => key === "account")?.[1] ?? null, waiting },
                       onEmit: { Named: ({ label }) => AppMessage.NamedAssistant({ label }) },
                     }),
                   Integration: () => h.p.class("text-muted-foreground text-sm").children("Integration"),
                   Tool: ({ params }) => {
                     const inputs = inputsOf(location);
-                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, name: params.name, inputs } });
+                    return inputs === undefined ? null : Tool(h, { key: location, props: { location, integration: params.integration, name: params.name, inputs, waiting } });
                   },
                   NotFound: () => null,
                 }),

@@ -133,3 +133,21 @@ describe("a shell link", () => {
     expect(app.log).toEqual(["applied 1", "shown /apps", "applied 2", "shown /apps"]);
   });
 });
+
+test("a page counts as opened by a person when no link opened it, also between a link and its render", () => {
+  let screen: Rendered = { location: "/inbox", visit: 0, arrivals: 0, heading: "Inbox", settled: true };
+  const commits = renderCommits(
+    () => screen,
+    () => undefined,
+  );
+  const arrive = (location: string) => {
+    screen = { ...screen, location, visit: screen.visit + 1, arrivals: screen.arrivals + 1 };
+    return commits.visited();
+  };
+  const seen = [commits.visited()];
+  commits.go("/settings", "Settings");
+  seen.push(commits.visited(), arrive("/settings"));
+  commits.go("/settings", "Settings");
+  seen.push(commits.visited(), arrive("/apps"), arrive("/inbox"));
+  expect(seen).toEqual([0, 0, 0, 0, 1, 2]);
+});

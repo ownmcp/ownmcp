@@ -25,7 +25,9 @@ const narrow = { width: 600, height: 480 };
 
 type Shown = { readonly inert: boolean; readonly scroll: number | null };
 
-type Shell = { deliver?: (entry: string | { place: string }) => void; shown?: Shown[]; applied?: number[]; headless?: number; watching?: boolean; openerXs?: number[] };
+type Shell = { deliver?: (...entries: (string | { place: string })[]) => void; shown?: Shown[]; applied?: number[]; listened?: number; waited?: number; queued?: (readonly [number, string | { place: string }])[]; headless?: number; watching?: boolean; openerXs?: number[] };
+
+const ownTool = (call: string) => ({ link: `ownmcp://tool/linkedin/${call}`, location: `/tool/linkedin/${call}` });
 
 const listenForLinks = (page: Page) =>
   page.addInitScript(() => {
@@ -35,9 +37,21 @@ const listenForLinks = (page: Page) =>
     const shell = window as Shell;
     shell.shown = [];
     shell.applied = [];
+    shell.queued = [];
     internals.invoke = (command, payload, ...rest) => {
-      if (command === "links") shell.deliver = (entry) => payload.listener?.onmessage([1, [[++number, entry]]]);
-      if (command === "links_applied") shell.applied?.push((payload as unknown as { number: number }).number);
+      if (command === "links") {
+        shell.listened = Date.now();
+        shell.deliver = (...entries) => {
+          shell.queued = [...(shell.queued ?? []), ...entries.map((entry) => [++number, entry] as const)];
+          payload.listener?.onmessage([1, shell.queued]);
+        };
+      }
+      if (command === "links_applied") {
+        const { number: done } = payload as unknown as { number: number };
+        shell.applied?.push(done);
+        shell.waited = Date.now() - (shell.listened ?? 0);
+        shell.queued = (shell.queued ?? []).filter(([kept]) => kept > done);
+      }
       if (command === "shown")
         shell.shown?.push({
           inert: document.querySelector('[data-slot="sidebar-inset"]')?.hasAttribute("inert") ?? false,
@@ -421,6 +435,161 @@ test("a shell link to a listed tool that arrives while the engine starts opens o
   await expect(page.getByRole("textbox", { name: "keywords" })).toHaveValue("effect");
 });
 
+const send = ownTool("send_message?text=hi");
+const search = ownTool("search_people?keywords=effect");
+
+const run = (page: Page) =>
+  page.evaluate((state) => {
+    window.ownmcpShell.answering = true;
+    window.ownmcpShell.phase(state);
+  }, running);
+
+const enter = (page: Page, phase: string) =>
+  page.evaluate((phase) => {
+    window.ownmcpShell.answering = false;
+    window.ownmcpShell.phase({ phase, since: 0, episode: 2, version: "0.1.0" });
+  }, phase);
+
+const applied = (page: Page) => page.evaluate(() => (window as Shell).applied);
+
+const pass = async (page: Page, time: string) => {
+  await page.clock.fastForward(time);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+};
+
+const coldStart = async (page: Page, link: string) => {
+  await listenForLinks(page);
+  await page.clock.install();
+  await page.addInitScript((link) => {
+    window.ownmcpShell.answering = false;
+    window.ownmcpShell.links = [[1, link]];
+  }, link);
+  await load(page, "/");
+  await grantSend(page);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+};
+
+const open = async (page: Page, location: string) => {
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", location);
+  await expect(page.getByRole("button", { name: "Run" })).toBeVisible();
+};
+
+for (const phase of ["starting", "stopped", "paused"]) {
+  test(`a cold tool link opens its tool when the engine runs after 15 seconds, the last of them ${phase}`, async ({ page }) => {
+    await coldStart(page, send.link);
+    await enter(page, phase);
+    await pass(page, "00:15");
+    expect(await applied(page)).toEqual([]);
+    await run(page);
+    await open(page, send.location);
+    await expect.poll(() => applied(page)).toEqual([1]);
+  });
+}
+
+test("a cold tool link retires on the open page when the engine does not run within 25 seconds", async ({ page }) => {
+  await coldStart(page, send.link);
+  await page.clock.runFor("00:26");
+  await expect.poll(() => applied(page)).toEqual([1]);
+  const waited = await page.evaluate(() => (window as Shell).waited);
+  expect(waited).toBeGreaterThanOrEqual(25_000);
+  expect(waited).toBeLessThan(26_000);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/inbox");
+});
+
+test("a tool link that waits for the engine leaves a person on the page they opened since", async ({ page }) => {
+  await coldStart(page, send.link);
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(page.locator("h1")).toHaveText("Activity");
+  await run(page);
+  await expect.poll(() => applied(page)).toEqual([1]);
+  await settle(page);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/activity");
+});
+
+for (const moved of [false, true]) {
+  test(`of two tool links that wait for the engine the newer one opens${moved ? ", also on a page opened between them" : ""}`, async ({ page }) => {
+    await listenForLinks(page);
+    await load(page, "/settings");
+    await grantSend(page);
+    await enter(page, "starting");
+    await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+    await page.evaluate((link) => (window as Shell).deliver?.(link), send.link);
+    if (moved) {
+      await page.getByRole("link", { name: "Activity" }).click();
+      await expect(page.locator("h1")).toHaveText("Activity");
+    }
+    await page.evaluate((link) => (window as Shell).deliver?.(link), search.link);
+    await run(page);
+    await expect.poll(() => applied(page)).toContain(2);
+    await open(page, search.location);
+  });
+}
+
+const seenByShell = (page: Page) => page.evaluate(() => ({ applied: (window as Shell).applied, queued: (window as Shell).queued?.map(([number]) => number), shown: (window as Shell).shown?.length }));
+
+const hanging = async (page: Page) => {
+  await listenForLinks(page);
+  await load(page, "/inbox");
+  await grantSend(page);
+  await enter(page, "starting");
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+};
+
+const arrive = (page: Page, ...entries: (string | { place: string })[]) => page.evaluate((entries) => (window as Shell).deliver?.(...entries), entries);
+
+const tray = { place: "settings" };
+
+test("Settings from the tray opens at once past a tool link that waits for the engine, retires both, and stays open when the engine runs", async ({ page }) => {
+  await hanging(page);
+  const { shown = 0 } = await seenByShell(page);
+  await arrive(page, send.link);
+  await arrive(page, tray);
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await expect.poll(() => seenByShell(page)).toEqual({ applied: [2], queued: [], shown: shown + 1 });
+  await run(page);
+  await expect.poll(() => page.evaluate(() => window.ownmcpShell.requests)).toContain("catalog list");
+  await settle(page);
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/settings");
+  expect(await seenByShell(page)).toEqual({ applied: [2], queued: [], shown: shown + 1 });
+});
+
+test("a tool link behind Settings from the tray waits for the engine and then opens", async ({ page }) => {
+  await hanging(page);
+  await arrive(page, send.link, tray, search.link);
+  await expect(page.locator("h1")).toHaveText("Settings");
+  await expect.poll(() => seenByShell(page)).toMatchObject({ applied: [2], queued: [3] });
+  await run(page);
+  await open(page, search.location);
+  await expect.poll(() => seenByShell(page)).toMatchObject({ applied: [2, 3], queued: [] });
+});
+
+test("a link without a page behind a tool link that waits for the engine leaves the tool link waiting", async ({ page }) => {
+  await hanging(page);
+  await arrive(page, send.link);
+  await arrive(page, "ownmcp://unknown/route");
+  await settle(page);
+  expect(await seenByShell(page)).toMatchObject({ applied: [], queued: [1, 2] });
+  await run(page);
+  await open(page, send.location);
+  await expect.poll(() => seenByShell(page)).toMatchObject({ applied: [1, 2], queued: [] });
+});
+
+test("a tool link behind an assistant link that still loads reports nothing before the assistant is named", async ({ page }) => {
+  await listenForLinks(page);
+  await load(page, "/settings");
+  await run(page);
+  await page.waitForFunction(() => (window as Shell).deliver !== undefined);
+  await page.evaluate(() => (window.ownmcpShell.holding = ["client list", "catalog list"]));
+  await arrive(page, "ownmcp://assistant/claude-desktop");
+  await expect(page.locator("[data-location]")).toHaveAttribute("data-location", "/assistant/claude-desktop");
+  const before = await seenByShell(page);
+  await arrive(page, search.link);
+  await settle(page);
+  expect(await seenByShell(page)).toEqual({ ...before, applied: [], queued: [1, 2] });
+  await page.evaluate(() => window.ownmcpShell.release());
+  await expect.poll(() => seenByShell(page)).toMatchObject({ applied: [1, 2], queued: [] });
+});
+
 test("the tray's default place opens Inbox over the saved place, live and at launch", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/inbox");
@@ -460,6 +629,7 @@ test("another spelling of the open integration and a rejected link behind it bot
 test("an assistant link and its repeat retire only once the heading names the assistant or the read fails", async ({ page }) => {
   await listenForLinks(page);
   await load(page, "/settings");
+  await run(page);
   await page.waitForFunction(() => (window as Shell).deliver !== undefined);
   const before = await page.evaluate(() => (window as Shell).shown?.length);
   await page.evaluate(() => {
@@ -474,7 +644,12 @@ test("an assistant link and its repeat retire only once the heading names the as
   await page.evaluate(() => window.ownmcpShell.release());
   await expect.poll(() => page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(2);
   await expect(page.locator("h1")).toHaveText("Claude Desktop");
-  await deliver(page, "ownmcp://assistant/nobody", "/assistant/nobody");
+  await enter(page, "starting");
+  await page.evaluate(() => (window as Shell).deliver?.("ownmcp://assistant/nobody"));
+  await expect(page.getByText("Starting OwnMCP", { exact: true })).toBeVisible();
+  await settle(page);
+  expect(await page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(2);
+  await enter(page, "stopped");
   await expect(page.getByRole("alert")).toBeVisible();
   await expect.poll(() => page.evaluate(() => (window as Shell).applied?.at(-1))).toBe(3);
 });

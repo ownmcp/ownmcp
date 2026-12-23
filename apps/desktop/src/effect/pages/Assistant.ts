@@ -19,6 +19,7 @@ import { BotIcon, ChevronDownIcon, ChevronRightIcon, PlusIcon } from "../ui/icon
 import { Switch } from "../ui/switch.ts";
 import { cn } from "../ui/utils.ts";
 import { lastUse } from "./Assistants.ts";
+import { waitingOrFailure } from "./lines.ts";
 import { inTurn, type Read, rereading } from "./reads.ts";
 
 const AssistantMessage = UiSchema.TaggedEnum({
@@ -91,7 +92,7 @@ const AccessView = Schema.Struct({ draft: DraftModel, accounts: Snapshot.fields.
 
 export const AssistantNoDeps = Html.component({
   name: "Assistant",
-  props: Schema.Struct({ principal: Principal }),
+  props: Schema.Struct({ principal: Principal, waiting: Schema.NullOr(Schema.String) }),
   model: Schema.Struct({
     profile: Schema.NullOr(ClientProfile),
     failure: Schema.NullOr(Schema.String),
@@ -152,7 +153,7 @@ export const AssistantNoDeps = Html.component({
     ),
   ],
   view: (h, model) => {
-    const { principal } = h.props;
+    const { principal, waiting } = h.props;
     const profile = model.profile;
     const access = model.access;
     const editing = access !== null && dirty(access.draft);
@@ -248,7 +249,7 @@ export const AssistantNoDeps = Html.component({
                   ),
                 ),
           ),
-      failure === null ? null : h.p.attr("role", "alert").class("text-destructive text-sm").children(failure),
+      waitingOrFailure(h, name === null || (profile === null && access === null) ? waiting : null, failure),
     );
   },
 });
