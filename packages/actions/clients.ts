@@ -41,7 +41,7 @@ export type Format = { readonly format: "json"; readonly key: readonly ["mcpServ
 
 export type Launch = { readonly command: string; readonly args: ReadonlyArray<string> };
 
-export const launchOf = (command: string, profile: string, installation: string): Launch => ({ command, args: ["stdio", "--client-profile", profile, "--installation", installation] });
+export const launchOf = (command: string, profile: string, installation: string): Launch => ({ command, args: ["--client-profile", profile, "--installation", installation] });
 
 export const httpRouteOf = (address: string, installation: string) => `${address.replace(/\/+$/u, "")}/installations/${installation}/mcp`;
 

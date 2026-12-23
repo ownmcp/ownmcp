@@ -416,7 +416,7 @@ describe("runCase with the format mechanisms", () => {
   });
   const receipt = (account: string, token: string) => ({ messageId: "m1", account, conversationId: "c1", token });
 
-  test("types each write outcome by its declared predicate, and an absent or unproven reply as maybe committed", async () => {
+  test("types each write outcome by its declared predicate, an absent or unproven reply as maybe committed, and a committed reply without its result as unknown to the caller", async () => {
     const replies: ReadonlyArray<Node | undefined> = [
       { status: 201, json: receipt("me", "t1") },
       { status: 202 },
@@ -427,6 +427,7 @@ describe("runCase with the format mechanisms", () => {
       { status: 500 },
       { status: 201, json: receipt("you", "t1") },
       { status: 201, json: receipt("me", "t2") },
+      { status: 201, json: { account: "me", conversationId: "c1", token: "t1" } },
       undefined,
     ];
     const verdicts = await Promise.all(replies.map((reply) => replayed(message(reply))));
@@ -440,6 +441,7 @@ describe("runCase with the format mechanisms", () => {
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
+      { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "committed" }] },
       { attempts: 3, calls: [{ error: "OutcomeUnknown", write: "maybe_committed" }] },
     ]);
   });

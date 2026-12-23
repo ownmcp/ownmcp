@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Duration, Effect, Exit, Fiber, Option } from "effect";
 import { TestClock } from "effect/testing";
 import { processTable, type Row } from "./processes.ts";
 import { accountLayout, accountLayouts, clearLeftovers, type Layout, legacyLayout, LockHolders, resetProfiles, WindowsEnd, writeRecord } from "./profile.ts";
-import { longRunning, run, withData } from "./test/support.ts";
+import { longRunning, run, undeletable, withData } from "./test/support.ts";
 
 const hashes = (directory: string) => {
   const found: Record<string, string> = {};
@@ -295,21 +295,6 @@ describe("a Chrome on Windows whose command line is unreadable", () => {
     });
   });
 });
-
-const undeletable = async (file: string) => {
-  if (process.platform !== "win32") {
-    chmodSync(path.dirname(file), 0o500);
-    return async () => chmodSync(path.dirname(file), 0o700);
-  }
-  const script = "$ErrorActionPreference = 'Stop'; $held = [IO.File]::Open($env:HELD_FILE, 'Open', 'Read', 'None'); 'open'; Start-Sleep 60";
-  const holder = Bun.spawn(["powershell.exe", "-NoProfile", "-Command", script], { env: { ...process.env, HELD_FILE: file }, stdin: "ignore", stdout: "pipe", stderr: "ignore" });
-  const { value } = await holder.stdout.getReader().read();
-  expect(new TextDecoder().decode(value).trim()).toBe("open");
-  return async () => {
-    holder.kill();
-    await holder.exited;
-  };
-};
 
 test.skipIf(process.getuid?.() === 0)("R8: a reset that cannot delete a file of the profile fails, and clears the profile once the file can be deleted", async () => {
   await withData(async (_, layout) => {

@@ -75,6 +75,13 @@ const fileLimits: Readonly<Record<string, Limit>> = { ENOSPC: "volume", EDQUOT: 
 
 export const fileLimitOf = (code: string): Limit | undefined => fileLimits[code];
 
+const ioLimitOf = (cause: unknown, depth = 0): Limit | undefined => {
+  if (depth > 6 || typeof cause !== "object" || cause === null) return undefined;
+  if ("code" in cause && typeof cause.code === "string") return fileLimitOf(cause.code);
+  const inner = "reason" in cause ? cause.reason : "cause" in cause ? cause.cause : undefined;
+  return ioLimitOf(inner, depth + 1);
+};
+
 export const ceilingOf = (sql: SqlClient.SqlClient) =>
   Effect.gen(function* () {
     return { pageSize: yield* pragmaNumber(sql, "page_size"), pageCount: yield* pragmaNumber(sql, "page_count"), maxPageCount: yield* pragmaNumber(sql, "max_page_count") } satisfies Ceiling;
@@ -88,6 +95,9 @@ const evidenceAt = (sql: SqlClient.SqlClient, file: string, host: Host) =>
   });
 
 export const diagnosed = (sql: SqlClient.SqlClient, file: string, cause: unknown, host: Host = nodeHost) => Effect.map(evidenceAt(sql, file, host), (evidence) => limitOf(cause, evidence));
+
+export const creationLimitOf = (file: string, cause: unknown, host: Host = nodeHost) =>
+  Effect.map(availableAt(path.dirname(file), host), ({ available }) => limitOf(cause, { ceiling: undefined, available }) ?? ioLimitOf(cause));
 
 const fullMessage = "database or disk is full";
 

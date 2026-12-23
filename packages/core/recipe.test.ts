@@ -10,7 +10,7 @@ import { advance, type Sequence } from "@ownmcp/format/evidence";
 import { type CallVerdict, pageCodec, runCase } from "@ownmcp/format/replay";
 import { matches } from "@ownmcp/format/request";
 import { summarizeTool } from "@ownmcp/format/summary";
-import { Deferred, Effect, Fiber, Layer, Option, Result, Schema, type Scope } from "effect";
+import { Deferred, Effect, Fiber, Layer, Logger, Option, Result, Schema, type Scope } from "effect";
 import { Digest } from "effect/crypto";
 import { makeDispatcher, settingsOf } from "./dispatcher.ts";
 import { type Executor, ExecutorLease, fixedLease, type Proof, ReplyLost, type SessionReply, type SessionRequest, SessionUnavailable, UpstreamChanged } from "./executor.ts";
@@ -338,9 +338,22 @@ describe("the core replay of the fixture site recipe", () => {
     });
   });
 
-  test("a write whose committed predicate matches but whose reply misses the projected id settles committed and answers UpstreamChanged", async () => {
+  test("a write whose committed predicate matches but whose reply misses the projected id settles committed, answers OutcomeUnknown and leaves one warning with its tool and operation", async () => {
     const unreadable = withReply(caseOf("send_message", "committed"), 2, { status: 201, json: { account: "a", conversationId: "c-1", token: "t-1" } });
-    expect(await replayed(unreadable)).toEqual({ outcome: { error: "UpstreamChanged" }, sent: 3, claims: ["settled committed"] });
+    const logged: Array<unknown> = [];
+    const logger = Logger.layer([Logger.make(({ logLevel, message }) => void logged.push([logLevel, message]))]);
+    const observed = await inJournal((journal) =>
+      Effect.gen(function* () {
+        const dispatcher = yield* dispatcherOf(journal, recorded(unreadable).executor);
+        const outcome = classOf(yield* Effect.result(Effect.map(dispatcher.dispatch({ tool: "send_message", input: unreadable.input ?? {} }), ({ value }) => value)));
+        return { outcome, claims: (yield* journal.claims).map(({ state, outcome: settled }) => `${state} ${settled ?? "open"}`) };
+      }).pipe(Effect.provide(logger)),
+    );
+    expect({ ...observed, logged }).toEqual({
+      outcome: { error: "OutcomeUnknown" },
+      claims: ["settled committed"],
+      logged: [["Warn", ["The integration cannot read the reply to sendMessage of the tool send_message, so it needs a repair."]]],
+    });
   });
 
   test("a write whose committed predicate does not match its 2xx reply ends unknown", async () => {
