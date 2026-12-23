@@ -34,7 +34,10 @@ const client = path.join(os.homedir(), ".claude.json");
 
 const seed = (target: Target): Seeded => {
   const entry = { type: "stdio", command: target.engine, args: ["stdio"], env: {} };
-  if (!fs.existsSync(client)) fs.writeFileSync(client, JSON.stringify({ mcpServers: { ownmcp: entry } }));
+  if (!fs.existsSync(client)) {
+    fs.writeFileSync(client, JSON.stringify({ mcpServers: { ownmcp: entry } }));
+    onFinish(async () => fs.rmSync(client, { force: true }));
+  }
   const config: unknown = JSON.parse(fs.readFileSync(client, "utf8"));
   const registered =
     typeof config === "object" && config !== null && "mcpServers" in config && typeof config.mcpServers === "object" && config.mcpServers !== null && "ownmcp" in config.mcpServers && JSON.stringify(config.mcpServers.ownmcp) === JSON.stringify(entry);

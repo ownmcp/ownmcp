@@ -12,7 +12,9 @@ const storeLocked: CatalogError = { _tag: "StoreLocked" };
 
 const notReported = { apparent: { unknown: "notReported" }, allocated: { unknown: "notReported" } } as const;
 
-const mirrorState = Effect.map(Effect.serviceOption(Mirror), Option.getOrElse((): MirrorState => ({ _tag: "Absent" })));
+const absent: MirrorState = { _tag: "Absent" };
+
+const mirrorState = Effect.flatMap(Effect.serviceOption(Mirror), Option.match({ onNone: () => Effect.succeed(absent), onSome: ({ current }) => current }));
 
 const managedBy = (profiles: Profiles, accounts: Accounts["Service"], profile: string) =>
   Effect.gen(function* () {

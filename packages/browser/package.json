@@ -10,7 +10,8 @@
     "./locator": "./locator.ts",
     "./processes": "./processes.ts",
     "./profile": "./profile.ts",
-    "./supervisor": "./supervisor.ts"
+    "./supervisor": "./supervisor.ts",
+    "./windows": "./windows.ts"
   },
   "dependencies": {
     "@ownmcp/contracts": "workspace:*",

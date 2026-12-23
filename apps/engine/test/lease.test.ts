@@ -67,7 +67,7 @@ describe("the sign-in window of an account", () => {
 });
 
 describe("the Chrome lease while a Chrome process of a recorded profile exits", () => {
-  const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: "1", zombie: false, args: undefined };
+  const exiting: Row = { pid: 4242, name: undefined, owner: undefined, parent: 1, group: 4242, created: undefined, zombie: false, args: undefined };
 
   const recovery = async (unreadableReads: number, steps: ReadonlyArray<Duration.Duration>, stalled = false) => {
     const data = scratch("lease-exiting");

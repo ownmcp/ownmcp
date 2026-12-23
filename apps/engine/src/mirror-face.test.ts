@@ -13,7 +13,7 @@ import { search, type SearchRequest } from "@ownmcp/mirror/search";
 import { Unicode } from "@ownmcp/mirror/unicode";
 import { Clock, Context, Deferred, Effect, Fiber, Layer, Result, Schema, type Scope } from "effect";
 import { RpcClient, RpcServer } from "effect/rpc";
-import { layerNoPlatform } from "../test/admission-seams.ts";
+import { layerNoPlatform, mirrorIn } from "../test/admission-seams.ts";
 import { regranted } from "../test/grants.ts";
 import { type Enrolled, layerAccounts } from "./accounts.ts";
 import { layerActionsFor, platformToolOf } from "./actions.ts";
@@ -27,7 +27,6 @@ import { type EngineTool, makeToolbox } from "./tools.ts";
 import { unicode } from "../test/mirror-start.ts";
 import { compileRecipe } from "@ownmcp/core/recipe";
 import { enrolled, enrolmentOf, fixtureRecipe, fixtureSite, json, platformAt, scriptedLease, seededSite, seedAccounts, sourceWith, storeRows } from "../test/platform-engine.ts";
-import { Mirror } from "./daemon.ts";
 import { DeviceJournal, layerPlatform } from "./platform.ts";
 
 const directories: Array<string> = [];
@@ -172,7 +171,7 @@ const composedWith = ({ accounts = ["a"], seeded = false, platform = (root) => p
       Result.isSuccess(result) ? { observation: result.success.observation } : { error: result.failure._tag, paths: "paths" in result.failure ? result.failure.paths : undefined },
     );
   const called = (payload: Parameters<typeof client["tool call"]>[0]) => Effect.orDie(client["tool call"](payload));
-  const mirror = Context.get(services, Mirror);
+  const mirror = mirrorIn(services);
   const searched = (account: string, request: Omit<SearchRequest, "accounts"> & { readonly scopes: ReadonlyArray<string> }) =>
     mirror._tag === "Started" ? Effect.orDie(mirror.handles.borrow(account, (held) => Effect.provideService(search({ ...request, accounts: [{ account, scopes: request.scopes, mirror: held.mirror }] }), Unicode, unicode))) : Effect.die(new Error(`The mirror is ${mirror._tag}.`));
   const scopeEpoch = (account: string, entity: string) => Context.get(services, DeviceJournal).use((journal) => Effect.orDie(journal.fenceOf(account, scopeFenceOf(entity))));

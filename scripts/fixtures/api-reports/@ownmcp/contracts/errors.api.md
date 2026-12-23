@@ -114,7 +114,7 @@ export const catalog: {
     };
     readonly OutcomeUnknown: {
         readonly code: "outcome_unknown";
-        readonly summary: "No readable reply arrived, so the outcome of the call is unknown.";
+        readonly summary: "The call may have taken effect, but its result is not available.";
         readonly next: () => NextAction;
     };
     readonly DeviceOffline: {

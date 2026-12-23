@@ -5,23 +5,23 @@ import { type Check, ci, headOf, type Job, report, verdict } from "./required.ts
 const [expected] = ci.shapes;
 const split = ["ubuntu-latest", "macos-latest", "windows-latest", "desktop ubuntu-latest", "desktop macos-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const oneWindowsJob = ["platform ubuntu-latest", "platform macos-latest", "windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
-const linuxApart = ["check ubuntu-latest", "desktop ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
+const oneLinuxJob = ["platform ubuntu-latest", "platform macos-latest", "check windows-latest", "browser windows-latest", "desktop windows-latest", "desktop sessions ubuntu-24.04", "workflow lint"];
 const succeeded = (names: readonly string[]): readonly Job[] => names.map((name) => ({ name, conclusion: "success" }));
 const passing = succeeded(expected);
 
 describe("the verdict of ci", () => {
   test("passes when every expected job succeeded", () => {
-    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 7 jobs of .github/workflows/ci.yml succeeded." });
+    expect(verdict(ci, passing)).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
   });
 
   test.each([
     ["a failed job", passing.map((job) => (job.name === "desktop windows-latest" ? { ...job, conclusion: "failure" } : job)), "desktop windows-latest ended with failure."],
     ["a cancelled job", passing.map((job) => (job.name === "workflow lint" ? { ...job, conclusion: "cancelled" } : job)), "workflow lint ended with cancelled."],
     ["a skipped job", passing.map((job) => (job.name === "platform macos-latest" ? { ...job, conclusion: "skipped" } : job)), "platform macos-latest ended with skipped."],
-    ...["platform ubuntu-latest", "platform macos-latest"].map((missing) => [`a run without ${missing}`, passing.filter((job) => job.name !== missing), `${missing} did not run.`] as const),
+    ...["check ubuntu-latest", "desktop ubuntu-latest", "platform macos-latest"].map((missing) => [`a run without ${missing}`, passing.filter((job) => job.name !== missing), `${missing} did not run.`] as const),
     ["a skipped sessions job", passing.map((job) => (job.name === "desktop sessions ubuntu-24.04" ? { ...job, conclusion: "skipped" } : job)), "desktop sessions ubuntu-24.04 ended with skipped."],
     ["a missing sessions job", passing.filter((job) => job.name !== "desktop sessions ubuntu-24.04"), "desktop sessions ubuntu-24.04 did not run."],
-    ["a repeated job", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "platform ubuntu-latest ran 2 times."],
+    ["a repeated job", [...passing, { name: "check ubuntu-latest", conclusion: "success" }], "check ubuntu-latest ran 2 times."],
     ["a job that main does not expect", [...passing, { name: "required", conclusion: "success" }], "holds the job required, which the verdict does not expect."],
   ])("fails on %s", (_, jobs, message) => {
     const result = verdict(ci, jobs);
@@ -29,23 +29,14 @@ describe("the verdict of ci", () => {
     expect(result.summary).toContain(message);
   });
 
-  test.each(["check windows-latest", "browser windows-latest"])("fails when %s is missing or red", (name) => {
+  test.each(["check ubuntu-latest", "desktop ubuntu-latest", "check windows-latest", "browser windows-latest"])("fails when %s is missing or red", (name) => {
     expect(verdict(ci, passing.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
     expect(verdict(ci, passing.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
   });
 
-  test("passes a run with two Linux jobs in place of the platform job", () => {
-    expect(verdict(ci, succeeded(linuxApart))).toEqual({ state: "success", summary: "The 8 jobs of .github/workflows/ci.yml succeeded." });
-  });
-
-  test.each(["check ubuntu-latest", "desktop ubuntu-latest"])("fails when %s is missing or red", (name) => {
-    const jobs = succeeded(linuxApart);
-    expect(verdict(ci, jobs.filter((job) => job.name !== name))).toEqual({ state: "failure", summary: `${name} did not run.` });
-    expect(verdict(ci, jobs.map((job) => (job.name === name ? { ...job, conclusion: "failure" } : job)))).toEqual({ state: "failure", summary: `${name} ended with failure.` });
-  });
-
   test.each([
-    ["the Linux check job beside the platform job", [...passing, { name: "check ubuntu-latest", conclusion: "success" }], "check ubuntu-latest"],
+    ["one Linux job in place of the check and desktop jobs", succeeded(oneLinuxJob), "check ubuntu-latest did not run. desktop ubuntu-latest did not run."],
+    ["one Linux job beside the check and desktop jobs", [...passing, { name: "platform ubuntu-latest", conclusion: "success" }], "holds the job platform ubuntu-latest, which the verdict does not expect."],
     ["one Windows job in place of the check and browser jobs", succeeded(oneWindowsJob), "check windows-latest did not run. browser windows-latest did not run."],
     ["one Windows job beside the check and browser jobs", [...passing, { name: "windows-latest", conclusion: "success" }], "holds the job windows-latest, which the verdict does not expect."],
     ["the split check and desktop jobs", succeeded(split), "check ubuntu-latest did not run. platform macos-latest did not run."],
@@ -68,7 +59,7 @@ describe("the verdict of ci", () => {
 const head = "cf3d491018c5112192f5f4ba53c311c90213f064";
 const runsUrl = (file: string) => `repos/ownmcp/ownmcp/actions/workflows/${file}/runs?head_sha=${head}&per_page=100`;
 
-type Run = { readonly id: number; readonly status: string; readonly conclusion?: string; readonly path?: string; readonly head_sha?: string; readonly event?: string; readonly branch?: string; readonly repository?: string };
+type Run = { readonly id: number; readonly status: string; readonly path?: string; readonly head_sha?: string } & { readonly [Key in "conclusion" | "event" | "branch" | "repository"]?: string | undefined };
 const runOf =
   (path: string) =>
   ({ id, status, conclusion = status === "completed" ? "success" : undefined, path: listed = path, head_sha = head, event = "pull_request", branch = event === "push" ? "main" : "feature", repository = "ownmcp/ownmcp" }: Run) => ({
@@ -91,7 +82,8 @@ const reviewed: readonly Job[] = [{ name: "dependency review", conclusion: "succ
 
 const sessionsJob = ["desktop_sessions", "desktop sessions ubuntu-24.04"] as const;
 const jobsBefore = [
-  ["platform_linux", "platform ubuntu-latest"],
+  ["check_linux", "check ubuntu-latest"],
+  ["desktop_linux", "desktop ubuntu-latest"],
   ["platform_macos", "platform macos-latest"],
   ["check_windows", "check windows-latest"],
   ["browser_windows", "browser windows-latest"],
@@ -137,7 +129,7 @@ const github = (runs: readonly Run[], jobs: Readonly<Record<number, readonly Ann
     posted.push({ url, body });
     return { id: 1 };
   };
-  return { posted, run: () => report({ get, post, repo: "ownmcp/ownmcp", head, defaultBranch: "main" }) };
+  return { posted, run: () => report({ get, post, repo: "ownmcp/ownmcp", defaultBranch: "main", members: async (train) => Promise.reject(new Error(`unexpected train ${train}`)) }, head) };
 };
 
 const status = (state: string, description: string, id?: number) => ({
@@ -228,7 +220,7 @@ describe("the status required on the head commit", () => {
   test("passes a push to main on ci alone", async () => {
     const { posted, run } = github([{ id: 6, status: "completed", event: "push" }], { 6: passing }, [], ciNow);
     await run();
-    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 6)]);
+    expect(posted).toEqual([status("success", "The 8 jobs of .github/workflows/ci.yml succeeded.", 6)]);
   });
 
   test("keeps a pull request head pending until dependency review runs on it", async () => {
@@ -297,7 +289,7 @@ describe("the status required on the head commit", () => {
   test("judges an older main commit by the jobs of its own ci.yml after main adds a job", async () => {
     const { posted, run } = github([{ id: 11, status: "completed", event: "push" }], { 11: passingBefore }, [], ciBefore);
     await run();
-    expect(posted).toEqual([status("success", "The 6 jobs of .github/workflows/ci.yml succeeded.", 11)]);
+    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 11)]);
   });
 
   test("fails a main commit whose run lacks a job of its own ci.yml", async () => {
@@ -319,7 +311,7 @@ describe("the status required on the head commit", () => {
   test.each(["identical", "ahead"])("judges a commit by its own ci.yml when main is %s", async (onMain) => {
     const { posted, run } = github([{ id: 15, status: "completed", event: "push" }], { 15: passingBefore }, [], ciBefore, onMain);
     await run();
-    expect(posted).toEqual([status("success", "The 6 jobs of .github/workflows/ci.yml succeeded.", 15)]);
+    expect(posted).toEqual([status("success", "The 7 jobs of .github/workflows/ci.yml succeeded.", 15)]);
   });
 
   test.each(["behind", "diverged"])("judges a push named main by the jobs main expects when main is %s", async (onMain) => {
@@ -346,5 +338,134 @@ describe("the status required on the head commit", () => {
   test("reads the head commit of the workflow run event", () => {
     expect(headOf({ action: "completed", workflow_run: { id: 47484612816, path: ".github/workflows/ci.yml", head_sha: head } })).toBe(head);
     expect(() => headOf({ action: "completed" })).toThrow("holds no workflow run");
+  });
+});
+
+describe("the status required on a head that leaves macOS to a train", () => {
+  const member = "1f0c7de06a3b4c5d8e9f00112233445566778899";
+  const other = "2a1b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d";
+  const oldHead = "3b2c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e";
+  const train = "4c3d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f";
+  const newerTrain = "5d4e6f708192a3b4c5d6e7f8091a2b3c4d5e6f70";
+
+  type Result = { readonly status?: string; readonly conclusion?: string; readonly event?: string; readonly branch?: string; readonly repository?: string; readonly jobs?: readonly Job[] };
+  type Commit = { readonly [Key in "ci" | "twin" | "review" | "release"]?: Result | undefined };
+  type Pull = { readonly number: number; readonly head: string; readonly branch: string; readonly repository?: string };
+
+  const conclude = (jobs: readonly Job[], name: string, conclusion: string) => jobs.map((job) => (job.name === name ? { ...job, conclusion } : job));
+  const leftToTrain = conclude(passing, "platform macos-latest", "skipped");
+  const waiting: Commit = { ci: { jobs: leftToTrain }, review: { jobs: reviewed } };
+  const tested = (changes: Commit = {}): Commit => ({ ci: { branch: "train/1", jobs: passing }, review: { branch: "train/1", jobs: reviewed }, release: { branch: "train/1" }, ...changes });
+  const openTrain: Pull = { number: 440, head: train, branch: "train/1" };
+
+  const evaluate = async (commits: Readonly<Record<string, Commit>>, pulls: readonly Pull[], held: Readonly<Record<string, readonly string[] | undefined>>, on = member) => {
+    const files = [["ci.yml", "ci"], ["ci.yml", "twin"], ["dependency-review.yml", "review"], ["release.yml", "release"]] as const;
+    const runs = Object.entries(commits).flatMap(([sha, commit]) => files.flatMap(([file, key]) => (commit[key] ? [{ sha, file, result: commit[key] }] : [])));
+    const get: Get = async (url) => {
+      if (url === "repos/ownmcp/ownmcp/pulls?state=open&base=main&per_page=100") {
+        return { body: pulls.map(({ number, head: sha, branch, repository = "ownmcp/ownmcp" }) => ({ number, state: "open", draft: true, head: { ref: branch, sha, repo: { full_name: repository } }, base: { ref: "main" } })), next: undefined };
+      }
+      const [, file, sha] = /^repos\/ownmcp\/ownmcp\/actions\/workflows\/([a-z-]+\.yml)\/runs\?head_sha=([0-9a-f]{40})&per_page=100$/u.exec(url) ?? [];
+      if (file !== undefined) {
+        const listed = runs.flatMap(({ result: { status = "completed", conclusion, event, branch, repository }, ...run }, index) =>
+          run.file === file && run.sha === sha ? [runOf(`.github/workflows/${file}`)({ id: index + 1, status, conclusion, event, branch, repository, head_sha: sha })] : [],
+        );
+        return { body: { total_count: listed.length, workflow_runs: listed }, next: undefined };
+      }
+      if (/^repos\/ownmcp\/ownmcp\/check-runs\/\d+\/annotations\?per_page=100$/u.test(url)) return { body: [takenOver], next: undefined };
+      const id = Number(/^repos\/ownmcp\/ownmcp\/actions\/runs\/(\d+)\/jobs\?filter=latest&per_page=100$/u.exec(url)?.[1]);
+      const jobs = runs[id - 1]?.result.jobs;
+      if (jobs === undefined) throw new Error(`unexpected request ${url}`);
+      return { body: jobsPage(id, jobs), next: undefined };
+    };
+    const posted: { readonly url: string; readonly body: unknown }[] = [];
+    const post = async (url: string, body: unknown) => posted.push({ url, body });
+    const { state, summary } = await report({ get, post, repo: "ownmcp/ownmcp", defaultBranch: "main", members: async (sha) => held[sha] }, on);
+    expect(posted).toMatchObject([{ url: `repos/ownmcp/ownmcp/statuses/${on}`, body: { state, context: "required" } }]);
+    return { state, summary };
+  };
+
+  const green = { [member]: waiting, [other]: waiting, [train]: tested() };
+  const holdsBoth = { [train]: [member, other] };
+
+  test("passes each head that a green train holds", async () => {
+    for (const head of [member, other]) expect(await evaluate(green, [openTrain], holdsBoth, head)).toEqual({ state: "success", summary: "Train #440: ci, dependency review and release succeeded on 2 pull requests." });
+  });
+
+  test("passes the train itself", async () => {
+    expect((await evaluate(green, [openTrain], holdsBoth, train)).state).toBe("success");
+  });
+
+  test.each([
+    ["passes the head on the run that a cancelled twin without a Mac took over from", "cancelled", "success"],
+    ["fails the head on a newer run without a Mac that is red", "failure", "failure"],
+  ])("%s", async (_, conclusion, state) => {
+    const twin = { conclusion, jobs: leftToTrain.map((job) => (job.conclusion === "skipped" ? job : { ...job, conclusion })) };
+    expect((await evaluate({ ...green, [member]: { ...waiting, twin } }, [openTrain], holdsBoth)).state).toBe(state as "failure");
+  });
+
+  test("passes the others after one member landed or got a new head", async () => {
+    expect((await evaluate({ ...green, [oldHead]: waiting }, [openTrain], { [train]: [oldHead, member] })).state).toBe("success");
+  });
+
+  test.each([
+    ["no train is open", [], holdsBoth],
+    ["the open train holds other heads only", [openTrain], { [train]: [other, oldHead] }],
+    ["the train is not made of clean merges alone", [openTrain], { [train]: undefined }],
+    ["the train is on a branch without the prefix", [{ ...openTrain, branch: "feat/train/1" }], holdsBoth],
+    ["the train is in a fork", [{ ...openTrain, repository: "fork/ownmcp" }], holdsBoth],
+  ] as const)("keeps the head pending while %s", async (_, pulls, held) => {
+    expect(await evaluate(green, pulls, held)).toEqual({ state: "pending", summary: "This head waits for a macOS train." });
+  });
+
+  test.each<[string, Commit, string, string]>([
+    ["a red Mac", { ci: { branch: "train/1", jobs: conclude(passing, "platform macos-latest", "failure") } }, "failure", "Train #440: platform macos-latest ended with failure."],
+    ["a lost Mac", { ci: { branch: "train/1", jobs: conclude(passing, "platform macos-latest", "cancelled") } }, "failure", "Train #440: platform macos-latest ended with cancelled."],
+    ["a skipped Mac", { ci: { branch: "train/1", jobs: leftToTrain } }, "failure", "Train #440: platform macos-latest ended with skipped."],
+    ["a red Linux job", { ci: { branch: "train/1", jobs: conclude(passing, "check ubuntu-latest", "failure") } }, "failure", "Train #440: check ubuntu-latest ended with failure."],
+    ["a red dependency review", { review: { branch: "train/1", jobs: [{ name: "dependency review", conclusion: "failure" }] } }, "failure", "Train #440: dependency review ended with failure."],
+    ["red packages", { release: { branch: "train/1", conclusion: "failure" } }, "failure", "Train #440: .github/workflows/release.yml ended with failure."],
+    ["packages that still run", { release: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/release.yml run 5 is in_progress."],
+    ["no run of the packages", { release: undefined }, "pending", "Train #440: .github/workflows/release.yml has no run on this commit yet."],
+    ["packages of a manual run only", { release: { branch: "train/1", event: "workflow_dispatch" } }, "pending", "Train #440: .github/workflows/release.yml has no run on this commit yet."],
+    ["a ci run that still runs", { ci: { branch: "train/1", status: "in_progress" } }, "pending", "Train #440: .github/workflows/ci.yml run 3 is in_progress."],
+  ])("holds the head back on a train with %s", async (_, changes, state, summary) => {
+    expect(await evaluate({ [member]: waiting, [train]: tested(changes) }, [openTrain], { [train]: [member] })).toEqual({ state: state as "failure", summary });
+  });
+
+  test.each([
+    ["no pull request", {}],
+    ["another train only", { [other]: { ci: { branch: "train/0", jobs: passing } } }],
+    ["a push only", { [other]: { ci: { event: "push", branch: "feature", jobs: passing } } }],
+  ])("refuses a train with a commit that was the head of %s", async (_, commits) => {
+    expect(await evaluate({ [member]: waiting, [train]: tested(), ...commits }, [openTrain], holdsBoth)).toEqual({ state: "failure", summary: `Train #440: The train holds ${other}, which was never the head of a pull request.` });
+  });
+
+  test.each([[undefined], [[]]])("fails a train that holds %p itself", async (held) => {
+    expect(await evaluate(green, [openTrain], { [train]: held }, train)).toEqual({ state: "failure", summary: "The train is not made of clean merges alone." });
+  });
+
+  test.each([
+    ["red", "failure", openTrain.number + 1],
+    ["green", "success", openTrain.number - 1],
+  ])("judges the newest train that holds the head, here the %s one", async (_, state, number) => {
+    const red = tested({ ci: { branch: "train/2", jobs: conclude(passing, "platform macos-latest", "failure") } });
+    const pulls = [{ number, head: newerTrain, branch: "train/2" }, openTrain];
+    expect((await evaluate({ ...green, [newerTrain]: red }, pulls, { ...holdsBoth, [newerTrain]: [member] })).state).toBe(state as "failure");
+  });
+
+  test.each<[string, Commit, string]>([
+    ["its own Linux job is red", { ...waiting, ci: { jobs: conclude(leftToTrain, "check ubuntu-latest", "failure") } }, "check ubuntu-latest ended with failure."],
+    ["its own Linux job is skipped beside the Mac", { ...waiting, ci: { jobs: conclude(leftToTrain, "check ubuntu-latest", "skipped") } }, "check ubuntu-latest ended with skipped."],
+    ["its own Mac was red", { ...waiting, ci: { jobs: conclude(passing, "platform macos-latest", "failure") } }, "platform macos-latest ended with failure."],
+    ["its own Mac was lost", { ...waiting, ci: { jobs: conclude(passing, "platform macos-latest", "cancelled") } }, "platform macos-latest ended with cancelled."],
+    ["its Mac is listed twice", { ...waiting, ci: { jobs: [...leftToTrain, { name: "platform macos-latest", conclusion: "skipped" }] } }, "platform macos-latest ran 2 times."],
+    ["its dependency review is red", { ...waiting, review: { jobs: [{ name: "dependency review", conclusion: "failure" }] } }, "dependency review ended with failure."],
+  ])("fails the head on a green train when %s", async (_, commit, summary) => {
+    expect(await evaluate({ ...green, [member]: commit }, [openTrain], holdsBoth)).toEqual({ state: "failure", summary });
+  });
+
+  test("passes a head whose own run tested macOS without a train", async () => {
+    expect(await evaluate({ [member]: { ...waiting, ci: { jobs: passing } } }, [], {})).toEqual({ state: "success", summary: bothPassed });
   });
 });

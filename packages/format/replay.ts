@@ -337,7 +337,7 @@ export const runCase = (recipe: CompiledRecipe, replayCase: ReplayCase): Effect.
             if (declaration.subject !== undefined && selected(body, declaration.subject) !== binding.subject) return yield* refused("SessionChanged");
           }
           const projected = evaluate(operation.projection, text, operation.output.codec);
-          if (Result.isFailure(projected)) return yield* refused("UpstreamChanged");
+          if (Result.isFailure(projected)) return yield* refused(decision === undefined ? "UpstreamChanged" : "OutcomeUnknown");
           const next = declaration.paging?.kind === "cursor" || declaration.paging?.kind === "nextLink" ? cursorIn(body, declaration.paging.next) : Result.succeed(undefined);
           if (Result.isFailure(next)) return yield* refused(next.failure);
           return { value: projected.success, body, next: next.success, request };

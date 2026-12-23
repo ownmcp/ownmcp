@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { dlopen, FFIType } from "bun:ffi";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, symlinkSync } from "node:fs";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { Duration, Effect, Option } from "effect";
 import { darwinRows, holdersOf, identityOf, processTable, type Row, windowsArgs, windowsListing, windowsRows } from "./processes.ts";
-import { longRunning } from "./test/support.ts";
+import { longRunning, withEnvironment } from "./test/support.ts";
 
 const row = (pid: number, fields: Partial<Row>): Row => ({ pid, name: "chrome", owner: process.getuid?.(), parent: 1, group: pid, created: "1", zombie: false, args: undefined, ...fields });
 
@@ -170,6 +170,17 @@ describe("profile holders", () => {
     } finally {
       holder.kill();
       await holder.exited;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test.skipIf(process.platform !== "darwin")("on macOS a listing over 64 MB fails instead of leaving out processes", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "ownmcp-holders-"));
+    try {
+      writeFileSync(path.join(root, "ps"), `#!/bin/sh\nexec /usr/bin/head -c ${64 * 1024 * 1024 + 300_000} /dev/zero\n`, { mode: 0o755 });
+      const listings = await withEnvironment({ PATH: `${root}${path.delimiter}${process.env["PATH"] ?? ""}` }, () => Promise.all(Array.from({ length: 5 }, () => Effect.runPromise(Effect.match(processTable(), { onFailure: ({ detail }) => detail, onSuccess: (rows) => rows.length })))));
+      expect(listings).toEqual(Array.from({ length: 5 }, () => `ps wrote more than ${64 * 1024 * 1024} bytes`));
+    } finally {
       await rm(root, { recursive: true, force: true });
     }
   });

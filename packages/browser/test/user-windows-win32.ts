@@ -9,8 +9,9 @@ const { FindWindowExW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, 
   PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
 }).symbols;
 
-const { CloseHandle, OpenProcess } = dlopen("kernel32.dll", {
+const { CloseHandle, GetProcessTimes, OpenProcess } = dlopen("kernel32.dll", {
   CloseHandle: { args: [FFIType.u64], returns: FFIType.i32 },
+  GetProcessTimes: { args: [FFIType.u64, FFIType.ptr, FFIType.ptr, FFIType.ptr, FFIType.ptr], returns: FFIType.i32 },
   OpenProcess: { args: [FFIType.u32, FFIType.i32, FFIType.u32], returns: FFIType.u64 },
 }).symbols;
 
@@ -19,16 +20,27 @@ const { NtQueryInformationProcess } = dlopen("ntdll.dll", {
 }).symbols;
 
 const queryLimited = 0x1000;
+const exitField = 0;
 const parentField = 5;
+const stillActive = 259n;
 const closeMessage = 0x0010;
 
-export const parentOf = (pid: number) => {
+const originOf = (pid: number) => {
   const handle = OpenProcess(queryLimited, 0, pid);
   if (handle === 0n) return undefined;
   const basic = new BigUint64Array(6);
-  const status = NtQueryInformationProcess(handle, 0, ptr(basic), basic.byteLength, null);
+  const created = new BigUint64Array(1);
+  const unused = new BigUint64Array(1);
+  const read = NtQueryInformationProcess(handle, 0, ptr(basic), basic.byteLength, null) === 0 && GetProcessTimes(handle, ptr(created), ptr(unused), ptr(unused), ptr(unused)) !== 0;
   CloseHandle(handle);
-  return status === 0 ? Number(basic[parentField]) : undefined;
+  return read ? { parent: Number(basic[parentField]), created: created[0] ?? 0n, running: BigInt.asUintN(32, basic[exitField] ?? 0n) === stillActive } : undefined;
+};
+
+export const parentOf = (pid: number) => {
+  const child = originOf(pid);
+  if (child === undefined) return undefined;
+  const parent = originOf(child.parent);
+  return parent?.running === true && parent.created < child.created ? child.parent : undefined;
 };
 
 const owned = () => {

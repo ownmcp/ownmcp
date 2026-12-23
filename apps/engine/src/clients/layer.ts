@@ -3,7 +3,7 @@ import path from "node:path";
 import { type FileOperation, type LocalClient, qualifiedBuilds, type QualifiedOperation, type Signal, type System, unknownFilesystem } from "@ownmcp/actions/clients";
 import { qualifiedOperations } from "@ownmcp/actions/qualified";
 import { Cause, Duration, Effect, Layer, Option } from "effect";
-import { commandBeside } from "../status.ts";
+import { stdioBeside } from "../status.ts";
 import { system } from "../system.ts";
 import { currentUserSid } from "../windows/pipe.ts";
 import { ClientConfigurator, makeConfigurator, type Settings } from "./configurator.ts";
@@ -97,7 +97,7 @@ export const layerClientConfigurator = (directory: string) =>
         surroundings,
         osUser,
         installation,
-        command: commandBeside(process.execPath).command,
+        command: stdioBeside(process.execPath),
         qualifies: qualifiedBy(qualifiedOperations, system, buildsOf(system, surroundings)),
       });
       yield* configurator.reconcile;

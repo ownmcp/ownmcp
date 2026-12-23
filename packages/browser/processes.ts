@@ -1,8 +1,7 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
-import { execFile } from "node:child_process";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
-import { Effect } from "effect";
+import { Duration, Effect } from "effect";
 import { SetupFailed } from "./errors.ts";
 
 export type Row = {
@@ -97,10 +96,13 @@ let darwinArguments: ReturnType<typeof openArguments> | undefined;
 
 const listingBuffer = 64 * 1024 * 1024;
 
-const listed = (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv }, signal: AbortSignal) =>
-  new Promise<string>((resolve, reject) => {
-    execFile(command, args, { ...options, encoding: "utf8", maxBuffer: listingBuffer, signal }, (error, stdout) => (error === null ? resolve(stdout) : reject(error)));
-  });
+const listed = async (command: string, args: ReadonlyArray<string>, options: { readonly env?: NodeJS.ProcessEnv }, signal: AbortSignal) => {
+  const child = Bun.spawn([command, ...args], { ...options, stdin: "ignore", stdout: "pipe", stderr: "pipe", maxBuffer: listingBuffer, signal });
+  const [stdout, stderr, code] = await Promise.all([child.stdout.bytes(), child.stderr.text(), child.exited]);
+  if (stdout.length > listingBuffer) throw new Error(`${command} wrote more than ${listingBuffer} bytes`);
+  if (code === 0) return new TextDecoder().decode(stdout);
+  throw Object.assign(new Error(`${command} ended with ${child.signalCode ?? code}: ${stderr.trim()}`), { code });
+};
 
 const darwinEnvironment = () => ({ ...process.env, LC_ALL: "C" });
 
@@ -267,11 +269,13 @@ export const windowsRows = (entries: ReadonlyArray<WindowsEntry>) => {
   });
 };
 
+const listedWithin = Duration.seconds(5);
+
 export const processTable = (system: NodeJS.Platform = process.platform) =>
   Effect.tryPromise({
     try: async (signal): Promise<ReadonlyArray<Row>> => (system === "win32" ? windowsRows(windowsListing()) : system === "darwin" ? darwinTable(signal) : linuxTable()),
     catch: (cause) => new SetupFailed({ setup: "the process table", detail: cause instanceof Error ? cause.message : String(cause) }),
-  });
+  }).pipe(Effect.timeoutOrElse({ duration: listedWithin, orElse: () => Effect.fail(new SetupFailed({ setup: "the process table", detail: `no listing within ${Duration.toSeconds(listedWithin)} s` })) }));
 
 export const identityOf = (system: NodeJS.Platform, pid: number) =>
   system === "linux"

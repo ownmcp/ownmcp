@@ -116,14 +116,14 @@ describe("the assistant program definitions", () => {
     expect(new Set(clients.map(({ id }) => id)).size).toBe(clients.length);
   });
 
-  test("every local stdio entry holds the absolute command with spaces as one value and stdio with --client-profile and --installation as its arguments", () => {
-    const launch = launchOf("/opt/Own MCP/bin/ownmcp", "work", "abcdefghijklmnopqrstuvwxyz");
+  test("every local stdio entry holds the absolute program with spaces as one value and --client-profile and --installation as its arguments", () => {
+    const launch = launchOf("/opt/Own MCP/bin/ownmcp-stdio", "work", "abcdefghijklmnopqrstuvwxyz");
     const stdio = ({ id, entries }: LocalClient) => {
       const entry = entries.stdio(launch);
       return [id, entry["command"], entry["args"]];
     };
     expect(localClients.map(stdio)).toEqual(
-      localClients.map(({ id }) => [id, "/opt/Own MCP/bin/ownmcp", ["stdio", "--client-profile", "work", "--installation", "abcdefghijklmnopqrstuvwxyz"]]),
+      localClients.map(({ id }) => [id, "/opt/Own MCP/bin/ownmcp-stdio", ["--client-profile", "work", "--installation", "abcdefghijklmnopqrstuvwxyz"]]),
     );
   });
 });

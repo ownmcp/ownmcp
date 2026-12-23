@@ -2143,6 +2143,12 @@
               },
               "settledAt": {
                 "type": "string"
+              },
+              "valueTooLarge": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
               }
             },
             "required": [
@@ -10159,12 +10165,5 @@
         }
       }
     }
-  },
-  "breaking": {
-    "base": "sha256:8050aacade9a76a78b7d822457a2dc3a0587c9c8c3bd7b1897c248a50798cbb4",
-    "candidate": "sha256:972264b133dd4f8d77d0a0e442db5c3e769c6ddb4a1688631e3a53c6735f33c9",
-    "names": [
-      "activity device"
-    ]
   }
 }

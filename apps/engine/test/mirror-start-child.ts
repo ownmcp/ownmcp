@@ -1,6 +1,7 @@
 import { dlopen, FFIType } from "bun:ffi";
 import { existsSync, mkdirSync, readdirSync, writeSync } from "node:fs";
 import path from "node:path";
+import type { Carrier } from "@ownmcp/mirror/carrier";
 import { type CredentialRef, Credentials, keyFor, removedWith } from "@ownmcp/mirror/credential";
 import { makeEraser, ownedParts } from "@ownmcp/mirror/erase";
 import { makeHandles, mirrorAcquire } from "@ownmcp/mirror/lifetime";
@@ -12,14 +13,15 @@ import { volumeGrowth } from "@ownmcp/mirror/storage-authority";
 import { storeName } from "@ownmcp/mirror/storage-doctor";
 import { makeReclaimer, ownerAdmits } from "@ownmcp/mirror/storage-reclaim";
 import { open } from "@ownmcp/mirror/store";
-import { Effect } from "effect";
+import { Context, Effect, Layer } from "effect";
 import { SqlClient } from "effect/sql";
-import { mirrorLayout, openFence, reclaimSecret } from "../src/daemon.ts";
-import { marker, markerIn, migrationCopy, servicesAt, systemServices } from "./mirror-start.ts";
+import { mirrorLayout, openFence, reclaimSecret, storesFor } from "../src/daemon.ts";
+import { DeviceStores, journalFile, layerPlatform, settingsFile } from "../src/platform.ts";
+import { marker, markerIn, migrationCopy, nativeCarrier, placeAt, servicesAt, systemServices } from "./mirror-start.ts";
 
 const [root, step, named, halt = "none", chosen] = Bun.argv.slice(2);
 const account = named ?? "a";
-const steps = ["seed", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
+const steps = ["seed", "connect", "rotate", "erase", "copy", "reclaim", "check", "clean"] as const;
 if (root === undefined || !steps.some((known) => known === step)) {
   process.stderr.write(`usage: bun mirror-start-child.ts <installation> ${steps.join("|")} [account] [halt step] [selection id]\n`);
   process.exit(2);
@@ -28,14 +30,16 @@ if (root === undefined || !steps.some((known) => known === step)) {
 const accounts = step === "seed" && named !== undefined ? named.split(",") : ["a", "b"];
 const layout = mirrorLayout(root);
 
-const killed = Effect.sync(() => {
+const kill = () => {
   writeSync(1, `killed-after-${halt}\n`);
   if (process.platform === "win32") {
     const kernel = dlopen("kernel32.dll", { GetCurrentProcess: { args: [], returns: FFIType.i64 }, TerminateProcess: { args: [FFIType.i64, FFIType.u32], returns: FFIType.i32 } });
     kernel.symbols.TerminateProcess(kernel.symbols.GetCurrentProcess(), 9);
   }
   process.kill(process.pid, "SIGKILL");
-});
+};
+
+const killed = Effect.sync(kill);
 
 const oldKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g1" };
 const newKey: CredentialRef = { purpose: "mirror", account: "a", generation: "g2" };
@@ -89,6 +93,36 @@ const held = Effect.gen(function* () {
   yield* killed;
 });
 
+const createdFiles: Readonly<Record<string, string>> = { fence: layout.fence, journal: journalFile(root), settings: settingsFile(root), mirror: layout.fileOf(account, "g1") };
+
+const halting = (): Carrier["Service"] => {
+  const [store = "", point] = halt.split("-");
+  const target = createdFiles[store];
+  const created = new Set<unknown>();
+  return {
+    ...nativeCarrier,
+    create: (file, key) => {
+      const connection = nativeCarrier.create(file, key);
+      if (target !== undefined && file.startsWith(target)) created.add(connection);
+      return connection;
+    },
+    prepare: (connection, text) => {
+      if (point === "commit" && text === "COMMIT" && created.has(connection)) kill();
+      return nativeCarrier.prepare(connection, text);
+    },
+    close: (connection) => {
+      nativeCarrier.close(connection);
+      if (point === "close" && created.has(connection)) kill();
+    },
+  };
+};
+
+const connected = Effect.gen(function* () {
+  const stores = Context.get(yield* Layer.build(layerPlatform({ ...placeAt(root, { carrier: halting() }), stores: storesFor("linux") })), DeviceStores);
+  yield* stores.create(account, "g1");
+  yield* stores.admit(account, "g1");
+});
+
 const interrupted = Effect.gen(function* () {
   const fence = yield* openFence(root, "retained");
   const rows = yield* fence.lifetimes;
@@ -120,6 +154,6 @@ const interrupted = Effect.gen(function* () {
   }
 });
 
-const work = step === "check" ? Effect.map(checked, (report) => writeSync(1, `${JSON.stringify(report)}\n`)) : step === "clean" ? Effect.map(cleaned, (removed) => writeSync(1, `${JSON.stringify(removed)}\n`)) : step === "seed" ? seed : step === "copy" ? held : interrupted;
+const work = step === "check" ? Effect.map(checked, (report) => writeSync(1, `${JSON.stringify(report)}\n`)) : step === "clean" ? Effect.map(cleaned, (removed) => writeSync(1, `${JSON.stringify(removed)}\n`)) : step === "seed" ? seed : step === "connect" ? Effect.orDie(connected) : step === "copy" ? held : interrupted;
 
 await Effect.runPromise(work.pipe(Effect.scoped, Effect.provide(process.env["OWNMCP_START_CREDENTIALS"] === "system" ? systemServices : servicesAt(root))));
