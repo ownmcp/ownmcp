@@ -104,33 +104,39 @@ export const makeActivity = (sql: SqlClient.SqlClient, rule: Schema.Codec<Rule, 
       return held.next;
     });
 
-  const page = ({ account, limit, cursor }: ActivityRequest, reader: Actor) =>
+  const snapshot = ({ account, limit, cursor }: ActivityRequest, reader: Actor) =>
     sql.withTransaction(
       Effect.gen(function* () {
         const current = yield* generations;
         const position = yield* positionOf(cursor, reader, current);
         const limits = yield* resumed((from) => limitRows(account, from, limit + 1), position?.limits);
         const schedule = yield* resumed((from) => scheduleRows(account, from, limit + 1), position?.schedule);
-        const changes: Array<ActivityChange> = [];
-        let limitAt = 0;
-        let scheduleAt = 0;
-        while (changes.length < limit) {
-          const ofLimit = limits[limitAt];
-          const ofSchedule = schedule[scheduleAt];
-          if (ofLimit !== undefined && (ofSchedule === undefined || ofLimit.at >= ofSchedule.at)) {
-            changes.push(limitChange(reader, current.limits, ofLimit));
-            limitAt += 1;
-          } else if (ofSchedule !== undefined) {
-            changes.push(yield* scheduleChange(reader, current.schedule, ofSchedule));
-            scheduleAt += 1;
-          } else break;
-        }
-        const next = { limits: limits[limitAt]?.id ?? null, schedule: schedule[scheduleAt]?.id ?? null };
-        const ended = next.limits === null && next.schedule === null;
-        const shown: ActivityPage = { changes, cursor: ended ? null : Schema.encodeSync(Cursor)({ reader, generations: current, next }) };
-        return shown;
+        return { current, limits, schedule };
       }),
     );
+
+  const page = (request: ActivityRequest, reader: Actor) =>
+    Effect.gen(function* () {
+      const { current, limits, schedule } = yield* snapshot(request, reader);
+      const changes: Array<ActivityChange> = [];
+      let limitAt = 0;
+      let scheduleAt = 0;
+      while (changes.length < request.limit) {
+        const ofLimit = limits[limitAt];
+        const ofSchedule = schedule[scheduleAt];
+        if (ofLimit !== undefined && (ofSchedule === undefined || ofLimit.at >= ofSchedule.at)) {
+          changes.push(limitChange(reader, current.limits, ofLimit));
+          limitAt += 1;
+        } else if (ofSchedule !== undefined) {
+          changes.push(yield* scheduleChange(reader, current.schedule, ofSchedule));
+          scheduleAt += 1;
+        } else break;
+      }
+      const next = { limits: limits[limitAt]?.id ?? null, schedule: schedule[scheduleAt]?.id ?? null };
+      const ended = next.limits === null && next.schedule === null;
+      const shown: ActivityPage = { changes, cursor: ended ? null : Schema.encodeSync(Cursor)({ reader, generations: current, next }) };
+      return shown;
+    });
 
   return { page };
 };
