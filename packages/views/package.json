@@ -5,10 +5,12 @@
   "license": "Elastic-2.0",
   "type": "module",
   "exports": {
-    "./build": "./build.ts",
-    "./style": "./style.ts"
+    "./endpoint": "./endpoint.ts",
+    "./style": "./style.ts",
+    "./view": "./view.ts"
   },
   "dependencies": {
-    "@ownmcp/format": "workspace:*"
+    "@ownmcp/format": "workspace:*",
+    "effect": "4.2.0"
   }
 }

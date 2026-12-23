@@ -15,6 +15,7 @@
     "@ownmcp/icu": "workspace:*",
     "@ownmcp/mirror": "workspace:*",
     "@ownmcp/protocol": "workspace:*",
+    "@ownmcp/views": "workspace:*",
     "clockworktz": "1.0.2",
     "effect": "4.2.0"
   },

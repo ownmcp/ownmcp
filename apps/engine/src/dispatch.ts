@@ -18,6 +18,7 @@ import { DispatchJournal } from "./platform.ts";
 import { fencedFor, fencedOverKnown, principalFor } from "./policy.ts";
 import { SettingsStores } from "./settings.ts";
 import type { Caller } from "./profiles.ts";
+import { viewsOf, withView } from "./views.ts";
 
 export class NoSignIn extends Schema.TaggedError<NoSignIn>()("NoSignIn", { account: Schema.String }) {}
 
@@ -196,5 +197,9 @@ export const withoutAccount = <T extends ToolDefinition>(definition: T) => Effec
 export const platformDefinitions = Effect.gen(function* () {
   const offers = yield* (yield* Offered).current;
   const refused = offers.flatMap(({ integration, tools }) => (Result.isFailure(tools) ? [{ integration, reason: tools.failure }] : []));
-  return { definitions: yield* Effect.forEach(definitionsIn(offers), selectable), refused };
+  const served = offers.filter(({ tools }) => Result.isSuccess(tools));
+  const published = served.flatMap((offer) => definitionsIn([offer]).map((definition) => ({ recipe: offer.recipe, definition: withView(offer.recipe)(definition) })));
+  const refusedViews = served.flatMap(({ integration, recipe }) => viewsOf(recipe).refused.map((view) => ({ integration, ...view })));
+  const tools = yield* Effect.forEach(published, ({ recipe, definition }) => Effect.map(selectable(definition), (definition) => ({ recipe, definition })));
+  return { tools, refused, refusedViews };
 });

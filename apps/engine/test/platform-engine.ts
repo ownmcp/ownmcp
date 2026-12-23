@@ -544,7 +544,7 @@ export const mcpAt = async (target: Endpoint, profile: string) => {
   if (duplex === "absent") throw new Error("The daemon does not listen.");
   await duplex.write(preface("mcp", profile));
   const waiting = new Map<number, (reply: McpReply) => void>();
-  let changes = 0;
+  const notices: Array<string> = [];
   const reader = duplex.readable.getReader();
   const decoder = new TextDecoder();
   void (async () => {
@@ -555,7 +555,7 @@ export const mcpAt = async (target: Endpoint, profile: string) => {
         const message: McpReply | { readonly method: string } = JSON.parse(held.slice(0, end));
         held = held.slice(end + 1);
         if (!("method" in message)) waiting.get(message.id)?.(message);
-        else if (message.method === "notifications/tools/list_changed") changes += 1;
+        else notices.push(message.method);
       }
     }
   })().catch(() => undefined);
@@ -579,7 +579,8 @@ export const mcpAt = async (target: Endpoint, profile: string) => {
   };
   const called = (name: string, args: { readonly [key: string]: Schema.Json }) => request("tools/call", { name, arguments: args });
   const listen = () => void request("subscriptions/listen", { notifications: { toolsListChanged: true } });
-  return { listed, accountSchemaOf, called, listen, changes: () => changes, close: () => duplex.destroy() };
+  const changes = () => notices.filter((method) => method === "notifications/tools/list_changed").length;
+  return { request, tools, listed, accountSchemaOf, called, listen, changes, notices: (): ReadonlyArray<string> => [...notices], close: () => duplex.destroy() };
 };
 
 const engineEntry = path.join(import.meta.dir, "..", "src", "main.ts");

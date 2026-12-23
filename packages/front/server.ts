@@ -3,7 +3,7 @@ import { invalidInputFor, toToolResult, type ToolResultError } from "@ownmcp/con
 import type { Catalog, Tools } from "@ownmcp/core/catalog";
 import { describe } from "@ownmcp/core/describe";
 import type { Dispatched, Dispatcher } from "@ownmcp/core/dispatcher";
-import { isJournaled, outputOf, type ToolDefinition } from "@ownmcp/core/tool";
+import { isJournaled, type Meta, outputOf, type ToolDefinition, uriOf, type View } from "@ownmcp/core/tool";
 import { Cause, Context, Data, Deferred, Effect, Fiber, Layer, Metric, Option, Result, Schema, Scope, Semaphore, Sink, Stdio, Stream } from "effect";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 import { lines } from "./lines.ts";
@@ -46,6 +46,12 @@ export const useInterval = 60_000;
 
 export const registrations = Metric.gauge("ownmcp_front_tool_registrations", { description: "Tool registrations held by the MCP registries of live connections." });
 
+export const viewReads = Metric.counter("ownmcp_front_view_reads", { description: "Reads of a view that reached its handler." });
+
+const uiExtension = "io.modelcontextprotocol/ui";
+
+const alwaysHidden = "ui://ownmcp/hidden";
+
 const toError = (cause: unknown) => (cause instanceof Error ? cause : new Error(String(cause)));
 
 class WriteFailed extends Data.TaggedError("WriteFailed")<{ readonly error: Error }> {}
@@ -68,8 +74,8 @@ const observationMeta = "ownmcp/observation";
 
 const attemptOf = (attemptId: string | undefined) => (attemptId === undefined ? {} : { [attemptMeta]: { attemptId } });
 
-const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatched, "value">) => {
-  const meta = { ...attemptOf(attemptId), ...(observation === undefined ? {} : { [observationMeta]: observation }) };
+const succeeded = (output: Schema.Json, { attemptId, observation }: Omit<Dispatched, "value">, viewed: Meta) => {
+  const meta = { ...viewed, ...attemptOf(attemptId), ...(observation === undefined ? {} : { [observationMeta]: observation }) };
   return new McpSchema.CallToolResult({
     content: [{ type: "text", text: JSON.stringify(output) }],
     structuredContent: output,
@@ -87,7 +93,7 @@ type Report = (error: Error) => Effect.Effect<void>;
 
 const registrationOf = (dispatcher: Dispatcher, report: Report, definition: ToolDefinition) =>
   Effect.gen(function* () {
-    const { name, title, input, annotations, meta, revisionRead } = definition;
+    const { name, title, input, annotations, meta, revisionRead, view } = definition;
     const invalid = invalidInputFor(revisionRead);
     const journaled = isJournaled(definition);
     const output = outputOf(definition);
@@ -105,7 +111,7 @@ const registrationOf = (dispatcher: Dispatcher, report: Report, definition: Tool
     };
     const answered = ({ value, ...meta }: Dispatched) =>
       fits(value).pipe(
-        Effect.map(() => succeeded(value, meta)),
+        Effect.map(() => succeeded(value, meta, view?.meta(value) ?? {})),
         Effect.catchDefect((defect) => Effect.fail(toError(defect))),
         Effect.catch((error) => unfit(error.message, meta.attemptId)),
       );
@@ -150,19 +156,37 @@ const follower = (front: Front, id: string, report: Report) =>
       const registered = new Map<string, ToolDefinition>();
       const held = Metric.withAttributes(registrations, { connection: id });
       const visible = front.visible ?? (() => Effect.succeed(true));
-      yield* Layer.build(
-        McpServer.visibility(({ method, target }) => (method.startsWith("tools/") ? (retired.has(target) ? Effect.succeed(false) : visible(target)) : Effect.succeed(true)), { global: true }),
-      );
-      for (const { uri, name, mimeType, text } of front.catalog.resources) yield* McpServer.registerResource({ uri, name, mimeType, content: Effect.succeed(text) });
+      const offered = new Set<string>();
+      const linked = () => [...registered].flatMap(([name, { view }]) => (view === undefined || retired.has(name) ? [] : [{ name, uri: uriOf(view) }]));
+      const shown = (method: string, target: string) => {
+        if (method.startsWith("tools/")) return retired.has(target) ? Effect.succeed(false) : visible(target);
+        if (method.startsWith("resources/")) return Effect.map(Effect.findFirst(linked().filter(({ uri }) => uri === target), ({ name }) => visible(name)), Option.isSome);
+        return Effect.succeed(true);
+      };
+      yield* Layer.build(McpServer.visibility(({ method, target }) => shown(method, target), { global: true }));
+      yield* McpServer.registerResource({ uri: alwaysHidden, name: "hidden", content: Effect.succeed("") });
+
+      const offer = (view: View) =>
+        Effect.suspend(() => {
+          const uri = uriOf(view);
+          if (offered.has(uri)) return Effect.void;
+          offered.add(uri);
+          const [{ mimeType }] = view.read.contents;
+          return McpServer.registerResource({ uri, name: view.name, mimeType, content: Effect.as(Metric.update(viewReads, 1), view.read) });
+        });
 
       const apply = (tools: Tools) =>
         Effect.gen(function* () {
           const before = registered.size;
+          const known = new Set(offered);
+          const shownBefore = new Set(linked().map(({ uri }) => uri));
           let changed = false;
           for (const [name, definition] of tools) {
             if (registered.get(name) === definition) continue;
             yield* registry.addTool(yield* registrationOf(front.dispatcher, report, definition));
             registered.set(name, definition);
+            retired.delete(name);
+            if (definition.view !== undefined) yield* offer(definition.view);
             changed = true;
           }
           for (const name of registered.keys()) {
@@ -175,6 +199,9 @@ const follower = (front: Front, id: string, report: Report) =>
           yield* Metric.update(held, registered.size);
           yield* Metric.modify(registrations, registered.size - before);
           if (changed) yield* registry.notifications["notifications/tools/list_changed"]({});
+          const shownNow = new Set(linked().map(({ uri }) => uri));
+          const returned = [...shownNow].some((uri) => known.has(uri) && !shownBefore.has(uri));
+          if (returned || !shownBefore.isSubsetOf(shownNow)) yield* registry.notifications["notifications/resources/list_changed"]({});
         });
 
       yield* Effect.addFinalizer(() => Effect.andThen(Metric.update(held, 0), Metric.modify(registrations, -registered.size)));
@@ -302,7 +329,7 @@ const admission = (report: Report, used: (name: Option.Option<string>) => Effect
   });
 
 const connectionLayer = (front: Front, stdio: Stdio.Stdio, id: string, report: Report) =>
-  Layer.fresh(McpServer.layerStdio({ ...front.identity, protocols, registrations: follower(front, id, report) })).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
+  Layer.fresh(McpServer.layerStdio({ ...front.identity, protocols, extensions: { [uiExtension]: {} }, registrations: follower(front, id, report) })).pipe(Layer.provide(Layer.succeed(Stdio.Stdio, stdio)));
 
 export const openConnection = (front: Front, streams: ByteStreams): Effect.Effect<Connection, never, Scope.Scope> =>
   Effect.gen(function* () {

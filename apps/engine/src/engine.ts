@@ -1,5 +1,6 @@
 import { actionCommands } from "@ownmcp/actions/cli";
 import { InstallationId, ProfileId } from "@ownmcp/contracts/profile";
+import type { CompiledRecipe } from "@ownmcp/format/document";
 import { actions } from "@ownmcp/actions/registry";
 import path from "node:path";
 import * as BunServices from "@effect/platform-bun/BunServices";
@@ -105,23 +106,27 @@ const registered = (data: string): Enrolment =>
 const withPlatformTools = (toolbox: ProductToolbox) =>
   Effect.gen(function* () {
     const held = yield* toolbox;
-    const added = new Set<string>();
+    const added = new Map<string, CompiledRecipe>();
     const reported = new Map<string, string>();
     const addNew = Effect.gen(function* () {
-      const { definitions, refused } = yield* platformDefinitions;
-      for (const integration of reported.keys()) if (!refused.some((refusal) => refusal.integration === integration)) reported.delete(integration);
-      for (const { integration, reason } of refused) {
-        if (reported.get(integration) === reason) continue;
-        reported.set(integration, reason);
-        yield* Effect.logWarning(`The recipe of ${integration} ${reason}. Its tools stay off.`);
+      const { tools, refused, refusedViews } = yield* platformDefinitions;
+      const warnings = new Map([
+        ...refused.map(({ integration, reason }) => [integration, `The recipe of ${integration} ${reason}. Its tools stay off.`] as const),
+        ...refusedViews.map(({ integration, entity, reason }) => [`${integration}/${entity}`, `The view of ${entity} in the recipe of ${integration} does not build: ${reason}. Its tools answer with text.`] as const),
+      ]);
+      for (const source of reported.keys()) if (!warnings.has(source)) reported.delete(source);
+      for (const [source, warning] of warnings) {
+        if (reported.get(source) === warning) continue;
+        reported.set(source, warning);
+        yield* Effect.logWarning(warning);
       }
-      const served = new Set(definitions.map(({ name }) => name));
-      const removed = [...added].filter((name) => !served.has(name));
-      const fresh = definitions.filter(({ name }) => !added.has(name));
+      const served = new Set(tools.map(({ definition }) => definition.name));
+      const removed = [...added.keys()].filter((name) => !served.has(name));
+      const fresh = tools.filter(({ recipe, definition }) => added.get(definition.name) !== recipe);
       if (removed.length === 0 && fresh.length === 0) return;
       for (const name of removed) added.delete(name);
-      for (const { name } of fresh) added.add(name);
-      yield* held.change({ added: yield* Effect.forEach(fresh, platformToolOf), removed });
+      for (const { recipe, definition } of fresh) added.set(definition.name, recipe);
+      yield* held.change({ added: yield* Effect.forEach(fresh, ({ definition }) => platformToolOf(definition)), removed });
     });
     yield* addNew;
     yield* Effect.forkScoped(Stream.runForEach((yield* AccountSource).changes, () => addNew));
