@@ -164,20 +164,25 @@ const evaluateTrain = async ({ get, repo, members }: Source, head: string): Prom
   return packages.state === "success" ? { ...tested, summary: `ci, dependency review and release succeeded on ${held.length} pull requests.` } : packages;
 };
 
-export const evaluateHead = async (source: Source, head: string): Promise<Verdict> => {
+export const evaluateOwn = async (source: Source, head: string): Promise<{ readonly verdict: Verdict; readonly waits: boolean }> => {
   const { get, repo, defaultBranch } = source;
   const ciRun = await latestRun(get, repo, head, ci);
   const pull = ciRun?.event === "pull_request";
-  if (pull && isTrain(repo, ciRun.branch, ciRun.repository)) return evaluateTrain(source, head);
+  if (pull && isTrain(repo, ciRun.branch, ciRun.repository)) return { verdict: await evaluateTrain(source, head), waits: false };
   const pushed = ciRun?.event === "push" && ciRun.branch === defaultBranch && ciRun.repository === repo && (await landed(get, repo, head, defaultBranch));
   const check = pushed ? await committed(get, repo, ci, head) : ci;
   const jobs = await completedJobs(get, repo, ciRun);
   const waits = pull && jobs.some(skippedMacos);
   const ciVerdict = evaluateRun(ci.workflow, ciRun, () => verdict(check, waits ? jobs.map((job) => (skippedMacos(job) ? { ...job, conclusion: "success" } : job)) : jobs));
-  if (ciVerdict.state !== "success" || !pull) return ciVerdict;
+  if (ciVerdict.state !== "success" || !pull) return { verdict: ciVerdict, waits: false };
   const review = await evaluateCheck(get, repo, head, dependencyReview);
-  if (review.state !== "success") return review;
-  if (!waits) return { ...ciVerdict, summary: `${ci.workflow} and ${dependencyReview.workflow} succeeded.` };
+  if (review.state !== "success") return { verdict: review, waits: false };
+  return { verdict: { ...ciVerdict, summary: `${ci.workflow} and ${dependencyReview.workflow} succeeded.` }, waits };
+};
+
+export const evaluateHead = async (source: Source, head: string): Promise<Verdict> => {
+  const { verdict: own, waits } = await evaluateOwn(source, head);
+  if (own.state !== "success" || !waits) return own;
   const train = await newestTrain(source, head);
   if (train === undefined) return { state: "pending", summary: "This head waits for a macOS train." };
   const result = await evaluateTrain(source, train.head);

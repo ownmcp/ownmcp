@@ -4,7 +4,7 @@ import { field, isObject } from "./github.ts";
 import { packageJobs } from "./main-packages.ts";
 
 const workflows = new URL("../.github/workflows/", import.meta.url);
-const packageGate = "${{ !cancelled() && (github.event_name != 'pull_request' || needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false') }}";
+const packageGate = "${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/') && (needs.inputs.result != 'success' || needs.inputs.outputs.macos != 'false')) }}";
 
 const macosJobs = async () => {
   const names = (await readdir(workflows)).filter((name) => name.endsWith(".yml")).sort();
@@ -24,9 +24,9 @@ const macosJobs = async () => {
   return found.flat();
 };
 
-test("a pull request starts one macOS job, and two more only through the gate on the package inputs", async () => {
+test("a pull request starts macOS jobs only as a train, and the package jobs only through the gate on the package inputs", async () => {
   expect(await macosJobs()).toEqual([
-    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: undefined },
+    { workflow: "ci.yml", name: "platform macos-latest", needs: undefined, if: "github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'train/')" },
     { workflow: "release.yml", name: "package macos-latest", needs: "inputs", if: packageGate },
     { workflow: "release.yml", name: "update drill macos-latest", needs: "inputs", if: packageGate },
   ]);
