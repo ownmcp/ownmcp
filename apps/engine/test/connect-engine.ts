@@ -99,7 +99,7 @@ export const scriptedBrowser = (root: string) => {
             yield* through(script.forgetting);
             rmSync(accountLayout(root, folder).root, { recursive: true, force: true });
           }),
-        rest: (key, still) => Effect.sync(() => void (still() && rested.push(key))),
+        rest: (key) => Effect.sync(() => void rested.push(key)),
         retire: (key) =>
           Effect.sync(() => {
             retired.push(key);

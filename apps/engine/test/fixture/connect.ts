@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { rmSync } from "node:fs";
 import path from "node:path";
 import { Effect, Layer, Logger, ManagedRuntime } from "effect";
 import { FixtureSite, fixedPorts, layerWith } from "../../../../fixtures/site/site.ts";
@@ -40,10 +41,7 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
     await settles(async () => (await evaluateIn(at, "location.origin")) === site.origin, "The page of the sign-in window");
     return at;
   };
-  const signsIn = async (attempt: string, person: AccountId) => {
-    const at = await windowOf(attempt);
-    const before = await evaluateIn(at, `fetch("/session").then(({ status }) => status)`);
-    await evaluateIn(at, signedInAs(person));
+  const closes = async (attempt: string, at: Awaited<ReturnType<typeof windowOf>>) => {
     let ended = false;
     const ending = engine.ends(attempt).finally(() => {
       ended = true;
@@ -52,7 +50,13 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
       await closeByPerson(at.generation, at.page);
       await Bun.sleep(1_000);
     }
-    return { before, end: await ending };
+    return ending;
+  };
+  const signsIn = async (attempt: string, person: AccountId) => {
+    const at = await windowOf(attempt);
+    const before = await evaluateIn(at, `fetch("/session").then(({ status }) => status)`);
+    await evaluateIn(at, signedInAs(person));
+    return { before, end: await closes(attempt, at) };
   };
   const call = (tool: string, account: string, input = {}) => answerOf(actionOver(engine.target, "tool call", { tool, account, input }));
   const added = async () => {
@@ -60,7 +64,7 @@ const worldOf = async (label: string, recipes?: ConnectOptions["recipes"]) => {
     if (!("account" in end)) throw new Error(`The account did not connect: ${JSON.stringify(end)}.`);
     return { before, account: end.account };
   };
-  return { root, site, watch, engine, signsIn, call, added };
+  return { root, site, watch, engine, windowOf, closes, signsIn, call, added };
 };
 
 const stateOf = (reply: Awaited<ReturnType<ConnectEngine["send"]>>) => ("state" in reply ? reply.state : reply.error);
@@ -133,6 +137,21 @@ describe("account connect with Chrome", () => {
       after: expect.objectContaining({ result: { id: "a" } }),
     });
   }, 180_000);
+
+  test("leaves no Chrome of a disconnected account after a repair in which nobody signed in", async () => {
+    const { root, added, engine, windowOf, closes } = await worldOf("disconnected");
+    const { account } = await added();
+    const [folder = ""] = foldersIn(root);
+    const noChrome = () => until(async () => (await holdersIn(root, folder)) === 0);
+    await callAction(engine.target, "account disconnect", { account });
+    const before = await noChrome();
+    rmSync(accountLayout(root, folder).root, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    const attempt = await engine.start({ account });
+    const at = await windowOf(attempt);
+    const opened = (await holdersIn(root, folder)) > 0;
+    const ended = stateOf(await closes(attempt, at));
+    expect({ before, opened, ended, after: await noChrome(), listed: (await engine.list()).accounts.map(({ state }) => state) }).toEqual({ before: true, opened: true, ended: "cancelled", after: true, listed: ["disconnected"] });
+  }, 120_000);
 
   test("ends a cancelled sign-in at once while its Chrome still starts, and no window and no file of it is there later", async () => {
     const { root, engine, watch } = await worldOf("cancel");

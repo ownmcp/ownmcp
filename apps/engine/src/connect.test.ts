@@ -828,10 +828,10 @@ describe("a repair of an account that is disconnected", () => {
     signedOut(root, account);
     const attempt = await engine.start({ account });
     await engine.waits(attempt);
-    const rests = browser.rested.length;
+    const retired = browser.retired.length;
     browser.closes();
     const ended = stateOf(await engine.ends(attempt));
-    expect({ ended, rested: await until(async () => browser.rested.slice(rests).includes(account)) }).toEqual({ ended: "cancelled", rested: true });
+    expect({ ended, retired: await until(async () => browser.retired.slice(retired).includes(account)) }).toEqual({ ended: "cancelled", retired: true });
   });
 });
 
