@@ -62,6 +62,8 @@ jobs:
     env:
       BUNDLES: app dmg
       TRIPLE: aarch64-apple-darwin
+      BUN_ZIP: bun-darwin-aarch64
+      BUN_SHA256: b5d6bc2e13caf14e57c89661e89efd073ff16165b41bfe43882616410609cd10
     steps: &package
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -93,10 +95,17 @@ jobs:
             echo "::error file=package.json::packageManager is '$pin', and this workflow requires bun@$BUN_PIN."
             exit 1
           fi
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_PIN }}
-          no-cache: true
+      - name: Download the pinned Bun and check its SHA-256
+        run: |
+          zip="$RUNNER_TEMP/$BUN_ZIP.zip"
+          curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 300 -o "$zip" "https://github.com/oven-sh/bun/releases/download/bun-v$BUN_PIN/$BUN_ZIP.zip"
+          digest=$(openssl dgst -sha256 -r < "$zip" | cut -d ' ' -f 1)
+          if [ "$digest" != "$BUN_SHA256" ]; then
+            echo "::error file=.github/workflows/release.yml::$BUN_ZIP.zip of Bun $BUN_PIN has SHA-256 $digest, and this job requires $BUN_SHA256."
+            exit 1
+          fi
+          if [ "$RUNNER_OS" = Windows ]; then 7z x -bso0 -o"$RUNNER_TEMP" "$zip"; else unzip -q "$zip" -d "$RUNNER_TEMP"; fi
+          echo "$RUNNER_TEMP/$BUN_ZIP" >> "$GITHUB_PATH"
       - name: Compare the installed Bun with the pin
         run: |
           installed=$(bun --version)
@@ -394,6 +403,8 @@ jobs:
     env:
       BUNDLES: nsis
       TRIPLE: x86_64-pc-windows-msvc
+      BUN_ZIP: bun-windows-x64
+      BUN_SHA256: 815ab45ec7f549abf87e6869584b506eab088e24225683957b7e150b47d6de30
     steps: *package
 
   package_linux:
@@ -404,6 +415,8 @@ jobs:
     env:
       BUNDLES: deb
       TRIPLE: x86_64-unknown-linux-gnu
+      BUN_ZIP: bun-linux-x64
+      BUN_SHA256: 94559b3b528995a49452f9f2404cec74f2efd7d06e0a000a8cd214b02c3666eb
     steps: *package
 
   negative_macos:
