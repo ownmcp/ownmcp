@@ -551,14 +551,21 @@ fn apply(app: &AppHandle) {
 
 #[cfg(not(target_os = "macos"))]
 fn mark(app: &AppHandle, stopped: bool) {
+    static MARKED: AtomicBool = AtomicBool::new(false);
     let Some(tray) = app.tray_by_id("main") else {
         return;
     };
-    let _ = tray.set_icon(if stopped {
+    if MARKED.load(Ordering::SeqCst) == stopped {
+        return;
+    }
+    let icon = if stopped {
         Some(tauri::include_image!("icons/tray/app-stopped.png"))
     } else {
         app.default_window_icon().cloned()
-    });
+    };
+    if tray.set_icon(icon).is_ok() {
+        MARKED.store(stopped, Ordering::SeqCst);
+    }
 }
 
 #[cfg(target_os = "macos")]
