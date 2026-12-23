@@ -2,6 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { CatalogError } from "@ownmcp/contracts/errors";
 import { InstallationId } from "@ownmcp/contracts/profile";
+import { fullOf } from "@ownmcp/mirror/storage-authority";
 import { Effect, Schema } from "effect";
 
 const alphabet = "abcdefghijklmnopqrstuvwxyz234567";
@@ -12,7 +13,11 @@ const isInstallation = Schema.is(InstallationId);
 
 export const installationFile = (directory: string) => path.join(directory, "installation");
 
-const refused: CatalogError = { _tag: "StoreRefused" };
+export const refused: CatalogError = { _tag: "StoreRefused" };
+
+export const recordName = "the record of connected assistants";
+
+export const refusalOf = (directory: string, cause: unknown): CatalogError => fullOf(recordName, directory, cause) ?? refused;
 
 export const installationIn = (directory: string): Effect.Effect<string, CatalogError> =>
   Effect.try({
@@ -21,14 +26,14 @@ export const installationIn = (directory: string): Effect.Effect<string, Catalog
       const file = installationFile(directory);
       if (!fs.existsSync(file)) {
         const staged = `${file}.${crypto.randomUUID()}`;
-        const descriptor = fs.openSync(staged, "wx", 0o600);
         try {
-          fs.writeSync(descriptor, `${freshInstallation()}\n`);
-          fs.fsyncSync(descriptor);
-        } finally {
-          fs.closeSync(descriptor);
-        }
-        try {
+          const descriptor = fs.openSync(staged, "wx", 0o600);
+          try {
+            fs.writeSync(descriptor, `${freshInstallation()}\n`);
+            fs.fsyncSync(descriptor);
+          } finally {
+            fs.closeSync(descriptor);
+          }
           fs.linkSync(staged, file);
         } catch (error) {
           if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
@@ -38,5 +43,5 @@ export const installationIn = (directory: string): Effect.Effect<string, Catalog
       }
       return fs.readFileSync(file, "utf8").trim();
     },
-    catch: () => refused,
+    catch: (cause) => refusalOf(directory, cause),
   }).pipe(Effect.filterOrFail(isInstallation, () => refused));

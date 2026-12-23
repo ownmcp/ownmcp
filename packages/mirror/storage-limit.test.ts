@@ -1,12 +1,13 @@
-import { describe, expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
+import { describe, expect, spyOn, test } from "bun:test";
+import fs from "node:fs";
+import { mkdtemp, readdir, rm } from "node:fs/promises";
 import path from "node:path";
 import { Effect } from "effect";
 import { Reactivity } from "effect/reactivity";
 import { SqlClient, SqlError } from "effect/sql";
 import { Carrier } from "./carrier.ts";
 import { availableAt, isKnown } from "./storage.ts";
-import { diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
+import { codedLimitOf, diagnosed, exportLimitOf, limitOf } from "./storage-limit.ts";
 import { open } from "./store.ts";
 import { mirrorAcquire } from "./lifetime.ts";
 import { makeLog, observation, outcome, runLifetime, seeded, storeFile, vaultOf } from "./test/lifetime-support.ts";
@@ -85,6 +86,21 @@ describe("storage limit diagnosis", () => {
       otherError: exportLimitOf(asSqlError(Object.assign(new Error("no such table: t"), { code: 1, extendedCode: 1, errno: 1, osErrno: 0, operation: "step" })), { ceiling: source, available: 4096 * 1000 }, "linux"),
     }).toEqual({ short: "volume", roomy: undefined, commitShort: "volume", commitRoomy: "cannotGrow", commitQuota: "quota", otherError: undefined });
   });
+
+  test("an error of bun:sqlite or of a file names the volume or the quota, and an I/O error or a store that does not open on a disk with room names no limit", () =>
+    scratch(async (directory) => {
+      const coded = (code: string) => codedLimitOf(Object.assign(new Error("a recorded error"), { code }), directory);
+      const seen = ["SQLITE_FULL", "ENOSPC", "EDQUOT", "SQLITE_IOERR_WRITE", "SQLITE_CANTOPEN", "SQLITE_CORRUPT", "EACCES"].map(coded);
+      const atQuota = spyOn(fs, "writeFileSync").mockImplementation(() => {
+        throw Object.assign(new Error("EDQUOT: disk quota exceeded, write"), { code: "EDQUOT", errno: -122, syscall: "write" });
+      });
+      try {
+        expect([...seen, coded("SQLITE_IOERR_WRITE"), coded("SQLITE_CANTOPEN")]).toEqual(["volume", "volume", "quota", undefined, undefined, undefined, undefined, "quota", "quota"]);
+      } finally {
+        atQuota.mockRestore();
+      }
+      expect(await readdir(directory)).toEqual([]);
+    }));
 
   test("I/O and integrity errors keep their own path and name no storage limit", () => {
     expect({

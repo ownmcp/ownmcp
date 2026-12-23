@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { fullOf, type StorageFull } from "@ownmcp/mirror/storage-authority";
 import { Effect } from "effect";
 import { digestOf } from "./document.ts";
 
@@ -41,7 +42,11 @@ export const stageOf = (file: string, operation: string) => path.join(path.dirna
 
 export const asideOf = (file: string, operation: string) => path.join(path.dirname(file), `.${path.basename(file)}.${operation}.ownmcp-removed`);
 
-export type Staged = { readonly _tag: "Staged"; readonly generation: string } | { readonly _tag: "Refused" } | { readonly _tag: "Failed" };
+type Failure = StorageFull | { readonly _tag: "Failed" };
+
+const failureAt = (file: string, error: unknown): Failure => fullOf(path.dirname(file), path.dirname(file), error) ?? { _tag: "Failed" };
+
+export type Staged = { readonly _tag: "Staged"; readonly generation: string } | { readonly _tag: "Refused" } | Failure;
 
 const refusals = new Set(["EACCES", "EPERM", "EROFS"]);
 
@@ -53,27 +58,27 @@ export const stage = (file: string, bytes: Uint8Array) =>
     try {
       descriptor = fs.openSync(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL, 0o600);
     } catch (error) {
-      return isRefusal(error) ? { _tag: "Refused" } : { _tag: "Failed" };
+      return isRefusal(error) ? { _tag: "Refused" } : failureAt(file, error);
     }
     try {
       fs.writeFileSync(descriptor, bytes);
       fs.fsyncSync(descriptor);
       return { _tag: "Staged", generation: generationOf(descriptor, bytes) };
-    } catch {
-      return { _tag: "Failed" };
+    } catch (error) {
+      return failureAt(file, error);
     } finally {
       fs.closeSync(descriptor);
     }
   });
 
-export type Linked = { readonly _tag: "Linked" } | { readonly _tag: "Occupied" } | { readonly _tag: "Failed" };
+export type Linked = { readonly _tag: "Linked" } | { readonly _tag: "Occupied" } | Failure;
 
 export const publishVacant = (staged: string, file: string) =>
   Effect.sync((): Linked => {
     try {
       fs.linkSync(staged, file);
     } catch (error) {
-      return codeOf(error) === "EEXIST" ? { _tag: "Occupied" } : { _tag: "Failed" };
+      return codeOf(error) === "EEXIST" ? { _tag: "Occupied" } : failureAt(file, error);
     }
     return { _tag: "Linked" };
   });
@@ -92,7 +97,7 @@ export const exists = (file: string) => Effect.sync(() => fs.existsSync(file));
 
 export const removeFile = (file: string) => Effect.sync(() => fs.rmSync(file, { force: true }));
 
-export type Moved = { readonly _tag: "Moved" } | { readonly _tag: "Gone" } | { readonly _tag: "Failed" };
+export type Moved = { readonly _tag: "Moved" } | { readonly _tag: "Gone" } | Failure;
 
 export const moveAside = (file: string, aside: string) =>
   Effect.sync((): Moved => {
@@ -100,6 +105,6 @@ export const moveAside = (file: string, aside: string) =>
       fs.renameSync(file, aside);
       return { _tag: "Moved" };
     } catch (error) {
-      return codeOf(error) === "ENOENT" ? { _tag: "Gone" } : { _tag: "Failed" };
+      return codeOf(error) === "ENOENT" ? { _tag: "Gone" } : failureAt(file, error);
     }
   });
