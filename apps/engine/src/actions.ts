@@ -75,7 +75,8 @@ const handlers = {
   "client list": () =>
     Effect.gen(function* () {
       const profiles = yield* Profiles;
-      return { profiles: yield* profiles.all };
+      const caller = yield* Principal;
+      return { profiles: caller._tag === "Owner" ? yield* profiles.all : Option.toArray(yield* profiles.find(caller.profile)) };
     }),
   "client group": ({ id, desktopControl }) =>
     Effect.gen(function* () {
