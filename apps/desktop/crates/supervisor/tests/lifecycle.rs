@@ -185,7 +185,10 @@ fn a_started_engine_reports_its_endpoint() {
 fn the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell() {
     if std::env::var_os("OWNMCP_FIXTURE_MARK").is_none() {
         let again = Command::new(std::env::current_exe().expect("the test binary"))
-            .args(["the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell", "--exact"])
+            .args([
+                "the_engine_starts_without_the_bun_variables_the_icu_folder_and_the_bus_address_of_the_linux_shell",
+                "--exact",
+            ])
             .envs([
                 ("BUN_BE_BUN", "1"),
                 ("BUN_OPTIONS", "--preload ./pre.ts"),
