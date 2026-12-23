@@ -1,4 +1,5 @@
 import { Schema } from "effect";
+import { DataDeletion } from "./account-data.ts";
 import { AccountState, Principal } from "./grant.ts";
 
 export const faceHeader = "ownmcp-face";
@@ -72,6 +73,14 @@ export const AccountConnectAttempt = Schema.Struct({
   outcome: ended(Schema.Struct({ ...returned, state: Schema.Literals(["opening", "waiting", "checking", "connected", "cancelled"]) })),
 });
 
+export const DeletionAttempt = Schema.Struct({
+  ...attemptFields,
+  action: Schema.Literal("account delete-data"),
+  target: Schema.String,
+  asked: Schema.Array(Schema.String),
+  outcome: ended(Schema.Struct({ ...returned, state: DataDeletion.fields.state, held: Schema.Array(Schema.String) })),
+});
+
 const Count = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
 
 export const ReclaimAttempt = Schema.Struct({
@@ -84,7 +93,7 @@ export const ReclaimAttempt = Schema.Struct({
 
 export type AutostartAttempt = typeof AutostartAttempt.Type;
 
-export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, ReclaimAttempt]);
+export const DeviceAttempt = Schema.Union([AutostartAttempt, GroupAttempt, GrantAttempt, ConnectAttempt, UndoAttempt, PauseAttempt, ResumeAttempt, DisconnectAttempt, AccountConnectAttempt, DeletionAttempt, ReclaimAttempt]);
 
 export type DeviceAttempt = typeof DeviceAttempt.Type;
 

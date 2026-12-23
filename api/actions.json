@@ -177,6 +177,7 @@
                       "account_paused",
                       "signed_out",
                       "account_disconnected",
+                      "account_deleting",
                       "account_unsupported"
                     ]
                   }
@@ -1722,6 +1723,7 @@
                     "paused",
                     "signedOut",
                     "disconnected",
+                    "deleting",
                     "unsupported"
                   ]
                 }
@@ -1839,6 +1841,7 @@
               "paused",
               "signedOut",
               "disconnected",
+              "deleting",
               "unsupported"
             ]
           }
@@ -1880,6 +1883,7 @@
               "paused",
               "signedOut",
               "disconnected",
+              "deleting",
               "unsupported"
             ]
           }
@@ -1921,6 +1925,7 @@
               "paused",
               "signedOut",
               "disconnected",
+              "deleting",
               "unsupported"
             ]
           }
@@ -2209,6 +2214,125 @@
             "additionalProperties": false
           }
         ]
+      }
+    },
+    "account delete-data": {
+      "effect": "write",
+      "mcp": "desktopControl",
+      "audience": "owner",
+      "input": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string",
+            "maxLength": 12
+          },
+          "classes": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string",
+                "enum": [
+                  "browser",
+                  "mirror"
+                ]
+              }
+            ],
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "browser",
+                "mirror"
+              ]
+            },
+            "uniqueItems": true
+          }
+        },
+        "required": [
+          "account",
+          "classes"
+        ],
+        "additionalProperties": false
+      },
+      "output": {
+        "type": "object",
+        "properties": {
+          "account": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "disconnected",
+              "deleting",
+              "erased"
+            ]
+          },
+          "classes": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "erased",
+                        "retained"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "result": {
+                      "type": "string",
+                      "enum": [
+                        "held"
+                      ]
+                    },
+                    "cause": {
+                      "type": "string",
+                      "enum": [
+                        "locked",
+                        "inUse",
+                        "fileError",
+                        "unknownClass",
+                        "rotationOpen"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "name",
+                    "result",
+                    "cause"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          }
+        },
+        "required": [
+          "account",
+          "state",
+          "classes"
+        ],
+        "additionalProperties": false
       }
     },
     "integration actions": {
@@ -9955,6 +10079,7 @@
                                 "paused",
                                 "signedOut",
                                 "disconnected",
+                                "deleting",
                                 "unsupported"
                               ]
                             }
@@ -10101,6 +10226,7 @@
                                 "paused",
                                 "signedOut",
                                 "disconnected",
+                                "deleting",
                                 "unsupported"
                               ]
                             }
@@ -10247,6 +10373,7 @@
                                 "paused",
                                 "signedOut",
                                 "disconnected",
+                                "deleting",
                                 "unsupported"
                               ]
                             }
@@ -10483,6 +10610,164 @@
                     "by",
                     "action",
                     "target",
+                    "outcome"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    },
+                    "by": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "owner"
+                              ]
+                            },
+                            "face": {
+                              "anyOf": [
+                                {
+                                  "type": "string",
+                                  "enum": [
+                                    "interface",
+                                    "command"
+                                  ]
+                                },
+                                {
+                                  "type": "null"
+                                }
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "face"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "assistant"
+                              ]
+                            },
+                            "profile": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "profile"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    },
+                    "action": {
+                      "type": "string",
+                      "enum": [
+                        "account delete-data"
+                      ]
+                    },
+                    "target": {
+                      "type": "string"
+                    },
+                    "asked": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "outcome": {
+                      "anyOf": [
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "returned"
+                              ]
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "disconnected",
+                                "deleting",
+                                "erased"
+                              ]
+                            },
+                            "held": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "state",
+                            "held"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "failed"
+                              ]
+                            },
+                            "error": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "kind",
+                            "error"
+                          ],
+                          "additionalProperties": false
+                        },
+                        {
+                          "type": "object",
+                          "properties": {
+                            "kind": {
+                              "type": "string",
+                              "enum": [
+                                "unknown"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "kind"
+                          ],
+                          "additionalProperties": false
+                        }
+                      ]
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "at",
+                    "by",
+                    "action",
+                    "target",
+                    "asked",
                     "outcome"
                   ],
                   "additionalProperties": false
@@ -11317,10 +11602,15 @@
     }
   },
   "breaking": {
-    "base": "sha256:fa7f464b35445296995f7d975ec930abd57ab7a46183b9efc9f50cc343b75c3c",
-    "candidate": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
+    "base": "sha256:a9902e2d8cb153d1e253e0b82c26a36834178d66742432c6698b662f4696f397",
+    "candidate": "sha256:9414e9ce9be7988721150cca2e399e1fbd562430ea85c3c63c8e1c38a8d03078",
     "names": [
-      "activity device"
+      "activity device",
+      "account list",
+      "account pause",
+      "account resume",
+      "account disconnect",
+      "settings show"
     ]
   }
 }

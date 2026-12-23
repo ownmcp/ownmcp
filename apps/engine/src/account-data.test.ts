@@ -1,0 +1,361 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import path from "node:path";
+import { SetupFailed } from "@ownmcp/browser/errors";
+import type { ProcessTable } from "@ownmcp/browser/profile";
+import { ready, unavailable } from "@ownmcp/mirror/credential";
+import { mirrorClass } from "@ownmcp/mirror/erase";
+import { Duration, Effect } from "effect";
+import { scratch } from "../test/harness.ts";
+import { fileCredentials } from "../test/mirror-start.ts";
+import { until } from "../test/registered-accounts.ts";
+import { connect, type Engine, engineAt, foldersIn, keysIn, markerBody, prepareFor, type Seams, signedInAs, storesIn } from "../test/saved-accounts.ts";
+import { browserClass } from "./account-erasers.ts";
+import { mirrorLayout } from "./mirror-layout.ts";
+
+const engines: Array<Engine> = [];
+
+afterEach(async () => {
+  for (const engine of engines.splice(0).reverse()) await engine.close();
+});
+
+const started = async (root: string, seams?: Seams) => {
+  const engine = await engineAt(root, seams);
+  engines.push(engine);
+  return engine;
+};
+
+const stateIn = async (engine: Engine, account: string) => (await engine.known()).find((row) => row.account === account)?.held;
+
+const personsIn = async (engine: Engine) => (await engine.rows()).identities.map(({ account }) => account);
+
+const both = [browserClass, mirrorClass] as const;
+
+const retry = Duration.millis(20);
+
+const firstTryOver = () => Bun.sleep(200);
+
+const unlisted: ProcessTable = Effect.fail(new SetupFailed({ setup: "the process table", detail: "The test lists no process." }));
+
+describe("the deletion of the data of an account", () => {
+  test("refuses a connected account, deletes the named class of a disconnected one and names the other, and leaves B alone", async () => {
+    const root = scratch("data-class");
+    const engine = await started(root);
+    const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+    const early = { answer: await engine.erase(a, [mirrorClass]), state: await stateIn(engine, a), message: await engine.messageIn(a) };
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, [mirrorClass]);
+    expect({ early, deleted, state: await stateIn(engine, a), signedIn: [signedInAs(root, a), signedInAs(root, b)], keys: keysIn(root), persons: await personsIn(engine), message: await engine.messageIn(b) }).toEqual({
+      early: { answer: { _tag: "Refused", reason: "connected" }, state: { _tag: "Active", connection: 1, signedOut: false }, message: markerBody(a) },
+      deleted: { _tag: "Done", state: "disconnected", classes: [{ name: "mirror", result: "erased" }, { name: "browser", result: "retained" }] },
+      state: { _tag: "Disconnected", connection: 3 },
+      signedIn: ["alice", "bob"],
+      keys: [b],
+      persons: [a, b].toSorted(),
+      message: markerBody(b),
+    });
+  });
+
+  test("closes the account for good with its last class: its person is forgotten, a repeated deletion is refused, and the same person gets a new account", async () => {
+    const root = scratch("data-last");
+    const engine = await started(root);
+    const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, both);
+    const after = { state: await stateIn(engine, a), folders: foldersIn(root), persons: await personsIn(engine), again: await engine.erase(a, [browserClass]), confirmed: await engine.run(engine.saved.confirm(a, 3, "several")) };
+    const back = await connect(root, engine, "alice");
+    const numbers = Object.fromEntries((await engine.known()).map(({ account, number }) => [account, number]));
+    expect({ deleted, after, back: back !== a, numbers, messages: [await engine.messageIn(b), await engine.messageIn(back)] }).toEqual({
+      deleted: { _tag: "Done", state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+      after: { state: { _tag: "Erased", connection: 3 }, folders: [b], persons: [b], again: { _tag: "Refused", reason: "erased" }, confirmed: { _tag: "Refused", reason: "erased" } },
+      back: true,
+      numbers: { [a]: 1, [b]: 2, [back]: 3 },
+      messages: [markerBody(b), markerBody(back)],
+    });
+  });
+
+  test("an account with nothing left but a browser folder in use is deleting: its content is gone at once, its person gets a new account, and it stays so after a start until the folder can go", async () => {
+    const root = scratch("data-held");
+    let listed = false;
+    const seams = { table: Effect.suspend(() => (listed ? Effect.succeed([]) : unlisted)), retry };
+    const engine = await started(root, seams);
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, both);
+    const back = await connect(root, engine, "alice");
+    const between = { folder: signedInAs(root, a), keys: keysIn(root), state: await stateIn(engine, a), persons: await personsIn(engine), again: await engine.run(engine.registry.connect(a, 3, "several")) };
+    await engine.close();
+    const next = await started(root, seams);
+    const after = { state: await stateIn(next, a), persons: await personsIn(next), folder: signedInAs(root, a) };
+    listed = true;
+    const gone = await until(async () => (await stateIn(next, a))?._tag === "Erased");
+    expect({ deleted, between, after, gone, folders: foldersIn(root), persons: await personsIn(next), pending: await next.inFence((fence) => fence.pending), message: await next.messageIn(back) }).toEqual({
+      deleted: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "held", cause: "fileError" }, { name: "mirror", result: "erased" }] },
+      between: { folder: "alice", keys: [back], state: { _tag: "Deleting", connection: 3 }, persons: [back], again: { _tag: "Void", reason: "erased" } },
+      after: { state: { _tag: "Deleting", connection: 3 }, persons: [back], folder: "alice" },
+      gone: true,
+      folders: [back],
+      persons: [back],
+      pending: [],
+      message: markerBody(back),
+    });
+  });
+
+  test("a locked key service is asked for its state alone, however often the deletion is tried, and the account is gone in the same run once it is unlocked", async () => {
+    const root = scratch("data-locked");
+    const credentials = fileCredentials(root);
+    let locked = false;
+    let rounds = 0;
+    const touched: Array<string> = [];
+    const noted = <A>(name: string, work: Effect.Effect<A>) =>
+      Effect.suspend(() => {
+        if (locked) touched.push(name);
+        return work;
+      });
+    const engine = await started(root, {
+      retry,
+      fixture: {
+        credentials: {
+          lookup: (ref) => noted("lookup", credentials.lookup(ref)),
+          create: (ref, key) => noted("create", credentials.create(ref, key)),
+          remove: (ref) => noted("remove", credentials.remove(ref)),
+          keyring: Effect.sync(() => {
+            if (!locked) return ready;
+            rounds += 1;
+            return unavailable("DefaultLocked");
+          }),
+        },
+      },
+    });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    await firstTryOver();
+    locked = true;
+    const deleted = await engine.erase(a, both);
+    const early = rounds;
+    const tried = await until(async () => rounds >= early + 3);
+    const between = { tried, touched: [...touched], state: await stateIn(engine, a), files: existsSync(mirrorLayout(root).fileOf(a, "g1")), folders: foldersIn(root), keys: keysIn(root), persons: await personsIn(engine) };
+    locked = false;
+    const gone = await until(async () => (await stateIn(engine, a))?._tag === "Erased");
+    expect({ deleted, between, gone, keys: keysIn(root), pending: await engine.inFence((fence) => fence.pending) }).toEqual({
+      deleted: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }] },
+      between: { tried: true, touched: [], state: { _tag: "Deleting", connection: 3 }, files: false, folders: [], keys: [a], persons: [] },
+      gone: true,
+      keys: [],
+      pending: [],
+    });
+  });
+
+  test("a held class beside one that was not named leaves the account disconnected, takes no sign-in of its person, and lets it come back once the class is gone", async () => {
+    const root = scratch("data-partial");
+    const credentials = fileCredentials(root);
+    let locked = false;
+    const engine = await started(root, { retry, fixture: { credentials: { ...credentials, keyring: Effect.sync(() => (locked ? unavailable("DefaultLocked") : ready)) } } });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    locked = true;
+    const deleted = await engine.erase(a, [mirrorClass]);
+    const prepared = await prepareFor(root, engine, "alice");
+    const refused = await engine.publish(prepared, "alice").catch(() => "refused");
+    const between = { state: await stateIn(engine, a), persons: await personsIn(engine) };
+    locked = false;
+    await until(async () => (await engine.inFence((fence) => fence.pending)).length === 0);
+    expect({ deleted, refused, between, back: await engine.publish(prepared, "alice"), signedIn: signedInAs(root, prepared.folder) }).toEqual({
+      deleted: { _tag: "Done", state: "disconnected", classes: [{ name: "mirror", result: "held", cause: "locked" }, { name: "browser", result: "retained" }] },
+      refused: "refused",
+      between: { state: { _tag: "Disconnected", connection: 3 }, persons: [a] },
+      back: { _tag: "Connected", account: a, connection: 4 },
+      signedIn: "alice",
+    });
+  });
+
+  test("an engine that stops after the last deletion and before the end of the account ends it at its next start, and keeps a disconnected account whose data is whole", async () => {
+    const root = scratch("data-cut");
+    const cut = await started(root, { registry: (held) => ({ ...held, apply: (account, event) => (event._tag === "Erase" ? Effect.die(new Error("The process is gone.")) : held.apply(account, event)) }) });
+    const [a, b] = [await connect(root, cut, "alice"), await connect(root, cut, "bob")];
+    await cut.disconnect(a);
+    await cut.disconnect(b);
+    await cut.erase(a, both).catch(() => undefined);
+    const before = await stateIn(cut, a);
+    await cut.close();
+    const next = await started(root);
+    expect({ before, after: [await stateIn(next, a), await stateIn(next, b)], persons: await personsIn(next), folders: foldersIn(root) }).toEqual({
+      before: { _tag: "Disconnected", connection: 3 },
+      after: [
+        { _tag: "Erased", connection: 3 },
+        { _tag: "Disconnected", connection: 2 },
+      ],
+      persons: [b],
+      folders: [b],
+    });
+  });
+
+  test("a key that cannot go keeps the account deleting beside its deleted files, and the next start ends both", async () => {
+    const root = scratch("data-key");
+    const credentials = fileCredentials(root);
+    let denials = 1;
+    const engine = await started(root, { fixture: { credentials: { ...credentials, remove: (ref) => (denials-- > 0 ? Effect.succeed({ _tag: "Unavailable", cause: "Denied" }) : credentials.remove(ref)) } } });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, both);
+    const between = { state: await stateIn(engine, a), files: existsSync(mirrorLayout(root).fileOf(a, "g1")), keys: keysIn(root) };
+    await engine.close();
+    const next = await started(root);
+    expect({ deleted, between, state: await stateIn(next, a), keys: keysIn(root) }).toEqual({
+      deleted: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }] },
+      between: { state: { _tag: "Deleting", connection: 3 }, files: false, keys: [a] },
+      state: { _tag: "Erased", connection: 3 },
+      keys: [],
+    });
+  });
+
+  test("a key whose store could not be made keeps the account deleting when it cannot go, and goes with the account at the next start", async () => {
+    const root = scratch("data-lone-key");
+    const credentials = fileCredentials(root);
+    let full = false;
+    let locked = false;
+    const engine = await started(root, {
+      fixture: {
+        credentials: { ...credentials, remove: (ref) => (locked ? Effect.succeed({ _tag: "Unavailable", cause: "Denied" }) : credentials.remove(ref)) },
+        executed: (file) => {
+          if (full && file.endsWith(".partial")) throw new Error("The disk is full.");
+        },
+      },
+    });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    await engine.erase(a, [mirrorClass]);
+    full = true;
+    const back = await engine.run(engine.saved.confirm(a, 3, "several")).catch(() => "refused");
+    const before = { back, keys: keysIn(root), files: await engine.inFence((fence) => Effect.map(fence.lifetimes, (rows) => rows.some(({ generation }) => existsSync(mirrorLayout(root).fileOf(a, generation))))) };
+    locked = true;
+    const deleted = await engine.erase(a, [browserClass]);
+    await engine.close();
+    const next = await started(root);
+    expect({ before, deleted, state: await stateIn(next, a), keys: keysIn(root) }).toEqual({
+      before: { back: "refused", keys: [a], files: false },
+      deleted: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }] },
+      state: { _tag: "Erased", connection: 4 },
+      keys: [],
+    });
+  });
+
+  test("a deletion whose end could not be stored is finished in the same run", async () => {
+    const root = scratch("data-unstored");
+    let armed = false;
+    let commits = 0;
+    const engine = await started(root, { retry, fixture: { commit: (file) => (armed && file === mirrorLayout(root).fence && ++commits === 2 ? "before" : undefined) } });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    await firstTryOver();
+    armed = true;
+    const answer = await engine.erase(a, both).catch(() => "refused");
+    const gone = await until(async () => (await stateIn(engine, a))?._tag === "Erased");
+    expect({ answer, gone, keys: keysIn(root), folders: foldersIn(root), pending: await engine.inFence((fence) => fence.pending) }).toEqual({ answer: "refused", gone: true, keys: [], folders: [], pending: [] });
+  });
+
+  test("the key of a repeated sign-in that could not go keeps the account deleting, and goes with it", async () => {
+    const root = scratch("data-repeated-key");
+    const credentials = fileCredentials(root);
+    let refusing = false;
+    const engine = await started(root, {
+      retry,
+      fixture: { credentials: { ...credentials, remove: (ref) => (refusing ? Effect.succeed({ _tag: "Unavailable", cause: "Denied" }) : credentials.remove(ref)) } },
+    });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    refusing = true;
+    const prepared = await prepareFor(root, engine, "alice");
+    const back = await engine.publish(prepared, "alice");
+    await engine.disconnect(a);
+    const deleted = await engine.erase(a, both);
+    const between = keysIn(root);
+    refusing = false;
+    const gone = await until(async () => (await stateIn(engine, a))?._tag === "Erased");
+    expect({ back, deleted, between, gone, keys: keysIn(root) }).toEqual({
+      back: { _tag: "Connected", account: a, connection: 3 },
+      deleted: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "locked" }] },
+      between: [a, prepared.folder].toSorted(),
+      gone: true,
+      keys: [],
+    });
+  });
+
+  test("a deletion takes the folder, the store and the key of a refused sign-in with the account that could not go before", async () => {
+    const root = scratch("data-refused");
+    let listed = true;
+    const engine = await started(root, { table: Effect.suspend(() => (listed ? Effect.succeed([]) : unlisted)) });
+    const [a, b] = [await connect(root, engine, "alice"), await connect(root, engine, "bob")];
+    await engine.disconnect(a);
+    listed = false;
+    const prepared = await prepareFor(root, engine, "alice");
+    const back = await engine.publish(prepared, "alice", "one");
+    listed = true;
+    const before = foldersIn(root);
+    const deleted = await engine.erase(a, both);
+    expect({ back, before, deleted, folders: foldersIn(root), store: existsSync(mirrorLayout(root).fileOf(prepared.folder, "g1")), keys: keysIn(root), signedIn: signedInAs(root, b) }).toEqual({
+      back: { _tag: "Refused", reason: "limit" },
+      before: [a, b, prepared.folder].toSorted(),
+      deleted: { _tag: "Done", state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+      folders: [b],
+      store: false,
+      keys: [b],
+      signedIn: "bob",
+    });
+  });
+
+  test("the class browser takes the folder of an earlier sign-in with it that could not go before", async () => {
+    const root = scratch("data-former");
+    let listed = true;
+    const engine = await started(root, { table: Effect.suspend(() => (listed ? Effect.succeed([]) : unlisted)) });
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    listed = false;
+    const prepared = await prepareFor(root, engine, "alice");
+    const back = await engine.publish(prepared, "alice");
+    listed = true;
+    await engine.disconnect(a);
+    const before = foldersIn(root);
+    const deleted = await engine.erase(a, [browserClass]);
+    expect({ back, before, deleted, folders: foldersIn(root) }).toEqual({
+      back: { _tag: "Connected", account: a, connection: 3 },
+      before: [a, prepared.folder].toSorted(),
+      deleted: { _tag: "Done", state: "disconnected", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "retained" }] },
+      folders: [],
+    });
+  });
+
+  test("beside an open change of the store key nothing is deleted and each class is held", async () => {
+    const root = scratch("data-rotation");
+    const engine = await started(root);
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    await engine.inFence((fence) => fence.rotating(a, "g1", "g2"));
+    const deleted = await engine.erase(a, both);
+    expect({ deleted, folder: signedInAs(root, a), stores: storesIn(root), keys: keysIn(root), pending: await engine.inFence((fence) => fence.pending) }).toEqual({
+      deleted: { _tag: "Done", state: "disconnected", classes: both.map((name) => ({ name, result: "held", cause: "rotationOpen" })) },
+      folder: "alice",
+      stores: [a],
+      keys: [a],
+      pending: [],
+    });
+  });
+
+  test("a stored file that cannot go holds the class mirror and keeps the account, and the same call finishes it later", async () => {
+    const root = scratch("data-stuck");
+    const engine = await started(root);
+    const a = await connect(root, engine, "alice");
+    await engine.disconnect(a);
+    const [lifetime] = (await engine.rows()).lifetimes;
+    const stuck = `${mirrorLayout(root).fileOf(a, lifetime?.generation ?? "")}-journal`;
+    mkdirSync(path.join(stuck, "inner"), { recursive: true });
+    const first = await engine.erase(a, both);
+    rmSync(stuck, { recursive: true });
+    expect({ first, keys: keysIn(root), second: await engine.erase(a, [mirrorClass]), state: await stateIn(engine, a) }).toEqual({
+      first: { _tag: "Done", state: "deleting", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "held", cause: "fileError" }] },
+      keys: [],
+      second: { _tag: "Done", state: "erased", classes: [{ name: "browser", result: "erased" }, { name: "mirror", result: "erased" }] },
+      state: { _tag: "Erased", connection: 3 },
+    });
+  });
+});

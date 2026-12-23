@@ -5,6 +5,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./account-data": "./account-data.ts",
     "./attempt": "./attempt.ts",
     "./connect": "./connect.ts",
     "./core": "./core.ts",
