@@ -14,6 +14,7 @@ export type Profiles = {
   readonly all: Effect.Effect<readonly Profile[]>;
   readonly find: (id: string) => Effect.Effect<Option.Option<Profile>>;
   readonly changes: (id: string) => Stream.Stream<Profile>;
+  readonly open: (id: string) => Effect.Effect<void, CatalogError>;
   readonly setGroup: (id: string, desktopControl: boolean) => Effect.Effect<Profile, CatalogError>;
   readonly used: (id: string, label: Option.Option<string>) => Effect.Effect<void>;
   readonly grant: (principal: GrantPrincipal) => Effect.Effect<Grant>;
@@ -24,7 +25,7 @@ export type Profiles = {
 
 export type Inventory = { readonly resources: ReadonlyArray<Resource>; readonly tools: ReadonlyArray<CurrentTool> };
 
-type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[] };
+type Held = { readonly profiles: readonly Profile[]; readonly grants: readonly Grant[]; readonly lost?: true };
 
 export const stdio = (profile: string): GrantPrincipal => ({ entry: "stdio", profile });
 
@@ -48,9 +49,15 @@ const settled = (profiles: readonly Profile[], grants: readonly Grant[]): Held =
   ].map((grant) => ({ ...grant, entries: firstOfEach(grant.entries) })),
 });
 
-const initial = settled([{ id: defaultProfile, desktopControl: true }], [freshGrant(stdio(defaultProfile))]);
+const opened = (state: Held, id: string): Held => ({
+  ...state,
+  profiles: [...state.profiles, { id, desktopControl: state.lost !== true }],
+  grants: [...state.grants, (state.lost === true ? closedGrant : freshGrant)(stdio(id))],
+});
 
-const closed = settled([{ id: defaultProfile, desktopControl: false }], []);
+const initial = opened({ profiles: [], grants: [] }, defaultProfile);
+
+const closed = opened({ profiles: [], grants: [], lost: true }, defaultProfile);
 
 const Legacy = Schema.Struct({
   principal: Grant.fields.principal,
@@ -61,7 +68,7 @@ const Legacy = Schema.Struct({
 
 type Legacy = typeof Legacy.Type;
 
-const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)) }));
+const storedOf = <S extends Schema.Top>(grant: S) => Schema.fromJsonString(Schema.Struct({ profiles: Schema.Array(ClientProfile), grants: Schema.optionalKey(Schema.Array(grant)), lost: Schema.optionalKey(Schema.Literal(true)) }));
 
 const decodeStored = Schema.decodeUnknownEffect(storedOf(Schema.Union([Grant, Legacy])));
 
@@ -204,6 +211,8 @@ const make = (held: SubscriptionRef.SubscriptionRef<Held>, save: (state: Held) =
         Stream.filter((profile): profile is Profile => profile !== undefined),
         Stream.changesWith((before, after) => before.desktopControl === after.desktopControl),
       ),
+    open: (id) =>
+      Effect.flatMap(find(id), (present) => (Option.isSome(present) ? Effect.void : commit(id, (state) => Effect.succeed([undefined, state.profiles.some((profile) => profile.id === id) ? state : opened(state, id)] as const)))),
     setGroup: (id, desktopControl) => change(id, (profile) => ({ ...profile, desktopControl })),
     used: (id, label) => Effect.flatMap(DateTime.now, (usedAt) => Effect.ignore(change(id, (profile) => ({ ...profile, ...Option.match(label, { onNone: () => ({}), onSome: (named) => ({ label: named }) }), usedAt })))),
     grant: (principal) => Effect.map(SubscriptionRef.get(held), (state) => grantOf(state, principal) ?? closedGrant(principal)),
@@ -241,13 +250,16 @@ class StoreUnread extends Data.TaggedError("StoreUnread")<{ readonly absent: boo
 const loaded = (file: string, inventory: Effect.Effect<ReadonlyArray<Resource>>) =>
   Effect.tryPromise({ try: () => fs.readFile(file, "utf8"), catch: (cause) => new StoreUnread({ absent: isAbsent(cause) }) }).pipe(
     Effect.flatMap((text) => Effect.mapError(decodeStored(text), () => new StoreUnread({ absent: false }))),
-    Effect.flatMap(({ profiles, grants = [] }) => {
+    Effect.flatMap(({ profiles, grants = [], ...kept }) => {
       const legacy = grants.some(isLegacy);
       return Effect.map(legacy ? inventory : Effect.succeed([]), (current) => ({
-        held: settled(
-          profiles.some((profile) => profile.id === defaultProfile) ? profiles : [...initial.profiles, ...profiles],
-          grants.map((grant) => (isLegacy(grant) ? migrated(grant, current) : grant)),
-        ),
+        held: {
+          ...kept,
+          ...settled(
+            profiles.some((profile) => profile.id === defaultProfile) ? profiles : [...initial.profiles, ...profiles],
+            grants.map((grant) => (isLegacy(grant) ? migrated(grant, current) : grant)),
+          ),
+        },
         migrated: legacy,
       }));
     }),
