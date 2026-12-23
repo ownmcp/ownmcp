@@ -497,7 +497,7 @@ describe("a signed-in account across engine starts", () => {
       try {
         const client = await served(target);
         try {
-          return await onScreen(async (windowsOf) => {
+          return await onScreen(async ({ windowsOf }) => {
             const reply = await client.called("whoami", { account: "a" });
             const [generation] = watch.watched();
             if (generation === undefined) throw new Error("The lease started no Chrome for a.");
@@ -524,7 +524,7 @@ describe("a signed-in account across engine starts", () => {
         return { first, restarted: await read(() => Effect.void) };
       }),
     );
-    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0, foreign: [], unexplained: [] };
+    const answered = { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: [], foreign: [], unexplained: [] };
     expect(observed).toEqual({ first: answered, restarted: answered });
   }, 120_000);
 
@@ -538,7 +538,7 @@ describe("a signed-in account across engine starts", () => {
       try {
         const client = await served(target);
         try {
-          return await onScreen(async (windowsOf) => {
+          return await onScreen(async ({ windowsOf }) => {
             const answer = structured(await client.called("whoami", { account: "a" }));
             const pid = pidOf(root, "a");
             return { answer, windows: pid === undefined ? "no Chrome" : await windowsOf(pid) };
@@ -557,7 +557,7 @@ describe("a signed-in account across engine starts", () => {
         return { first, damaged: await read(() => Effect.void) };
       }),
     );
-    const answered = { answer: { id: "a" }, windows: 0 };
+    const answered = { answer: { id: "a" }, windows: [] };
     expect(observed).toEqual({ first: answered, damaged: answered });
   }, 240_000);
 });
@@ -775,7 +775,7 @@ describe("the sign-in window of an account", () => {
   };
 
   const readUnseen = ({ watch, whoami }: AccountEngine) =>
-    onScreen(async (windowsOf) => {
+    onScreen(async ({ windowsOf }) => {
       const answer = await whoami();
       return { answer, windows: await windowsOf(lastOf(watch.watched()).pid) };
     });
@@ -859,7 +859,7 @@ describe("the sign-in window of an account", () => {
 
   test("shows one window of a on the screen of the user, refuses a second one, and leaves no window after the end of the scope, with a second tab open in it", async () => {
     const observed = await using([enrolled("a")], async ({ watch, window, signInPage }, site) => {
-      const { during, first, pid, page, second } = await onScreen(async (windowsOf) => {
+      const { during, first, pid, page, second } = await onScreen(async ({ mostOf }) => {
         const first = await window("a", site.origin);
         const { generation, page } = signInPage();
         await settles(async () => (await evaluateIn(generation, page, `document.readyState === "complete" && location.origin`)) === site.origin, "The page of the sign-in window");
@@ -868,17 +868,17 @@ describe("the sign-in window of an account", () => {
         await Bun.sleep(1_000);
         const second = await window("a", site.origin);
         await second.close();
-        return { during: await windowsOf(generation.pid), first, pid: generation.pid, page, second: second.refused };
+        return { during: await mostOf(generation.pid), first, pid: generation.pid, page, second: second.refused };
       });
       await first.close();
-      const after = await onScreen(async (windowsOf) => {
+      const after = await onScreen(async ({ windowsOf }) => {
         await Bun.sleep(1_000);
         return windowsOf(pid);
       });
       const ended = first.opened === undefined ? "refused" : await Effect.runPromise(Effect.timeoutOption(first.opened.ended, Duration.seconds(5)));
       return { during, second, after, ended, unexplained: unexplainedPages(watch.watched(), [page]) };
     });
-    expect(observed).toEqual({ during: 1, second: "WindowOpen", after: 0, ended: Option.some("scopeClosed"), unexplained: [] });
+    expect(observed).toEqual({ during: 1, second: "WindowOpen", after: [], ended: Option.some("scopeClosed"), unexplained: [] });
   }, 120_000);
 
   test("a sign-in in the window of a, which was signed out, reaches the next whoami, with no window on the screen of the user during that read", async () => {
@@ -888,19 +888,19 @@ describe("the sign-in window of an account", () => {
       const opened = signInPage();
       await signInAt(site, opened);
       await close();
-      const read = await onScreen(async (windowsOf) => {
+      const read = await onScreen(async ({ windowsOf }) => {
         const answer = await whoami();
         const [generation] = watch.watched().slice(-1);
         return { answer, windows: await windowsOf(generation?.pid ?? 0) };
       });
       return { before, read, unexplained: unexplainedPages(watch.watched(), [opened.page]) };
     });
-    expect(observed).toEqual({ before: { error: "SignedOut" }, read: { answer: { id: "a" }, windows: 0 }, unexplained: [] });
+    expect(observed).toEqual({ before: { error: "SignedOut" }, read: { answer: { id: "a" }, windows: [] }, unexplained: [] });
   }, 120_000);
 
   test("refuses the window of the anonymous open-1 with NoSignIn, no window on the screen of the user and no request at the site", async () => {
     const observed = await using([enrolledOpen("open-1")], async ({ watch, window }, site) =>
-      onScreen(async (windowsOf) => {
+      onScreen(async ({ windowsOf }) => {
         const { refused, close } = await window("open-1", site.origin);
         await Bun.sleep(1_000);
         const windows = await windowsOf(process.platform === "darwin" ? (watch.watched()[0]?.pid ?? 0) : process.pid);
@@ -909,7 +909,7 @@ describe("the sign-in window of an account", () => {
         return { refused, windows, requests };
       }),
     );
-    expect(observed).toEqual({ refused: "NoSignIn", windows: 0, requests: [0, 0] });
+    expect(observed).toEqual({ refused: "NoSignIn", windows: [], requests: [0, 0] });
   }, 120_000);
 
   test(`a read of a during its sign-in window ${readsBeside ? "returns a" : "ends with SessionUnavailable and no request at the site"}, leaves the window open, and the first read after the end of the scope returns a`, async () => {
@@ -991,14 +991,14 @@ describe("the sign-in window of an account", () => {
         const after = await state();
         await close();
         await raise();
-        const left = await onScreen(async (windowsOf) => {
+        const left = await onScreen(async ({ windowsOf }) => {
           await Bun.sleep(1_000);
           return windowsOf(generation.pid);
         });
         await uncover();
         return { hidden: before.minimized || !before.front, after, left };
       });
-      expect(observed).toEqual({ hidden: true, after: { minimized: false, front: true }, left: 0 });
+      expect(observed).toEqual({ hidden: true, after: { minimized: false, front: true }, left: [] });
     }, 120_000);
   }
 
@@ -1099,20 +1099,20 @@ describe("the sign-in window of an account", () => {
   })) {
     test(`a sign-in without expiry in the window of a lasts after ${end} and after a restart of the engine, and only the sign-in window shows on the screen of the user`, async () => {
       const observed = await using([enrolled("a")], async (engine, site) => {
-        const { opened, close, shown, signedIn } = await onScreen(async (windowsOf) => {
+        const { opened, close, shown, signedIn } = await onScreen(async ({ mostOf }) => {
           const { opened, close } = await engine.window("a", site.origin);
           const signedIn = engine.signInPage();
           await sessionInWindow(site, signedIn);
           await Bun.sleep(1_000);
           const shown = [];
-          for (const { pid } of engine.watch.watched()) shown.push(await windowsOf(pid));
+          for (const { pid } of engine.watch.watched()) shown.push(await mostOf(pid));
           return { opened, close, shown, signedIn };
         });
         await finish({ close, ...signedIn, ended: opened?.ended ?? Effect.void });
         const moved = await readUnseen(engine);
         return { shown, moved, restarted: await restarted(engine, readUnseen) };
       });
-      const read = { answer: { id: "a" }, windows: 0 };
+      const read = { answer: { id: "a" }, windows: [] };
       expect(observed).toEqual({ shown: readsBeside ? [1] : [0, 1], moved: read, restarted: read });
     }, 120_000);
   }
@@ -1135,7 +1135,7 @@ describe("the sign-in window of an account", () => {
       const next = await restarted(engine, (successor) => reopened(successor, []));
       return { moved, next, loads: await requestsAt(site, "status") };
     });
-    const clean = { read: { answer: { id: "a" }, windows: 0 }, unexplained: [] };
+    const clean = { read: { answer: { id: "a" }, windows: [] }, unexplained: [] };
     expect(observed).toEqual({ moved: clean, next: clean, loads: 1 });
   }, 120_000);
 
@@ -1589,7 +1589,7 @@ describe("the sign-in window of an account", () => {
         const { close } = await window("a", site.origin);
         const { generation } = signInPage();
         const lost = await sentAndLost(engine, site, close);
-        const windows = await onScreen(async (windowsOf) => {
+        const windows = await onScreen(async ({ windowsOf }) => {
           await Bun.sleep(1_000);
           return windowsOf(generation.pid);
         });
@@ -1598,7 +1598,7 @@ describe("the sign-in window of an account", () => {
       sessionOf,
       (_, chrome) => (method, params, sessionId, within) => (method === "Target.closeTarget" ? Effect.succeed({ success: false }) : chrome.call(method, params, sessionId, within)),
     );
-    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, windows: 0, gone: true, next: { id: "a" }, successor: true });
+    expect(observed).toEqual({ answer: { error: "OutcomeUnknown" }, uncertain: 1, windows: [], gone: true, next: { id: "a" }, successor: true });
   }, 120_000);
 
   test.skipIf(!readsBeside)("a send_message of a whose tab closes after the site counted the request ends with OutcomeUnknown, stays maybe_committed in the journal and leaves the window of a open", async () => {

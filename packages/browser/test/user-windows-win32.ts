@@ -1,7 +1,9 @@
 import { dlopen, FFIType, ptr } from "bun:ffi";
 
-const { FindWindowExW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW } = dlopen("user32.dll", {
+const { FindWindowExW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW } = dlopen("user32.dll", {
   FindWindowExW: { args: [FFIType.u64, FFIType.u64, FFIType.ptr, FFIType.ptr], returns: FFIType.u64 },
+  GetWindowRect: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.i32 },
+  GetWindowTextW: { args: [FFIType.u64, FFIType.ptr, FFIType.i32], returns: FFIType.i32 },
   GetWindowThreadProcessId: { args: [FFIType.u64, FFIType.ptr], returns: FFIType.u32 },
   IsWindowVisible: { args: [FFIType.u64], returns: FFIType.i32 },
   PostMessageW: { args: [FFIType.u64, FFIType.u32, FFIType.u64, FFIType.i64], returns: FFIType.i32 },
@@ -40,7 +42,16 @@ const owned = () => {
   return found;
 };
 
-export const owners = () => owned().map(({ owner }) => owner);
+const detailsOf = (window: bigint) => {
+  const text = new Uint16Array(256);
+  const length = GetWindowTextW(window, ptr(text), text.length);
+  const corners = new Int32Array(4);
+  GetWindowRect(window, ptr(corners));
+  const [left = 0, top = 0, right = 0, bottom = 0] = corners;
+  return { title: String.fromCharCode(...text.subarray(0, length)), width: right - left, height: bottom - top };
+};
+
+export const shownWindows = () => owned().map(({ window, owner }) => ({ number: Number(window), owner, details: () => detailsOf(window) }));
 
 export const closeWindowsOf = (pid: number) => {
   for (const { window, owner } of owned()) if (owner === pid) PostMessageW(window, closeMessage, 0n, 0n);

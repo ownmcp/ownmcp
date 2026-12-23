@@ -248,7 +248,7 @@ describe("an anonymous account through the engine composition", () => {
           ["a", "whoami"],
         ] as const)
           reads.push(
-            await onScreen(async (windowsOf) => {
+            await onScreen(async ({ windowsOf }) => {
               const answer = structured(await client.called(tool, { account }));
               const generation = watch.watched().find((watched) => watched.account === account);
               if (generation === undefined) throw new Error(`The lease started no Chrome for ${account}.`);
@@ -261,8 +261,8 @@ describe("an anonymous account through the engine composition", () => {
     );
     expect({ observed, unexplained: unexplainedPages(watch.watched()) }).toEqual({
       observed: [
-        { answer: { viewer: "public", stations: stationList }, documents: [drawn("http://127.0.0.1:8787")], windows: 0 },
-        { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: 0 },
+        { answer: { viewer: "public", stations: stationList }, documents: [drawn("http://127.0.0.1:8787")], windows: [] },
+        { answer: { id: "a" }, documents: [drawn("http://127.0.0.1:8787"), drawn("http://127.0.0.1:8788")], windows: [] },
       ],
       unexplained: [],
     });
@@ -277,7 +277,7 @@ describe("an anonymous account through the engine composition", () => {
     const { observed } = await composedWith(
       [enrolledOpen("open-1")],
       async ({ site, client }) =>
-        onScreen(async (windowsOf) => {
+        onScreen(async ({ windowsOf }) => {
           const answer = errorClassOf(await client.called("list_stations", { account: "open-1" }));
           const [generation] = watch.watched();
           if (generation === undefined) throw new Error("The lease started no Chrome for open-1.");
@@ -287,7 +287,7 @@ describe("an anonymous account through the engine composition", () => {
     );
     const generations = watch.watched();
     expect({ observed, generations: generations.length, unexplained: unexplainedPages(generations) }).toEqual({
-      observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], windows: 0 },
+      observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], windows: [] },
       generations: 1,
       unexplained: [],
     });
@@ -298,12 +298,12 @@ describe("an anonymous account through the engine composition", () => {
     const { observed } = await composedWith(
       [enrolledOpen("open-1")],
       async ({ site, root, client }) =>
-        onScreen(async (windowsOf) => {
+        onScreen(async ({ windowsOf }) => {
           const answer = await withoutPlace(async () => errorClassOf(await client.called("list_stations", { account: "open-1" })));
           return { answer, requests: await openCounts(site), chromes: await holding(root, ["open-1"]), windows: await windowsOf(process.pid) };
         }),
       watch.instrument,
     );
-    expect({ observed, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], chromes: [], windows: 0 }, generations: 0 });
+    expect({ observed, generations: watch.watched().length }).toEqual({ observed: { answer: "SessionUnavailable", requests: [0, 0, 0, 0], chromes: [], windows: [] }, generations: 0 });
   }, 120_000);
 });
